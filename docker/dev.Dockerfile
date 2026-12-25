@@ -31,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 FROM base AS kde
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      kwin-wayland xdg-desktop-portal-kde kglobalacceld plasma-workspace kde-cli-tools flatpak libcap2-bin \
+      kwin-wayland xdg-desktop-portal-kde kglobalacceld plasma-workspace kde-cli-tools libkscreen-bin flatpak libcap2-bin \
  && rm -rf /var/lib/apt/lists/*
 # The capability only buys real-time priority, and containers refuse to run a binary that has it.
 RUN setcap -r /usr/bin/kwin_wayland

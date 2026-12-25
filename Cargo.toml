@@ -12,6 +12,7 @@ license = "MIT"
 freesky-api = { path = "crates/freesky-api" }
 freesky-app = { path = "crates/freesky-app" }
 freesky-core = { path = "crates/freesky-core" }
+freesky-linux = { path = "crates/freesky-linux" }
 freesky-providers = { path = "crates/freesky-providers" }
 async-trait = "0.1.92"
 futures-util = "0.3.34"

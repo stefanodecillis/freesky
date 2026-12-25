@@ -21,7 +21,7 @@ use freesky_api::{
 use tokio::{
     sync::{Notify, mpsc},
     task::spawn_blocking,
-    time::{Instant, sleep_until, timeout, timeout_at},
+    time::{Instant, timeout, timeout_at},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +29,10 @@ use crate::{Events, safety};
 
 const MAX_FPS: u32 = 30;
 const TILE: usize = 32;
-const QUIET: Duration = Duration::from_millis(120);
+const QUIET: Duration = Duration::from_millis(150);
+/// How long an application may take to show any reaction to an input. Until then a still
+/// screen means that it has not reacted yet, not that nothing will happen.
+const REACTION_LIMIT: Duration = Duration::from_millis(600);
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 /// A small area that keeps changing is a spinner or a caret, not the page.
 const SMALL_AREA: usize = 12;
@@ -179,16 +182,22 @@ impl Perception {
         self.inner.restart.notify_one();
     }
 
-    /// Waits until nothing meaningful has changed for a moment. An application needs
-    /// time to react, so quiet is counted from `since` at the earliest.
-    pub async fn settle(&self, since: Instant) {
+    /// Waits until nothing meaningful has changed for a moment. After an input, that
+    /// moment begins with the application's first reaction to it.
+    pub async fn settle(&self, since: Instant, after_input: bool) {
         loop {
-            let quiet = self.inner.state.lock().unwrap().last_change.max(since) + QUIET;
-            let until = quiet.min(since + SETTLE_LIMIT);
+            let news = self.inner.news.notified();
+            let last_change = self.inner.state.lock().unwrap().last_change;
+            let until = if after_input && last_change <= since {
+                since + REACTION_LIMIT
+            } else {
+                last_change.max(since) + QUIET
+            };
+            let until = until.min(since + SETTLE_LIMIT);
             if Instant::now() >= until {
                 return;
             }
-            sleep_until(until).await;
+            let _ = timeout(until - Instant::now(), news).await;
         }
     }
 

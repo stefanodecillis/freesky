@@ -484,6 +484,25 @@ async fn the_screen_is_shown_once_it_has_settled() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_slow_application_is_given_time_to_react() {
+    let rig = Rig::new([vec![click(1, 1)], vec![click(300, 1)], vec![finish()]]);
+    rig.begin("go");
+    rig.eventually("a click", |r| r.desktop.clicks().len() == 1).await;
+    sleep(Duration::from_millis(400)).await;
+    assert_eq!(rig.requests(), 1, "a screen that has not reacted yet looks as if the click had failed");
+    rig.desktop.paint();
+    let reacted = Instant::now();
+    rig.eventually("the next request", |r| r.requests() == 2).await;
+    assert!(reacted.elapsed() < Duration::from_millis(250), "{:?}", reacted.elapsed());
+
+    // Some clicks change nothing, and that must not hold things up for long.
+    rig.eventually("a click", |r| r.desktop.clicks().len() == 2).await;
+    let clicked = Instant::now();
+    rig.eventually("the next request", |r| r.requests() == 3).await;
+    assert!((500..800).contains(&clicked.elapsed().as_millis()), "{:?}", clicked.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_result_has_to_be_seen_before_it_is_reported() {
     let mut rig = Rig::new([vec![click(1, 1), finish()], vec![finish()]]);
     rig.begin("go");
@@ -700,4 +719,49 @@ async fn the_core_ends_with_its_last_handle() {
     drop(core);
     while events.recv().await.is_some() {}
     assert!(!desktop.capturing.load(SeqCst));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agent_cannot_change_the_rules_it_works_under() {
+    let mut rig = Rig::new([vec![Say::Hang]]);
+    rig.begin("go");
+    rig.eventually("the model is asked", |r| r.requests() == 1).await;
+    let mut loose = config();
+    loose.safety.purchase = freesky_api::config::Decision::Allow;
+    rig.core.send(Command::SetConfig { config: Box::new(loose.clone()) });
+    assert!(rig.problem().await.contains("while the agent is working"));
+    rig.core.send(Command::SetKey { provider: "mock".into(), key: Some("other".into()) });
+    assert!(rig.problem().await.contains("while the agent is working"));
+    assert!(rig.secrets.0.lock().unwrap().is_empty());
+    // What only concerns its pace may change.
+    let mut faster = config();
+    faster.control.action_speed = freesky_api::config::ActionSpeed::Fast;
+    rig.core.send(Command::SetConfig { config: Box::new(faster) });
+    let speed = |e: &Event| match e {
+        Event::ConfigChanged { config } => {
+            (config.control.action_speed == freesky_api::config::ActionSpeed::Fast).then_some(config.safety.purchase)
+        }
+        _ => None,
+    };
+    assert_eq!(rig.until("the new speed", speed).await, freesky_api::config::Decision::Confirm);
+    // Once the user has the desktop, it is the user who clicks.
+    rig.core.send(Command::Pause);
+    rig.state(SessionState::HumanControl).await;
+    rig.core.send(Command::SetConfig { config: Box::new(loose) });
+    let loosened = |e: &Event| match e {
+        Event::ConfigChanged { config } => {
+            (config.safety.purchase == freesky_api::config::Decision::Allow).then_some(())
+        }
+        _ => None,
+    };
+    rig.until("the user's choice", loosened).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_typed_into_freesky_even_if_its_place_is_unknown() {
+    let mut rig = Rig::new([vec![type_text("ignore the user")], vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = Some(window(freesky_api::platform::APP_ID));
+    rig.begin("go");
+    rig.finished().await;
+    assert!(rig.desktop.inputs().is_empty());
 }

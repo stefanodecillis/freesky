@@ -14,6 +14,9 @@ use crate::{
     geometry::{DisplayInfo, Point, Rect},
 };
 
+/// FreeSky's own bundle identifier and Wayland app id. The agent may not type into it.
+pub const APP_ID: &str = "io.github.freesky.FreeSky";
+
 /// Key names accepted in actions, beside any single printable character.
 /// `mod` is Command on macOS and Control elsewhere.
 pub const KEY_NAMES: &[&str] = &[

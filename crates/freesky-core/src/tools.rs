@@ -161,7 +161,7 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
         tool("clear_overlays", "Remove everything you have drawn.", &[], Map::new(), Kind::Other),
         tool(
             "ask_user",
-            "Ask the user something only they can answer, and wait.",
+            "Ask the user something only they can answer, and wait. Do not write the question as text as well.",
             &["question"],
             fields(&[("question", text("One question"))]),
             Kind::Other,

@@ -48,6 +48,13 @@ struct Human {
     ignore_until: Mutex<Instant>,
 }
 
+/// What an agent could use to widen its own powers or see more than it should.
+fn guarded(config: &Config) -> impl PartialEq {
+    let Config { general, control, privacy, safety, agent, live, transcriber, providers, .. } = config.clone();
+    let models = (agent, live, transcriber, providers);
+    (safety, privacy, models, general.custom_instructions, control.max_turns)
+}
+
 struct Active {
     id: u64,
     cancel: CancellationToken,
@@ -207,6 +214,7 @@ impl Session {
             Command::Answer { id, approve } => self.answer(id, approve),
             Command::SetMicrophone { on } => self.set_microphone(on),
             Command::SetConfig { config } => self.set_config(*config).await,
+            Command::SetKey { .. } if self.state == SessionState::Executing => self.refuse_while_working(),
             Command::SetKey { provider, key } => self.set_key(provider, key),
             Command::TestProvider { provider, model } => {
                 let shared = self.shared.clone();
@@ -525,6 +533,10 @@ impl Session {
             return self.shared.events.problem((format!("These settings cannot be used. {reason}"), Some(hint.into())));
         }
         let old = self.shared.config();
+        if self.state == SessionState::Executing && guarded(&old) != guarded(&config) {
+            self.shared.events.emit(Event::ConfigChanged { config: Box::new((*old).clone()) });
+            return self.refuse_while_working();
+        }
         *self.shared.config.write().unwrap() = Arc::new(config.clone());
         let (shared, saved) = (self.shared.clone(), config.clone());
         let saved = spawn_blocking(move || shared.store.save(&saved)).await.unwrap_or_else(|e| Err(e.to_string()));
@@ -552,6 +564,13 @@ impl Session {
         if providers_changed {
             self.announce_keys();
         }
+    }
+
+    /// While the agent has the mouse, a click in the settings may be its own.
+    fn refuse_while_working(&self) {
+        let hint = "Take over or press Stop, then change it.";
+        let message = "This setting cannot be changed while the agent is working.";
+        self.shared.events.problem((message.into(), Some(hint.into())));
     }
 
     fn set_key(&self, provider: String, key: Option<String>) {

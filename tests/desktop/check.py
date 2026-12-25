@@ -1,0 +1,675 @@
+#!/usr/bin/env python3
+"""Checks FreeSky's real effects inside the running session.
+
+    check.py SUITE...        see SUITES below
+
+Run it through one of the session scripts, for example:
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/check.py input
+"""
+import array
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+from PIL import Image
+
+import approve
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
+DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
+TMP = tempfile.mkdtemp(prefix="freesky-check-")
+TEXT = "Perché 100€? 你好 🙂"
+
+
+def until(what, get, seconds=5.0, seen=lambda: None):
+    end = time.monotonic() + seconds
+    while True:
+        value = get()
+        if value:
+            return value
+        if time.monotonic() > end:
+            raise AssertionError(f"timed out waiting for {what}, last seen: {seen()!r}")
+        time.sleep(0.02)
+
+
+def agree():
+    if DESKTOP in ("kde", "gnome"):
+        getattr(approve, DESKTOP)()
+
+
+def give_up(*_):
+    raise AssertionError("no answer within 30 seconds")
+
+
+signal.signal(signal.SIGALRM, give_up)
+
+
+class Probe:
+    """One FreeSky connection. A second one is, to the first, somebody else."""
+
+    def __init__(self):
+        self.process = subprocess.Popen([PROBE, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def ask(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+        signal.alarm(30)
+        answer = self.process.stdout.readline()
+        signal.alarm(0)
+        assert answer, f"the probe died on {line!r}"
+        return json.loads(answer)
+
+    def __call__(self, line):
+        answer = self.ask(line)
+        assert answer["ok"], f"{line!r}: {answer.get('error')}"
+        self.ms = answer["ms"]
+        return answer["value"]
+
+    def picture(self, display=""):
+        path = os.path.join(TMP, "frame.ppm")
+        info = self(f"frame {path} {display}")
+        image = Image.open(path)
+        image.load()
+        os.unlink(path)
+        return image, info
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(10)
+
+
+class Target:
+    count = 0
+
+    def __init__(self, *args, python=sys.executable):
+        Target.count += 1
+        self.path = os.path.join(TMP, f"target-{Target.count}.log")
+        open(self.path, "w").close()
+        self.process = subprocess.Popen(
+            [python, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
+        )
+        ready = until("the target window", lambda: self.events("ready"), 20)[-1]
+        self.origin = ready["origin"]
+        self.size = ready["size"]
+        self.scale = ready["scale"]
+
+    def events(self, *kinds, since=0):
+        with open(self.path) as log:
+            events = [json.loads(line) for line in log if line.endswith("\n")]
+        return [e for e in events[since:] if not kinds or e["event"] in kinds]
+
+    def mark(self):
+        return len(self.events())
+
+    def place(self, name, dx=0, dy=0):
+        x, y = self.events("ready")[-1]["places"][name]
+        return f"{self.origin[0] + x + dx} {self.origin[1] + y + dy}"
+
+    def text(self):
+        events = self.events("text")
+        return events[-1]["text"] if events else ""
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+
+
+def near(color, wanted, slack=12):
+    return all(abs(a - b) <= slack for a, b in zip(color[:3], wanted))
+
+
+def keep(probe, display):
+    """Saves what was captured where a person can look at it. These are test windows only."""
+    folder = os.environ.get("FREESKY_KEEP")
+    image, info = probe.picture(display["id"])
+    if folder:
+        image.save(os.path.join(folder, f"{DESKTOP}-{info['display']}.png"))
+    return info
+
+
+def pixel(probe, display, x, y):
+    """The colour shown at a logical position."""
+    image, _ = probe.picture(display["id"])
+    bounds = display["bounds"]
+    return image.getpixel(
+        (int((x - bounds["x"]) * image.width / bounds["w"]), int((y - bounds["y"]) * image.height / bounds["h"]))
+    )
+
+
+# Every check gets a probe that is already capturing and a target that fills the first display.
+
+
+def check_click(probe, target):
+    """a click hits a known button"""
+    mark = target.mark()
+    probe(f"click {target.place('button')}")
+    until("the button", lambda: target.events("clicked", since=mark))
+
+
+def check_text(probe, target):
+    """accents, currency, Chinese and emoji arrive intact"""
+    probe(f"click {target.place('entry')}")
+    probe("press ctrl a")
+    probe("press backspace")
+    probe(f"type {TEXT}")
+    until("the text", lambda: target.text() == TEXT, 10, target.text)
+
+
+def check_shortcut(probe, target):
+    """shortcuts reach the application"""
+    probe(f"click {target.place('entry')}")
+    probe("press ctrl a")
+    probe("type one two")
+    until("the text", lambda: target.text() == "one two")
+    probe("press ctrl backspace")
+    until("a word to go", lambda: target.text() == "one ")
+    probe("press ctrl A")
+    probe("press delete")
+    until("the text to go", lambda: target.text() == "")
+
+
+def check_double_click(probe, target):
+    """a double click counts as one"""
+    mark = target.mark()
+    probe(f"click {target.place('pad')} left 2")
+    until("two presses", lambda: [e["n"] for e in target.events("press", since=mark)] == [1, 2])
+    time.sleep(0.6)
+
+
+def check_right_click(probe, target):
+    """the right and middle buttons are themselves"""
+    mark = target.mark()
+    probe(f"click {target.place('pad')} right")
+    probe(f"click {target.place('pad')} middle")
+    until("two presses", lambda: [e["button"] for e in target.events("press", since=mark)] == [3, 2])
+
+
+def check_drag(probe, target):
+    """a drag covers the distance"""
+    mark = target.mark()
+    probe(f"drag {target.place('pad', -100, -20)} {target.place('pad', 100, 20)}")
+    drag = until("the drag", lambda: target.events("drag", since=mark))[-1]
+    assert abs(drag["dx"] - 200) <= 2 and abs(drag["dy"] - 40) <= 2, drag
+
+
+def check_scroll(probe, target):
+    """scrolling goes the right way, by the right amount"""
+    for notches in ("0 3", "0 -2", "2 0"):
+        mark = target.mark()
+        probe(f"scroll {target.place('roll')} {notches}")
+        until("scrolling", lambda: target.events("scroll", since=mark))
+        time.sleep(0.2)
+        events = target.events("scroll", since=mark)
+        total = [sum(e["dx"] for e in events), sum(e["dy"] for e in events)]
+        assert total == [float(n) for n in notches.split()], (notches, total)
+
+
+def check_release_all(probe, target):
+    """release_all lets go of keys, modifiers and buttons"""
+    probe(f"move {target.place('pad')}")
+    mark = target.mark()
+    probe("hold ctrl")
+    probe("hold shift")
+    probe(f"down {target.place('pad')}")
+    until("the press", lambda: target.events("press", since=mark))
+    probe("release")
+    ups = until("releases", lambda: len(e := target.events("key-up", since=mark)) >= 2 and e)
+    assert {e["key"] for e in ups} == {"Control_L", "Shift_L"}, ups
+    until("the button to go up", lambda: target.events("release", since=mark))
+    mark = target.mark()
+    probe("press x")
+    key = until("a key", lambda: target.events("key", since=mark))[0]
+    assert key["key"] == "x" and key["state"] == 0, key
+    probe("release")
+
+
+def check_colours(probe, target):
+    """captured pixels show the right colour in the right place"""
+    display = next(d for d in probe("displays") if [d["bounds"]["x"], d["bounds"]["y"]] == target.origin)
+    x, y = map(float, target.place("swatch").split())
+    until("red", lambda: near(pixel(probe, display, x, y), (255, 0, 0)), seen=lambda: keep(probe, display))
+    for dx, dy, wanted in ((-48, -28, (255, 0, 0)), (48, 28, (255, 0, 0)), (-54, 0, (0x1E, 0x6F, 0xD9)),
+                           (0, 34, (0x1E, 0x6F, 0xD9))):
+        found = pixel(probe, display, x + dx, y + dy)
+        assert near(found, wanted), (dx, dy, found, wanted)
+
+
+def check_rate(probe, target):
+    """a changing screen is captured fast enough"""
+    spinner = subprocess.Popen([sys.executable, os.path.join(HERE, "spinner.py")], stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.5)
+        fps = max(probe("rate 2")["fps"].values())
+        note(f"{fps:.0f} frames/s with a 30 fps limit")
+        assert fps >= 15, fps
+    finally:
+        spinner.kill()
+        spinner.wait()
+
+
+def check_latency(probe, target):
+    """input is accepted quickly"""
+    times = []
+    for step in range(60):
+        probe(f"move {200 + step * 3} {300 + step}")
+        times.append(probe.ms)
+    times.sort()
+    note(f"move: median {times[30]:.2f} ms, p95 {times[57]:.2f} ms")
+    # And what matters to a person: from asking to the application having seen it.
+    delays = []
+    for step in range(20):
+        mark = target.mark()
+        start = time.monotonic()
+        probe(f"move {300 + step * 10} {200 + step * 5}")
+        seen = until("motion", lambda: target.events("motion", since=mark))[0]
+        delays.append((seen["t"] - start) * 1000)
+    delays.sort()
+    note(f"until the application sees it: median {delays[10]:.1f} ms")
+
+
+def check_own_input(probe, target):
+    """our own input is never taken for a person"""
+    probe("watch")
+    probe("activity")
+    for _ in range(3):
+        probe(f"drag {target.place('pad', -100, -20)} {target.place('pad', 100, 20)}")
+        probe(f"click {target.place('entry')}")
+        probe("type hello")
+        probe(f"scroll {target.place('roll')} 0 1")
+        probe("press ctrl a")
+        time.sleep(0.4)
+    time.sleep(1)
+    seen = probe("activity")
+    assert seen == [], seen
+
+
+def check_foreign_input(probe, target):
+    """somebody else's pointer and keys are noticed"""
+    probe("watch")
+    probe(f"move {target.place('pad')}")
+    time.sleep(0.6)
+    probe("activity")
+    other = Probe()
+    try:
+        until_seen = lambda: probe("activity")  # noqa: E731
+        for step in range(8):
+            other(f"move {400 + step * 9} {300 + step * 5}")
+            time.sleep(0.03)
+        until("the pointer to be noticed", until_seen, 2)
+        time.sleep(1)
+        probe("activity")
+        for _ in range(4):
+            other("press shift")
+            time.sleep(0.05)
+        until("the keyboard to be noticed", until_seen, 2)
+    finally:
+        other.close()
+
+
+def check_displays(probe, _):
+    """every display is where it should be, at its scale, and works"""
+    count = int(os.environ.get("FREESKY_TEST_OUTPUTS", 1))
+    scale = float(os.environ.get("FREESKY_TEST_SCALE", 1))
+    displays = probe("displays")
+    note([(d["name"], d["bounds"], d["scale"], d["primary"]) for d in displays])
+    assert len(displays) == count and sum(d["primary"] for d in displays) == 1
+    assert all(abs(d["scale"] - scale) < 0.005 for d in displays)
+    probe("watch")
+    probe("activity")
+    for index in range(count):
+        target = Target("--monitor", str(index))
+        try:
+            time.sleep(0.5)
+            display = next(d for d in displays if [d["bounds"]["x"], d["bounds"]["y"]] == target.origin)
+            image, _ = probe.picture(display["id"])
+            assert abs(image.width - display["bounds"]["w"] * scale) <= 2, (image.size, display)
+            for check in (check_click, check_drag, check_colours, check_text):
+                check(probe, target)
+            check_corners(probe, target)
+        finally:
+            target.close()
+            time.sleep(0.3)
+    seen = probe("activity")
+    assert seen == [], f"our own input was taken for a person: {seen}"
+
+
+def check_corners(probe, target):
+    """the pointer lands exactly where it was sent"""
+    width, height = target.events("ready")[-1]["size"]
+    for x, y in ((3, 3), (width - 4, 5), (width - 4, height - 4), (5, height - 4), (width / 2 + 0.4, height / 2)):
+        mark = target.mark()
+        probe(f"move {target.origin[0] + x} {target.origin[1] + y}")
+        seen = until("motion", lambda: target.events("motion", since=mark))[-1]
+        assert abs(seen["x"] - x) <= 1.01 and abs(seen["y"] - y) <= 1.01, (x, y, seen)
+
+
+SUITES = {
+    "displays": [check_displays],
+    "input": [check_click, check_text, check_shortcut, check_double_click, check_right_click, check_drag, check_scroll,
+              check_release_all],
+    "capture": [check_colours, check_rate, check_latency],
+    "takeover": [check_own_input, check_foreign_input],
+}
+
+
+def check_elements(probe, target):
+    """controls are found by position, with their names and roles, in time"""
+    times = []
+
+    def at(name):
+        found = probe(f"at {target.place(name)}")
+        times.append(probe.ms)
+        return found
+
+    button = until("the button", lambda: at("button"), 10)
+    # The first look has to find out which programs there are. After that it is quick.
+    times.clear()
+    assert (button["role"], button["name"], button["enabled"]) == ("button", "Press me", True), button
+    x, y = map(float, target.place("button").split())
+    box = button["bounds"]
+    assert abs(box["x"] + box["w"] / 2 - x) <= 2 and abs(box["y"] + box["h"] / 2 - y) <= 2, (box, x, y)
+    secret, entry, dead = at("secret"), at("entry"), at("dead")
+    assert secret["role"] == "password_field", secret
+    assert entry["role"] == "text_field", entry
+    assert dead["name"] == "Unavailable" and not dead["enabled"], dead
+    note(f"element_at: slowest {max(times):.1f} ms")
+    assert max(times) < 50, times
+
+
+def check_focus(probe, target):
+    """the focused control and the list of controls are right"""
+    for name, role in (("entry", "text_field"), ("secret", "password_field"), ("entry", "text_field")):
+        probe(f"click {target.place(name)}")
+        until(role, lambda: (probe("focused") or {}).get("role") == role, seen=lambda: probe("focused"))
+    found = probe("elements 50")
+    roles = {(e["role"], e["name"]) for e in found}
+    assert ("button", "Press me") in roles and "password_field" in {e["role"] for e in found}, roles
+    assert all(e["bounds"] for e in found)
+    assert len(probe("elements 2")) == 2
+
+
+def make_room():
+    """Sway keeps new windows behind one that is fullscreen."""
+    if DESKTOP == "sway":
+        subprocess.run(["swaymsg", '[app_id="org.freesky.Target"] fullscreen disable'], stdout=subprocess.DEVNULL)
+
+
+def check_window(probe, target):
+    """the active window is known, with its position only where that is known"""
+    make_room()
+    small = Target("--app-id", "org.freesky.Small", "--title", "Small one", "--windowed", "500x400")
+    try:
+        window = until("the window", lambda: (w := probe("active")) and w["title"] == "Small one" and w, 5,
+                       lambda: probe("active"))
+        note(window)
+        if DESKTOP == "gnome":
+            assert window["bounds"] is None, window
+            assert all(e["bounds"] is None for e in probe("elements 50"))
+            assert probe("at 640 400") is None
+        else:
+            assert window["app_id"] == "org.freesky.Small"
+            # GTK draws nothing around an undecorated window, so its content fills the bounds.
+            bounds = window["bounds"]
+            small.origin = [bounds["x"] + (bounds["w"] - small.size[0]) / 2, bounds["y"] + bounds["h"] - small.size[1]]
+            found = until("the button", lambda: probe(f"at {small.place('button')}"))
+            assert found["name"] == "Press me", found
+            check_click(probe, small)
+    finally:
+        small.close()
+        time.sleep(0.3)
+
+
+def colours(probe):
+    image, info = probe.picture()
+    return {color for count, color in image.getcolors(1 << 24) if count > 2000}, info
+
+
+def check_excluded(probe, target):
+    """an excluded application is never in a picture, and everything else still is"""
+    purple = (0x80, 0x00, 0xFF)
+    make_room()
+    # A program is known by its name, and this one's would be python3.
+    program = os.path.join(TMP, "keepassxc")
+    shutil.copy(os.path.realpath(sys.executable), program)
+    os.environ.setdefault("PYTHONHOME", sys.base_prefix)
+    probe("capture 30 org.keepassxc.KeePassXC")
+    until("a picture", lambda: near(max(colours(probe)[0], key=lambda c: near(c, (30, 111, 217))), (30, 111, 217)))
+    vault = Target("--app-id", "org.keepassxc.KeePassXC", "--windowed", "500x400", "--color", "8000ff", python=program)
+    try:
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            seen, info = colours(probe)
+            assert not any(near(color, purple) for color in seen), info
+            time.sleep(0.03)
+        if DESKTOP == "gnome":
+            assert info["age_ms"] > 1500, f"the capture should have paused: {info}"
+        else:
+            assert (0, 0, 0) in seen and any(near(color, (30, 111, 217)) or color != (0, 0, 0) for color in seen)
+        probe("capture 30")
+        until("the window, now that it is not excluded", lambda: any(near(c, purple) for c in colours(probe)[0]))
+        probe("capture 30 org.keepassxc.KeePassXC")
+    finally:
+        vault.close()
+    until("pictures again", lambda: any(near(c, (30, 111, 217)) for c in colours(probe)[0]) and
+          colours(probe)[1]["age_ms"] < 3000, 6, lambda: colours(probe))
+    probe("capture 30")
+
+
+def check_open(probe, target):
+    """applications open by name, and are focused when they already run"""
+    make_room()
+    probe("open Calculator")
+    window = until("the calculator", lambda: (w := probe("active")) and "alculator" in w["app_id"] and w, 15,
+                   lambda: probe("active"))
+    note(window)
+    assert probe.ask("open no such thing")["error"] == "no application called no such thing is installed"
+    if DESKTOP != "gnome":
+        probe("open org.gnome.TextEditor")
+        until("the editor", lambda: (w := probe("active")) and "TextEditor" in w["app_id"], 15)
+        probe("open calculator")
+        until("the calculator again", lambda: "alculator" in probe("active")["app_id"], 3)
+    subprocess.run(["pkill", "-f", "gnome-calculator|gnome-text-editor"], check=False)
+    time.sleep(0.5)
+
+
+def check_clipboard(probe, target):
+    """the clipboard survives typing what the keyboard does not have"""
+    probe(f"click {target.place('entry')}")
+    for step in ("press ctrl a", "type keep me", "press ctrl a", "press ctrl c", "press end"):
+        probe(step)
+    # Copying takes the application a moment, and nothing says when it is done.
+    time.sleep(0.2)
+    probe("type 你")
+    until("the character", lambda: target.text() == "keep me你", seen=target.text)
+    time.sleep(0.8)
+    probe("press ctrl a")
+    probe("press ctrl v")
+    until("the old clipboard", lambda: target.text() == "keep me", seen=target.text)
+
+
+def check_layout(probe, target):
+    """text is right on another keyboard layout, and shortcuts too"""
+    if DESKTOP == "gnome":
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.input-sources", "sources",
+                        "[('xkb', 'it'), ('xkb', 'us')]"], check=True)
+    elif DESKTOP == "kde":
+        with open(os.path.expanduser("~/.config/kxkbrc"), "w") as config:
+            config.write("[Layout]\nLayoutList=it,us\nUse=true\n")
+        subprocess.run(["busctl", "--user", "emit", "/Layouts", "org.kde.keyboard", "reloadConfig"], check=True)
+    time.sleep(1.5)
+    probe(f"click {target.place('entry')}")
+    probe("press ctrl a")
+    text = "È già {più} @casa/~ [100€] zy"
+    probe(f"type {text}")
+    until("the text", lambda: target.text() == text, 10, target.text)
+    probe("press ctrl a")
+    probe("press delete")
+    until("nothing", lambda: target.text() == "", seen=target.text)
+
+
+def check_lost(probe, target):
+    """a session the user ends stays ended until it is asked for again"""
+    target.close()
+    getattr(approve, f"{DESKTOP}_stop")()
+    until("the pictures to end", lambda: probe("rate 0.1")["ended"])
+    for _ in range(2):
+        answer = probe.ask("move 100 100")
+        assert "the desktop session ended" in answer.get("error", ""), answer
+    agree()
+    probe("capture 30")
+    probe("move 100 100")
+    until("pictures again", lambda: colours(probe))
+
+
+def sound_server():
+    """A speaker that goes nowhere, whose sound is the microphone."""
+    if not os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "pipewire-0")):
+        for program in ("pipewire", "wireplumber"):
+            subprocess.Popen([program], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.7)
+    subprocess.Popen(["pipewire-pulse"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pactl = lambda *args: subprocess.run(["pactl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: E731
+    until("the sound server", lambda: pactl("info").returncode == 0)
+    pactl("load-module", "module-null-sink", "sink_name=nowhere", "rate=48000")
+    pactl("load-module", "module-remap-source", "master=nowhere.monitor", "source_name=echo")
+    until("the speaker", lambda: pactl("set-default-sink", "nowhere").returncode == 0)
+    until("the microphone", lambda: pactl("set-default-source", "echo").returncode == 0)
+    time.sleep(0.5)
+
+
+def recorded(seconds):
+    """Records the speaker. Returns a function that gives when it was not silent."""
+    path = os.path.join(TMP, "speaker.wav")
+    command = ["parecord", "-d", "nowhere.monitor", "--format=s16le", "--channels=1", "--rate=48000",
+               "--latency-msec=10", "--file-format=wav", path]
+    recorder = subprocess.Popen(command, stderr=subprocess.DEVNULL)
+
+    def finish():
+        time.sleep(seconds)
+        recorder.terminate()
+        recorder.wait()
+        with open(path, "rb") as file:
+            samples = array.array("h", file.read()[44:][: 1 << 24])
+        loud = [index for index, sample in enumerate(samples) if abs(sample) > 200]
+        return (loud[-1] - loud[0]) / 48 if loud else 0
+
+    return finish
+
+
+def check_no_sound(probe, _):
+    """without a sound server the error says so"""
+    if os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "pipewire-0")):
+        return note("there is one here")
+    for command in ("tone 100", "listen 1"):
+        assert "PipeWire" in probe.ask(command)["error"]
+
+
+def check_speaker(probe, _):
+    """playback stops at once, and says how much was heard"""
+    sound_server()
+    finish = recorded(0.4)
+    time.sleep(0.3)
+    probe("tone 3000")
+    time.sleep(1)
+    heard = probe("silence")
+    audible = finish()
+    note(f"heard {heard} ms by our count, {audible:.0f} ms on the recording")
+    assert 700 < audible < 1200 and abs(heard - audible) < 60, (heard, audible)
+    assert probe("silence") == 0
+    finish = recorded(0.9)
+    time.sleep(0.3)
+    for _ in range(5):
+        probe("tone 100")
+    audible = finish()
+    heard = probe("silence")
+    note(f"in five parts: heard {heard} ms, {audible:.0f} ms on the recording")
+    assert heard == 500 and abs(audible - 500) < 15, (heard, audible)
+
+
+def check_microphone(probe, _):
+    """the microphone arrives at the rate asked for, in short pieces"""
+    for rate in (16000, 24000):
+        probe("tone 2500")
+        found = probe(f"listen 1.5 {rate}")
+        probe("silence")
+        note(found)
+        assert 20 <= found["chunk_ms"]["min"] and found["chunk_ms"]["max"] <= 100, found
+        assert abs(found["pitch"] - 440) < 25 and found["peak"] > 5000, found
+        assert abs(found["seconds"] - 1.5) < 0.2, found
+
+
+def check_keyring(probe, _):
+    """keys are kept in the keyring, or refused if there is none"""
+    if DESKTOP == "gnome":
+        daemon = ["gnome-keyring-daemon", "--replace", "--unlock", "--components=secrets"]
+        subprocess.run(daemon, input="test", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        assert probe("keyring") == {"was_empty": True, "kept": True, "deleted": True}
+    else:
+        error = probe.ask("keyring")["error"]
+        assert "no keyring is running" in error and "key_env" in error, error
+
+
+def check_shortcuts(probe, _):
+    """global shortcuts are heard, or refused where there are none"""
+    answer = probe.ask("shortcuts super+shift+space ctrl+alt+escape")
+    note(answer)
+    if DESKTOP == "sway":
+        assert "freesky toggle" in answer["error"], answer
+        return
+    assert answer["ok"], answer
+    probe("press super shift space")
+    assert probe("pressed") == "Open"
+    probe("press ctrl alt escape")
+    assert probe("pressed") == "Stop"
+
+
+SUITES |= {
+    "audio": [check_no_sound, check_speaker, check_microphone],
+    "services": [check_keyring, check_shortcuts],
+    "access": [check_elements, check_focus, check_window],
+    "apps": [check_open, check_excluded],
+    "typing": [check_clipboard, check_layout],
+    "lost": [check_lost],
+}
+
+
+def note(text):
+    print(f"       {text}", flush=True)
+
+
+def main():
+    failures = 0
+    probe = Probe()
+    print(probe("info")["capabilities"], flush=True)
+    if not {"audio"} >= set(sys.argv[1:]):
+        agree()
+        probe("capture 30")
+    target = Target() if not {"displays", "audio", "services"} >= set(sys.argv[1:]) else None
+    time.sleep(0.5)
+    for name in sys.argv[1:]:
+        for check in SUITES[name]:
+            try:
+                check(probe, target)
+                print(f"  ok   {name}: {check.__doc__}", flush=True)
+            except Exception as error:
+                failures += 1
+                print(f"  FAIL {name}: {check.__doc__}: {error}", flush=True)
+                traceback.print_tb(error.__traceback__)
+                if probe.process.poll() is not None:
+                    break
+                probe.ask("release")
+    if target:
+        target.close()
+    probe.close()
+    print(f"{failures} failed" if failures else "all passed", flush=True)
+    sys.exit(bool(failures))
+
+
+main()

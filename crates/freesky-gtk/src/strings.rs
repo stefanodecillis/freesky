@@ -364,8 +364,6 @@ pub fn permission_status_label(status: PermissionStatus) -> &'static str {
 }
 
 // Stub backend notice
-pub const STUB_CORE_UNAVAILABLE: &str = "The agent core is not connected in this build.";
-pub const STUB_CORE_HINT: &str = "Run freesky --demo to preview the interface with the scripted demo core.";
 
 // Demo backend strings
 pub const DEMO_ACTION_OPEN_FILES: &str = "opening Files";
@@ -422,8 +420,8 @@ mod tests {
             ONBOARDING_STEP_1_SUB,
             ONBOARDING_STEP_2_SUB,
             ONBOARDING_STEP_3_SUB,
-            STUB_CORE_UNAVAILABLE,
-            STUB_CORE_HINT,
+            DESKTOP_UNAVAILABLE_HINT,
+            SHORTCUTS_UNAVAILABLE_HINT,
             ON_HOLD_PAUSED,
             BTN_HIDE_EARLIER,
             MODELS_GET_KEY,
@@ -456,3 +454,7 @@ mod tests {
         }
     }
 }
+
+pub const DESKTOP_UNAVAILABLE_HINT: &str = "FreeSky needs a Wayland session of GNOME, KDE Plasma, Sway or Hyprland.";
+pub const SHORTCUTS_UNAVAILABLE_HINT: &str =
+    "You can open FreeSky from the applications menu, or bind \"freesky toggle\" to a key in your desktop's settings.";

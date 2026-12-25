@@ -11,6 +11,7 @@ use futures_util::StreamExt;
 use gtk4::{gio, glib, prelude::*};
 
 use crate::{
+    autostart,
     backend::{Backend, create_backend},
     cli::{CliAction, parse_args},
     state::ViewState,
@@ -38,6 +39,8 @@ struct AppRuntime {
     started_at: Instant,
     /// Asked to open before the settings had arrived, which decide what to open.
     opening: Cell<bool>,
+    /// What the autostart entry was last made to say.
+    autostart: Cell<Option<bool>>,
     _hold: gio::ApplicationHoldGuard,
 }
 
@@ -68,6 +71,27 @@ impl AppRuntime {
             // The user is working in another window and keeps the keyboard.
             self.show_panel(false);
             self.backend.send(Command::Activate);
+        }
+    }
+
+    fn toggle(&self) {
+        if self.panel.is_visible() {
+            self.hide_panel();
+        } else {
+            self.show_panel(true);
+            self.backend.send(Command::Activate);
+        }
+    }
+
+    fn follow_autostart(&self) {
+        let wanted = self.state.borrow().config.general.launch_at_login;
+        if self.state.borrow().demo_mode || self.autostart.replace(Some(wanted)) == Some(wanted) {
+            return;
+        }
+        let done = std::env::current_exe()
+            .and_then(|program| autostart::set(&glib::user_config_dir().join("autostart"), &program, wanted));
+        if let Err(error) = done {
+            eprintln!("freesky: start at login could not be changed: {error}");
         }
     }
 
@@ -428,6 +452,7 @@ fn init_runtime(
         onboarding,
         started_at,
         opening: Cell::new(false),
+        autostart: Cell::new(None),
         _hold: hold,
     });
 
@@ -442,12 +467,24 @@ fn init_runtime(
             let now_ms = rt.now_ms();
             let effects = rt.state.borrow_mut().apply_event(event, now_ms);
             rt.render_all();
+            if effects.config_changed {
+                rt.follow_autostart();
+            }
             if rt.state.borrow().configured && rt.opening.take() {
                 rt.open_first_window();
             }
             if effects.confirmation_opened || effects.confirmation_closed || effects.capture_changed {
                 rt.report_own_windows();
             }
+        }
+    });
+
+    let mut toggles = backend.toggles();
+    let rt_weak = Rc::downgrade(&rt);
+    glib::MainContext::default().spawn_local(async move {
+        while toggles.next().await.is_some() {
+            let Some(rt) = rt_weak.upgrade() else { break };
+            rt.toggle();
         }
     });
 
@@ -481,12 +518,7 @@ fn dispatch_cli(rt: &Rc<AppRuntime>, action: CliAction, background: bool, first_
             }
         }
         CliAction::Toggle => {
-            if rt.panel.is_visible() {
-                rt.hide_panel();
-            } else {
-                rt.show_panel(true);
-                rt.backend.send(Command::Activate);
-            }
+            rt.toggle();
         }
         CliAction::Stop => {
             rt.backend.send(Command::Stop);

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 freesky-api.workspace = true
 freesky-app.workspace = true
+freesky-linux.workspace = true
 freesky-providers.workspace = true
 futures-util.workspace = true
 gtk4 = { version = "0.11", features = ["v4_16"] }

@@ -1,0 +1,150 @@
+"""Agrees to FreeSky's remote control session on behalf of the owner of a test session.
+
+Only for the private sessions the scripts next to this file start. Nothing in the
+product can do this: it uses the test session's own compositor interfaces.
+"""
+import subprocess
+import threading
+import time
+
+
+def kde():
+    """Plasma has a permission store for programs its user trusts beforehand."""
+    for app in ("", "org.freesky.Probe"):
+        subprocess.run(
+            ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
+             "/org/freedesktop/impl/portal/PermissionStore", "org.freedesktop.impl.portal.PermissionStore",
+             "SetPermission", "sbssas", "kde-authorized", "true", "remote-desktop", app, "1", "yes"],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+
+
+class Mutter:
+    """Somebody else's hands: Mutter's own remote control interface."""
+
+    BUS = "org.gnome.Mutter.RemoteDesktop"
+
+    def __init__(self):
+        from gi.repository import Gio, GLib
+
+        self.GLib, self.bus = GLib, Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.flags = Gio.DBusCallFlags.NONE
+        path = self._call("/org/gnome/Mutter/RemoteDesktop", self.BUS, "CreateSession")[0]
+        self.session = path
+        self._call(path, self.BUS + ".Session", "Start")
+
+    def _call(self, path, interface, method, signature=None, *args):
+        body = self.GLib.Variant(signature, args) if signature else None
+        return self.bus.call_sync(self.BUS, path, interface, method, body, None, self.flags, 5000, None)
+
+    def key(self, *syms):
+        for down, order in ((True, syms), (False, tuple(reversed(syms)))):
+            for sym in order:
+                self._call(self.session, self.BUS + ".Session", "NotifyKeyboardKeysym", "(ub)", sym, down)
+
+    def click(self, x, y):
+        """Presses the button. Letting go may no longer be possible afterwards."""
+        interface = self.BUS + ".Session"
+        for dx, dy in ((-9999.0, -9999.0), (float(x), float(y))):
+            self._call(self.session, interface, "NotifyPointerMotionRelative", "(dd)", dx, dy)
+            time.sleep(0.1)
+        self._call(self.session, interface, "NotifyPointerButton", "(ib)", 0x110, True)
+
+    def stop(self):
+        try:
+            self._call(self.session, self.BUS + ".Session", "Stop")
+        except self.GLib.Error:
+            pass  # Stopped along with everybody else's.
+
+
+TAB, SPACE = 0xFF09, 0x20
+
+
+def gnome_stop():
+    """Clicks the sign in the top bar that says the screen is shared."""
+    from gi.repository import Atspi
+
+    time.sleep(1)  # The bar slides in once nothing is fullscreen any more.
+    signs = [node for role, name, states, node in _controls("gnome-shell") if "haring" in name or "hared" in name]
+    box = signs[0].get_extents(Atspi.CoordType.SCREEN)
+    hands = Mutter()
+    hands.click(box.x + box.width / 2, box.y + box.height / 2)
+    time.sleep(0.5)
+    hands.stop()
+
+
+def kde_stop():
+    """Chooses the only entry in the menu of the portal's tray icon."""
+    def busctl(*args):
+        return subprocess.run(["busctl", "--user", *args], capture_output=True, text=True).stdout
+
+    names = [line.split()[0] for line in busctl("list", "--no-legend").splitlines()]
+    icon = next(name for name in names if name.startswith("org.kde.StatusNotifierItem"))
+    print("      ", icon, busctl("tree", "--list", icon).split())
+    menu = ("/MenuBar", "com.canonical.dbusmenu")
+    print("      ", busctl("call", icon, *menu, "GetLayout", "iias", "0", "--", "-1", "0")[:600])
+
+
+def _dialog():
+    """The portal's dialog as a list of (role, name, states), in keyboard order."""
+    return ((role, name, states) for role, name, states, _ in _controls("portal-gnome"))
+
+
+def _controls(program):
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    def walk(node, depth=0):
+        if node is None or depth > 25:
+            return
+        states = {state.value_nick for state in node.get_state_set().get_states()}
+        yield node.get_role_name(), node.get_name() or "", states, node
+        for index in range(min(node.get_child_count(), 200)):
+            yield from walk(node.get_child_at_index(index), depth + 1)
+
+    desktop = Atspi.get_desktop(0)
+    for index in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(index)
+        if app and program in (app.get_name() or ""):
+            for child in range(app.get_child_count()):
+                yield from walk(app.get_child_at_index(child))
+
+
+def gnome():
+    """Answers the dialog in the background, with the keyboard, as a person would."""
+    thread = threading.Thread(target=_answer, daemon=True)
+    thread.start()
+    return thread
+
+
+def _answer():
+    end = time.monotonic() + 20
+    while not any(name == "Share" for _, name, _ in _dialog()):
+        if time.monotonic() > end:
+            return
+        time.sleep(0.1)
+    hands = Mutter()
+    time.sleep(0.5)
+    seen = set()
+    for _ in range(40):
+        hands.key(TAB)
+        time.sleep(0.06)
+        controls = [(role, name, states) for role, name, states in _dialog() if "focusable" in states]
+        focused = next(((index, *control) for index, control in enumerate(controls) if "focused" in control[2]), None)
+        if not focused:
+            continue
+        index, role, name, states = focused
+        off = not states & {"checked", "pressed"}
+        # Every display, and permission to control them.
+        if index not in seen and off and (role == "toggle button" or name == "Allow Remote Interaction"):
+            hands.key(SPACE)
+            time.sleep(0.06)
+        seen.add(index)
+        allowed = any(n == "Allow Remote Interaction" and "checked" in s for _, n, s in controls)
+        shown = all("pressed" in s for r, _, s in controls if r == "toggle button")
+        if name == "Share" and allowed and shown:
+            hands.key(SPACE)
+            break
+    hands.stop()

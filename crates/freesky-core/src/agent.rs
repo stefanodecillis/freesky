@@ -14,7 +14,7 @@ use freesky_api::{
     model::{
         CoordinateSpace, ModelError, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Usage, VisionModel,
     },
-    platform::Element,
+    platform::{APP_ID, Element},
     protocol::{ActionOutcome, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
@@ -115,6 +115,8 @@ struct Reply {
 struct Acted {
     results: Vec<ToolResult>,
     inputs: Vec<Action>,
+    /// When the last of them had been carried out.
+    input_at: Option<Instant>,
     /// A step failed, so those planned after it no longer make sense.
     broken: bool,
     end: Option<End>,
@@ -206,7 +208,7 @@ impl Run {
                 history.steps += 1;
                 history.say(now);
                 history.exchange(reply.text, reply.calls, reply.state, acted.results);
-                since = Some(Instant::now());
+                since = Some((acted.input_at.unwrap_or_else(Instant::now), acted.input_at.is_some()));
             }
             if let Some(mut end) = acted.end {
                 if let End::Finished { usage, .. } = &mut end {
@@ -251,11 +253,11 @@ impl Run {
         }
     }
 
-    async fn look(&self, since: Option<Instant>, max_edge: u32) -> Result<Vec<Screen>, End> {
+    async fn look(&self, since: Option<(Instant, bool)>, max_edge: u32) -> Result<Vec<Screen>, End> {
         let mut told = false;
         loop {
-            if let Some(since) = since {
-                self.perception.settle(since).await;
+            if let Some((since, after_input)) = since {
+                self.perception.settle(since, after_input).await;
             }
             match self.perception.screens(max_edge).await {
                 Ok(screens) => return Ok(screens),
@@ -448,7 +450,11 @@ impl Run {
         if action.is_input() {
             acted.inputs.push(action.clone());
         }
+        let is_input = action.is_input();
         let (outcome, detail) = self.carry_out(action, why.as_deref(), declared, screens, halt, acted).await;
+        if is_input {
+            acted.input_at = Some(Instant::now());
+        }
         acted.broken |= outcome != ActionOutcome::Done;
         self.shared.events.emit(Event::ActionFinished { id, outcome: outcome.clone() });
         match outcome {
@@ -602,7 +608,10 @@ impl Run {
         let executor = &self.shared.executor;
         let field_is_ours =
             now.focused.as_ref().and_then(|e| e.bounds).is_some_and(|b| executor.in_own_window(b.center()));
-        let window_is_ours = now.window.as_ref().and_then(|w| w.bounds).is_some_and(|b| executor.is_own_window(b));
+        let window_is_ours = now.window.as_ref().is_some_and(|w| {
+            // Some desktops do not say where a window is, only whose it is.
+            w.app_id.eq_ignore_ascii_case(APP_ID) || w.bounds.is_some_and(|b| executor.is_own_window(b))
+        });
         if matches!(action, Action::Type { .. } | Action::Keypress { .. }) && (field_is_ours || window_is_ours) {
             let message = "The keyboard focus is in FreeSky's own window. Click where the text should go first.";
             return Err(Verdict::Refused(message.into()));

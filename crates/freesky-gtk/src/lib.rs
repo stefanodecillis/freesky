@@ -4,8 +4,10 @@
 //! `adwaita-icon-theme`, and `librsvg2-common` (for SVG symbolic icons).
 
 pub mod app;
+mod autostart;
 pub mod backend;
 pub mod cli;
+mod core;
 pub mod shortcuts;
 pub mod state;
 pub mod strings;

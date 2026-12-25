@@ -1,11 +1,8 @@
-//! Connection point between the GTK shell and the FreeSky core.
-//!
-//! To connect the real `freesky-core`, replace `StubBackend::new` inside
-//! [`create_backend`] with an adapter implementing [`Backend`].
+//! What the windows need from the core, and the scripted stand-in behind `--demo`.
+//! The real one is in [`crate::core`].
 
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -129,18 +126,14 @@ pub type EventStream = BoxStream<'static, Event>;
 pub trait Backend: Send + Sync {
     fn send(&self, command: Command);
     fn events(&self) -> EventStream;
+    /// Presses of the global shortcut that opens and hides the panel.
+    fn toggles(&self) -> BoxStream<'static, ()> {
+        Box::pin(stream::empty())
+    }
 }
 
-/// Creates the active backend.
-///
-/// The integrator wires the real `freesky-core` here for `demo == false`,
-/// keeping `DemoBackend` for `freesky --demo`.
 pub fn create_backend(demo: bool, layer_shell_supported: bool) -> Box<dyn Backend> {
-    if demo {
-        Box::new(DemoBackend::new(layer_shell_supported))
-    } else {
-        Box::new(StubBackend::new(layer_shell_supported))
-    }
+    if demo { Box::new(DemoBackend::new(layer_shell_supported)) } else { Box::new(crate::core::CoreBackend::new()) }
 }
 
 fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
@@ -156,18 +149,18 @@ fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
     }
 }
 
-fn receiver_to_stream(rx: Option<mpsc::UnboundedReceiver<Event>>) -> EventStream {
+pub(crate) fn receiver_to_stream(rx: Option<mpsc::UnboundedReceiver<Event>>) -> EventStream {
     match rx {
         Some(rx) => Box::pin(stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|ev| (ev, rx)) })),
         None => Box::pin(stream::empty()),
     }
 }
 
-fn build_runtime() -> tokio::runtime::Runtime {
+pub(crate) fn build_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
-        .enable_time()
-        .thread_name("freesky-backend")
+        .enable_all()
+        .thread_name("freesky")
         .build()
         .expect("tokio runtime for backend")
 }
@@ -632,106 +625,6 @@ impl DemoState {
             }
         }));
     }
-}
-
-/// Non-demo placeholder backend until the integrator connects `freesky-core`.
-///
-/// Persists non-secret settings to `$XDG_CONFIG_HOME/freesky/config.toml` and
-/// explains how to preview the UI with `--demo` when asked to run a task.
-struct StubBackend {
-    cmd_tx: mpsc::UnboundedSender<Command>,
-    events_rx: Mutex<Option<mpsc::UnboundedReceiver<Event>>>,
-    runtime: Option<tokio::runtime::Runtime>,
-}
-
-impl Drop for StubBackend {
-    fn drop(&mut self) {
-        if let Some(rt) = self.runtime.take() {
-            rt.shutdown_background();
-        }
-    }
-}
-
-impl StubBackend {
-    fn new(layer_shell_supported: bool) -> Self {
-        let runtime = build_runtime();
-        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();
-        let (ev_tx, ev_rx) = mpsc::unbounded_channel::<Event>();
-
-        let config = load_config_file().unwrap_or_default();
-        let _ = ev_tx.send(Event::Capabilities { capabilities: detect_capabilities(layer_shell_supported) });
-        let _ = ev_tx.send(Event::ConfigChanged { config: Box::new(config.clone()) });
-        for perm in
-            [Permission::ScreenCapture, Permission::InputControl, Permission::Microphone, Permission::Accessibility]
-        {
-            let _ = ev_tx.send(Event::Permission { permission: perm, status: PermissionStatus::NotDetermined });
-        }
-        let _ = ev_tx.send(Event::State { state: SessionState::Idle });
-
-        runtime.spawn(async move {
-            while let Some(cmd) = cmd_rx.recv().await {
-                match cmd {
-                    Command::SetConfig { config } => {
-                        let _ = save_config_file(&config);
-                        let _ = ev_tx.send(Event::ConfigChanged { config });
-                    }
-                    Command::SetKey { provider, key } => {
-                        let present = key.as_ref().is_some_and(|k| !k.trim().is_empty());
-                        let _ = ev_tx.send(Event::KeyStatus { provider, present });
-                    }
-                    Command::Instruct { .. } | Command::TestProvider { .. } => {
-                        let _ = ev_tx.send(Event::Problem {
-                            message: strings::STUB_CORE_UNAVAILABLE.into(),
-                            hint: Some(strings::STUB_CORE_HINT.into()),
-                        });
-                    }
-                    Command::Stop | Command::Deactivate => {
-                        let _ = ev_tx.send(Event::Capturing { screen: false, microphone: false });
-                        let _ = ev_tx.send(Event::State { state: SessionState::Idle });
-                    }
-                    _ => {}
-                }
-            }
-        });
-
-        Self { cmd_tx, events_rx: Mutex::new(Some(ev_rx)), runtime: Some(runtime) }
-    }
-}
-
-impl Backend for StubBackend {
-    fn send(&self, command: Command) {
-        let _ = self.cmd_tx.send(command);
-    }
-
-    fn events(&self) -> EventStream {
-        receiver_to_stream(self.events_rx.lock().expect("events lock").take())
-    }
-}
-
-fn config_file_path() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Some(PathBuf::from(xdg).join("freesky").join("config.toml"));
-    }
-    std::env::var("HOME").ok().map(|home| PathBuf::from(home).join(".config").join("freesky").join("config.toml"))
-}
-
-fn load_config_file() -> Option<Config> {
-    let path = config_file_path()?;
-    let contents = std::fs::read_to_string(path).ok()?;
-    toml::from_str(&contents).ok()
-}
-
-fn save_config_file(config: &Config) -> std::io::Result<()> {
-    let Some(path) = config_file_path() else {
-        return Ok(());
-    };
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let text = toml::to_string_pretty(config).map_err(std::io::Error::other)?;
-    std::fs::write(path, text)
 }
 
 #[cfg(test)]

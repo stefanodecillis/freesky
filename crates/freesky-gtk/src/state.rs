@@ -704,12 +704,12 @@ mod tests {
     fn keyboard_policy_honours_keep_focus() {
         let mut s = ViewState::new(true, false);
         s.apply_event(Event::State { state: SessionState::Executing }, 10);
-        assert_eq!(s.panel_keyboard_policy(), PanelKeyboardPolicy::OnDemand);
+        assert_eq!(s.panel_keyboard_policy(), PanelKeyboardPolicy::None, "the agent types where the keyboard is");
 
         let mut cfg = s.config.clone();
-        cfg.control.keep_focus = false;
+        cfg.control.keep_focus = true;
         s.apply_event(Event::ConfigChanged { config: Box::new(cfg) }, 20);
-        assert_eq!(s.panel_keyboard_policy(), PanelKeyboardPolicy::None);
+        assert_eq!(s.panel_keyboard_policy(), PanelKeyboardPolicy::OnDemand);
 
         s.apply_event(Event::State { state: SessionState::Idle }, 30);
         assert_eq!(s.panel_keyboard_policy(), PanelKeyboardPolicy::OnDemand);
