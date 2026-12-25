@@ -51,6 +51,9 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 const SMALL_AREA: usize = 12;
 const RESTLESS_AFTER: u8 = 3;
 const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
+/// macOS answers every recording with a sign in the menu bar, and the sign is in the pictures. It moves
+/// for up to 730 ms after the first one, and would pass for the reaction to an input.
+const SIGN_APPEARS: Duration = Duration::from_secs(1);
 /// The first picture may have to wait for the user to answer a system prompt.
 const MOST_CHANGES: usize = 64;
 const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(60);
@@ -122,6 +125,8 @@ enum Status {
 struct State {
     /// Only from the present recording: what is older says nothing about now.
     seen: BTreeMap<DisplayId, Frame>,
+    /// When the first of these pictures came.
+    begun: BTreeMap<DisplayId, Instant>,
     motion: BTreeMap<DisplayId, Motion>,
     /// When the last recording ended.
     paused: Option<Instant>,
@@ -130,6 +135,43 @@ struct State {
     /// How long the last inputs took to show.
     pace: VecDeque<Duration>,
     status: Status,
+}
+
+impl State {
+    fn new() -> Self {
+        Self {
+            seen: BTreeMap::new(),
+            begun: BTreeMap::new(),
+            motion: BTreeMap::new(),
+            paused: None,
+            changes: VecDeque::new(),
+            pace: VecDeque::from([FIRST_GUESS]),
+            status: Status::Running,
+        }
+    }
+
+    /// `changed` are the tiles that differ from the picture before, `None` if it cannot be compared.
+    fn add(&mut self, frame: Frame, mut changed: Option<Vec<usize>>, now: Instant) {
+        if let Some(paused) = self.paused.take() {
+            self.motion.values_mut().for_each(|motion| motion.skip(now - paused));
+        }
+        if !self.seen.contains_key(&frame.display) {
+            self.begun.insert(frame.display, now);
+        }
+        if self.begun.get(&frame.display).is_some_and(|begun| now - *begun < SIGN_APPEARS)
+            && let Some(tiles) = &mut changed
+        {
+            tiles.retain(|tile| !is_in_menu_bar(&frame, *tile));
+        }
+        let motion = self.motion.entry(frame.display).or_default();
+        if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
+            if self.changes.len() == MOST_CHANGES {
+                self.changes.pop_front();
+            }
+            self.changes.push_back(now);
+        }
+        self.seen.insert(frame.display, frame);
+    }
 }
 
 struct Inner {
@@ -182,14 +224,7 @@ impl Perception {
     ) -> Self {
         let inner = Arc::new(Inner {
             platform,
-            state: Mutex::new(State {
-                seen: BTreeMap::new(),
-                motion: BTreeMap::new(),
-                paused: None,
-                changes: VecDeque::new(),
-                pace: VecDeque::from([FIRST_GUESS]),
-                status: Status::Running,
-            }),
+            state: Mutex::new(State::new()),
             news: Notify::new(),
             events,
             excluded: Mutex::new(excluded),
@@ -475,19 +510,7 @@ impl Inner {
             None => Some(vec![]),
         };
         let now = Instant::now();
-        self.update(|state| {
-            if let Some(paused) = state.paused.take() {
-                state.motion.values_mut().for_each(|motion| motion.skip(now - paused));
-            }
-            let motion = state.motion.entry(frame.display).or_default();
-            if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
-                if state.changes.len() == MOST_CHANGES {
-                    state.changes.pop_front();
-                }
-                state.changes.push_back(now);
-            }
-            state.seen.insert(frame.display, frame);
-        });
+        self.update(|state| state.add(frame, changed, now));
     }
 
     fn must_watch_apps(&self) -> bool {
@@ -609,6 +632,11 @@ fn changed_tiles(a: &Frame, b: &Frame) -> Option<Vec<usize>> {
         }
     }
     Some(changed.iter().enumerate().filter_map(|(i, c)| c.then_some(i)).collect())
+}
+
+/// The bar is at most 37 points high, less than a 25th of any display that has it.
+fn is_in_menu_bar(frame: &Frame, tile: usize) -> bool {
+    tile / (frame.width as usize).div_ceil(TILE) * TILE < frame.height as usize / 25
 }
 
 fn encode(frame: &Frame, max_edge: u32) -> Option<EncodedImage> {
@@ -782,6 +810,27 @@ mod tests {
         assert_eq!(counted, usize::from(RESTLESS_AFTER));
         motion.skip(Duration::from_secs(60));
         assert!(!motion.is_meaningful(&caret, at(6 * 18) + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn the_sign_of_a_recording_is_no_reaction() {
+        let (mut state, begun) = (State::new(), Instant::now());
+        // Ten columns. The bar of this display is 40 pixels high, so it reaches into the second row.
+        let mut changes = |tiles: &[usize], ms: u64| {
+            let picture = frame(320, 1000, 0, |_, _| [0; 3]);
+            state.add(picture, Some(tiles.to_vec()), begun + Duration::from_millis(ms));
+            state.changes.len()
+        };
+        assert_eq!(changes(&[], 5000), 0);
+        assert_eq!(changes(&[8, 9, 19], 5100), 0, "only the sign");
+        assert_eq!(changes(&[9, 25], 5200), 1, "something below the bar as well");
+        assert_eq!(changes(&[7], 6100), 2, "by now the sign is there");
+        // Every recording brings it again.
+        state.seen.clear();
+        let picture = || frame(320, 1000, 0, |_, _| [0; 3]);
+        state.add(picture(), Some(vec![]), begun + Duration::from_secs(20));
+        state.add(picture(), Some(vec![6]), begun + Duration::from_millis(20_500));
+        assert_eq!(state.changes.len(), 2);
     }
 
     /// `cargo test --release -p freesky-core -- --ignored --nocapture cost`
