@@ -87,6 +87,8 @@ public enum Strings {
     public enum Settings {
         public static let windowTitle = "FreeSky Settings"
         public static let savesImmediately = "Changes save immediately."
+        public static let lockedWhileWorking =
+            "Cannot be changed while the agent is working. Take over or press Stop first."
 
         public enum Tabs {
             public static let models = "Models"

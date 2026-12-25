@@ -54,11 +54,16 @@ final class ScreenshotRenderTests: XCTestCase {
                 name: "panel-awaiting-confirmation-\(suffix).png",
                 scheme: scheme
             )
+            try renderFloatingCard(
+                FloatingPanelView(viewModel: makeRefusedPanelViewModel()),
+                name: "panel-refused-\(suffix).png",
+                scheme: scheme
+            )
 
-            // 2. Confirmation card
+            // 2. Confirmation card (multi-line core format: what / why it matters / agent's reason)
             let confirmation = PendingConfirmation(
                 id: 1,
-                message: "Delete 14 files in \"Old Exports\".",
+                message: "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent's reason: \"Remove the 14 old export files as asked.\"",
                 risk: .delete,
                 presentedAt: 0
             )
@@ -76,7 +81,7 @@ final class ScreenshotRenderTests: XCTestCase {
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
             try renderOverlay(name: "overlay-\(suffix).png", scheme: scheme)
 
-            // 4. Each Settings page
+            // 4. Each Settings page (plus locked state while executing)
             for section in SettingsSection.allCases {
                 let vm = makeSettingsViewModel(section: section)
                 try renderDirect(
@@ -85,6 +90,13 @@ final class ScreenshotRenderTests: XCTestCase {
                     scheme: scheme
                 )
             }
+            let lockedSafetyVM = makeSettingsViewModel(section: .safety)
+            lockedSafetyVM.apply(.state(state: .executing))
+            try renderDirect(
+                SettingsView(viewModel: lockedSafetyVM),
+                name: "settings-safety-locked-\(suffix).png",
+                scheme: scheme
+            )
 
             // 5. First run steps
             try renderDirect(
@@ -251,6 +263,14 @@ final class ScreenshotRenderTests: XCTestCase {
         return vm
     }
 
+    private func makeRefusedPanelViewModel() -> AppViewModel {
+        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
+        vm.apply(.message(id: 1, speaker: .user, text: "Delete the 14 old export files in Finder.", done: true))
+        vm.apply(.actionFinished(id: 13, outcome: .refused(message: "You did not allow this step.")))
+        vm.apply(.state(state: .listening))
+        return vm
+    }
+
     private func makeSettingsViewModel(section: SettingsSection) -> AppViewModel {
         let config = Config(
             general: General(
@@ -260,7 +280,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 launchAtLogin: false,
                 onboarded: true
             ),
-            control: Control(actionSpeed: .balanced, modelSpeed: .default, keepFocus: true, resumeAfterSecs: 3, maxTurns: 100),
+            control: Control(actionSpeed: .balanced, modelSpeed: .default, keepFocus: false, resumeAfterSecs: 3, maxTurns: 100),
             voice: Voice(listenOnOpen: false, speakReplies: true, voice: "alloy"),
             privacy: Privacy(),
             safety: Safety(),

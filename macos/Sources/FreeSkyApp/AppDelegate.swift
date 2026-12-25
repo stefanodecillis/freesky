@@ -244,6 +244,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.sessionState
             _ = vm.currentAction
             _ = vm.messages
+            _ = vm.refusedNotice
             _ = vm.problem
             _ = vm.hotKeyWarning
             _ = vm.capturingScreen
@@ -253,6 +254,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.pendingConfirmation
             _ = vm.confirmationInputUnlocked
             _ = vm.config.control.keepFocus
+            _ = vm.configRevision
             _ = vm.resumeCountdownSecs
             _ = vm.isEarlierExpanded
         } onChange: { [weak self] in

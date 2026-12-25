@@ -152,9 +152,11 @@ struct AdaptiveTextField: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+        let effectivelyDisabled = isDisabled || !isEnabled
         if isStaticPreviewRender {
             HStack(spacing: 0) {
                 Text(text.isEmpty ? placeholder : text)
@@ -174,7 +176,7 @@ struct AdaptiveTextField: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(palette.border, lineWidth: palette.borderWidth)
             )
-            .opacity(isDisabled ? 0.5 : 1.0)
+            .opacity(effectivelyDisabled ? 0.55 : 1.0)
         } else {
             TextField(placeholder, text: $text)
                 .textFieldStyle(.roundedBorder)
@@ -193,6 +195,7 @@ struct AdaptiveSecureField: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
@@ -215,6 +218,7 @@ struct AdaptiveSecureField: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(palette.border, lineWidth: palette.borderWidth)
             )
+            .opacity(isEnabled ? 1.0 : 0.55)
         } else {
             SecureField(placeholder, text: $text)
                 .textFieldStyle(.roundedBorder)
@@ -230,24 +234,34 @@ struct AdaptiveSegmentedControl<Option: Hashable>: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, pair in
                 let isSelected = selection == pair.0
+                let selectedFill = isEnabled
+                    ? Color.accentColor
+                    : palette.secondaryText.opacity(colorScheme == .dark ? 0.32 : 0.22)
+                let labelColor: Color = {
+                    if isEnabled {
+                        return isSelected ? Color.white : palette.primaryText
+                    }
+                    return isSelected ? palette.primaryText.opacity(0.65) : palette.secondaryText.opacity(0.75)
+                }()
                 Button {
                     selection = pair.0
                 } label: {
                     Text(pair.1)
                         .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.white : palette.primaryText)
+                        .foregroundStyle(labelColor)
                         .lineLimit(1)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, minHeight: 22)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(isSelected ? Color.accentColor : Color.clear)
+                                .fill(isSelected ? selectedFill : Color.clear)
                         )
                 }
                 .buttonStyle(.plain)
@@ -276,6 +290,7 @@ struct AdaptiveStepper: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
@@ -324,5 +339,6 @@ struct AdaptiveStepper: View {
                     .strokeBorder(palette.border, lineWidth: palette.borderWidth)
             )
         }
+        .opacity(isEnabled ? 1.0 : 0.55)
     }
 }

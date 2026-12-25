@@ -11,6 +11,8 @@ struct ControlSettingsView: View {
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+        let locked = viewModel.areProtectedSettingsLocked
+        let _ = viewModel.configRevision
 
         VStack(alignment: .leading, spacing: 16) {
             SettingsCard(title: Strings.Settings.Control.actionSpeed) {
@@ -101,20 +103,36 @@ struct ControlSettingsView: View {
 
                     Divider().overlay(palette.separator)
 
-                    HStack {
-                        Text(Strings.Settings.Control.maxTurns)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                        Spacer()
-                        AdaptiveStepper(
-                            value: Binding(
-                                get: { Int(viewModel.config.control.maxTurns) },
-                                set: { next in viewModel.updateConfig { $0.control.maxTurns = UInt32(max(1, next)) } }
-                            ),
-                            range: 5...500,
-                            step: 5,
-                            accessibilityLabel: Strings.Settings.Control.maxTurns
-                        )
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(Strings.Settings.Control.maxTurns)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(locked ? palette.secondaryText : palette.primaryText)
+                            Spacer()
+                            AdaptiveStepper(
+                                value: Binding(
+                                    get: { Int(viewModel.config.control.maxTurns) },
+                                    set: { next in viewModel.updateConfig { $0.control.maxTurns = UInt32(max(1, next)) } }
+                                ),
+                                range: 5...500,
+                                step: 5,
+                                accessibilityLabel: Strings.Settings.Control.maxTurns
+                            )
+                            .disabled(locked)
+                        }
+
+                        if locked {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(palette.secondaryText)
+                                    .accessibilityHidden(true)
+                                Text(Strings.Settings.lockedWhileWorking)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(palette.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
 
                     Divider().overlay(palette.separator)

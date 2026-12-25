@@ -61,7 +61,7 @@ public struct FloatingPanelView: View {
     private var hasActivityContent: Bool {
         viewModel.latestUserRequest != nil
             || viewModel.latestAgentReply != nil
-            || viewModel.heldActionLine != nil
+            || viewModel.refusedNotice != nil
             || !viewModel.earlierMessages.isEmpty
     }
 
@@ -313,6 +313,28 @@ public struct FloatingPanelView: View {
                     .foregroundStyle(palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let refused = viewModel.refusedNotice, !refused.isEmpty {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                    Text(refused)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(palette.subtleFill)
+                )
+                .accessibilityIdentifier("panel-refused-notice")
             }
         }
         .padding(.horizontal, 12)

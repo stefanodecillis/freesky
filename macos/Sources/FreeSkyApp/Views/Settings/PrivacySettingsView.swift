@@ -16,8 +16,14 @@ struct PrivacySettingsView: View {
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+        let locked = viewModel.areProtectedSettingsLocked
+        let _ = viewModel.configRevision
 
         VStack(alignment: .leading, spacing: 16) {
+            if locked {
+                SettingsLockedNotice()
+            }
+
             SettingsCard(
                 title: Strings.Settings.Privacy.excludedAppsHeading,
                 subtitle: Strings.Settings.Privacy.excludedAppsHint
@@ -72,6 +78,7 @@ struct PrivacySettingsView: View {
                     }
                 }
             }
+            .disabled(locked)
 
             SettingsCard(title: Strings.Settings.Privacy.memoryHeading) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -119,11 +126,19 @@ struct PrivacySettingsView: View {
                     }
                 }
             }
+            .disabled(locked)
 
             Text(Strings.Settings.Privacy.localOnlyNote)
                 .font(.system(size: 12))
                 .foregroundStyle(palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: viewModel.areProtectedSettingsLocked) { _, isLocked in
+            if isLocked {
+                showingAppPicker = false
+                showingManualEntry = false
+                awaitingResetConfirmation = false
+            }
         }
     }
 

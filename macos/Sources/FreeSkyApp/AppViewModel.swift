@@ -149,6 +149,7 @@ public final class AppViewModel {
     public var messages: [TranscriptItem] = []
     public var currentAction: ActiveAction?
     public var lastActionOutcome: ActionOutcome?
+    public var refusedNotice: String?
     public var lastTaskSummary: String?
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
@@ -166,6 +167,9 @@ public final class AppViewModel {
     ]
     public var capabilities: Capabilities?
     public var config: Config = Config()
+    /// Incremented on every `config_changed` event, even when the incoming config equals the previous one,
+    /// so Settings views always snap back to what the core last confirmed.
+    public var configRevision: UInt64 = 0
     public var keyPresence: [String: Bool] = [:]
     public var providerTests: [String: ProviderTestState] = [:]
     public var problem: ProblemBanner?
@@ -196,6 +200,7 @@ public final class AppViewModel {
     private let isInputControlPermitted: @Sendable () -> Bool
     private let clock: @Sendable () -> TimeInterval
     private var hasReceivedInitialConfig = false
+    private var lastConfirmedConfig: Config?
     private var eventTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var confirmationUnlockTask: Task<Void, Never>?
@@ -249,6 +254,12 @@ public final class AppViewModel {
 
     public var isOnHold: Bool {
         sessionState == .humanControl || sessionState == .awaitingConfirmation
+    }
+
+    /// True while the agent is actively executing and the core refuses edits to guarded settings
+    /// (safety, privacy, models, keys, custom instructions, max_turns).
+    public var areProtectedSettingsLocked: Bool {
+        sessionState == .executing
     }
 
     public var statusLine: String {
@@ -336,6 +347,7 @@ public final class AppViewModel {
             if newState == .idle {
                 currentAction = nil
                 agentCursor = nil
+                refusedNotice = nil
                 stopCountdown()
             } else if newState == .listening {
                 currentAction = nil
@@ -362,12 +374,21 @@ public final class AppViewModel {
         case .actionStarted(let id, let action, let summary):
             currentAction = ActiveAction(id: id, action: action, summary: summary)
             lastActionOutcome = nil
+            refusedNotice = nil
 
         case .actionFinished(let id, let outcome):
             if currentAction?.id == id {
                 currentAction = nil
             }
             lastActionOutcome = outcome
+            switch outcome {
+            case .refused(let message):
+                refusedNotice = message.isEmpty ? nil : message
+            case .done:
+                refusedNotice = nil
+            case .failed, .cancelled:
+                break
+            }
 
         case .overlays(let items):
             overlays = items
@@ -419,17 +440,20 @@ public final class AppViewModel {
         case .configChanged(let newConfig):
             if !hasReceivedInitialConfig {
                 hasReceivedInitialConfig = true
+                lastConfirmedConfig = newConfig
                 config = newConfig
+                configRevision &+= 1
                 onInitialConfigReceived?(newConfig)
             } else {
-                let oldGeneral = config.general
-                let oldExcluded = config.privacy.excludedApps
+                let previousConfirmed = lastConfirmedConfig
+                lastConfirmedConfig = newConfig
                 config = newConfig
-                if oldGeneral.shortcut != newConfig.general.shortcut
-                    || oldGeneral.stopShortcut != newConfig.general.stopShortcut {
+                configRevision &+= 1
+                if previousConfirmed?.general.shortcut != newConfig.general.shortcut
+                    || previousConfirmed?.general.stopShortcut != newConfig.general.stopShortcut {
                     onShortcutsChanged?(newConfig.general)
                 }
-                if oldExcluded != newConfig.privacy.excludedApps {
+                if previousConfirmed?.privacy.excludedApps != newConfig.privacy.excludedApps {
                     onExcludedAppsChanged?(newConfig.privacy.excludedApps)
                 }
             }
@@ -483,6 +507,7 @@ public final class AppViewModel {
         guard !trimmed.isEmpty else { return }
         guard activateSessionIfAllowed() else { return }
         problem = nil
+        refusedNotice = nil
         draftText = ""
         _ = core.send(.instruct(text: trimmed))
     }
@@ -492,6 +517,7 @@ public final class AppViewModel {
         guard !trimmed.isEmpty else { return }
         guard activateSessionIfAllowed() else { return }
         problem = nil
+        refusedNotice = nil
         _ = core.send(.instruct(text: trimmed))
     }
 
