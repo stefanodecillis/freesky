@@ -1,0 +1,536 @@
+//! Watches the screen, decides when it has settled, and prepares it for a model.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use fast_image_resize::{
+    FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+    images::{Image, ImageRef},
+};
+use freesky_api::{
+    DisplayId, DisplayInfo, EncodedImage, Frame, PixelFormat, Point,
+    model::CoordinateSpace,
+    platform::{CaptureOptions, Platform, PlatformError},
+};
+use tokio::{
+    sync::{Notify, mpsc},
+    task::spawn_blocking,
+    time::{Instant, sleep_until, timeout, timeout_at},
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::{Events, safety};
+
+const MAX_FPS: u32 = 30;
+const TILE: usize = 32;
+const QUIET: Duration = Duration::from_millis(120);
+const SETTLE_LIMIT: Duration = Duration::from_secs(2);
+/// A small area that keeps changing is a spinner or a caret, not the page.
+const SMALL_AREA: usize = 12;
+const RESTLESS_AFTER: u8 = 3;
+const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
+/// The first picture may have to wait for the user to answer a system prompt.
+const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(60);
+const OTHER_DISPLAYS_LIMIT: Duration = Duration::from_millis(300);
+const EXCLUSION_POLL: Duration = Duration::from_millis(150);
+const JPEG_QUALITY: u8 = 82;
+
+/// One display as a model sees it, and the way back to desktop coordinates.
+#[derive(Debug, Clone)]
+pub(crate) struct Screen {
+    pub display: DisplayInfo,
+    pub image: EncodedImage,
+    pub frame: Frame,
+}
+
+impl Screen {
+    /// `None` if the position lies outside the picture.
+    pub fn to_desktop(&self, x: f64, y: f64, space: CoordinateSpace) -> Option<Point> {
+        let (w, h) = match space {
+            CoordinateSpace::Pixels => (f64::from(self.image.width), f64::from(self.image.height)),
+            CoordinateSpace::Normalized1000 => (1000.0, 1000.0),
+        };
+        // Models do answer with the far edge itself, which belongs to the next display.
+        let place = |v: f64, size: f64, start: f64, length: f64| {
+            (0.0..=size).contains(&v).then(|| start + (v / size * length).min(length - 1.0).max(0.0))
+        };
+        let b = self.display.bounds;
+        Some(Point::new(place(x, w, b.x, b.w)?, place(y, h, b.y, b.h)?))
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum NoScreen {
+    /// This excluded application is in front.
+    Excluded(String),
+    Failed(PlatformError),
+}
+
+struct Seen {
+    frame: Frame,
+    motion: Motion,
+}
+
+/// How often each tile changed lately.
+#[derive(Default)]
+struct Motion(BTreeMap<usize, (u8, Instant)>);
+
+impl Motion {
+    fn is_meaningful(&mut self, changed: &[usize], now: Instant) -> bool {
+        self.0.retain(|_, (_, at)| now - *at < RESTLESS_MEMORY);
+        let mut fresh = changed.len() > SMALL_AREA;
+        for tile in changed {
+            let (count, at) = self.0.entry(*tile).or_insert((0, now));
+            (*count, *at) = (count.saturating_add(1), now);
+            fresh |= *count <= RESTLESS_AFTER;
+        }
+        fresh
+    }
+}
+
+enum Status {
+    Running,
+    Excluded(String),
+    Failed(PlatformError),
+}
+
+struct State {
+    seen: BTreeMap<DisplayId, Seen>,
+    last_change: Instant,
+    status: Status,
+}
+
+struct Inner {
+    platform: Arc<dyn Platform>,
+    state: Mutex<State>,
+    news: Notify,
+    events: Events,
+    excluded: Mutex<Vec<String>>,
+    restart: Notify,
+}
+
+/// Capture runs until [`Perception::stop`], or until this is dropped.
+pub(crate) struct Perception {
+    inner: Arc<Inner>,
+    running: CancellationToken,
+}
+
+impl Drop for Perception {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Perception {
+    /// `turn` makes a new capture wait until the previous one has fully stopped.
+    pub fn start(
+        platform: Arc<dyn Platform>,
+        excluded: Vec<String>,
+        events: Events,
+        turn: Arc<tokio::sync::Mutex<()>>,
+    ) -> Self {
+        let inner = Arc::new(Inner {
+            platform,
+            state: Mutex::new(State { seen: BTreeMap::new(), last_change: Instant::now(), status: Status::Running }),
+            news: Notify::new(),
+            events,
+            excluded: Mutex::new(excluded),
+            restart: Notify::new(),
+        });
+        let cancel = CancellationToken::new();
+        let task = inner.clone();
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            let _turn = turn.lock().await;
+            let error = tokio::select! {
+                biased;
+                () = stop.cancelled() => None,
+                error = task.watch() => Some(error),
+            };
+            task.platform.stop_capture().await;
+            task.events.capturing(Some(false), None);
+            if let Some(error) = error {
+                task.update(|state| {
+                    state.seen.clear();
+                    state.status = Status::Failed(error);
+                });
+            }
+        });
+        Self { inner, running: cancel }
+    }
+
+    pub fn stop(&self) {
+        self.running.cancel();
+    }
+
+    /// Pictures taken under the old list are dropped, and capture starts again.
+    pub fn exclude(&self, apps: Vec<String>) {
+        *self.inner.excluded.lock().unwrap() = apps;
+        self.inner.update(|state| state.seen.clear());
+        self.inner.restart.notify_one();
+    }
+
+    /// Waits until nothing meaningful has changed for a moment. An application needs
+    /// time to react, so quiet is counted from `since` at the earliest.
+    pub async fn settle(&self, since: Instant) {
+        loop {
+            let quiet = self.inner.state.lock().unwrap().last_change.max(since) + QUIET;
+            let until = quiet.min(since + SETTLE_LIMIT);
+            if Instant::now() >= until {
+                return;
+            }
+            sleep_until(until).await;
+        }
+    }
+
+    /// The newest picture of every display, no larger than `max_edge`.
+    pub async fn screens(&self, max_edge: u32) -> Result<Vec<Screen>, NoScreen> {
+        let displays = self.inner.platform.displays().await.map_err(NoScreen::Failed)?;
+        let frames = self.frames(&displays).await?;
+        if let Some(app) = self.inner.excluded_in_front().await {
+            return Err(NoScreen::Excluded(app));
+        }
+        let mut screens = Vec::new();
+        for display in displays {
+            let Some(frame) = frames.get(&display.id).cloned() else { continue };
+            let picture = frame.clone();
+            let image = spawn_blocking(move || encode(&picture, max_edge)).await.ok().flatten();
+            let Some(image) = image else {
+                return Err(NoScreen::Failed(PlatformError::Failed {
+                    message: "A captured picture was unusable.".into(),
+                }));
+            };
+            screens.push(Screen { display, image, frame });
+        }
+        Ok(screens)
+    }
+
+    pub async fn until_not_excluded(&self) {
+        loop {
+            let news = self.inner.news.notified();
+            if !matches!(self.inner.state.lock().unwrap().status, Status::Excluded(_))
+                && self.inner.excluded_in_front().await.is_none()
+            {
+                return;
+            }
+            let _ = timeout(EXCLUSION_POLL, news).await;
+        }
+    }
+
+    async fn frames(&self, displays: &[DisplayInfo]) -> Result<BTreeMap<DisplayId, Frame>, NoScreen> {
+        let mut deadline = Instant::now() + FIRST_FRAME_LIMIT;
+        let mut waiting_for_all = false;
+        loop {
+            let news = self.inner.news.notified();
+            {
+                let state = self.inner.state.lock().unwrap();
+                match &state.status {
+                    Status::Excluded(app) => return Err(NoScreen::Excluded(app.clone())),
+                    Status::Failed(error) => return Err(NoScreen::Failed(error.clone())),
+                    Status::Running => {}
+                }
+                let frames: BTreeMap<_, _> = displays
+                    .iter()
+                    .filter_map(|d| state.seen.get(&d.id).map(|seen| (d.id, seen.frame.clone())))
+                    .collect();
+                if !frames.is_empty() && (frames.len() == displays.len() || Instant::now() >= deadline) {
+                    return Ok(frames);
+                }
+                if !frames.is_empty() && !waiting_for_all {
+                    waiting_for_all = true;
+                    deadline = Instant::now() + OTHER_DISPLAYS_LIMIT;
+                }
+            }
+            if timeout_at(deadline, news).await.is_err() && !waiting_for_all {
+                return Err(NoScreen::Failed(PlatformError::Failed {
+                    message: "The desktop sent no picture of the screen.".into(),
+                }));
+            }
+        }
+    }
+}
+
+impl Inner {
+    fn update(&self, f: impl FnOnce(&mut State)) {
+        f(&mut self.state.lock().unwrap());
+        self.news.notify_waiters();
+    }
+
+    /// Runs until capture fails. The desktop either blanks excluded applications for
+    /// us, or capture ends for as long as one of them is in front.
+    async fn watch(&self) -> PlatformError {
+        loop {
+            if let Some(app) = self.excluded_in_front().await {
+                self.platform.stop_capture().await;
+                self.events.capturing(Some(false), None);
+                self.update(|state| {
+                    state.seen.clear();
+                    state.status = Status::Excluded(app);
+                });
+                while self.excluded_in_front().await.is_some() {
+                    tokio::time::sleep(EXCLUSION_POLL).await;
+                }
+                self.update(|state| state.status = Status::Running);
+            }
+            let options = CaptureOptions { max_fps: MAX_FPS, excluded_apps: self.excluded.lock().unwrap().clone() };
+            let frames = match self.platform.start_capture(options).await {
+                Ok(frames) => frames,
+                Err(error) => return error,
+            };
+            self.events.capturing(Some(true), None);
+            if !self.receive(frames).await {
+                return PlatformError::SessionLost { reason: "the screen is no longer being captured".into() };
+            }
+        }
+    }
+
+    /// `true` when capture has to start over: an excluded application came to the
+    /// front, or the list of them changed.
+    async fn receive(&self, mut frames: mpsc::Receiver<Frame>) -> bool {
+        let mut poll = tokio::time::interval(EXCLUSION_POLL);
+        loop {
+            let first = tokio::select! {
+                biased;
+                () = self.restart.notified() => return true,
+                _ = poll.tick(), if self.must_watch_apps() => {
+                    if self.excluded_in_front().await.is_some() {
+                        return true;
+                    }
+                    continue;
+                }
+                frame = frames.recv() => match frame {
+                    Some(frame) => frame,
+                    None => return false,
+                },
+            };
+            let mut newest = BTreeMap::from([(first.display, first)]);
+            while let Ok(frame) = frames.try_recv() {
+                newest.insert(frame.display, frame);
+            }
+            // Asked after the frame was taken, so a picture of the application cannot slip through.
+            if self.excluded_in_front().await.is_some() {
+                return true;
+            }
+            for frame in newest.into_values().filter(is_sound) {
+                self.look(frame).await;
+            }
+        }
+    }
+
+    async fn look(&self, frame: Frame) {
+        let before = self.state.lock().unwrap().seen.get(&frame.display).map(|seen| seen.frame.clone());
+        let after = frame.clone();
+        let changed = match before {
+            Some(before) => spawn_blocking(move || changed_tiles(&before, &after)).await.unwrap_or_default(),
+            None => None,
+        };
+        let now = Instant::now();
+        self.update(|state| {
+            let mut motion = state.seen.remove(&frame.display).map(|seen| seen.motion).unwrap_or_default();
+            if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
+                state.last_change = now;
+            }
+            state.seen.insert(frame.display, Seen { frame, motion });
+        });
+    }
+
+    fn must_watch_apps(&self) -> bool {
+        !self.excluded.lock().unwrap().is_empty() && !self.platform.capabilities().excludes_apps
+    }
+
+    async fn excluded_in_front(&self) -> Option<String> {
+        if !self.must_watch_apps() {
+            return None;
+        }
+        let window = self.platform.active_window().await?;
+        safety::is_excluded(&window, &self.excluded.lock().unwrap()).then(|| safety::app(&window).to_string())
+    }
+}
+
+fn is_sound(frame: &Frame) -> bool {
+    let row = frame.width as usize * 4;
+    frame.width > 0
+        && frame.height > 0
+        && frame.width <= u16::MAX.into()
+        && frame.height <= u16::MAX.into()
+        && frame.stride as usize >= row
+        && frame.data.len() >= frame.stride as usize * (frame.height as usize - 1) + row
+}
+
+/// Whether a person would say that something happened between the two.
+pub(crate) fn differs(before: &[Screen], after: &[Screen]) -> bool {
+    before.len() != after.len()
+        || before.iter().zip(after).any(|(a, b)| changed_tiles(&a.frame, &b.frame).is_none_or(|tiles| tiles.len() > 2))
+}
+
+/// Indices of the tiles that differ, `None` if the frames cannot be compared.
+/// Reads every second row: nothing worth noticing is a single pixel high.
+fn changed_tiles(a: &Frame, b: &Frame) -> Option<Vec<usize>> {
+    if (a.display, a.width, a.height, a.format) != (b.display, b.width, b.height, b.format) {
+        return None;
+    }
+    if Arc::ptr_eq(&a.data, &b.data) {
+        return Some(vec![]);
+    }
+    let (width, height) = (a.width as usize, a.height as usize);
+    let columns = width.div_ceil(TILE);
+    let mut changed = vec![false; columns * height.div_ceil(TILE)];
+    for y in (0..height).step_by(2) {
+        let row = |f: &Frame| y * f.stride as usize..y * f.stride as usize + width * 4;
+        let (row_a, row_b) = (&a.data[row(a)], &b.data[row(b)]);
+        if row_a == row_b {
+            continue;
+        }
+        for (x, (tile_a, tile_b)) in row_a.chunks(TILE * 4).zip(row_b.chunks(TILE * 4)).enumerate() {
+            let tile = &mut changed[y / TILE * columns + x];
+            // The fourth byte is undefined.
+            *tile = *tile
+                || (tile_a != tile_b
+                    && tile_a.as_chunks::<4>().0.iter().zip(tile_b.as_chunks::<4>().0).any(|(p, q)| p[..3] != q[..3]));
+        }
+    }
+    Some(changed.iter().enumerate().filter_map(|(i, c)| c.then_some(i)).collect())
+}
+
+fn encode(frame: &Frame, max_edge: u32) -> Option<EncodedImage> {
+    let (width, height) = (frame.width, frame.height);
+    let row = width as usize * 4;
+    let tight: Vec<u8>;
+    let pixels = if frame.stride as usize == row {
+        &frame.data[..row * height as usize]
+    } else {
+        tight =
+            frame.data.chunks(frame.stride as usize).take(height as usize).flat_map(|r| &r[..row]).copied().collect();
+        &tight
+    };
+    let shrink = (f64::from(max_edge.max(1)) / f64::from(width.max(height))).min(1.0);
+    let scaled = |v: u32| ((f64::from(v) * shrink).round() as u32).max(1);
+    let (w, h) = (scaled(width), scaled(height));
+    let color = match frame.format {
+        PixelFormat::Bgra8 => jpeg_encoder::ColorType::Bgra,
+        PixelFormat::Rgba8 => jpeg_encoder::ColorType::Rgba,
+    };
+    let mut data = Vec::new();
+    let encoder = jpeg_encoder::Encoder::new(&mut data, JPEG_QUALITY);
+    if (w, h) == (width, height) {
+        encoder.encode(pixels, w as u16, h as u16, color).ok()?;
+    } else {
+        let source = ImageRef::new(width, height, pixels, PixelType::U8x4).ok()?;
+        let mut small = Image::new(w, h, PixelType::U8x4);
+        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Hamming)).use_alpha(false);
+        Resizer::new().resize(&source, &mut small, &options).ok()?;
+        encoder.encode(small.buffer(), w as u16, h as u16, color).ok()?;
+    }
+    Some(EncodedImage { mime: "image/jpeg", width: w, height: h, data: data.into() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use freesky_api::Rect;
+
+    fn frame(width: u32, height: u32, pad: u32, paint: impl Fn(u32, u32) -> [u8; 3]) -> Frame {
+        let mut data = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                data.extend(paint(x, y));
+                data.push((x % 251) as u8);
+            }
+            data.extend(std::iter::repeat_n(7, pad as usize));
+        }
+        Frame {
+            display: 1,
+            seq: 0,
+            captured_at: std::time::Instant::now(),
+            width,
+            height,
+            stride: width * 4 + pad,
+            format: PixelFormat::Bgra8,
+            data: data.into(),
+            cursor: None,
+        }
+    }
+
+    fn screen(bounds: Rect, scale: f64, width: u32, height: u32) -> Screen {
+        Screen {
+            display: DisplayInfo { id: 1, name: String::new(), bounds, scale, primary: true },
+            image: EncodedImage { mime: "image/jpeg", width, height, data: Arc::from([]) },
+            frame: frame(1, 1, 0, |_, _| [0; 3]),
+        }
+    }
+
+    #[test]
+    fn model_positions_map_to_the_right_display() {
+        // A 2x display to the left of the origin, sent at half its physical size.
+        let left = screen(Rect::new(-1440.0, 100.0, 1440.0, 900.0), 2.0, 1568, 980);
+        let p = left.to_desktop(784.0, 490.0, CoordinateSpace::Pixels).unwrap();
+        assert_eq!((p.x, p.y), (-720.0, 550.0));
+        let p = left.to_desktop(500.0, 0.0, CoordinateSpace::Normalized1000).unwrap();
+        assert_eq!((p.x, p.y), (-720.0, 100.0));
+        let edge = left.to_desktop(1568.0, 980.0, CoordinateSpace::Pixels).unwrap();
+        assert!(left.display.bounds.contains(edge), "{edge:?}");
+        for (x, y) in [(1569.0, 1.0), (-1.0, 1.0), (f64::NAN, 1.0), (1.0, f64::INFINITY)] {
+            assert!(left.to_desktop(x, y, CoordinateSpace::Pixels).is_none());
+        }
+    }
+
+    #[test]
+    fn only_visible_differences_count() {
+        let before = frame(100, 70, 12, |_, _| [9; 3]);
+        let mut same = frame(100, 70, 12, |_, _| [9; 3]);
+        let noisy: Vec<u8> = same
+            .data
+            .iter()
+            .enumerate()
+            .map(|(i, b)| if i % 412 >= 400 || i % 412 % 4 == 3 { 0 } else { *b })
+            .collect();
+        same.data = noisy.into();
+        assert_eq!(changed_tiles(&before, &same), Some(vec![]), "alpha and padding are not pictures");
+        let moved = frame(100, 70, 0, |x, y| if x >= 96 && y >= 64 { [0; 3] } else { [9; 3] });
+        assert_eq!(changed_tiles(&before, &moved), Some(vec![11]));
+        assert_eq!(changed_tiles(&before, &frame(99, 70, 0, |_, _| [9; 3])), None);
+    }
+
+    #[test]
+    fn pictures_are_shrunk_but_never_enlarged() {
+        let picture = frame(400, 200, 16, |x, _| [x as u8; 3]);
+        let small = encode(&picture, 100).unwrap();
+        assert_eq!((small.width, small.height), (100, 50));
+        assert_eq!(&small.data[..2], [0xFF, 0xD8]);
+        let same = encode(&picture, 4000).unwrap();
+        assert_eq!((same.width, same.height), (400, 200));
+    }
+
+    #[test]
+    fn a_spinner_stops_counting_but_the_page_around_it_does_not() {
+        let (mut motion, begun) = (Motion::default(), Instant::now());
+        let at = |frame: u32| begun + Duration::from_millis(33) * frame;
+        let spinner = [40, 41, 60, 61];
+        let counted = (0..60).filter(|n| motion.is_meaningful(&spinner, at(*n))).count();
+        assert_eq!(counted, usize::from(RESTLESS_AFTER));
+        assert!(motion.is_meaningful(&[40, 41, 60, 61, 200], at(61)), "something appeared elsewhere");
+        let page: Vec<usize> = (0..300).collect();
+        assert!((62..80).all(|n| motion.is_meaningful(&page, at(n))), "a large animation is worth waiting for");
+        assert!(!motion.is_meaningful(&[], at(81)));
+    }
+
+    /// `cargo test --release -p freesky-core -- --ignored --nocapture cost`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn cost_of_looking_at_a_5k_display() {
+        let paint = |x: u32, y: u32| [(x / 9 * 31) as u8, (y / 17 * 7) as u8, (x * y / 64) as u8];
+        let (a, b) = (frame(5120, 2880, 0, paint), frame(5120, 2880, 0, paint));
+        let time = |name: &str, f: &dyn Fn()| {
+            let begun = std::time::Instant::now();
+            (0..10).for_each(|_| f());
+            println!("{name}: {:.1} ms", begun.elapsed().as_secs_f64() * 100.0);
+        };
+        time("compare", &|| assert_eq!(changed_tiles(&a, &b), Some(vec![])));
+        time("encode at 1568", &|| assert!(encode(&a, 1568).is_some()));
+        let laptop = frame(2880, 1800, 0, paint);
+        time("encode a 2880x1800 display at 1568", &|| assert!(encode(&laptop, 1568).is_some()));
+    }
+}

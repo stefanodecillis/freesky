@@ -1,0 +1,569 @@
+//! A desktop, a microphone and models that exist only in memory.
+#![allow(dead_code)]
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use freesky_api::{
+    Command, Config, DisplayInfo, Event, Frame, PixelFormat, Point, Rect, SessionState,
+    audio::AudioIo,
+    config::{ActionSpeed, ApiStyle, ModelRef, ModelSpeed, Provider},
+    model::*,
+    platform::*,
+};
+use freesky_core::{Core, CoreHandle, ModelFactory, Parts};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
+
+pub struct Desktop {
+    pub capabilities: Mutex<Capabilities>,
+    pub displays: Mutex<Vec<DisplayInfo>>,
+    /// Calls that have begun, and those that are complete.
+    pub started: AtomicU32,
+    pub inputs: Mutex<Vec<InputEvent>>,
+    pub held: Mutex<Vec<String>>,
+    pub releases: AtomicU32,
+    pub opened: Mutex<Vec<String>>,
+    pub human: broadcast::Sender<HumanActivity>,
+    pub window: Mutex<Option<WindowInfo>>,
+    pub element: Mutex<Option<Element>>,
+    pub focused: Mutex<Option<Element>>,
+    pub captures: Mutex<Vec<CaptureOptions>>,
+    pub capturing: AtomicBool,
+    frames: Mutex<Option<mpsc::Sender<Frame>>>,
+    seq: AtomicU64,
+    /// While set, any input that starts is an offence.
+    pub forbidden: AtomicBool,
+    pub offences: AtomicU32,
+    /// Whether input changes the picture.
+    pub reacts: AtomicBool,
+    /// How long each input takes, in microseconds.
+    pub input_us: AtomicU64,
+}
+
+impl Desktop {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            capabilities: Mutex::new(Capabilities {
+                desktop: "Mock".into(),
+                detects_takeover: true,
+                global_escape: true,
+                hides_own_windows: true,
+                excludes_apps: true,
+                overlays: true,
+            }),
+            displays: Mutex::new(vec![display(1, 0.0)]),
+            started: AtomicU32::new(0),
+            inputs: Mutex::default(),
+            held: Mutex::default(),
+            releases: AtomicU32::new(0),
+            opened: Mutex::default(),
+            human: broadcast::channel(64).0,
+            window: Mutex::new(Some(window("org.example.Editor"))),
+            element: Mutex::default(),
+            focused: Mutex::default(),
+            captures: Mutex::default(),
+            capturing: AtomicBool::new(false),
+            frames: Mutex::default(),
+            seq: AtomicU64::new(1),
+            forbidden: AtomicBool::new(false),
+            offences: AtomicU32::new(0),
+            reacts: AtomicBool::new(true),
+            input_us: AtomicU64::new(0),
+        })
+    }
+
+    pub fn paint(&self) {
+        let shade = self.seq.fetch_add(1, SeqCst);
+        for display in self.displays.lock().unwrap().iter() {
+            if let Some(frames) = &*self.frames.lock().unwrap() {
+                let _ = frames.try_send(frame(display.id, shade));
+            }
+        }
+    }
+
+    pub fn inputs(&self) -> Vec<InputEvent> {
+        self.inputs.lock().unwrap().clone()
+    }
+
+    pub fn typed(&self) -> String {
+        let text = |event| match event {
+            InputEvent::Text { grapheme } => Some(grapheme),
+            _ => None,
+        };
+        self.inputs().into_iter().filter_map(text).collect()
+    }
+
+    pub fn clicks(&self) -> Vec<Point> {
+        let press = |event| match event {
+            InputEvent::Button { down: true, at, .. } => Some(at),
+            _ => None,
+        };
+        self.inputs().into_iter().filter_map(press).collect()
+    }
+
+    pub fn under_pointer(&self, role: &str, name: &str) {
+        *self.element.lock().unwrap() = Some(element(role, name));
+    }
+
+    pub fn focus(&self, role: &str, name: &str) {
+        *self.focused.lock().unwrap() = Some(element(role, name));
+    }
+}
+
+pub fn display(id: u32, x: f64) -> DisplayInfo {
+    DisplayInfo { id, name: format!("D{id}"), bounds: Rect::new(x, 0.0, 640.0, 384.0), scale: 1.0, primary: id == 1 }
+}
+
+pub fn window(app_id: &str) -> WindowInfo {
+    WindowInfo { app_id: app_id.into(), app_name: app_id.into(), title: "Window".into(), bounds: None }
+}
+
+pub fn element(role: &str, name: &str) -> Element {
+    Element { role: role.into(), name: name.into(), bounds: None, focused: false, enabled: true }
+}
+
+fn frame(display: u32, seq: u64) -> Frame {
+    let shade = (seq * 37 % 251) as u8;
+    Frame {
+        display,
+        seq,
+        captured_at: std::time::Instant::now(),
+        width: 640,
+        height: 384,
+        stride: 640 * 4,
+        format: PixelFormat::Bgra8,
+        data: vec![shade; 640 * 384 * 4].into(),
+        cursor: None,
+    }
+}
+
+#[async_trait]
+impl Platform for Desktop {
+    fn capabilities(&self) -> Capabilities {
+        self.capabilities.lock().unwrap().clone()
+    }
+    async fn permission(&self, _: Permission) -> PermissionStatus {
+        PermissionStatus::Granted
+    }
+    async fn request_permission(&self, _: Permission) -> Result<PermissionStatus, PlatformError> {
+        Ok(PermissionStatus::Granted)
+    }
+    async fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
+        Ok(self.displays.lock().unwrap().clone())
+    }
+    async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>, PlatformError> {
+        let (sender, receiver) = mpsc::channel(8);
+        self.captures.lock().unwrap().push(options);
+        *self.frames.lock().unwrap() = Some(sender);
+        self.capturing.store(true, SeqCst);
+        self.paint();
+        Ok(receiver)
+    }
+    async fn stop_capture(&self) {
+        self.capturing.store(false, SeqCst);
+        *self.frames.lock().unwrap() = None;
+    }
+    async fn input(&self, event: InputEvent) -> Result<(), PlatformError> {
+        self.started.fetch_add(1, SeqCst);
+        if self.forbidden.load(SeqCst) {
+            self.offences.fetch_add(1, SeqCst);
+        }
+        let us = self.input_us.load(SeqCst);
+        if us > 0 {
+            tokio::time::sleep(Duration::from_micros(us)).await;
+        }
+        {
+            let mut held = self.held.lock().unwrap();
+            let (what, down) = match &event {
+                InputEvent::Button { button, down, .. } => (format!("{button:?}"), *down),
+                InputEvent::Key { key, down } => (key.clone(), *down),
+                _ => (String::new(), false),
+            };
+            held.retain(|other| *other != what);
+            if down {
+                held.push(what);
+            }
+        }
+        self.inputs.lock().unwrap().push(event);
+        if self.reacts.load(SeqCst) {
+            self.paint();
+        }
+        Ok(())
+    }
+    async fn release_all(&self) {
+        self.held.lock().unwrap().clear();
+        self.releases.fetch_add(1, SeqCst);
+    }
+    fn human_activity(&self) -> broadcast::Receiver<HumanActivity> {
+        self.human.subscribe()
+    }
+    async fn active_window(&self) -> Option<WindowInfo> {
+        self.window.lock().unwrap().clone()
+    }
+    async fn element_at(&self, _: Point) -> Option<Element> {
+        self.element.lock().unwrap().clone()
+    }
+    async fn focused_element(&self) -> Option<Element> {
+        self.focused.lock().unwrap().clone()
+    }
+    async fn elements(&self, _: usize) -> Vec<Element> {
+        vec![]
+    }
+    async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
+        self.opened.lock().unwrap().push(name.into());
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Audio {
+    pub microphone: Mutex<Option<mpsc::Sender<Vec<i16>>>>,
+    pub played: Mutex<Vec<i16>>,
+    pub stopped: AtomicU32,
+}
+
+#[async_trait]
+impl AudioIo for Audio {
+    async fn start_input(&self, _: u32) -> Result<mpsc::Receiver<Vec<i16>>, PlatformError> {
+        let (sender, receiver) = mpsc::channel(1000);
+        *self.microphone.lock().unwrap() = Some(sender);
+        Ok(receiver)
+    }
+    async fn stop_input(&self) {
+        *self.microphone.lock().unwrap() = None;
+    }
+    async fn play(&self, _: u32, samples: Vec<i16>) -> Result<(), PlatformError> {
+        self.played.lock().unwrap().extend(samples);
+        Ok(())
+    }
+    async fn stop_playback(&self) -> u32 {
+        self.stopped.fetch_add(1, SeqCst);
+        420
+    }
+}
+
+#[derive(Default)]
+pub struct Secrets(pub Mutex<HashMap<String, String>>);
+
+#[async_trait]
+impl SecretStore for Secrets {
+    async fn get(&self, name: &str) -> Result<Option<String>, PlatformError> {
+        Ok(self.0.lock().unwrap().get(name).cloned())
+    }
+    async fn set(&self, name: &str, value: &str) -> Result<(), PlatformError> {
+        self.0.lock().unwrap().insert(name.into(), value.into());
+        Ok(())
+    }
+    async fn delete(&self, name: &str) -> Result<(), PlatformError> {
+        self.0.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
+
+/// One piece of a scripted reply.
+#[derive(Clone, Debug)]
+pub enum Say {
+    Text(&'static str),
+    Call(&'static str, Value),
+    State(Value),
+    Pause(u64),
+    Fail(ModelError),
+    /// Never says anything again.
+    Hang,
+}
+
+pub fn click(x: i32, y: i32) -> Say {
+    Say::Call("click", json!({"x": x, "y": y}))
+}
+
+pub fn type_text(text: &str) -> Say {
+    Say::Call("type_text", json!({"text": text}))
+}
+
+pub fn finish() -> Say {
+    Say::Call("finish", json!({"summary": "All done."}))
+}
+
+#[derive(Default)]
+pub struct Models {
+    /// One entry per request. When it runs out, the model finishes.
+    pub script: Mutex<VecDeque<Vec<Say>>>,
+    pub requests: Mutex<Vec<ModelRequest>>,
+    pub keys: Mutex<Vec<Option<String>>>,
+    pub cancelled: Arc<AtomicU32>,
+    pub transcripts: Mutex<VecDeque<&'static str>>,
+    pub live: Mutex<Option<LiveEnds>>,
+    pub setups: Mutex<Vec<LiveSetup>>,
+    /// How many of the next attempts to open a conversation fail.
+    pub unreachable: AtomicU32,
+    calls: AtomicU64,
+}
+
+/// The provider's side of a live conversation.
+pub struct LiveEnds {
+    pub input: mpsc::Receiver<LiveInput>,
+    pub events: mpsc::Sender<Result<LiveEvent, ModelError>>,
+}
+
+struct Handle(Arc<Models>);
+
+struct CountOnDrop(Arc<AtomicU32>, bool);
+impl Drop for CountOnDrop {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.fetch_add(1, SeqCst);
+        }
+    }
+}
+
+#[async_trait]
+impl VisionModel for Handle {
+    fn coordinate_space(&self) -> CoordinateSpace {
+        CoordinateSpace::Pixels
+    }
+    fn max_image_edge(&self) -> u32 {
+        1000
+    }
+    async fn stream(&self, request: ModelRequest, _: CancellationToken) -> Result<ModelStream, ModelError> {
+        self.0.requests.lock().unwrap().push(request);
+        let script = self.0.script.lock().unwrap().pop_front().unwrap_or_else(|| vec![finish()]);
+        let models = self.0.clone();
+        let guard = CountOnDrop(models.cancelled.clone(), false);
+        let state = (VecDeque::from(script), models, guard);
+        let stream = futures_util::stream::unfold(Some(state), |state| async move {
+            let (mut script, models, mut guard) = state?;
+            loop {
+                let event = match script.pop_front() {
+                    Some(Say::Text(text)) => Ok(ModelEvent::TextDelta(text.into())),
+                    Some(Say::Call(name, arguments)) => {
+                        let id = models.calls.fetch_add(1, SeqCst).to_string();
+                        Ok(ModelEvent::ToolCall(ToolCall { id, name: name.into(), arguments }))
+                    }
+                    Some(Say::State(state)) => Ok(ModelEvent::ProviderState(state)),
+                    Some(Say::Pause(ms)) => {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        continue;
+                    }
+                    Some(Say::Hang) => std::future::pending().await,
+                    Some(Say::Fail(error)) => {
+                        guard.1 = true;
+                        return Some((Err(error), None));
+                    }
+                    None => {
+                        guard.1 = true;
+                        return Some((Ok(ModelEvent::Done), None));
+                    }
+                };
+                return Some((event, Some((script, models, guard))));
+            }
+        });
+        Ok(stream.boxed())
+    }
+}
+
+#[async_trait]
+impl Transcriber for Handle {
+    async fn transcribe(&self, _: u32, _: Vec<i16>, _: CancellationToken) -> Result<String, ModelError> {
+        Ok(self.0.transcripts.lock().unwrap().pop_front().unwrap_or_default().into())
+    }
+}
+
+#[async_trait]
+impl LiveModel for Handle {
+    fn input_rate(&self) -> u32 {
+        16_000
+    }
+    fn output_rate(&self) -> u32 {
+        24_000
+    }
+    fn max_image_fps(&self) -> f32 {
+        1.0
+    }
+    async fn connect(&self, setup: LiveSetup, _: CancellationToken) -> Result<LiveSession, ModelError> {
+        self.0.setups.lock().unwrap().push(setup);
+        let failing = self.0.unreachable.load(SeqCst);
+        if failing > 0 {
+            self.0.unreachable.store(failing - 1, SeqCst);
+            return Err(ModelError::Network("unreachable".into()));
+        }
+        let (input, provider_input) = mpsc::channel(1000);
+        let (provider_events, events) = mpsc::channel(1000);
+        *self.0.live.lock().unwrap() = Some(LiveEnds { input: provider_input, events: provider_events });
+        Ok(LiveSession { input, events })
+    }
+}
+
+struct Factory(Arc<Models>);
+
+impl ModelFactory for Factory {
+    fn vision(
+        &self,
+        _: &Provider,
+        _: &ModelRef,
+        key: Option<&str>,
+        _: ModelSpeed,
+    ) -> Result<Arc<dyn VisionModel>, ModelError> {
+        self.0.keys.lock().unwrap().push(key.map(String::from));
+        Ok(Arc::new(Handle(self.0.clone())))
+    }
+    fn live(&self, _: &Provider, _: &ModelRef, _: Option<&str>) -> Result<Arc<dyn LiveModel>, ModelError> {
+        Ok(Arc::new(Handle(self.0.clone())))
+    }
+    fn transcriber(&self, _: &Provider, _: &ModelRef, _: Option<&str>) -> Result<Arc<dyn Transcriber>, ModelError> {
+        Ok(Arc::new(Handle(self.0.clone())))
+    }
+}
+
+pub struct Rig {
+    pub core: CoreHandle,
+    pub events: mpsc::UnboundedReceiver<Event>,
+    pub desktop: Arc<Desktop>,
+    pub audio: Arc<Audio>,
+    pub secrets: Arc<Secrets>,
+    pub models: Arc<Models>,
+    pub dir: tempfile::TempDir,
+    pub seen: Vec<Event>,
+}
+
+pub fn config() -> Config {
+    let mut config = Config::default();
+    config.providers.push(Provider {
+        id: "mock".into(),
+        style: ApiStyle::Openai,
+        base_url: "http://localhost/v1".into(),
+        key_env: None,
+        keyless: true,
+    });
+    config.agent = ModelRef { provider: "mock".into(), model: "eyes".into(), coordinates: None };
+    config.control.action_speed = ActionSpeed::Fast;
+    config
+}
+
+impl Rig {
+    pub fn new(script: impl IntoIterator<Item = Vec<Say>>) -> Self {
+        Self::with(config(), script)
+    }
+
+    pub fn with(config: Config, script: impl IntoIterator<Item = Vec<Say>>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
+        Self::in_dir(dir, script)
+    }
+
+    pub fn in_dir(dir: tempfile::TempDir, script: impl IntoIterator<Item = Vec<Say>>) -> Self {
+        let (desktop, audio, secrets) = (Desktop::new(), Arc::new(Audio::default()), Arc::new(Secrets::default()));
+        let models = Arc::new(Models { script: Mutex::new(script.into_iter().collect()), ..Models::default() });
+        let (core, events) = Core::start(Parts {
+            platform: desktop.clone(),
+            audio: audio.clone(),
+            secrets: secrets.clone(),
+            models: Arc::new(Factory(models.clone())),
+            config_dir: dir.path().into(),
+        });
+        Self { core, events, desktop, audio, secrets, models, dir, seen: vec![] }
+    }
+
+    pub fn instruct(&self, text: &str) {
+        self.core.send(Command::Instruct { text: text.into() });
+    }
+
+    pub fn begin(&self, text: &str) {
+        self.core.send(Command::Activate);
+        self.instruct(text);
+    }
+
+    /// Reads events until one matches, and returns what was made of it.
+    pub async fn until<T>(&mut self, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -> T {
+        let limit = tokio::time::sleep(Duration::from_secs(120));
+        tokio::pin!(limit);
+        loop {
+            tokio::select! {
+                biased;
+                event = self.events.recv() => {
+                    let event = event.expect("the core ended");
+                    let found = f(&event);
+                    self.seen.push(event);
+                    if let Some(found) = found {
+                        return found;
+                    }
+                }
+                () = &mut limit => panic!("waited in vain for {what}; last events: {:#?}", &self.seen[self.seen.len().saturating_sub(8)..]),
+            }
+        }
+    }
+
+    pub async fn state(&mut self, wanted: SessionState) {
+        self.until(&format!("{wanted:?}"), |e| matches!(e, Event::State { state } if *state == wanted).then_some(()))
+            .await;
+    }
+
+    pub async fn finished(&mut self) -> String {
+        self.until("the end of the task", |e| match e {
+            Event::TaskFinished { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn confirmation(&mut self) -> (u64, String) {
+        self.until("a confirmation", |e| match e {
+            Event::ConfirmationNeeded { id, message, .. } => Some((*id, message.clone())),
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn problem(&mut self) -> String {
+        self.until("a problem", |e| match e {
+            Event::Problem { message, .. } => Some(message.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    pub async fn eventually(&self, what: &str, f: impl Fn(&Self) -> bool) {
+        for _ in 0..4000 {
+            if f(self) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("never happened: {what}");
+    }
+
+    /// Everything the model was told in its latest request, without the pictures.
+    pub fn told(&self) -> String {
+        format!("{:?}", self.models.requests.lock().unwrap().last().expect("no request yet").turns)
+    }
+
+    pub fn requests(&self) -> usize {
+        self.models.requests.lock().unwrap().len()
+    }
+}
+
+/// Every call has exactly one result, right after it.
+pub fn assert_well_formed(request: &ModelRequest) {
+    assert!(matches!(request.turns.first(), Some(Turn::User(_))));
+    for (n, turn) in request.turns.iter().enumerate() {
+        if let Turn::Assistant { calls, .. } = turn
+            && !calls.is_empty()
+        {
+            let Some(Turn::ToolResults { results, .. }) = request.turns.get(n + 1) else {
+                panic!("calls without results: {:?}", request.turns);
+            };
+            assert!(calls.iter().map(|c| &c.id).eq(results.iter().map(|r| &r.call_id)));
+        }
+    }
+    let user = |t: &Turn| matches!(t, Turn::User(_) | Turn::ToolResults { .. });
+    assert!(request.turns.windows(2).all(|pair| !(user(&pair[0]) && user(&pair[1]))));
+}

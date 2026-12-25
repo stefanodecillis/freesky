@@ -1,0 +1,295 @@
+//! Sessions, the agent loop, safety, execution and settings of FreeSky.
+//!
+//! A shell starts a [`Core`] with a platform, audio, a key store and a source of
+//! models, sends [`Command`]s and draws what the [`Event`]s say.
+
+mod agent;
+mod executor;
+mod gate;
+mod history;
+mod perception;
+mod safety;
+mod session;
+mod store;
+mod tools;
+mod voice;
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use freesky_api::{
+    Command, Config, Event, Point,
+    audio::AudioIo,
+    config::{ModelRef, ModelSpeed, Provider},
+    model::{LiveModel, ModelError, Transcriber, VisionModel},
+    platform::{Element, Platform, SecretStore},
+    protocol::{OverlayItem, OverlayShape},
+};
+use tokio::{sync::mpsc, time::timeout};
+
+use crate::{
+    executor::Executor,
+    gate::Gate,
+    safety::Situation,
+    session::Msg,
+    store::{Store, Trouble},
+};
+
+/// Builds a model from what the user configured. `key` is `None` only for a keyless provider.
+pub trait ModelFactory: Send + Sync {
+    fn vision(
+        &self,
+        provider: &Provider,
+        model: &ModelRef,
+        key: Option<&str>,
+        speed: ModelSpeed,
+    ) -> Result<Arc<dyn VisionModel>, ModelError>;
+
+    fn live(&self, provider: &Provider, model: &ModelRef, key: Option<&str>) -> Result<Arc<dyn LiveModel>, ModelError>;
+
+    fn transcriber(
+        &self,
+        provider: &Provider,
+        model: &ModelRef,
+        key: Option<&str>,
+    ) -> Result<Arc<dyn Transcriber>, ModelError>;
+}
+
+pub struct Parts {
+    pub platform: Arc<dyn Platform>,
+    pub audio: Arc<dyn AudioIo>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub models: Arc<dyn ModelFactory>,
+    pub config_dir: PathBuf,
+}
+
+pub struct Core;
+
+impl Core {
+    /// Must be called inside a tokio runtime. The core ends when every handle is dropped.
+    pub fn start(parts: Parts) -> (CoreHandle, mpsc::UnboundedReceiver<Event>) {
+        let (event_sender, events) = mpsc::unbounded_channel();
+        let (inbox, messages) = mpsc::unbounded_channel();
+        let shared = Arc::new(Shared::new(parts, event_sender, inbox.downgrade()));
+        tokio::spawn(session::run(shared.clone(), messages));
+        (CoreHandle { shared, inbox }, events)
+    }
+}
+
+/// Cheap to clone and usable from any thread.
+#[derive(Clone)]
+pub struct CoreHandle {
+    shared: Arc<Shared>,
+    inbox: mpsc::UnboundedSender<Msg>,
+}
+
+impl CoreHandle {
+    pub fn send(&self, command: Command) {
+        // Ending is too important to wait in a queue.
+        if matches!(command, Command::Stop | Command::Deactivate) {
+            self.emergency_stop();
+        }
+        if command != Command::Stop {
+            let _ = self.inbox.send(Msg::Command(command));
+        }
+    }
+
+    /// Takes the desktop away from the agent. Once this returns, no further input call
+    /// starts; whatever is still held down is released right after.
+    ///
+    /// Closing is one atomic step that waits for nobody. If an input call was admitted
+    /// an instant earlier, this then waits, for microseconds and at most 100 ms, until
+    /// that call has begun.
+    pub fn emergency_stop(&self) {
+        let closure = self.shared.gate.stop();
+        let _ = self.inbox.send(Msg::Stopped(closure));
+    }
+}
+
+struct Shared {
+    platform: Arc<dyn Platform>,
+    audio: Arc<dyn AudioIo>,
+    secrets: Arc<dyn SecretStore>,
+    models: Arc<dyn ModelFactory>,
+    gate: Arc<Gate>,
+    executor: Arc<Executor>,
+    events: Events,
+    store: Store,
+    /// What went wrong while loading the settings, until it has been reported.
+    trouble: Mutex<Option<Trouble>>,
+    config: RwLock<Arc<Config>>,
+    overlays: Mutex<Vec<OverlayItem>>,
+    ids: AtomicU64,
+    /// Weak, so that the core ends with its last handle and not with its own tasks.
+    inbox: mpsc::WeakUnboundedSender<Msg>,
+}
+
+impl Shared {
+    fn new(parts: Parts, events: mpsc::UnboundedSender<Event>, inbox: mpsc::WeakUnboundedSender<Msg>) -> Self {
+        let events = Events(Arc::new(EventsInner { sender: events, capturing: Mutex::default() }));
+        let gate = Arc::new(Gate::default());
+        let (store, config, trouble) = Store::open(parts.config_dir);
+        Self {
+            executor: Arc::new(Executor::new(parts.platform.clone(), gate.clone(), events.clone())),
+            platform: parts.platform,
+            audio: parts.audio,
+            secrets: parts.secrets,
+            models: parts.models,
+            gate,
+            events,
+            store,
+            trouble: Mutex::new(trouble),
+            config: RwLock::new(Arc::new(config)),
+            overlays: Mutex::default(),
+            ids: AtomicU64::new(1),
+            inbox,
+        }
+    }
+
+    fn config(&self) -> Arc<Config> {
+        self.config.read().unwrap().clone()
+    }
+
+    fn next_id(&self) -> u64 {
+        self.ids.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn tell(&self, msg: Msg) {
+        if let Some(inbox) = self.inbox.upgrade() {
+            let _ = inbox.send(msg);
+        }
+    }
+
+    fn emergency_stop(&self) {
+        let closure = self.gate.stop();
+        self.tell(Msg::Stopped(closure));
+    }
+
+    fn provider(&self, model: &ModelRef, purpose: &str) -> Result<Provider, Trouble> {
+        let config = self.config();
+        let found = config.providers.iter().find(|p| p.id == model.provider).filter(|_| !model.model.is_empty());
+        found.cloned().ok_or_else(|| {
+            (format!("No model is set up {purpose}."), Some("Choose a provider and a model in the settings.".into()))
+        })
+    }
+
+    async fn key(&self, provider: &Provider) -> Result<Option<String>, Trouble> {
+        if let Some(name) = &provider.key_env
+            && let Ok(key) = std::env::var(name)
+            && !key.trim().is_empty()
+        {
+            return Ok(Some(key.trim().into()));
+        }
+        match self.secrets.get(&provider.id).await {
+            Ok(Some(key)) if !key.is_empty() => Ok(Some(key)),
+            Err(_) | Ok(_) if provider.keyless => Ok(None),
+            Ok(_) => {
+                let hint = match &provider.key_env {
+                    Some(name) => format!("Set {name} before starting FreeSky, or enter the key in the settings."),
+                    None => "Enter the key in the settings.".into(),
+                };
+                Err((format!("There is no API key for {}.", provider.id), Some(hint)))
+            }
+            Err(error) => Err((
+                format!("The key for {} could not be read: {error}.", provider.id),
+                Some("Unlock the system's credential store and try again.".into()),
+            )),
+        }
+    }
+
+    async fn vision_model(&self, model: &ModelRef) -> Result<Arc<dyn VisionModel>, Trouble> {
+        let provider = self.provider(model, "for the agent")?;
+        let key = self.key(&provider).await?;
+        let speed = self.config().control.model_speed;
+        self.models.vision(&provider, model, key.as_deref(), speed).map_err(|e| trouble(&e, &provider.id))
+    }
+
+    /// Asks the desktop about everything a decision depends on. Answers that take too
+    /// long count as unknown: they stand between the user and the agent's next step.
+    async fn situation(&self, target: Option<Point>, drop_target: Option<Point>) -> Situation {
+        const LIMIT: Duration = Duration::from_millis(150);
+        async fn soon<T>(answer: impl Future<Output = Option<T>>) -> Option<T> {
+            timeout(LIMIT, answer).await.ok().flatten()
+        }
+        let element = |at: Option<Point>| async move {
+            match at {
+                Some(at) => soon(self.platform.element_at(at)).await,
+                None => None::<Element>,
+            }
+        };
+        let (target, drop_target, focused, window) = tokio::join!(
+            element(target),
+            element(drop_target),
+            soon(self.platform.focused_element()),
+            soon(self.platform.active_window()),
+        );
+        let typed = self.executor.typed_line(window.as_ref().map(|w| w.app_id.as_str()));
+        Situation { target, drop_target, focused, window, typed }
+    }
+
+    fn draw(&self, shape: OverlayShape) {
+        const MOST: usize = 20;
+        self.change_overlays(|items| {
+            items.push(OverlayItem { id: self.next_id(), shape });
+            let old = items.len().saturating_sub(MOST);
+            items.drain(..old);
+        });
+    }
+
+    fn change_overlays(&self, f: impl FnOnce(&mut Vec<OverlayItem>)) {
+        let mut items = self.overlays.lock().unwrap();
+        let before = items.clone();
+        f(&mut items);
+        if *items != before {
+            self.events.emit(Event::Overlays { items: items.clone() });
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Events(Arc<EventsInner>);
+
+struct EventsInner {
+    sender: mpsc::UnboundedSender<Event>,
+    capturing: Mutex<(bool, bool)>,
+}
+
+impl Events {
+    fn emit(&self, event: Event) {
+        let _ = self.0.sender.send(event);
+    }
+
+    fn problem(&self, (message, hint): Trouble) {
+        self.emit(Event::Problem { message, hint });
+    }
+
+    fn capturing(&self, screen: Option<bool>, microphone: Option<bool>) {
+        let mut now = self.0.capturing.lock().unwrap();
+        let next = (screen.unwrap_or(now.0), microphone.unwrap_or(now.1));
+        if next != *now {
+            *now = next;
+            self.emit(Event::Capturing { screen: next.0, microphone: next.1 });
+        }
+    }
+}
+
+fn trouble(error: &ModelError, provider: &str) -> Trouble {
+    let hint = match error {
+        ModelError::Unauthorized => format!("Check the key for {provider} in the settings."),
+        ModelError::UnknownModel(_) => "Choose another model in the settings.".into(),
+        ModelError::RateLimited { .. } => "Wait a little, or choose another model.".into(),
+        ModelError::Network(_) => "Check the internet connection and the provider's address.".into(),
+        ModelError::Server(_) => "Try again in a moment.".into(),
+        ModelError::BadRequest(_) | ModelError::Protocol(_) => {
+            "The model may not support pictures or tools. Try another one.".into()
+        }
+        ModelError::Cancelled => return (format!("{provider}: {error}."), None),
+    };
+    (format!("{provider}: {error}."), Some(hint))
+}
