@@ -1,7 +1,12 @@
 //! Settings window built with libadwaita PreferencesPage inside a standalone
 //! NavigationSplitView window so it is never cramped inside the 420 px bar.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    time::Duration,
+};
 
 use freesky_api::{
     Config,
@@ -78,6 +83,7 @@ pub struct SettingsWindow {
     excluded_rows: RefCell<Vec<gtk4::Widget>>,
     remember_row: libadwaita::SwitchRow,
     memory_status_label: gtk4::Label,
+    times_forgotten: Cell<u32>,
 
     // Safety page
     safety_communicate: libadwaita::ComboRow,
@@ -278,6 +284,7 @@ impl SettingsWindow {
             excluded_rows: RefCell::new(Vec::new()),
             remember_row,
             memory_status_label,
+            times_forgotten: Cell::new(0),
             safety_communicate,
             safety_delete,
             safety_purchase,
@@ -302,6 +309,9 @@ impl SettingsWindow {
     /// Reconciles settings widgets with `ViewState` without triggering feedback loops.
     pub fn render(&self, state: &ViewState) {
         self.render_test_result(state.provider_test.as_ref());
+        if self.times_forgotten.replace(state.times_forgotten) != state.times_forgotten {
+            self.memory_status_label.set_visible(true);
+        }
 
         let config_same = self.last_rendered_config.borrow().as_ref() == Some(&state.config);
         let keys_same = self.last_rendered_keys.borrow().as_ref() == Some(&state.key_present);
@@ -1234,8 +1244,8 @@ fn build_privacy_page(
         let cb = callbacks.clone();
         let status = memory_status_label.clone();
         reset_btn.connect_clicked(move |_| {
+            status.set_visible(false);
             (cb.on_reset_memory)();
-            status.set_visible(true);
         });
     }
     reset_row.add_suffix(&reset_btn);

@@ -105,6 +105,8 @@ pub struct ViewState {
     pub panel_visible: bool,
     /// The user's settings have arrived. Until then `config` holds the defaults.
     pub configured: bool,
+    /// How often the notes were deleted, as confirmed by the core.
+    pub times_forgotten: u32,
     pub draft_text: String,
     pub messages: Vec<PanelMessage>,
     pub current_action: Option<RunningAction>,
@@ -147,6 +149,7 @@ impl ViewState {
             session: SessionState::Idle,
             panel_visible: false,
             configured: false,
+            times_forgotten: 0,
             draft_text: String::new(),
             messages: Vec::new(),
             current_action: None,
@@ -290,7 +293,7 @@ impl ViewState {
                 self.provider_test = Some(ProviderTestResult { provider, model, error, latency_ms });
             }
             // The settings window claims it by itself for now.
-            Event::MemoryCleared => {}
+            Event::MemoryCleared => self.times_forgotten += 1,
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });
             }

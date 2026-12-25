@@ -472,7 +472,7 @@ impl DemoState {
             Command::RequestPermission { permission } => {
                 self.emit(Event::Permission { permission, status: PermissionStatus::Granted });
             }
-            Command::ResetMemory => {}
+            Command::ResetMemory => drop(self.ev_tx.send(Event::MemoryCleared)),
         }
     }
 
