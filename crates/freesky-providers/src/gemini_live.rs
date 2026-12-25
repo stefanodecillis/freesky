@@ -1,6 +1,9 @@
 //! Google Gemini Live API (`BidiGenerateContent`) adapter over WebSocket.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use freesky_api::{
@@ -97,6 +100,7 @@ impl LiveModel for GeminiLive {
             saw_output_transcription: false,
             user_speaking: false,
             next_call_seq: 0,
+            open_calls: HashSet::new(),
         };
 
         tokio::spawn(runner.run(ws));
@@ -218,6 +222,8 @@ struct GeminiRunner {
     saw_output_transcription: bool,
     user_speaking: bool,
     next_call_seq: u64,
+    /// Not answered yet.
+    open_calls: HashSet<String>,
 }
 
 impl GeminiRunner {
@@ -384,6 +390,13 @@ impl GeminiRunner {
                 send_json(ws, &msg, &self.model, self.key.as_deref()).await
             }
             LiveInput::ToolResult { result, speak } => {
+                if !self.open_calls.remove(&result.call_id) {
+                    // A call takes one response. Later news about it is told as a note.
+                    let text = format!("[{}: {}]", result.name, result.text);
+                    let turn = json!({ "role": "user", "parts": [{ "text": text }] });
+                    let msg = json!({ "clientContent": { "turns": [turn], "turnComplete": speak } });
+                    return send_json(ws, &msg, &self.model, self.key.as_deref()).await;
+                }
                 let response =
                     if result.is_error { json!({ "error": result.text }) } else { json!({ "output": result.text }) };
                 // Verified against ai.google.dev/api/live.md.txt & generate-content.md.txt:
@@ -459,6 +472,7 @@ impl GeminiRunner {
             && let Some(ids) = cancel.get("ids").and_then(Value::as_array)
         {
             let cancelled: Vec<String> = ids.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            self.open_calls.retain(|id| !cancelled.contains(id));
             if !cancelled.is_empty() {
                 self.emit(LiveEvent::ToolCallsCancelled(cancelled)).await;
             }
@@ -481,6 +495,7 @@ impl GeminiRunner {
                     }
                 };
                 let arguments = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                self.open_calls.insert(id.clone());
                 self.emit(LiveEvent::ToolCall(ToolCall { id, name, arguments })).await;
             }
         }

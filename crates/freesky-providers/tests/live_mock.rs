@@ -341,8 +341,12 @@ async fn gemini_live_setup_video_cap_scheduling_cancel_and_goaway_resumption() {
         // Send setupComplete as a Binary JSON frame (real Gemini Live behavior).
         ws1.send(Message::binary(json!({ "setupComplete": {} }).to_string().into_bytes())).await.unwrap();
 
-        // Expect audio (16kHz), only ONE video frame despite client sending two immediately, then two toolResponses.
-        for _ in 0..4 {
+        let calls = ["c1", "c2"].map(|id| json!({ "id": id, "name": "instruct", "args": {} }));
+        ws1.send(Message::text(json!({ "toolCall": { "functionCalls": calls } }).to_string())).await.unwrap();
+
+        // Expect audio (16kHz), only ONE video frame despite client sending two immediately, two toolResponses
+        // and a later note about the first call.
+        for _ in 0..5 {
             let msg = recv_client_json(&mut ws1).await;
             m1_c.lock().await.push(msg);
         }
@@ -425,6 +429,11 @@ async fn gemini_live_setup_video_cap_scheduling_cancel_and_goaway_resumption() {
 
     let mut session = adapter.connect(live_setup(true), CancellationToken::new()).await.unwrap();
 
+    for id in ["c1", "c2"] {
+        let event = session.events.recv().await.unwrap().unwrap();
+        assert!(matches!(event, LiveEvent::ToolCall(call) if call.id == id));
+    }
+
     // Send 1 audio chunk, 2 back-to-back images (second must be dropped by 1 fps cap!),
     // and 2 tool results (speak=false -> SILENT, speak=true -> WHEN_IDLE).
     session.input.send(LiveInput::Audio(vec![1, 2, 3, 4])).await.unwrap();
@@ -451,6 +460,9 @@ async fn gemini_live_setup_video_cap_scheduling_cancel_and_goaway_resumption() {
         })
         .await
         .unwrap();
+    let progress =
+        ToolResult { call_id: "c1".into(), name: "instruct".into(), text: "opening Files".into(), is_error: false };
+    session.input.send(LiveInput::ToolResult { result: progress, speak: false }).await.unwrap();
 
     assert_eq!(session.events.recv().await.unwrap().unwrap(), LiveEvent::Audio(vec![300, -400]));
     assert_eq!(session.events.recv().await.unwrap().unwrap(), LiveEvent::SpeechStarted);
@@ -499,6 +511,9 @@ async fn gemini_live_setup_video_cap_scheduling_cancel_and_goaway_resumption() {
     // Msg 3 & 4 are the two toolResponses (confirming the second video frame was dropped).
     assert_eq!(msgs[3]["toolResponse"]["functionResponses"][0]["scheduling"], "SILENT");
     assert_eq!(msgs[4]["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
+    // A call takes one response, so later news about it arrives as a silent note.
+    assert_eq!(msgs[5]["clientContent"]["turns"][0]["parts"][0]["text"], "[instruct: opening Files]");
+    assert_eq!(msgs[5]["clientContent"]["turnComplete"], false);
 
     // Reconnect setup carried the saved session resumption handle!
     let setup2 = conn2_setup.lock().await;

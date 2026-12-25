@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     ffi::{CString, c_char, c_void},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -97,7 +97,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(50);
 
 pub struct HostPlatform {
-    host: FreeSkyHost,
+    /// `None` once the shell is going away. Held for reading during every callback, so
+    /// that taking it out waits for the last one.
+    host: RwLock<Option<FreeSkyHost>>,
     capabilities: Capabilities,
     next_id: AtomicU64,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
@@ -138,7 +140,7 @@ fn json(value: &impl Serialize) -> CString {
 impl HostPlatform {
     pub fn new(host: FreeSkyHost, capabilities: Capabilities) -> Self {
         Self {
-            host,
+            host: RwLock::new(Some(host)),
             capabilities,
             next_id: AtomicU64::new(1),
             waiting: Mutex::default(),
@@ -148,8 +150,18 @@ impl HostPlatform {
         }
     }
 
+    fn call<T>(&self, f: impl FnOnce(&FreeSkyHost) -> T) -> Result<T, PlatformError> {
+        let host = self.host.read().unwrap();
+        host.as_ref().map(f).ok_or_else(|| PlatformError::SessionLost { reason: "FreeSky is closing".into() })
+    }
+
+    /// Waits for running callbacks. None begins afterwards.
+    pub fn disconnect(&self) {
+        *self.host.write().unwrap() = None;
+    }
+
     pub fn emit(&self, event: &freesky_api::Event) {
-        (self.host.event)(self.host.context, json(event).as_ptr());
+        let _ = self.call(|host| (host.event)(host.context, json(event).as_ptr()));
     }
 
     pub fn reply(&self, id: u64, reply: &str) {
@@ -183,7 +195,7 @@ impl HostPlatform {
         let (sender, receiver) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, sender);
         let _forget = Waiting { platform: self, id };
-        (self.host.request)(self.host.context, id, json(&request).as_ptr());
+        self.call(|host| (host.request)(host.context, id, json(&request).as_ptr()))?;
         match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(Reply::Ok(value))) => serde_json::from_value(value).map_err(failed),
             Ok(Ok(Reply::Error(error))) => Err(error),
@@ -242,7 +254,7 @@ impl Platform for HostPlatform {
     }
 
     async fn input(&self, event: InputEvent) -> Result<(), PlatformError> {
-        match (self.host.input)(self.host.context, json(&event).as_ptr()) {
+        match self.call(|host| (host.input)(host.context, json(&event).as_ptr()))? {
             0 => Ok(()),
             1 => Err(PlatformError::PermissionDenied { permission: Permission::InputControl }),
             _ => Err(failed("macOS did not accept the input")),
@@ -250,7 +262,7 @@ impl Platform for HostPlatform {
     }
 
     async fn release_all(&self) {
-        (self.host.release_all)(self.host.context);
+        let _ = self.call(|host| (host.release_all)(host.context));
     }
 
     fn human_activity(&self) -> broadcast::Receiver<HumanActivity> {
@@ -297,8 +309,7 @@ impl AudioIo for HostPlatform {
     }
 
     async fn play(&self, rate: u32, samples: Vec<i16>) -> Result<(), PlatformError> {
-        (self.host.play)(self.host.context, rate, samples.as_ptr(), samples.len());
-        Ok(())
+        self.call(|host| (host.play)(host.context, rate, samples.as_ptr(), samples.len()))
     }
 
     async fn stop_playback(&self) -> u32 {

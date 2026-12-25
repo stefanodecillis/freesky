@@ -349,6 +349,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "freesky-app"
+version = "0.1.0"
+dependencies = [
+ "freesky-api",
+ "freesky-core",
+ "freesky-providers",
+ "tokio",
+]
+
+[[package]]
 name = "freesky-core"
 version = "0.1.0"
 dependencies = [
@@ -371,8 +381,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "freesky-api",
+ "freesky-app",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

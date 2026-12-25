@@ -317,6 +317,17 @@ async fn nothing_is_captured_or_sent_while_an_excluded_app_is_in_front() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_user_is_told_once_when_exclusions_cannot_be_kept() {
+    let mut rig = Rig::new([vec![type_text("a")], vec![type_text("b")], vec![Say::Text("done")]]);
+    rig.desktop.capabilities.lock().unwrap().excludes_apps = false;
+    *rig.desktop.window.lock().unwrap() = None;
+    rig.begin("go");
+    rig.finished().await;
+    let told = rig.seen.iter().filter(|e| matches!(e, Event::Problem { message, .. } if message.contains("in front")));
+    assert_eq!(told.count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_excluded_app_is_not_typed_into_even_if_it_can_be_blanked() {
     let mut rig = Rig::new([vec![type_text("x")], vec![Say::Call("open_app", json!({"name": "Bitwarden"}))]]);
     *rig.desktop.window.lock().unwrap() = Some(window("com.bitwarden.desktop"));

@@ -37,7 +37,9 @@ typedef struct {
 // `config_dir` is a plain path. `capabilities` is a `Capabilities`. Returns NULL and
 // logs to stderr if either is malformed.
 FreeSky *freesky_start(const char *config_dir, const char *capabilities, FreeSkyHost host);
-// Stops everything and frees the handle. No callback runs afterwards.
+// Stops everything, waits up to a second for it, and frees the handle. No callback runs
+// afterwards. Must not be called from inside a callback, and callbacks must not wait for
+// the thread that calls this.
 void freesky_shutdown(FreeSky *core);
 
 // A `Command`. Returns false if it is malformed.

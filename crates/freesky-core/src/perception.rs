@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -109,6 +112,8 @@ struct Inner {
     news: Notify,
     events: Events,
     excluded: Mutex<Vec<String>>,
+    /// The user has been told that exclusions cannot be kept.
+    warned: AtomicBool,
     restart: Notify,
 }
 
@@ -138,6 +143,7 @@ impl Perception {
             news: Notify::new(),
             events,
             excluded: Mutex::new(excluded),
+            warned: AtomicBool::new(false),
             restart: Notify::new(),
         });
         let cancel = CancellationToken::new();
@@ -345,7 +351,15 @@ impl Inner {
         if !self.must_watch_apps() {
             return None;
         }
-        let window = self.platform.active_window().await?;
+        let Some(window) = self.platform.active_window().await else {
+            // Going on is a choice the user has to be able to make, so say it once.
+            if !self.warned.swap(true, Ordering::Relaxed) {
+                let message = "FreeSky cannot tell which application is in front, so the model may see excluded ones.";
+                let hint = "Keep private windows closed or minimised while a session is open.";
+                self.events.problem((message.into(), Some(hint.into())));
+            }
+            return None;
+        };
         safety::is_excluded(&window, &self.excluded.lock().unwrap()).then(|| safety::app(&window).to_string())
     }
 }

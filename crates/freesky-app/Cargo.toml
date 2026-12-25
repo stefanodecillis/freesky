@@ -1,0 +1,16 @@
+[package]
+name = "freesky-app"
+description = "The FreeSky core with its model providers, ready for a native shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+freesky-api.workspace = true
+freesky-core.workspace = true
+freesky-providers.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
