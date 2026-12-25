@@ -82,6 +82,7 @@ public actor ScreenCaptureManager {
         let token: UInt64
         var display: DisplayInfo
         var handle: any DisplayStreamHandle
+        let door: FrameDoor
         var coveredExcluded: Set<String>
     }
 
@@ -228,7 +229,7 @@ public actor ScreenCaptureManager {
         // Stop streams for disconnected displays.
         for (id, active) in activeStreams where latestById[id] == nil {
             restartTasks.removeValue(forKey: id)?.cancel()
-            activeStreams.removeValue(forKey: id)
+            activeStreams.removeValue(forKey: id)?.door.close()
             sequences.removeValue(forKey: id)
             consecutiveFailures.removeValue(forKey: id)
             await active.handle.stop()
@@ -242,7 +243,7 @@ public actor ScreenCaptureManager {
             if let existing = activeStreams[display.id] {
                 if existing.display.bounds != display.bounds || existing.display.scale != display.scale {
                     restartTasks.removeValue(forKey: display.id)?.cancel()
-                    activeStreams.removeValue(forKey: display.id)
+                    activeStreams.removeValue(forKey: display.id)?.door.close()
                     await existing.handle.stop()
                     guard sessionID == mySession, isCapturing else { return }
                     try? await startStreamForDisplay(display, options: options, excluded: excluded, session: mySession)
@@ -269,6 +270,7 @@ public actor ScreenCaptureManager {
         }
         restartTasks.removeAll()
         let handles = activeStreams.values.map(\.handle)
+        activeStreams.values.forEach { $0.door.close() }
         activeStreams.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for handle in handles {
@@ -323,25 +325,16 @@ public actor ScreenCaptureManager {
         }()
         nextStreamToken += 1
         let token = nextStreamToken
+        let door = FrameDoor { frame in
+            guard gate.shouldDeliverFrame() else { return }
+            sink?(frame.numbered(counter.next()))
+        }
 
         let started = try await backend.startStream(
             for: display,
             options: options,
             excludedBundleIDs: excluded,
-            onFrame: { rawFrame in
-                guard gate.shouldDeliverFrame() else { return }
-                let nextSeq = counter.next()
-                let sequenced = CapturedFrame(
-                    display: rawFrame.display,
-                    seq: nextSeq,
-                    width: rawFrame.width,
-                    height: rawFrame.height,
-                    stride: rawFrame.stride,
-                    pixels: rawFrame.pixels,
-                    cursor: rawFrame.cursor
-                )
-                sink?(sequenced)
-            },
+            onFrame: { door.take($0) },
             onStoppedWithError: { [weak self] _ in
                 Task { [weak self] in
                     await self?.handleStreamStoppedWithError(
@@ -360,6 +353,7 @@ public actor ScreenCaptureManager {
         }
 
         if let replaced = activeStreams[display.id] {
+            replaced.door.close()
             await replaced.handle.stop()
             guard sessionID == mySession, isCapturing else {
                 await started.handle.stop()
@@ -371,16 +365,19 @@ public actor ScreenCaptureManager {
             token: token,
             display: display,
             handle: started.handle,
+            door: door,
             coveredExcluded: started.coveredExcludedBundleIDs
         )
         consecutiveFailures[display.id] = 0
         recomputeGateCoverage()
+        door.open()
     }
 
     private func handleStreamStoppedWithError(displayID: DisplayId, token: UInt64, session mySession: UInt64) {
         guard sessionID == mySession, isCapturing else { return }
         if let current = activeStreams[displayID] {
             guard current.token == token else { return }
+            current.door.close()
             activeStreams.removeValue(forKey: displayID)
             recomputeGateCoverage()
         }
@@ -494,6 +491,56 @@ private final class ExclusionGate: @unchecked Sendable {
     }
 }
 
+/// What a stream sends gets out only between `open` and `close`. A picture from after the stop would
+/// pass for one of now in the next recording.
+private final class FrameDoor: @unchecked Sendable {
+    private enum State {
+        /// The first picture may come before the start returns, and on a still screen no other follows.
+        case waiting(CapturedFrame?)
+        case open
+        case closed
+    }
+
+    private let lock = NSLock()
+    private var state = State.waiting(nil)
+    private let deliver: @Sendable (CapturedFrame) -> Void
+
+    init(deliver: @escaping @Sendable (CapturedFrame) -> Void) {
+        self.deliver = deliver
+    }
+
+    func take(_ frame: CapturedFrame) {
+        // Delivered under the lock, so that nothing is on its way any more once `close` returns.
+        lock.withLock {
+            switch state {
+            case .waiting: state = .waiting(frame)
+            case .open: deliver(frame)
+            case .closed: break
+            }
+        }
+    }
+
+    func open() {
+        lock.withLock {
+            guard case .waiting(let first) = state else { return }
+            state = .open
+            first.map(deliver)
+        }
+    }
+
+    func close() {
+        lock.withLock { state = .closed }
+    }
+}
+
+private extension CapturedFrame {
+    func numbered(_ seq: UInt64) -> CapturedFrame {
+        CapturedFrame(
+            display: display, seq: seq, width: width, height: height, stride: stride, pixels: pixels, cursor: cursor
+        )
+    }
+}
+
 private final class SequenceCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value: UInt64 = 0
@@ -509,32 +556,27 @@ private final class SequenceCounter: @unchecked Sendable {
 /// What ScreenCaptureKit knows of displays and applications. Asking takes a tenth of a second, so
 /// the answer is kept for as long as it is certainly still right.
 private actor ShareableContents {
-    private struct Known {
+    /// The answer never changes, ScreenCaptureKit just does not say so.
+    struct Answer: @unchecked Sendable {
         let content: SCShareableContent
+    }
+
+    private struct Known {
+        let answer: Answer
         /// The excluded applications that ran, and how the displays were laid out.
         let excluded: Set<pid_t>
         let layout: [CGRect]
     }
 
     private var known: Known?
-    private var asking: (excluded: Set<pid_t>, layout: [CGRect], task: Task<SCShareableContent, Error>)?
+    private var asking: (excluded: Set<pid_t>, layout: [CGRect], task: Task<Answer, Error>)?
 
-    /// Everything on the display but the excluded applications, and which of those it knows.
-    func filter(for display: DisplayInfo, excluding bundleIDs: Set<String>) async throws -> (SCContentFilter, Set<String>) {
-        let content = try await content(excluding: bundleIDs)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else {
-            known = nil
-            throw PlatformError.failed(message: "Display \(display.id) is no longer connected.")
-        }
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let excludedApps = content.applications.filter { app in
-            app.processID == ownPID || bundleIDs.contains(app.bundleIdentifier)
-        }
-        let covered = Set(excludedApps.map(\.bundleIdentifier).filter { !$0.isEmpty })
-        return (SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: []), covered)
+    func forget() {
+        known = nil
+        asking = nil
     }
 
-    private func content(excluding bundleIDs: Set<String>) async throws -> SCShareableContent {
+    func answer(excluding bundleIDs: Set<String>) async throws -> Answer {
         // An excluded application that was started meanwhile is not in the old answer, and
         // ScreenCaptureKit would show it.
         let excluded = Set(NSWorkspace.shared.runningApplications.filter { app in
@@ -546,26 +588,28 @@ private actor ShareableContents {
         let layout = ids.prefix(Int(count)).map(CGDisplayBounds)
 
         if let known, known.excluded == excluded, known.layout == layout {
-            return known.content
+            return known.answer
         }
         // The streams of all displays start side by side and need the same answer.
-        let task: Task<SCShareableContent, Error>
+        let task: Task<Answer, Error>
         if let asking, asking.excluded == excluded, asking.layout == layout {
             task = asking.task
         } else {
             // `onScreenWindowsOnly: false`, or minimised and hidden applications would be missing.
-            task = Task { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
+            task = Task {
+                Answer(content: try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false))
+            }
             asking = (excluded, layout, task)
         }
         defer { asking = nil }
-        let content = try await task.value
+        let answer = try await task.value
         // An application is listed only once it has a window. As long as one that must not be in a
         // picture is missing, FreeSky itself or an excluded one, the next answer may be another.
-        let listed = Set(content.applications.map(\.processID))
+        let listed = Set(answer.content.applications.map(\.processID))
         if listed.contains(ProcessInfo.processInfo.processIdentifier), excluded.isSubset(of: listed) {
-            known = Known(content: content, excluded: excluded, layout: layout)
+            known = Known(answer: answer, excluded: excluded, layout: layout)
         }
-        return content
+        return answer
     }
 }
 
@@ -576,6 +620,10 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         private let lock = NSLock()
         private var _stream: SCStream?
         private var stoppedIntentionally = false
+        private var excludedBundleIDs: Set<String>
+        private var leftOut: Set<pid_t>
+        /// Processes that turned out not to be excluded ones.
+        private var harmless: Set<pid_t> = []
         let queue: DispatchQueue
         let onFrame: @Sendable (CapturedFrame) -> Void
         let onStoppedWithError: @Sendable (Error) -> Void
@@ -583,9 +631,13 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         init(
             displayID: DisplayId,
             queue: DispatchQueue,
+            excludedBundleIDs: Set<String>,
+            leftOut: Set<pid_t>,
             onFrame: @escaping @Sendable (CapturedFrame) -> Void,
             onStoppedWithError: @escaping @Sendable (Error) -> Void
         ) {
+            self.excludedBundleIDs = excludedBundleIDs
+            self.leftOut = leftOut
             self.displayID = displayID
             self.queue = queue
             self.onFrame = onFrame
@@ -598,6 +650,46 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
 
         var stream: SCStream? {
             lock.withLock { _stream }
+        }
+
+        var leftOutNow: Set<pid_t> {
+            lock.withLock { leftOut }
+        }
+
+        func exclude(_ bundleIDs: Set<String>, leftOut: Set<pid_t>) {
+            lock.withLock {
+                excludedBundleIDs = bundleIDs
+                self.leftOut = leftOut
+                harmless = []
+            }
+        }
+
+        /// An excluded application can be started at any time, and the filter knows only those that
+        /// had a window when it was made. So who has a window now is asked after every picture.
+        func showsExcluded() -> Bool {
+            let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+            let owners = Set((windows ?? []).compactMap { $0[kCGWindowOwnerPID as String] as? pid_t })
+            return lock.withLock {
+                for owner in owners.subtracting(leftOut).subtracting(harmless) {
+                    let bundleID = NSRunningApplication(processIdentifier: owner)?.bundleIdentifier
+                    if bundleID.map(excludedBundleIDs.contains) ?? false { return true }
+                    harmless.insert(owner)
+                }
+                return false
+            }
+        }
+
+        /// Ends the stream as if it had failed, and a new one with a new filter follows.
+        func giveUp() {
+            let isFirst = lock.withLock {
+                defer { stoppedIntentionally = true }
+                return !stoppedIntentionally
+            }
+            guard isFirst else { return }
+            Task {
+                await stop()
+                onStoppedWithError(PlatformError.failed(message: "An excluded application has opened a window."))
+            }
         }
 
         func stop() async {
@@ -618,6 +710,8 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
                 return
             }
             guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            guard !lock.withLock({ stoppedIntentionally }) else { return }
+            guard !showsExcluded() else { return giveUp() }
 
             CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
@@ -704,7 +798,7 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         guard CGPreflightScreenCaptureAccess() else {
             throw PlatformError.permissionDenied(permission: .screenCapture)
         }
-        let (filter, covered) = try await contents.filter(for: display, excluding: excludedBundleIDs)
+        let (filter, leftOut, covered) = try await makeFilter(for: display, excluding: excludedBundleIDs)
         let config = SCStreamConfiguration()
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.width = max(1, Int((display.bounds.w * display.scale).rounded()))
@@ -718,6 +812,8 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         let box = StreamBox(
             displayID: display.id,
             queue: queue,
+            excludedBundleIDs: excludedBundleIDs,
+            leftOut: leftOut,
             onFrame: onFrame,
             onStoppedWithError: onStoppedWithError
         )
@@ -734,9 +830,32 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         excludedBundleIDs: Set<String>
     ) async throws -> Set<String> {
         guard let box = stream as? StreamBox, let activeStream = box.stream else { return [] }
-        let (filter, covered) = try await contents.filter(for: display, excluding: excludedBundleIDs)
+        let (filter, leftOut, covered) = try await makeFilter(for: display, excluding: excludedBundleIDs)
         try await activeStream.updateContentFilter(filter)
+        // With a window already open, pictures of it may still be on their way.
+        box.exclude(excludedBundleIDs, leftOut: box.leftOutNow)
+        if box.showsExcluded() { box.giveUp() }
+        box.exclude(excludedBundleIDs, leftOut: leftOut)
         return covered
+    }
+
+    /// Everything on the display but the excluded applications, and which of those it knows.
+    private func makeFilter(
+        for display: DisplayInfo,
+        excluding bundleIDs: Set<String>
+    ) async throws -> (SCContentFilter, Set<pid_t>, Set<String>) {
+        let content = try await contents.answer(excluding: bundleIDs).content
+        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else {
+            await contents.forget()
+            throw PlatformError.failed(message: "Display \(display.id) is no longer connected.")
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let excludedApps = content.applications.filter { app in
+            app.processID == ownPID || bundleIDs.contains(app.bundleIdentifier)
+        }
+        let covered = Set(excludedApps.map(\.bundleIdentifier).filter { !$0.isEmpty })
+        let filter = SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: [])
+        return (filter, Set(excludedApps.map(\.processID)), covered)
     }
 
     @MainActor

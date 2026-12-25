@@ -115,6 +115,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         var coveredOnStart: Set<String>?
         var coveredOnFilterUpdate: Set<String>?
         var shouldFailFilterUpdate = false
+        var firstFrame: CapturedFrame?
 
         private var suspendStartForDisplay: DisplayId?
         private var startEnteredContinuation: CheckedContinuation<Void, Never>?
@@ -136,6 +137,10 @@ final class PlatformSubsystemsTests: XCTestCase {
             self.coveredOnStart = onStart
             self.coveredOnFilterUpdate = onUpdate
             self.shouldFailFilterUpdate = failUpdate
+        }
+
+        func sendWhileStarting(_ frame: CapturedFrame) {
+            firstFrame = frame
         }
 
         func suspendNextStart(for displayID: DisplayId) {
@@ -165,6 +170,7 @@ final class PlatformSubsystemsTests: XCTestCase {
             onFrame: @escaping @Sendable (CapturedFrame) -> Void,
             onStoppedWithError: @escaping @Sendable (Error) -> Void
         ) async throws -> StartedDisplayStream {
+            if let firstFrame { onFrame(firstFrame) }
             if suspendStartForDisplay == display.id {
                 suspendStartForDisplay = nil
                 await withCheckedContinuation { cont in
@@ -280,6 +286,53 @@ final class PlatformSubsystemsTests: XCTestCase {
         let created = await backend.allCreatedHandles
         XCTAssertEqual(created.count, 1)
         XCTAssertTrue(created[0].isStopped, "Stream returned after stopCapture must be stopped immediately")
+    }
+
+    func testFramesGetOutOnlyBetweenStartAndStop() async throws {
+        let bounds = Rect(x: 0, y: 0, w: 1512, h: 982)
+        let displays = [1, 2].map { DisplayInfo(id: $0, name: "D", bounds: bounds, scale: 2, primary: $0 == 1) }
+        let backend = FakeCaptureBackend(displays: displays)
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+        let sample = CapturedFrame(display: 1, seq: 0, width: 2, height: 2, stride: 8, pixels: Data(count: 16), cursor: nil)
+        await backend.sendWhileStarting(sample)
+
+        final class Seqs: @unchecked Sendable {
+            let lock = NSLock()
+            var seqs: [UInt64] = []
+            func add(_ seq: UInt64) { lock.withLock { seqs.append(seq) } }
+            var all: [UInt64] { lock.withLock { seqs } }
+        }
+        let options = CaptureOptions(maxFps: 30, excludedApps: [])
+
+        // On a still screen the picture that comes before the start returns is the only one.
+        let got = Seqs()
+        try await manager.startCapture(options: options) { got.add($0.seq) }
+        XCTAssertEqual(got.all, [1, 1], "One from each display")
+        await manager.stopCapture()
+        for handle in await backend.allCreatedHandles {
+            handle.emit(sample)
+            XCTAssertTrue(handle.isStopped)
+        }
+        XCTAssertEqual(got.all, [1, 1], "Nothing may arrive after the stop")
+
+        // Stopped half way: one display runs already, the other is still starting.
+        let late = Seqs()
+        await backend.suspendNextStart(for: 2)
+        let start = Task { try await manager.startCapture(options: options) { late.add($0.seq) } }
+        await backend.waitUntilStartSuspended()
+        await manager.stopCapture()
+        let before = late.all
+        await backend.resumeSuspendedStart()
+        try await start.value
+        let handles = await backend.allCreatedHandles
+        XCTAssertEqual(handles.count, 4)
+        for handle in handles {
+            handle.emit(sample)
+            XCTAssertTrue(handle.isStopped)
+        }
+        XCTAssertEqual(late.all, before, "Nothing may arrive from a start that was stopped")
+        let active = await manager.activeDisplayIDs
+        XCTAssertTrue(active.isEmpty)
     }
 
     func testPartialDisplayStartFailureStopsAlreadyStartedStreams() async {
