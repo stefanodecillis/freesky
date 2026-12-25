@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use freesky_api::{Frame, Point, Rect};
+use freesky_api::{Frame, Rect};
 use rustix::{
     event::{EventfdFlags, PollFd, PollFlags, Timespec},
     fs::MemfdFlags,
@@ -35,17 +35,8 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 use crate::{
     error::{Context, Result, unsupported},
     frames::{FrameSink, Picture, PixelRect, Pool, Source},
-    layout::Output,
+    scene::Scene,
 };
-
-/// What the capture has to know about the rest of the desktop.
-pub trait Scene: Send + 'static {
-    fn output(&self, id: u32) -> Option<Output>;
-    /// Areas that must not be shown, in logical coordinates. `None` if that cannot be
-    /// said right now, and then nothing is shown at all.
-    fn excluded(&self) -> Option<Vec<Rect>>;
-    fn cursor(&self) -> Option<Point>;
-}
 
 /// Runs until dropped or until nobody reads the frames.
 pub struct Capture {

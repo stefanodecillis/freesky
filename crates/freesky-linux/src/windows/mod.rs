@@ -4,6 +4,7 @@ pub mod hyprland;
 pub mod kwin;
 pub mod sway;
 
+use async_trait::async_trait;
 use freesky_api::{Point, Rect};
 
 use crate::{apps, apps::App, error::Result, layout};
@@ -24,10 +25,11 @@ pub struct Window {
 }
 
 /// Answers at once, from memory or a local socket.
+#[async_trait]
 pub trait Windows: Send + Sync {
     /// From the bottom of the stack to the top. `None` when the compositor did not answer.
     fn list(&self) -> Option<Vec<Window>>;
-    fn focus(&self, id: &str) -> Result<()>;
+    async fn focus(&self, id: &str) -> Result<()>;
     fn cursor(&self) -> Option<Point> {
         None
     }

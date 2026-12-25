@@ -16,6 +16,8 @@ import traceback
 
 from PIL import Image
 
+import approve
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
 DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
@@ -304,6 +306,8 @@ def main():
     failures = 0
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
+    if DESKTOP in ("kde", "gnome"):
+        getattr(approve, DESKTOP)()
     target = Target()
     probe("capture 30")
     time.sleep(0.5)

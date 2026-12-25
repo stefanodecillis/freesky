@@ -46,13 +46,14 @@ impl Hyprland {
     }
 }
 
+#[async_trait::async_trait]
 impl Windows for Hyprland {
     fn list(&self) -> Option<Vec<Window>> {
         let (clients, monitors) = (self.json("clients").ok()?, self.json("monitors").ok()?);
         Some(windows(&clients, &monitors))
     }
 
-    fn focus(&self, id: &str) -> Result<()> {
+    async fn focus(&self, id: &str) -> Result<()> {
         let answer = self.ask(&format!("dispatch focuswindow address:{id}")).context("Hyprland did not answer")?;
         if answer.trim() == "ok" { Ok(()) } else { Err(failed("Hyprland would not focus that window")) }
     }

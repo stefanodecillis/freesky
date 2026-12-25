@@ -56,7 +56,7 @@ mod linux {
             eprintln!("freesky-probe [do COMMAND... | serve]\nCommands:\n{}", super::COMMANDS);
             return ExitCode::from(64);
         }
-        let mut probe = match LinuxPlatform::connect().await {
+        let mut probe = match LinuxPlatform::connect("org.freesky.Probe").await {
             Ok(platform) => Probe { platform, frames: Arc::default(), activity: None },
             Err(error) => {
                 eprintln!("{error}");
@@ -261,7 +261,7 @@ mod linux {
             };
             let mut out = format!("P6 {} {} 255\n", frame.width, frame.height).into_bytes();
             for row in frame.data.chunks(frame.stride as usize).take(frame.height as usize) {
-                for pixel in row.chunks_exact(4).take(frame.width as usize) {
+                for pixel in row.as_chunks::<4>().0.iter().take(frame.width as usize) {
                     out.extend(match frame.format {
                         PixelFormat::Bgra8 => [pixel[2], pixel[1], pixel[0]],
                         PixelFormat::Rgba8 => [pixel[0], pixel[1], pixel[2]],

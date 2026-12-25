@@ -72,6 +72,7 @@ impl Sway {
     }
 }
 
+#[async_trait::async_trait]
 impl Windows for Sway {
     fn list(&self) -> Option<Vec<Window>> {
         let mut windows = Vec::new();
@@ -80,7 +81,7 @@ impl Windows for Sway {
         Some(windows.into_iter().map(|(_, window)| window).collect())
     }
 
-    fn focus(&self, id: &str) -> Result<()> {
+    async fn focus(&self, id: &str) -> Result<()> {
         let answer = self.ask(RUN_COMMAND, &format!("[con_id={id}] focus")).context("Sway did not answer")?;
         match answer[0]["success"].as_bool() {
             Some(true) => Ok(()),

@@ -614,7 +614,7 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "xkbcommon",
- "zbus 5.19.0",
+ "zbus 6.8.0",
 ]
 
 [[package]]

@@ -3,6 +3,8 @@
 # it, then quits. Run it with: scripts/dev.sh --image kde tests/desktop/kde.sh ...
 set -euo pipefail
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland QT_QPA_PLATFORM=wayland
+# Without its menu KDE knows no applications, and KWin then trusts not even its portal.
+export XDG_MENU_PREFIX=plasma-
 size=${FREESKY_TEST_SIZE:-1280x800}
 export width=${size%x*} height=${size#*x}
 exec dbus-run-session -- bash -c '

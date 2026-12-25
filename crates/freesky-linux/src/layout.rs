@@ -77,10 +77,6 @@ pub fn union(a: Rect, b: Rect) -> Rect {
     Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
 }
 
-pub fn overlaps(a: Rect, b: Rect) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-}
-
 /// A position for `zwlr_virtual_pointer_v1.motion_absolute`, as (x, y, width, height)
 /// of the whole layout. The protocol takes integers, so they are sent in 1/64 units.
 pub fn absolute(at: Point, whole: Rect) -> (u32, u32, u32, u32) {
