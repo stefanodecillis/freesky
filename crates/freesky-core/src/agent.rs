@@ -504,12 +504,15 @@ impl Run {
 
     /// Looks away once the last input has had its effect, if the model is still writing.
     async fn next_call(&self, calls: &mut mpsc::UnboundedReceiver<ToolCall>, acted: &Acted) -> Option<ToolCall> {
-        if let Some(since) = acted.input_at {
-            tokio::select! {
-                biased;
-                call = calls.recv() => return call,
-                () = self.perception.settle(since, true) => self.look_away(),
+        let effect = async {
+            if let Some(since) = acted.input_at {
+                self.perception.settle(since, true).await;
             }
+        };
+        tokio::select! {
+            biased;
+            call = calls.recv() => return call,
+            () = effect => self.look_away(),
         }
         calls.recv().await
     }
