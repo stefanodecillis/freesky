@@ -131,6 +131,10 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
         input.perform(event)
     }
 
+    public func interruptInput() {
+        input.interruptWait()
+    }
+
     public func releaseAll() {
         input.releaseAll()
     }

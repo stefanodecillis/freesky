@@ -816,6 +816,7 @@ final class PlatformSubsystemsTests: XCTestCase {
                 .okNull
             }
             func performInput(_ event: InputEvent) -> InputDispatchStatus { .ok }
+            func interruptInput() {}
             func releaseAll() {}
             func playAudio(rate: UInt32, samples: [Int16]) {}
         }
@@ -885,6 +886,68 @@ final class PlatformSubsystemsTests: XCTestCase {
         let gotShutdownReply = FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.shutdownReceivedStopCaptureReply }
         XCTAssertTrue(gotShutdownReply, "stop_capture reply must reach freesky_reply during freesky_shutdown")
         XCTAssertFalse(core.send(.activate), "Handle must be cleared after freesky_shutdown returns")
+    }
+
+    /// The core cannot do it: its `releaseAll` waits for the event that is still being posted.
+    func testEveryStopInterruptsTheInputBeforeTheCoreHearsOfIt() throws {
+        final class Order: @unchecked Sendable {
+            static let shared = Order()
+            private let lock = NSLock()
+            private var log: [String] = []
+            var host: FreeSkyHost?
+            func note(_ entry: String) { lock.withLock { log.append(entry) } }
+            func take() -> [String] { lock.withLock { defer { log = [] }; return log } }
+        }
+        final class Bridge: HostPlatformBridge, @unchecked Sendable {
+            func handleRequest(_ request: HostRequest) async -> HostReplyPayload { .okNull }
+            func performInput(_ event: InputEvent) -> InputDispatchStatus { .ok }
+            func interruptInput() { Order.shared.note("interrupt") }
+            func releaseAll() {}
+            func playAudio(rate: UInt32, samples: [Int16]) {}
+        }
+        let interface = FreeSkyCInterface(
+            start: { _, _, host in
+                Order.shared.host = host
+                return OpaquePointer(bitPattern: 0x9ABC)
+            },
+            shutdown: { _ in },
+            send: { _, _ in
+                Order.shared.note("send")
+                return true
+            },
+            reply: { _, _, _ in },
+            emergencyStop: { _ in Order.shared.note("stop") },
+            pushFrame: { _, _, _, _, _, _, _, _, _, _ in },
+            pushAudio: { _, _, _ in },
+            humanActivity: { _, _ in Order.shared.note("activity") }
+        )
+        let core = try NativeCore(
+            configDir: "/tmp/freesky-stop-test", capabilities: .currentMacOS(), host: Bridge(), interface: interface
+        )
+        defer { core.shutdown() }
+
+        core.emergencyStop()
+        XCTAssertEqual(Order.shared.take(), ["interrupt", "stop"])
+        core.reportHumanActivity(.emergencyStop)
+        XCTAssertEqual(Order.shared.take(), ["interrupt", "activity"])
+        for command in [Command.stop, .pause] {
+            core.send(command)
+            XCTAssertEqual(Order.shared.take(), ["interrupt", "send"])
+        }
+
+        // Only the core knows whether this takes the desktop from the agent. It says so with the state.
+        core.reportHumanActivity(.pointer)
+        XCTAssertEqual(Order.shared.take(), ["activity"])
+        core.send(.resume)
+        XCTAssertEqual(Order.shared.take(), ["send"])
+        let host = try XCTUnwrap(Order.shared.host)
+        for (state, expected) in [
+            ("human_control", ["interrupt"]), ("listening", ["interrupt"]), ("idle", ["interrupt"]),
+            ("executing", []), ("awaiting_confirmation", []),
+        ] {
+            #"{"type":"state","state":"\#(state)"}"#.withCString { host.event(host.context, $0) }
+            XCTAssertEqual(Order.shared.take(), expected, state)
+        }
     }
 
     func testNativeCoreSerializesCaptureAndAudioRequestsWhileLookupsStayConcurrent() async throws {
@@ -985,6 +1048,7 @@ final class PlatformSubsystemsTests: XCTestCase {
             }
 
             nonisolated func performInput(_ event: InputEvent) -> InputDispatchStatus { .ok }
+            nonisolated func interruptInput() {}
             nonisolated func releaseAll() {}
             nonisolated func playAudio(rate: UInt32, samples: [Int16]) {}
         }
@@ -1131,6 +1195,42 @@ final class PlatformSubsystemsTests: XCTestCase {
         native.isPage = false
         XCTAssertEqual(look(native)?.name, "Delete account")
         XCTAssertEqual(native.looks, 1)
+    }
+
+    func testAnApplicationIsWokenOnceAndNotReliedOnUntilItHasSettled() {
+        final class World: @unchecked Sendable {
+            var asked: [Int32] = []
+            var hears = true
+            var started: UInt64 = 1
+            var time: TimeInterval = 100
+        }
+        let world = World()
+        let waker = PageWaker(
+            started: { _ in world.started },
+            ask: { world.asked.append($0); return world.hears },
+            clock: { world.time }
+        )
+        XCTAssertTrue(waker.wake(7))
+        world.time += 0.1
+        XCTAssertTrue(waker.wake(7), "Whoever woke it, its answers may still be from before")
+        world.time += 0.3
+        XCTAssertFalse(waker.wake(7))
+        XCTAssertEqual(world.asked, [7])
+
+        // Too busy to hear the question: ask again at the next look.
+        world.hears = false
+        XCTAssertTrue(waker.wake(8))
+        world.time += 1
+        world.hears = true
+        XCTAssertTrue(waker.wake(8))
+        world.time += 1
+        XCTAssertFalse(waker.wake(8))
+        XCTAssertEqual(world.asked, [7, 8, 8])
+
+        // Another process with the same number.
+        world.started = 2
+        XCTAssertTrue(waker.wake(7))
+        XCTAssertEqual(world.asked, [7, 8, 8, 7])
     }
 
     func testAccessibilityLookupBatchedClimbingAndSingleDeadline() throws {

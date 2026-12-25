@@ -96,6 +96,9 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     static let hoverInterval: TimeInterval = 0.03
     /// A shortcut may open a panel, and what follows is meant for that. Nobody types faster.
     static let settleTime: TimeInterval = 0.3
+    /// The panels for opening and saving take longer: while "Go to the folder" opens, it selects its
+    /// old path anew after up to 0.45 s, and what was typed before that is gone.
+    static let panelSettleTime: TimeInterval = 0.8
     /// So long it may take until an application has begun to drag files.
     static let dragBeginTime: TimeInterval = 0.25
     /// A press that moved further than this was meant as a drag.
@@ -117,6 +120,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     private let pause: @Sendable (TimeInterval) -> Void
     private let lock = NSLock()
     private var settledAt: TimeInterval = 0
+    private let interruptLock = NSLock()
+    private var interrupted = false
     private var pointer: Point = .zero
     private var lastHover: TimeInterval = -1
     private var press: Press?
@@ -286,14 +291,16 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             if !down, let held = keyReceivers.removeValue(forKey: keyCode) {
                 receiver = held
             } else {
-                if down, !isModifier { settle() }
+                if down, !isModifier, !settle() { return false }
                 guard let pid = keyboardReceiver() else { return false }
                 receiver = pid
             }
             if down { keyReceivers[keyCode] = receiver }
             let inPanel = receiver != targets.current?.pid
             if down, !isModifier, inPanel || modifiers.contains(.maskCommand) {
-                settledAt = clock() + Self.settleTime
+                settledAt = clock() + (inPanel ? Self.panelSettleTime : Self.settleTime)
+                // An earlier stop was about an earlier wait.
+                interruptLock.withLock { interrupted = false }
             }
             return system.sendKey(
                 keyCode: keyCode, down: down, isModifier: isModifier, modifiers: modifiers, to: receiver
@@ -303,8 +310,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
 
     public func postUnicodeText(_ text: String) -> Bool {
         lock.withLock {
-            settle()
-            guard let receiver = keyboardReceiver() else { return false }
+            guard settle(), let receiver = keyboardReceiver() else { return false }
             return system.sendText(text, to: receiver)
         }
     }
@@ -316,6 +322,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         lock.withLock {
             if press?.route == .pressed { press = nil }
         }
+        interruptLock.withLock { interrupted = false }
     }
 
     /// The task is over: the next one starts from what is in front then.
@@ -324,9 +331,22 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         system.letGo(of: old)
     }
 
-    private func settle() {
-        let left = settledAt - clock()
-        if left > 0 { pause(min(left, Self.settleTime)) }
+    public func interruptWait() {
+        interruptLock.withLock { interrupted = true }
+    }
+
+    /// False if the agent was stopped meanwhile, or just before this began.
+    private func settle() -> Bool {
+        // Never longer than this, whatever the clock does.
+        var left = min(settledAt - clock(), Self.panelSettleTime)
+        while left > 0 {
+            if interruptLock.withLock({ interrupted }) { return false }
+            let slice = min(left, 0.02)
+            pause(slice)
+            left -= slice
+            if left <= 0, interruptLock.withLock({ interrupted }) { return false }
+        }
+        return true
     }
 
     private func keyboardReceiver() -> Int32? {

@@ -304,6 +304,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
     @discardableResult
     public func send(_ command: Command) -> Bool {
         if let line = command.logLine { Log.session.notice("> \(line, privacy: .public)") }
+        if command == .stop || command == .pause { interruptInput() }
         let json = FreeSkyJSON.encodeString(command)
         return state.rwLock.withReadLock {
             guard let handle = state.handle else { return false }
@@ -313,7 +314,16 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         }
     }
 
+    /// Before the core hears of a stop: it waits for the event that is being posted.
+    private func interruptInput() {
+        state.rwLock.withReadLock {
+            guard state.handle != nil else { return }
+            retainedContext.takeUnretainedValue().host.interruptInput()
+        }
+    }
+
     public func emergencyStop() {
+        interruptInput()
         state.rwLock.withReadLock {
             guard let handle = state.handle else { return }
             interface.emergencyStop(handle)
@@ -363,6 +373,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
             rawKind = Int32(FREESKY_KEYBOARD)
         case .emergencyStop:
             rawKind = Int32(FREESKY_EMERGENCY_STOP)
+            interruptInput()
         }
         state.rwLock.withReadLock {
             guard let handle = state.handle else { return }
@@ -420,6 +431,11 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         do {
             let event = try FreeSkyJSON.decode(Event.self, from: json)
             if let line = event.logLine { Log.session.notice("< \(line, privacy: .public)") }
+            // The agent has lost the desktop in a way only the core knows of: the owner took over, or said so.
+            switch event {
+            case .state(.humanControl), .state(.listening), .state(.idle): context.host.interruptInput()
+            default: break
+            }
             context.continuation.yield(event)
         } catch {
             // Log only the event's `type`, never its content, so secrets/text/transcripts are never logged.
