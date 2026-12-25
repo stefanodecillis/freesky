@@ -6,6 +6,7 @@ mod apps;
 mod devices;
 mod error;
 mod frames;
+mod guard;
 mod held;
 mod keys;
 mod layout;

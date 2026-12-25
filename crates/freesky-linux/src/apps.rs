@@ -192,6 +192,28 @@ pub fn find<'a>(apps: &'a [App], wanted: &str) -> Option<&'a App> {
     ranked.min_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2))).map(|(.., app)| app)
 }
 
+impl App {
+    /// The program it starts, unless that is only something that starts another.
+    fn program(&self) -> Option<&str> {
+        const LAUNCHERS: [&str; 12] = [
+            "env",
+            "sh",
+            "bash",
+            "flatpak",
+            "snap",
+            "python",
+            "python3",
+            "java",
+            "electron",
+            "wine",
+            "gapplication",
+            "gjs",
+        ];
+        let first = self.exec.split_whitespace().next()?.trim_matches('"');
+        Some(first.rsplit('/').next().unwrap_or(first)).filter(|name| !LAUNCHERS.contains(name))
+    }
+}
+
 /// Whether a window belongs to an application the user named by id. X11 programs and
 /// some packagers use another spelling, and a missed match would leak a password
 /// manager's window, so this is generous.
@@ -202,11 +224,9 @@ pub fn same_app(id: &str, window: &str, apps: &[App]) -> bool {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     same(id, window)
         || same(short_id(id), short_id(window))
-        || apps
-            .iter()
-            .find(|app| same(&app.id, id))
-            .and_then(|app| app.wm_class.as_deref())
-            .is_some_and(|class| same(class, window))
+        || apps.iter().find(|app| same(&app.id, id)).is_some_and(|app| {
+            app.wm_class.iter().map(String::as_str).chain(app.program()).any(|name| same(name, window))
+        })
 }
 
 /// The entry a window's app id refers to.
@@ -385,6 +405,9 @@ mod tests {
         assert!(same_app("com.1password.1password", "1Password", &apps));
         assert!(same_app("com.bitwarden.desktop", "Bitwarden", &apps));
         assert!(same_app("firefox", "firefox-esr", &apps), "from StartupWMClass");
+        let program = [entry("org.gnome.Calculator", "Name=Calculator\nExec=/usr/bin/gnome-calculator %U")];
+        assert!(same_app("org.gnome.Calculator", "gnome-calculator", &program), "from Exec");
+        assert!(!same_app("tool", "python3", &[entry("tool", "Name=Tool\nExec=python3 tool.py")]));
         assert!(!same_app("com.bitwarden.desktop", "org.telegram.desktop", &apps));
         assert!(!same_app("org.gnome.seahorse.Application", "org.gnome.Calculator", &apps));
         assert!(!same_app("firefox", "", &apps));

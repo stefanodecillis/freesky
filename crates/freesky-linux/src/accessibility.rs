@@ -1,7 +1,7 @@
 //! Names and positions of controls, from AT-SPI.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     sync::{Arc, Mutex},
     time::Duration,
@@ -13,7 +13,7 @@ use atspi::{
     zbus::{self, MatchRule, MessageStream, message::Type, proxy::CacheProperties},
 };
 use freesky_api::{Point, Rect, platform::Element};
-use futures_util::{StreamExt, future::join_all};
+use futures_util::{StreamExt, future::join_all, stream::FuturesUnordered};
 use tokio::{sync::OnceCell, time::timeout};
 
 use crate::{error::Result, error::failed, windows::Window};
@@ -32,8 +32,10 @@ pub struct Accessibility {
 
 #[derive(Clone)]
 struct Tree {
+    connection: AccessibilityConnection,
     bus: zbus::Connection,
     focused: Arc<Mutex<Option<ObjectRefOwned>>>,
+    active: Arc<Mutex<Option<Front>>>,
     pids: Arc<Mutex<HashMap<String, u32>>>,
 }
 
@@ -85,16 +87,36 @@ impl Accessibility {
     /// The window that has the keyboard, according to the applications.
     pub async fn active_window(&self) -> Option<Front> {
         let tree = self.tree().await?;
-        timeout(LOOK_UP, tree.windows(None, true)).await.ok()?.into_iter().next()
+        timeout(LOOK_UP, tree.active()).await.ok()?
+    }
+
+    /// Whether any of these processes has a window that is not hidden.
+    pub async fn is_showing(&self, pids: &HashSet<u32>) -> bool {
+        let look = async {
+            let tree = self.tree().await?;
+            let windows = tree.windows(Some(pids)).await;
+            let states = join_all(windows.iter().map(|window| tree.states(&window.node))).await;
+            Some(
+                states
+                    .into_iter()
+                    .flatten()
+                    .any(|states| states.contains(State::Showing) && !states.contains(State::Iconified)),
+            )
+        };
+        // One that does not answer might well be on the screen.
+        timeout(LOOK_UP, look).await.unwrap_or(Some(true)).unwrap_or(false)
     }
 
     /// The accessible side of a window the compositor told us about.
     pub async fn window(&self, window: &Window) -> Option<Front> {
         let tree = self.tree().await?;
-        let mut found = tree.windows(window.pid, false).await;
+        let mut found = match window.pid {
+            Some(pid) => tree.windows(Some(&HashSet::from([pid]))).await,
+            None => Vec::new(),
+        };
         if found.is_empty() {
             // In a sandbox the process has another number. The title is the next best.
-            found = tree.windows(None, false).await;
+            found = tree.windows(None).await;
             found.retain(|front| front.title == window.title);
         }
         let exact = found.iter().position(|front| front.title == window.title);
@@ -117,7 +139,7 @@ impl Tree {
     async fn connect() -> Option<Self> {
         let connection = AccessibilityConnection::new().await.ok()?;
         let bus = connection.connection().clone();
-        let tree = Self { bus, focused: Arc::default(), pids: Arc::default() };
+        let tree = Self { connection, bus, focused: Arc::default(), active: Arc::default(), pids: Arc::default() };
         tree.follow_focus().await;
         Some(tree)
     }
@@ -170,23 +192,60 @@ impl Tree {
         ask.await.unwrap_or_default().into_iter().filter(|child| !child.is_null()).collect()
     }
 
-    /// Top-level windows, of one process or of all, all of them or only the active one.
-    async fn windows(&self, pid: Option<u32>, only_active: bool) -> Vec<Front> {
-        let root = ObjectRefOwned::from(atspi::ObjectRef::new(
-            "org.a11y.atspi.Registry".try_into().unwrap_or_else(|_| unreachable!("a constant")),
-            "/org/a11y/atspi/accessible/root".try_into().expect("a constant"),
-        ));
-        let apps = self.children(&root).await;
+    async fn states(&self, node: &ObjectRefOwned) -> Option<StateSet> {
+        node.as_accessible_proxy(&self.bus).await.ok()?.get_state().await.ok()
+    }
+
+    async fn active(&self) -> Option<Front> {
+        // Usually it is still the same one, and then nobody else has to be asked.
+        let last = self.active.lock().unwrap().clone();
+        if let Some(last) = last
+            && self.states(&last.node).await.is_some_and(|states| states.contains(State::Active))
+            && let Some(front) = self.front(last.node, &last.app_name, last.pid).await
+        {
+            return Some(front);
+        }
+        let is_active = async |app: ObjectRefOwned| {
+            for window in self.children(&app).await {
+                if self.states(&window).await?.contains(State::Active) {
+                    let name = app.as_accessible_proxy(&self.bus).await.ok()?.name().await.unwrap_or_default();
+                    let pid = self.pid(app.name_as_str()?).await;
+                    return self.front(window, &name, pid).await;
+                }
+            }
+            None
+        };
+        // The first that says yes: some applications are slow to say no.
+        let mut answers: FuturesUnordered<_> = self.apps().await.into_iter().map(is_active).collect();
+        while let Some(answer) = answers.next().await {
+            if answer.is_some() {
+                self.active.lock().unwrap().clone_from(&answer);
+                return answer;
+            }
+        }
+        None
+    }
+
+    async fn apps(&self) -> Vec<ObjectRefOwned> {
+        let list = async { self.connection.root_accessible_on_registry().await.ok()?.get_children().await.ok() };
+        let mut apps = list.await.unwrap_or_default();
+        apps.retain(|app| !app.is_null());
+        apps
+    }
+
+    /// Top-level windows, of some processes or of all.
+    async fn windows(&self, pids: Option<&HashSet<u32>>) -> Vec<Front> {
+        let apps = self.apps().await;
         let of_app = async |app: &ObjectRefOwned| {
             let own = self.pid(app.name_as_str()?).await;
-            if pid.is_some() && own != pid {
+            if pids.is_some_and(|pids| own.is_none_or(|own| !pids.contains(&own))) {
                 return None;
             }
             // One application that hangs must not hide all the others.
             let look = async {
                 let app_name = app.as_accessible_proxy(&self.bus).await.ok()?.name().await.unwrap_or_default();
                 let windows = self.children(app).await;
-                let fronts = join_all(windows.into_iter().map(|node| self.front(node, &app_name, own, only_active)));
+                let fronts = join_all(windows.into_iter().map(|node| self.front(node, &app_name, own)));
                 Some(fronts.await.into_iter().flatten().collect::<Vec<_>>())
             };
             timeout(Duration::from_millis(150), look).await.ok()?
@@ -194,13 +253,11 @@ impl Tree {
         join_all(apps.iter().map(of_app)).await.into_iter().flatten().flatten().collect()
     }
 
-    async fn front(&self, node: ObjectRefOwned, app: &str, pid: Option<u32>, only_active: bool) -> Option<Front> {
+    async fn front(&self, node: ObjectRefOwned, app: &str, pid: Option<u32>) -> Option<Front> {
         let proxy = node.as_accessible_proxy(&self.bus).await.ok()?;
-        if only_active && !proxy.get_state().await.ok()?.contains(State::Active) {
-            return None;
-        }
-        let title = proxy.name().await.unwrap_or_default();
-        let size = self.extents(&node).await.map_or((0.0, 0.0), |area| (area.w, area.h));
+        let (title, area) = tokio::join!(proxy.name(), self.extents(&node));
+        let title = title.unwrap_or_default();
+        let size = area.map_or((0.0, 0.0), |area| (area.w, area.h));
         drop(proxy);
         Some(Front { node, title, app_name: app.to_owned(), pid, size })
     }
@@ -391,8 +448,8 @@ pub fn inferred_origin(size: (f64, f64), displays: &[Rect]) -> Option<Point> {
     (close(panel, 0.0) || (24.0..=64.0).contains(&panel)).then(|| Point::new(display.x, display.y + panel.max(0.0)))
 }
 
-/// Everything that may name the application a process belongs to.
-pub fn names_of_process(pid: u32) -> Vec<String> {
+/// The application a process belongs to, according to its sandbox or systemd scope.
+pub fn app_ids_of_process(pid: u32) -> Vec<String> {
     let mut names = Vec::new();
     if let Ok(info) = fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info")) {
         names.extend(info.lines().find_map(|line| line.strip_prefix("name=")).map(str::to_owned));
@@ -400,10 +457,12 @@ pub fn names_of_process(pid: u32) -> Vec<String> {
     if let Ok(groups) = fs::read_to_string(format!("/proc/{pid}/cgroup")) {
         names.extend(groups.lines().filter_map(|line| app_of_scope(line.rsplit('/').next()?)));
     }
-    if let Ok(program) = fs::read_link(format!("/proc/{pid}/exe")) {
-        names.extend(program.file_name().map(|name| name.to_string_lossy().into_owned()));
-    }
     names
+}
+
+pub fn program_of_process(pid: u32) -> Option<String> {
+    let program = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(program.file_name()?.to_string_lossy().into_owned())
 }
 
 /// `app-gnome-org.gnome.Calculator-1234.scope` and the forms KDE and Flatpak use.

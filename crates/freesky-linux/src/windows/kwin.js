@@ -15,18 +15,25 @@ function report() {
     callDBus("SERVICE", "/windows", "org.freesky.Windows", "Update", JSON.stringify({ windows: windows, primary: first }));
 }
 
+// Some signals come before what they announce, such as the new stacking order.
+const again = new QTimer();
+again.singleShot = true;
+again.interval = 40;
+again.timeout.connect(report);
+function changed() { report(); again.start(); }
+
 function follow(w) {
     for (const signal of ["frameGeometryChanged", "clientGeometryChanged", "minimizedChanged", "hiddenChanged",
                           "desktopsChanged", "desktopFileNameChanged", "captionChanged"]) {
-        if (w[signal]) w[signal].connect(report);
+        if (w[signal]) w[signal].connect(changed);
     }
 }
 
 workspace.stackingOrder.forEach(follow);
-workspace.windowAdded.connect(w => { follow(w); report(); });
-workspace.windowRemoved.connect(report);
-workspace.windowActivated.connect(report);
-workspace.currentDesktopChanged.connect(report);
-if (workspace.stackingOrderChanged) workspace.stackingOrderChanged.connect(report);
-if (workspace.screenOrderChanged) workspace.screenOrderChanged.connect(report);
+workspace.windowAdded.connect(w => { follow(w); changed(); });
+workspace.windowRemoved.connect(changed);
+workspace.windowActivated.connect(changed);
+workspace.currentDesktopChanged.connect(changed);
+if (workspace.stackingOrderChanged) workspace.stackingOrderChanged.connect(changed);
+if (workspace.screenOrderChanged) workspace.screenOrderChanged.connect(changed);
 report();

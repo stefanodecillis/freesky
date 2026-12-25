@@ -41,18 +41,55 @@ class Mutter:
             for sym in order:
                 self._call(self.session, self.BUS + ".Session", "NotifyKeyboardKeysym", "(ub)", sym, down)
 
-    def nudge(self, dx, dy):
-        self._call(self.session, self.BUS + ".Session", "NotifyPointerMotionRelative", "(dd)", dx, dy)
+    def click(self, x, y):
+        """Presses the button. Letting go may no longer be possible afterwards."""
+        interface = self.BUS + ".Session"
+        for dx, dy in ((-9999.0, -9999.0), (float(x), float(y))):
+            self._call(self.session, interface, "NotifyPointerMotionRelative", "(dd)", dx, dy)
+            time.sleep(0.1)
+        self._call(self.session, interface, "NotifyPointerButton", "(ib)", 0x110, True)
 
     def stop(self):
-        self._call(self.session, self.BUS + ".Session", "Stop")
+        try:
+            self._call(self.session, self.BUS + ".Session", "Stop")
+        except self.GLib.Error:
+            pass  # Stopped along with everybody else's.
 
 
 TAB, SPACE = 0xFF09, 0x20
 
 
+def gnome_stop():
+    """Clicks the sign in the top bar that says the screen is shared."""
+    from gi.repository import Atspi
+
+    time.sleep(1)  # The bar slides in once nothing is fullscreen any more.
+    signs = [node for role, name, states, node in _controls("gnome-shell") if "haring" in name or "hared" in name]
+    box = signs[0].get_extents(Atspi.CoordType.SCREEN)
+    hands = Mutter()
+    hands.click(box.x + box.width / 2, box.y + box.height / 2)
+    time.sleep(0.5)
+    hands.stop()
+
+
+def kde_stop():
+    """Chooses the only entry in the menu of the portal's tray icon."""
+    def busctl(*args):
+        return subprocess.run(["busctl", "--user", *args], capture_output=True, text=True).stdout
+
+    names = [line.split()[0] for line in busctl("list", "--no-legend").splitlines()]
+    icon = next(name for name in names if name.startswith("org.kde.StatusNotifierItem"))
+    print("      ", icon, busctl("tree", "--list", icon).split())
+    menu = ("/MenuBar", "com.canonical.dbusmenu")
+    print("      ", busctl("call", icon, *menu, "GetLayout", "iias", "0", "--", "-1", "0")[:600])
+
+
 def _dialog():
     """The portal's dialog as a list of (role, name, states), in keyboard order."""
+    return ((role, name, states) for role, name, states, _ in _controls("portal-gnome"))
+
+
+def _controls(program):
     import gi
 
     gi.require_version("Atspi", "2.0")
@@ -62,14 +99,14 @@ def _dialog():
         if node is None or depth > 25:
             return
         states = {state.value_nick for state in node.get_state_set().get_states()}
-        yield node.get_role_name(), node.get_name() or "", states
+        yield node.get_role_name(), node.get_name() or "", states, node
         for index in range(min(node.get_child_count(), 200)):
             yield from walk(node.get_child_at_index(index), depth + 1)
 
     desktop = Atspi.get_desktop(0)
     for index in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(index)
-        if app and "portal-gnome" in (app.get_name() or ""):
+        if app and program in (app.get_name() or ""):
             for child in range(app.get_child_count()):
                 yield from walk(app.get_child_at_index(child))
 

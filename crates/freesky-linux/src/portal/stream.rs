@@ -234,7 +234,8 @@ fn run(
             return quit();
         }
         for (stream, owed) in &restart {
-            if shared.scene.excluded().is_some() && owed.borrow_mut().ask(Instant::now()) {
+            let missing = owed.borrow().since.is_some();
+            if missing && shared.scene.excluded().is_some() && owed.borrow_mut().ask(Instant::now()) {
                 let _ = stream.set_active(false);
                 let _ = stream.set_active(true);
             }

@@ -3,8 +3,8 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, RwLock, Weak,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -25,6 +25,7 @@ use crate::{
     devices::Devices,
     error::{Context, Result, failed, unsupported},
     frames::FrameSink,
+    guard::Guard,
     layout::{self, Output},
     portal::{Desktop, Portal},
     scene::Scene,
@@ -51,8 +52,6 @@ pub struct LinuxPlatform {
     apps: Arc<RwLock<Arc<Vec<App>>>>,
     bus: Option<zbus::Connection>,
     desktop: Option<Desktop>,
-    /// Ends when a capture does.
-    front: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 enum Backend {
@@ -149,7 +148,6 @@ impl LinuxPlatform {
             apps: Arc::new(RwLock::new(Arc::new(apps))),
             bus,
             desktop,
-            front: Mutex::default(),
         })
     }
 
@@ -188,9 +186,6 @@ impl LinuxPlatform {
 impl Drop for LinuxPlatform {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(front) = self.front.lock().unwrap().take() {
-            front.abort();
-        }
     }
 }
 
@@ -247,46 +242,13 @@ async fn watch_gnome(bus: zbus::Connection, takeover: Arc<Takeover>, stop: Arc<A
     }
 }
 
-/// How the capture learns that an excluded application is in front, on desktops that
-/// do not say where windows are.
-const UNKNOWN: u8 = 0;
-const CLEAR: u8 = 1;
-const COVERED: u8 = 2;
-
-async fn watch_front(accessibility: Accessibility, excluded: Vec<String>, apps: Arc<Vec<App>>, state: Weak<AtomicU8>) {
-    while let Some(state) = state.upgrade() {
-        let is_excluded = |name: &str| excluded.iter().any(|id| apps::same_app(id, name, &apps));
-        let covered = match accessibility.active_window().await {
-            Some(front) => {
-                let process = front.pid.map(accessibility::names_of_process).unwrap_or_default();
-                process.iter().chain([&front.app_name]).any(|name| is_excluded(name))
-            }
-            // Whatever is in front keeps quiet about it. If an excluded application is
-            // running, it has to be assumed that it is that one.
-            None => {
-                let running = tokio::task::spawn_blocking(running_programs).await.unwrap_or_default();
-                running.iter().any(|name| is_excluded(name))
-            }
-        };
-        state.store(if covered { COVERED } else { CLEAR }, Ordering::SeqCst);
-        drop(state);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-    }
-}
-
-fn running_programs() -> Vec<String> {
-    let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
-    let pids = processes.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
-    pids.flat_map(accessibility::names_of_process).collect()
-}
-
 struct View {
     wayland: Arc<Wayland>,
     windows: Option<Arc<dyn Windows>>,
     excluded: Vec<String>,
     apps: Arc<Vec<App>>,
     takeover: Arc<Takeover>,
-    front: Arc<AtomicU8>,
+    guard: Option<Arc<Guard>>,
 }
 
 impl Scene for View {
@@ -300,7 +262,7 @@ impl Scene for View {
         }
         match &self.windows {
             Some(windows) => Some(windows::excluded_areas(&windows.list()?, &self.excluded, &self.apps)),
-            None => (self.front.load(Ordering::SeqCst) == CLEAR).then(Vec::new),
+            None => self.guard.as_ref().is_some_and(|guard| guard.allows()).then(Vec::new),
         }
     }
 
@@ -350,25 +312,17 @@ impl Platform for LinuxPlatform {
     }
 
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>> {
-        let front = Arc::new(AtomicU8::new(UNKNOWN));
-        if self.windows.is_none() && !options.excluded_apps.is_empty() {
-            let watch = watch_front(
-                self.accessibility.clone(),
-                options.excluded_apps.clone(),
-                self.apps(),
-                Arc::downgrade(&front),
-            );
-            if let Some(old) = self.front.lock().unwrap().replace(tokio::spawn(watch)) {
-                old.abort();
-            }
-        }
+        let apps = self.apps();
+        let blind = self.windows.is_none() && !options.excluded_apps.is_empty();
+        let guard =
+            blind.then(|| Guard::start(self.accessibility.clone(), options.excluded_apps.clone(), apps.clone()));
         let view = View {
             wayland: self.wayland.clone(),
             windows: self.windows.clone(),
             excluded: options.excluded_apps,
-            apps: self.apps(),
+            apps,
             takeover: self.takeover.clone(),
-            front,
+            guard,
         };
         match &self.backend {
             Backend::Wlroots { input, capture } => {
@@ -438,8 +392,10 @@ impl Platform for LinuxPlatform {
             });
         }
         let (front, origin) = self.front().await?;
-        let names = front.pid.map(accessibility::names_of_process).unwrap_or_default();
-        let known = names.iter().chain([&front.app_name]).find_map(|name| apps::of_window(&apps, name));
+        let ids = front.pid.map(accessibility::app_ids_of_process).unwrap_or_default();
+        // A script runs as its interpreter, so what the window says comes before that.
+        let program = front.pid.and_then(accessibility::program_of_process);
+        let known = ids.iter().chain([&front.app_name]).chain(&program).find_map(|name| apps::of_window(&apps, name));
         Some(WindowInfo {
             app_id: known.map_or_else(|| front.app_name.clone(), |app| app.id.clone()),
             app_name: known.map_or_else(|| front.app_name.clone(), |app| app.name.clone()),

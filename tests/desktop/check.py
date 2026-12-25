@@ -8,6 +8,7 @@ Run it through one of the session scripts, for example:
 """
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -86,15 +87,16 @@ class Probe:
 class Target:
     count = 0
 
-    def __init__(self, *args):
+    def __init__(self, *args, python=sys.executable):
         Target.count += 1
         self.path = os.path.join(TMP, f"target-{Target.count}.log")
         open(self.path, "w").close()
         self.process = subprocess.Popen(
-            [sys.executable, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
+            [python, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
         )
         ready = until("the target window", lambda: self.events("ready"), 20)[-1]
         self.origin = ready["origin"]
+        self.size = ready["size"]
         self.scale = ready["scale"]
 
     def events(self, *kinds, since=0):
@@ -356,18 +358,181 @@ SUITES = {
 }
 
 
-def check_debug(probe, target):
-    """what the capture is doing"""
+def check_elements(probe, target):
+    """controls are found by position, with their names and roles, in time"""
+    times = []
+
+    def at(name):
+        found = probe(f"at {target.place(name)}")
+        times.append(probe.ms)
+        return found
+
+    button = until("the button", lambda: at("button"), 10)
+    # The first look has to find out which programs there are. After that it is quick.
+    times.clear()
+    assert (button["role"], button["name"], button["enabled"]) == ("button", "Press me", True), button
+    x, y = map(float, target.place("button").split())
+    box = button["bounds"]
+    assert abs(box["x"] + box["w"] / 2 - x) <= 2 and abs(box["y"] + box["h"] / 2 - y) <= 2, (box, x, y)
+    secret, entry, dead = at("secret"), at("entry"), at("dead")
+    assert secret["role"] == "password_field", secret
+    assert entry["role"] == "text_field", entry
+    assert dead["name"] == "Unavailable" and not dead["enabled"], dead
+    note(f"element_at: slowest {max(times):.1f} ms")
+    assert max(times) < 50, times
+
+
+def check_focus(probe, target):
+    """the focused control and the list of controls are right"""
+    for name, role in (("entry", "text_field"), ("secret", "password_field"), ("entry", "text_field")):
+        probe(f"click {target.place(name)}")
+        until(role, lambda: (probe("focused") or {}).get("role") == role, seen=lambda: probe("focused"))
+    found = probe("elements 50")
+    roles = {(e["role"], e["name"]) for e in found}
+    assert ("button", "Press me") in roles and "password_field" in {e["role"] for e in found}, roles
+    assert all(e["bounds"] for e in found)
+    assert len(probe("elements 2")) == 2
+
+
+def make_room():
+    """Sway keeps new windows behind one that is fullscreen."""
+    if DESKTOP == "sway":
+        subprocess.run(["swaymsg", '[app_id="org.freesky.Target"] fullscreen disable'], stdout=subprocess.DEVNULL)
+
+
+def check_window(probe, target):
+    """the active window is known, with its position only where that is known"""
+    make_room()
+    small = Target("--app-id", "org.freesky.Small", "--title", "Small one", "--windowed", "500x400")
+    try:
+        window = until("the window", lambda: (w := probe("active")) and w["title"] == "Small one" and w, 5,
+                       lambda: probe("active"))
+        note(window)
+        if DESKTOP == "gnome":
+            assert window["bounds"] is None, window
+            assert all(e["bounds"] is None for e in probe("elements 50"))
+            assert probe("at 640 400") is None
+        else:
+            assert window["app_id"] == "org.freesky.Small"
+            # GTK draws nothing around an undecorated window, so its content fills the bounds.
+            bounds = window["bounds"]
+            small.origin = [bounds["x"] + (bounds["w"] - small.size[0]) / 2, bounds["y"] + bounds["h"] - small.size[1]]
+            found = until("the button", lambda: probe(f"at {small.place('button')}"))
+            assert found["name"] == "Press me", found
+            check_click(probe, small)
+    finally:
+        small.close()
+        time.sleep(0.3)
+
+
+def colours(probe):
+    image, info = probe.picture()
+    return {color for count, color in image.getcolors(1 << 24) if count > 2000}, info
+
+
+def check_excluded(probe, target):
+    """an excluded application is never in a picture, and everything else still is"""
+    purple = (0x80, 0x00, 0xFF)
+    make_room()
+    # A program is known by its name, and this one's would be python3.
+    program = os.path.join(TMP, "keepassxc")
+    shutil.copy(os.path.realpath(sys.executable), program)
+    os.environ.setdefault("PYTHONHOME", sys.base_prefix)
+    probe("capture 30 org.keepassxc.KeePassXC")
+    until("a picture", lambda: near(max(colours(probe)[0], key=lambda c: near(c, (30, 111, 217))), (30, 111, 217)))
+    vault = Target("--app-id", "org.keepassxc.KeePassXC", "--windowed", "500x400", "--color", "8000ff", python=program)
+    try:
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            seen, info = colours(probe)
+            assert not any(near(color, purple) for color in seen), info
+            time.sleep(0.03)
+        if DESKTOP == "gnome":
+            assert info["age_ms"] > 1500, f"the capture should have paused: {info}"
+        else:
+            assert (0, 0, 0) in seen and any(near(color, (30, 111, 217)) or color != (0, 0, 0) for color in seen)
+        probe("capture 30")
+        until("the window, now that it is not excluded", lambda: any(near(c, purple) for c in colours(probe)[0]))
+        probe("capture 30 org.keepassxc.KeePassXC")
+    finally:
+        vault.close()
+    until("pictures again", lambda: any(near(c, (30, 111, 217)) for c in colours(probe)[0]) and
+          colours(probe)[1]["age_ms"] < 3000, 6, lambda: colours(probe))
+    probe("capture 30")
+
+
+def check_open(probe, target):
+    """applications open by name, and are focused when they already run"""
+    make_room()
+    probe("open Calculator")
+    window = until("the calculator", lambda: (w := probe("active")) and "alculator" in w["app_id"] and w, 15,
+                   lambda: probe("active"))
+    note(window)
+    assert probe.ask("open no such thing")["error"] == "no application called no such thing is installed"
+    if DESKTOP != "gnome":
+        probe("open org.gnome.TextEditor")
+        until("the editor", lambda: (w := probe("active")) and "TextEditor" in w["app_id"], 15)
+        probe("open calculator")
+        until("the calculator again", lambda: "alculator" in probe("active")["app_id"], 3)
+    subprocess.run(["pkill", "-f", "gnome-calculator|gnome-text-editor"], check=False)
+    time.sleep(0.5)
+
+
+def check_clipboard(probe, target):
+    """the clipboard survives typing what the keyboard does not have"""
+    probe(f"click {target.place('entry')}")
+    for step in ("press ctrl a", "type keep me", "press ctrl a", "press ctrl c", "press end"):
+        probe(step)
+    # Copying takes the application a moment, and nothing says when it is done.
+    time.sleep(0.2)
+    probe("type 你")
+    until("the character", lambda: target.text() == "keep me你", seen=target.text)
+    time.sleep(0.8)
+    probe("press ctrl a")
+    probe("press ctrl v")
+    until("the old clipboard", lambda: target.text() == "keep me", seen=target.text)
+
+
+def check_layout(probe, target):
+    """text is right on another keyboard layout, and shortcuts too"""
+    if DESKTOP == "gnome":
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.input-sources", "sources",
+                        "[('xkb', 'it'), ('xkb', 'us')]"], check=True)
+    elif DESKTOP == "kde":
+        with open(os.path.expanduser("~/.config/kxkbrc"), "w") as config:
+            config.write("[Layout]\nLayoutList=it,us\nUse=true\n")
+        subprocess.run(["busctl", "--user", "emit", "/Layouts", "org.kde.keyboard", "reloadConfig"], check=True)
+    time.sleep(1.5)
     probe(f"click {target.place('entry')}")
     probe("press ctrl a")
-    probe("press backspace")
-    probe("type Perché")
-    time.sleep(1)
-    for event in target.events("text", "key", "key-up"):
-        note([event["event"], event.get("key"), event.get("state"), event.get("text")])
+    text = "È già {più} @casa/~ [100€] zy"
+    probe(f"type {text}")
+    until("the text", lambda: target.text() == text, 10, target.text)
+    probe("press ctrl a")
+    probe("press delete")
+    until("nothing", lambda: target.text() == "", seen=target.text)
 
 
-SUITES["debug"] = [check_debug]
+def check_lost(probe, target):
+    """a session the user ends stays ended until it is asked for again"""
+    target.close()
+    getattr(approve, f"{DESKTOP}_stop")()
+    until("the pictures to end", lambda: probe("rate 0.1")["ended"])
+    for _ in range(2):
+        answer = probe.ask("move 100 100")
+        assert "the desktop session ended" in answer.get("error", ""), answer
+    agree()
+    probe("capture 30")
+    probe("move 100 100")
+    until("pictures again", lambda: colours(probe))
+
+
+SUITES |= {
+    "access": [check_elements, check_focus, check_window],
+    "apps": [check_open, check_excluded],
+    "typing": [check_clipboard, check_layout],
+    "lost": [check_lost],
+}
 
 
 def note(text):
@@ -390,8 +555,9 @@ def main():
             except Exception as error:
                 failures += 1
                 print(f"  FAIL {name}: {check.__doc__}: {error}", flush=True)
-                if not isinstance(error, AssertionError):
-                    traceback.print_exc()
+                traceback.print_tb(error.__traceback__)
+                if probe.process.poll() is not None:
+                    break
                 probe.ask("release")
     if target:
         target.close()

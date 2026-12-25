@@ -1,16 +1,20 @@
 //! Lending the clipboard to a character that cannot be typed, and giving it back.
 
 use std::{
+    collections::HashMap,
     io::Read,
     os::fd::OwnedFd,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use ashpd::desktop::{
-    Session,
-    clipboard::{Clipboard as ClipboardPortal, SetSelectionOptions},
-    remote_desktop::RemoteDesktop,
+use ashpd::{
+    desktop::{
+        Session,
+        clipboard::{Clipboard as ClipboardPortal, SetSelectionOptions},
+        remote_desktop::RemoteDesktop,
+    },
+    zbus::wire::{ObjectPath, Variant},
 };
 use async_trait::async_trait;
 use futures_util::{StreamExt, stream};
@@ -142,11 +146,16 @@ impl PortalClipboard {
         let task = tokio::spawn({
             let (portal, session, state, reads) = (portal.clone(), session.clone(), state.clone(), reads.clone());
             async move {
-                let Ok(owners) = portal.receive_selection_owner_changed::<RemoteDesktop>().await else { return };
+                // Not through ashpd: GNOME wraps the list of types in a structure, which it
+                // does not expect and then drops the whole signal for.
+                let Ok(owners) = portal.receive_signal("SelectionOwnerChanged").await else { return };
                 let Ok(transfers) = portal.receive_selection_transfer::<RemoteDesktop>().await else { return };
-                let owners = owners.map(|(_, change)| {
-                    let ours = change.session_is_owner().unwrap_or(false);
-                    Notice::Owner { ours, types: change.mime_types().to_vec() }
+                let owners = owners.map(|message| {
+                    let body = message.body();
+                    let details: Option<(ObjectPath, HashMap<&str, Variant>)> = body.deserialize().ok();
+                    let details = details.map(|(_, details)| details).unwrap_or_default();
+                    let ours = matches!(details.get("session_is_owner"), Some(Variant::Bool(true)));
+                    Notice::Owner { ours, types: details.get("mime_types").map(strings).unwrap_or_default() }
                 });
                 let transfers = transfers.map(|(_, kind, serial)| Notice::Transfer { kind, serial });
                 let mut notices = stream::select(owners.boxed(), transfers.boxed());
@@ -181,12 +190,53 @@ impl PortalClipboard {
         let _ = self.portal.request(&self.session, Default::default()).await;
     }
 
+    /// Remembers what is on the clipboard, unless that is our own text.
+    async fn save(&self) {
+        let (theirs, serving, lending) = {
+            let state = self.state.lock().unwrap();
+            (state.theirs.clone(), state.serving.clone(), state.saved.is_some())
+        };
+        let mut contents = Contents::new();
+        if theirs.is_empty() {
+            if lending {
+                return;
+            }
+            // Nobody else owns it, so it is still what we gave back last time.
+            contents = serving;
+        }
+        for kind in worth_saving(&theirs) {
+            let read = self.portal.selection_read(&self.session, kind).await;
+            if let Ok(fd) = read
+                && let Ok(Some(data)) = tokio::task::spawn_blocking(move || read_pipe(fd.into())).await
+            {
+                contents.push((kind.clone(), data));
+            }
+        }
+        self.state.lock().unwrap().saved = Some(contents);
+    }
+
     async fn serve(&self, contents: Contents) -> Result<()> {
         let types: Vec<String> = contents.iter().map(|(kind, _)| kind.clone()).collect();
         let types: Vec<&str> = types.iter().map(String::as_str).collect();
-        self.state.lock().unwrap().serving = contents;
+        {
+            let mut state = self.state.lock().unwrap();
+            state.serving = contents;
+            // Ours from here on, unless we hear otherwise.
+            state.theirs.clear();
+        }
         let options = SetSelectionOptions::default().set_mime_types(&types);
         self.portal.set_selection(&self.session, options).await.context("the desktop did not lend its clipboard")
+    }
+}
+
+/// Every text in a value, however deep.
+fn strings(value: &Variant) -> Vec<String> {
+    match value {
+        Variant::Str(text) => vec![text.to_string()],
+        Variant::Variant(inner) => strings(inner),
+        Variant::Array(items) => items.iter().flat_map(strings).collect(),
+        Variant::Structure(parts) => parts.fields().iter().flat_map(strings).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -198,28 +248,18 @@ pub async fn write_pipe(fd: OwnedFd, data: Arc<[u8]>) -> bool {
 #[async_trait]
 impl Clipboard for PortalClipboard {
     async fn offer(&self, text: &str) -> Result<()> {
-        let (known, theirs, serving) = {
-            let state = self.state.lock().unwrap();
-            (state.saved.is_some(), state.theirs.clone(), state.serving.clone())
-        };
-        if !known {
-            // No other owner means it is still what we gave back last time.
-            let mut saved = if theirs.is_empty() { serving } else { Contents::new() };
-            for kind in worth_saving(&theirs) {
-                let read = self.portal.selection_read(&self.session, kind).await;
-                if let Ok(fd) = read
-                    && let Ok(Some(data)) = tokio::task::spawn_blocking(move || read_pipe(fd.into())).await
-                {
-                    saved.push((kind.clone(), data));
-                }
+        // An application may still be busy copying something, and take the clipboard back.
+        for _ in 0..3 {
+            self.save().await;
+            let before = self.reads.count();
+            self.serve(text_contents(text)).await?;
+            // Mutter keeps a copy of every new clipboard and always reads it first, however
+            // busy it is.
+            self.reads.settle(before, Duration::from_secs(1)).await;
+            if self.state.lock().unwrap().theirs.is_empty() {
+                break;
             }
-            self.state.lock().unwrap().saved = Some(saved);
         }
-        let before = self.reads.count();
-        self.serve(text_contents(text)).await?;
-        // Mutter keeps a copy of every new clipboard and always reads it first, however
-        // busy it is.
-        self.reads.settle(before, Duration::from_secs(1)).await;
         Ok(())
     }
 
@@ -256,6 +296,14 @@ mod tests {
         std::io::Write::write_all(&mut writer, b"copied").unwrap();
         drop(writer);
         assert_eq!(read_pipe(reader.into()).as_deref(), Some(&b"copied"[..]));
+    }
+
+    #[test]
+    fn types_are_found_in_either_form() {
+        let plain = Variant::from(vec!["text/plain", "text/html"]);
+        let wrapped = Variant::from((vec!["text/plain", "text/html"],));
+        assert_eq!(strings(&plain), ["text/plain", "text/html"]);
+        assert_eq!(strings(&wrapped), strings(&plain));
     }
 
     #[tokio::test]
