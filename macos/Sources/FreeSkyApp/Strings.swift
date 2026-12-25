@@ -47,22 +47,20 @@ public enum Strings {
         public static let allowOnce = "Allow Once"
         public static let waitingBriefMoment = "Review before responding"
 
-        public static func riskCategoryName(_ risk: Risk) -> String {
+        public static func explanationLine(_ risk: Risk) -> String {
+            let label: String
             switch risk {
-            case .observe: return "Observe"
-            case .navigate: return "Navigate"
-            case .edit: return "Edit"
-            case .communicate: return "Communicate"
-            case .delete: return "Delete"
-            case .purchase: return "Purchase"
-            case .credential: return "Credential"
-            case .security: return "Security"
-            case .privileged: return "Administrator"
+            case .observe: label = "observing"
+            case .navigate: label = "navigating"
+            case .edit: label = "editing"
+            case .communicate: label = "communicating"
+            case .delete: label = "deleting"
+            case .purchase: label = "purchasing"
+            case .credential: label = "using credentials"
+            case .security: label = "changing security settings"
+            case .privileged: label = "an administrator action"
             }
-        }
-
-        public static func categoryLine(_ risk: Risk) -> String {
-            "Category: \(riskCategoryName(risk))"
+            return "Counts as \(label). You decide this in Settings, Safety."
         }
     }
 
@@ -183,8 +181,15 @@ public enum Strings {
         public enum Privacy {
             public static let excludedAppsHeading = "Excluded applications"
             public static let excludedAppsHint = "These apps are left out of screen capture and never typed into."
+            public static let chooseApplication = "Choose application..."
+            public static let chooseApplicationTitle = "Choose an application to exclude"
+            public static let searchApplications = "Search applications..."
+            public static let runningBadge = "Running"
+            public static let noMatchingApps = "No matching applications found."
+            public static let addByIdentifier = "Add by bundle identifier"
             public static let bundleIdPlaceholder = "Bundle ID (e.g. com.example.App)"
             public static let addApp = "Add"
+            public static let done = "Done"
             public static let removeApp = "Remove excluded app"
             public static let memoryHeading = "Memory"
             public static let rememberToggle = "Remember context across sessions"

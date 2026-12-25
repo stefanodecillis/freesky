@@ -52,9 +52,10 @@ public struct ConfirmationCardView: View {
                     .foregroundStyle(palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(Strings.Confirmation.categoryLine(confirmation.risk))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(accent)
+                Text(Strings.Confirmation.explanationLine(confirmation.risk))
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Divider()
                     .overlay(palette.separator)
@@ -101,7 +102,7 @@ public struct ConfirmationCardView: View {
                             .padding(.vertical, 7)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(accent)
+                                    .fill(Color.accentColor)
                             )
                     }
                     .buttonStyle(.plain)

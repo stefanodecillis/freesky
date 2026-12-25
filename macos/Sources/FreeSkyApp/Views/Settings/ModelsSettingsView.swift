@@ -219,7 +219,7 @@ struct ModelsSettingsView: View {
                         Text(Strings.Settings.Models.noneOption).tag("")
                     }
                     ForEach(providerIds, id: \.self) { id in
-                        Text(id).tag(id)
+                        Text(ProviderPreset.displayName(for: id)).tag(id)
                     }
                 }
                 .labelsHidden()
@@ -309,9 +309,11 @@ struct ModelsSettingsView: View {
             set: { keyDrafts[provider.id] = $0 }
         )
 
+        let displayName = ProviderPreset.displayName(for: provider.id)
+
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(provider.id)
+                Text(displayName)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(palette.primaryText)
 
@@ -339,7 +341,7 @@ struct ModelsSettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .accessibilityLabel("\(Strings.Settings.Models.removeProvider) \(provider.id)")
+                .accessibilityLabel("\(Strings.Settings.Models.removeProvider) \(displayName)")
             }
 
             Text(provider.baseUrl)

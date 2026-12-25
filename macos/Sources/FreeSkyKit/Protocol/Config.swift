@@ -175,13 +175,12 @@ public struct Voice: Codable, Equatable, Hashable, Sendable {
 }
 
 public struct Privacy: Codable, Equatable, Hashable, Sendable {
+    /// Matches `Privacy::default()` for `cfg!(target_os = "macos")` in `crates/freesky-api/src/config.rs`.
     public static let defaultExcludedApps: [String] = [
         "com.1password.1password",
         "com.apple.Passwords",
         "com.bitwarden.desktop",
-        "org.keepassxc.KeePassXC",
-        "org.gnome.seahorse.Application",
-        "org.gnome.World.Secrets",
+        "org.keepassxc.keepassxc",
     ]
 
     public var excludedApps: [String]

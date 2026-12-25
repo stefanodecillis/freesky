@@ -116,4 +116,8 @@ public enum ProviderPreset: String, CaseIterable, Identifiable, Sendable {
     public static func matching(providerId: String) -> ProviderPreset? {
         ProviderPreset(rawValue: providerId.lowercased())
     }
+
+    public static func displayName(for providerId: String) -> String {
+        matching(providerId: providerId)?.displayName ?? providerId
+    }
 }
