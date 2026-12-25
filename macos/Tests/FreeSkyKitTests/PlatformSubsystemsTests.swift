@@ -1172,4 +1172,154 @@ final class PlatformSubsystemsTests: XCTestCase {
             XCTAssertTrue(reader.readStaticValueCalls.isEmpty)
         }
     }
+
+    func testWindowAtSelectorOrderingOverlaysTransparencyAndOwnWindows() throws {
+        let ownPID: Int32 = 4242
+        let notesPID: Int32 = 1001
+        let vaultPID: Int32 = 2002
+        let statusBarPID: Int32 = 99
+
+        let appDirectory: [Int32: (bundleID: String, appName: String)] = [
+            notesPID: ("com.apple.Notes", "Notes"),
+            vaultPID: ("com.1password.1password", "1Password"),
+            statusBarPID: ("com.apple.controlcenter", "Control Center"),
+        ]
+        var resolvedPIDs: [Int32] = []
+        let resolve: (Int32) -> (bundleID: String, appName: String)? = { pid in
+            resolvedPIDs.append(pid)
+            return appDirectory[pid]
+        }
+
+        let overlay = DesktopWindowCandidate(
+            windowID: 900,
+            ownerPID: ownPID,
+            ownerName: "FreeSky",
+            bounds: Rect(x: 0, y: 0, w: 1512, h: 982),
+            layer: 3,
+            alpha: 1.0
+        )
+        let invisibleHelper = DesktopWindowCandidate(
+            windowID: 901,
+            ownerPID: notesPID,
+            ownerName: "Notes",
+            bounds: Rect(x: 0, y: 0, w: 1512, h: 982),
+            layer: 0,
+            alpha: 0.0
+        )
+        let statusBar = DesktopWindowCandidate(
+            windowID: 902,
+            ownerPID: statusBarPID,
+            ownerName: "Control Center",
+            bounds: Rect(x: 0, y: 0, w: 1512, h: 32),
+            layer: 25,
+            alpha: 1.0
+        )
+        let ownPanel = DesktopWindowCandidate(
+            windowID: 903,
+            ownerPID: ownPID,
+            ownerName: "FreeSky",
+            title: "",
+            bounds: Rect(x: 1080, y: 40, w: 420, h: 160),
+            layer: 3,
+            alpha: 1.0
+        )
+        let ownConfirmation = DesktopWindowCandidate(
+            windowID: 904,
+            ownerPID: ownPID,
+            ownerName: "FreeSky",
+            title: "Confirm action",
+            bounds: Rect(x: 550, y: 120, w: 410, h: 220),
+            layer: 1000,
+            alpha: 1.0
+        )
+        let vaultFloating = DesktopWindowCandidate(
+            windowID: 905,
+            ownerPID: vaultPID,
+            ownerName: "1Password",
+            title: "Quick Access",
+            bounds: Rect(x: 300, y: 200, w: 500, h: 300),
+            layer: 8,
+            alpha: 1.0
+        )
+        let notesWindow = DesktopWindowCandidate(
+            windowID: 906,
+            ownerPID: notesPID,
+            ownerName: "Notes",
+            title: "Scratch",
+            bounds: Rect(x: 100, y: 80, w: 900, h: 700),
+            layer: 0,
+            alpha: 1.0
+        )
+        let wallpaper = DesktopWindowCandidate(
+            windowID: 907,
+            ownerPID: 50,
+            ownerName: "Dock",
+            bounds: Rect(x: 0, y: 0, w: 1512, h: 982),
+            layer: -2_147_483_623,
+            alpha: 1.0
+        )
+
+        let stack = [overlay, invisibleHelper, statusBar, ownConfirmation, ownPanel, vaultFloating, notesWindow, wallpaper]
+        let ignored: Set<UInt32> = [overlay.windowID]
+
+        // 1. Point over Notes (covered by click-through overlay and invisible helper) returns Notes.
+        let hitNotes = try XCTUnwrap(WindowAtSelector.selectWindow(
+            at: Point(x: 150, y: 150),
+            from: stack,
+            ownPID: ownPID,
+            ignoredWindowIDs: ignored,
+            resolveAppInfo: resolve
+        ))
+        XCTAssertEqual(hitNotes.appId, "com.apple.Notes")
+        XCTAssertEqual(hitNotes.appName, "Notes")
+        XCTAssertEqual(hitNotes.title, "Scratch")
+        XCTAssertEqual(hitNotes.bounds, notesWindow.bounds)
+
+        // 2. Point where 1Password floating panel sits above Notes returns 1Password (front to back).
+        let hitVault = try XCTUnwrap(WindowAtSelector.selectWindow(
+            at: Point(x: 400, y: 300),
+            from: stack,
+            ownPID: ownPID,
+            ignoredWindowIDs: ignored,
+            resolveAppInfo: resolve
+        ))
+        XCTAssertEqual(hitVault.appId, "com.1password.1password")
+        XCTAssertEqual(hitVault.title, "Quick Access")
+
+        // 3. Point over FreeSky's own floating panel returns FreeSky with default bundle ID even without NSRunningApplication.
+        let hitPanel = try XCTUnwrap(WindowAtSelector.selectWindow(
+            at: Point(x: 1200, y: 100),
+            from: stack,
+            ownPID: ownPID,
+            ignoredWindowIDs: ignored,
+            resolveAppInfo: resolve
+        ))
+        XCTAssertEqual(hitPanel.appId, "io.github.freesky.FreeSky")
+        XCTAssertEqual(hitPanel.bounds, ownPanel.bounds)
+
+        // 4. Point over FreeSky's confirmation panel (screenSaver layer 1000) returns FreeSky.
+        let hitConfirm = try XCTUnwrap(WindowAtSelector.selectWindow(
+            at: Point(x: 700, y: 200),
+            from: stack,
+            ownPID: ownPID,
+            ignoredWindowIDs: ignored,
+            resolveAppInfo: resolve
+        ))
+        XCTAssertEqual(hitConfirm.appId, "io.github.freesky.FreeSky")
+        XCTAssertEqual(hitConfirm.title, "Confirm action")
+
+        // 5. Point over empty desktop / status bar only (layer 25 + negative wallpaper) returns nil.
+        let hitDesktop = WindowAtSelector.selectWindow(
+            at: Point(x: 20, y: 10),
+            from: stack,
+            ownPID: ownPID,
+            ignoredWindowIDs: ignored,
+            resolveAppInfo: resolve
+        )
+        XCTAssertNil(hitDesktop)
+
+        // 6. window_at routes through the concurrent lookup lane.
+        XCTAssertEqual(HostRequestLane.lane(for: .windowAt(at: Point(x: 5, y: 6))), .concurrent)
+        XCTAssertFalse(resolvedPIDs.contains(statusBarPID), "Filtered chrome layers must not trigger app lookups")
+    }
 }

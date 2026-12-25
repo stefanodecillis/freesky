@@ -15,7 +15,7 @@ for the permissions again: remove FreeSky from the lists in System Settings, the
 | Open `FreeSky.app` | A menu bar icon and the setup window. No Dock icon. |
 | Choose a provider and model, paste a key, click **Test** | "Connected" and a time |
 | **Grant** Screen Recording and Accessibility in System Settings | Both turn to "Granted" within a second, without a restart |
-| Finish | The panel at the top right says "Listening". The menu bar icon turns red. |
+| Finish | The panel at the top right says "Ready". The menu bar icon turns red. |
 
 ## 2. Can you stop it? Do this before anything else
 
@@ -36,7 +36,7 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | Do | Expect |
 |---|---|
 | After a stop, ask: *Open Calculator* | It starts again by itself |
-| Type half a sentence, press Stop, hide the panel, open it with Control+Space | Your half sentence is still there |
+| While a task runs, type half a sentence, press Stop, hide the panel, open it with Control+Space | Your half sentence is still there |
 | Correct it while it works: *no, use the other note* | It changes course |
 | Ask: *Show me where the search field in Finder is* | It draws and explains, and does not click. Clicks pass through the drawings. |
 | Hide the panel while nothing runs | The red icon goes away |
@@ -48,24 +48,24 @@ Make a scratch file in Finder and ask FreeSky to delete it.
 | Do | Expect |
 |---|---|
 | Wait for the card | It names the step in the first line. "Don't Allow" is the blue button. |
-| Press Return at once, before reading | Nothing happens for the first 0.4 seconds |
+| Click a button or press Return at once, before reading | Nothing happens for the first 0.4 seconds ("Review before responding") |
 | **Don't Allow** | The file is still there. "You did not allow this step." |
-| Open Settings, Safety while a task runs | The controls are locked, and one line says why |
+| Leave Settings, Safety open, then start a task | The controls are locked, and one line says: "Cannot be changed while the agent is working. Take over or press Stop first." |
 
 ## 5. Private applications
 
-Add Calculator under Settings, Privacy, hide it with Command+H, then start a session.
+Add Calculator under Settings, Privacy (**Choose application...**), hide Calculator with Command+H, then start a new session.
 
 | Do | Expect |
 |---|---|
 | Bring Calculator to the front and ask what is on the screen | It cannot describe Calculator |
-| Ask it to type into Calculator | It is refused |
+| Ask it to type into Calculator | It is refused: "It was meant for an application you have excluded." |
 
 ## 6. Voice, if you have a voice model
 
 | Do | Expect |
 |---|---|
-| Command+D, then speak a small task | It hears you and starts |
+| Press Command+D in the panel (or click the microphone button), then speak a small task | The panel says "Listening"; it hears you and starts |
 | Hide the panel while speaking | It keeps listening, and the icon stays red |
 | Talk over a spoken reply | It goes quiet at once and does not hear itself |
 

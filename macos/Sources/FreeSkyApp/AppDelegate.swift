@@ -62,11 +62,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         envObserver.start()
         self.captureObserver = envObserver
 
+        let overlayWindowRegistry = IgnoredWindowRegistry()
         let input = InputController(backend: SystemInputBackend(), layout: layoutProvider)
         let dispatcher = HostDispatcher(
             capture: capture,
             input: input,
-            accessibility: SystemAccessibilityBackend(),
+            accessibility: SystemAccessibilityBackend(ignoredWindowRegistry: overlayWindowRegistry),
             audio: SystemAudioBackend(),
             permissions: permissions,
             secrets: KeychainSecretStore(),
@@ -123,7 +124,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let panel = FloatingPanelController(viewModel: vm, tracker: windowTracker)
         let confirmation = ConfirmationWindowController(viewModel: vm, tracker: windowTracker)
-        let overlay = OverlayWindowController(viewModel: vm)
+        let overlay = OverlayWindowController(viewModel: vm, ignoredWindowRegistry: overlayWindowRegistry)
         let statusBar = StatusBarController(viewModel: vm)
         let settings = SettingsWindowController(viewModel: vm, tracker: windowTracker)
         let firstRun = FirstRunWindowController(viewModel: vm, tracker: windowTracker)

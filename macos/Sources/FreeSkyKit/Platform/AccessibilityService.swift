@@ -417,8 +417,125 @@ public enum AccessibilityLookup {
     }
 }
 
+/// Thread-safe registry of CGWindowIDs for FreeSky's click-through overlay windows so
+/// `window_at` skips them and sees the real window underneath.
+public final class IgnoredWindowRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var windowIDs: Set<UInt32> = []
+
+    public init() {}
+
+    public func set(_ ids: Set<UInt32>) {
+        lock.withLock { windowIDs = ids }
+    }
+
+    public func snapshot() -> Set<UInt32> {
+        lock.withLock { windowIDs }
+    }
+}
+
+/// Snapshot of one on-screen window entry from `CGWindowListCopyWindowInfo`.
+public struct DesktopWindowCandidate: Equatable, Sendable {
+    public let windowID: UInt32
+    public let ownerPID: Int32
+    public let ownerName: String
+    public let title: String
+    public let bounds: Rect
+    public let layer: Int
+    public let alpha: Double
+    public let bundleID: String
+
+    public init(
+        windowID: UInt32,
+        ownerPID: Int32,
+        ownerName: String,
+        title: String = "",
+        bounds: Rect,
+        layer: Int = 0,
+        alpha: Double = 1.0,
+        bundleID: String = ""
+    ) {
+        self.windowID = windowID
+        self.ownerPID = ownerPID
+        self.ownerName = ownerName
+        self.title = title
+        self.bounds = bounds
+        self.layer = layer
+        self.alpha = alpha
+        self.bundleID = bundleID
+    }
+}
+
+/// Pure front-to-back window selector for `window_at`.
+public enum WindowAtSelector {
+    public static let defaultOwnBundleID = "io.github.freesky.FreeSky"
+
+    /// Returns the topmost ordinary window containing `point`, including FreeSky's own panels
+    /// and dialogs, while skipping fully transparent windows, desktop elements, system status
+    /// bars, and FreeSky's click-through overlay windows.
+    public static func selectWindow(
+        at point: Point,
+        from candidates: [DesktopWindowCandidate],
+        ownPID: Int32,
+        ownBundleID: String = defaultOwnBundleID,
+        ignoredWindowIDs: Set<UInt32> = [],
+        resolveAppInfo: (Int32) -> (bundleID: String, appName: String)? = { _ in nil }
+    ) -> WindowInfo? {
+        for candidate in candidates {
+            if ignoredWindowIDs.contains(candidate.windowID) {
+                continue
+            }
+            if candidate.alpha <= 0.0 {
+                continue
+            }
+            guard candidate.bounds.w > 0, candidate.bounds.h > 0, candidate.bounds.contains(point) else {
+                continue
+            }
+            if candidate.layer < 0 {
+                continue
+            }
+
+            let isOwnProcess = candidate.ownerPID == ownPID
+            if !isOwnProcess {
+                // Ordinary app windows (0), floating/modal/utility panels (1..<20), and app popup
+                // menus (101); skip Dock/MenuBar/StatusBar/ScreenSaver chrome layers.
+                let isOrdinaryLayer = (0..<20).contains(candidate.layer) || candidate.layer == 101
+                guard isOrdinaryLayer else { continue }
+            }
+
+            let resolved = resolveAppInfo(candidate.ownerPID)
+            let rawBundleID = nonEmpty(resolved?.bundleID) ?? nonEmpty(candidate.bundleID) ?? ""
+            let appName = nonEmpty(resolved?.appName) ?? nonEmpty(candidate.ownerName) ?? ""
+
+            if !isOwnProcess && rawBundleID.isEmpty && candidate.ownerName == "WindowServer" {
+                continue
+            }
+
+            let appID = isOwnProcess
+                ? (rawBundleID.isEmpty ? ownBundleID : rawBundleID)
+                : rawBundleID
+
+            return WindowInfo(
+                appId: appID,
+                appName: appName,
+                title: candidate.title,
+                bounds: candidate.bounds
+            )
+        }
+        return nil
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
 public protocol AccessibilityBackend: Sendable {
     func activeWindow() async -> WindowInfo?
+    func windowAt(_ point: Point) async -> WindowInfo?
     func elementAt(_ point: Point) async -> Element?
     func focusedElement() async -> Element?
     func elements(limit: Int) async -> [Element]
@@ -630,8 +747,11 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
     private static let maxTreeDepth = 16
 
     private let reader = SystemAXNodeReader()
+    private let ignoredWindowRegistry: IgnoredWindowRegistry
 
-    public init() {}
+    public init(ignoredWindowRegistry: IgnoredWindowRegistry = IgnoredWindowRegistry()) {
+        self.ignoredWindowRegistry = ignoredWindowRegistry
+    }
 
     public func activeWindow() async -> WindowInfo? {
         guard AXIsProcessTrusted() else { return nil }
@@ -669,6 +789,59 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         }
         let (title, bounds) = reader.copyWindowTitleAndBounds(windowElement, timeout: remaining2)
         return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: title, bounds: bounds)
+    }
+
+    public func windowAt(_ point: Point) async -> WindowInfo? {
+        guard let rawList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+
+        let candidates: [DesktopWindowCandidate] = rawList.compactMap { entry in
+            guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let cgRect = CGRect(dictionaryRepresentation: boundsDict),
+                  let windowNumber = entry[kCGWindowNumber as String] as? NSNumber,
+                  let ownerPID = entry[kCGWindowOwnerPID as String] as? NSNumber else {
+                return nil
+            }
+            let ownerName = entry[kCGWindowOwnerName as String] as? String ?? ""
+            let title = entry[kCGWindowName as String] as? String ?? ""
+            let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+            let rect = Rect(
+                x: Double(cgRect.origin.x),
+                y: Double(cgRect.origin.y),
+                w: Double(cgRect.size.width),
+                h: Double(cgRect.size.height)
+            )
+            return DesktopWindowCandidate(
+                windowID: windowNumber.uint32Value,
+                ownerPID: ownerPID.int32Value,
+                ownerName: ownerName,
+                title: title,
+                bounds: rect,
+                layer: layer,
+                alpha: alpha
+            )
+        }
+
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let ownBundleID = Bundle.main.bundleIdentifier ?? WindowAtSelector.defaultOwnBundleID
+        let ignored = ignoredWindowRegistry.snapshot()
+
+        return WindowAtSelector.selectWindow(
+            at: point,
+            from: candidates,
+            ownPID: ownPID,
+            ownBundleID: ownBundleID,
+            ignoredWindowIDs: ignored,
+            resolveAppInfo: { pid in
+                guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+                return (bundleID: app.bundleIdentifier ?? "", appName: app.localizedName ?? "")
+            }
+        )
     }
 
     public func elementAt(_ point: Point) async -> Element? {
