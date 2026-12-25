@@ -1,6 +1,7 @@
 //! Turns one validated action into single input events and sends each through the gate.
 
 use std::{
+    collections::BTreeMap,
     sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
@@ -17,6 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{
     Events,
     gate::{Gate, Ticket},
+    safety::Line,
 };
 
 const MAX_TEXT: usize = 10_000;
@@ -36,9 +38,16 @@ pub(crate) struct Executor {
     own_windows: RwLock<Vec<Rect>>,
     /// Held for one whole action, so that a release can never land inside the next one.
     hands: tokio::sync::Mutex<Hands>,
-    /// What was typed since the last Enter, so a command split over several calls is judged whole.
-    /// It belongs to the application it was typed into.
-    line: Mutex<(Option<String>, String)>,
+    lines: Mutex<Lines>,
+}
+
+/// What is on the line of each shell since its last Enter, so that a command split over
+/// several calls is judged whole.
+#[derive(Default)]
+struct Lines {
+    /// The shell that has the keyboard, if one has.
+    current: Option<String>,
+    known: BTreeMap<String, Line>,
 }
 
 #[derive(Default)]
@@ -129,7 +138,7 @@ impl Executor {
             events,
             own_windows: RwLock::default(),
             hands: tokio::sync::Mutex::default(),
-            line: Mutex::default(),
+            lines: Mutex::default(),
         }
     }
 
@@ -148,17 +157,20 @@ impl Executor {
         self.own_windows.read().unwrap().iter().any(same)
     }
 
-    /// Starts afresh if another application has the keyboard now.
-    pub fn typed_line(&self, app_id: Option<&str>) -> String {
-        let mut line = self.line.lock().unwrap();
-        if line.0.as_deref() != app_id {
-            *line = (app_id.map(String::from), String::new());
-        }
-        line.1.clone()
+    /// The line of the shell that has the keyboard now. What is typed next belongs to it.
+    pub fn line(&self, shell: Option<String>) -> Line {
+        let mut lines = self.lines.lock().unwrap();
+        lines.current = shell;
+        lines.current.as_ref().and_then(|shell| lines.known.get(shell)).cloned().unwrap_or_default()
     }
 
-    pub fn forget_typed(&self) {
-        *self.line.lock().unwrap() = Default::default();
+    /// Something other than the keyboard has put text there.
+    pub fn line_is_unseen(&self, shell: String) {
+        self.lines.lock().unwrap().known.entry(shell).or_default().unseen = true;
+    }
+
+    pub fn forget_lines(&self) {
+        *self.lines.lock().unwrap() = Lines::default();
     }
 
     /// Lets go of everything, after any event still being delivered.
@@ -245,11 +257,7 @@ impl Executor {
             }
             Action::Type { text } => {
                 for grapheme in text.graphemes(true) {
-                    match grapheme {
-                        "\n" | "\r\n" | "\r" => self.tap(ticket, "enter").await?,
-                        "\t" => self.tap(ticket, "tab").await?,
-                        _ => self.send(ticket, InputEvent::Text { grapheme: grapheme.into() }).await?,
-                    }
+                    self.send(ticket, InputEvent::Text { grapheme: grapheme.into() }).await?;
                     self.pause(ticket, typing_pause(speed)).await?;
                 }
                 Ok(())
@@ -315,11 +323,6 @@ impl Executor {
         self.send(ticket, InputEvent::Key { key: key.into(), down }).await
     }
 
-    async fn tap(&self, ticket: Ticket, key: &str) -> Result<(), Halt> {
-        self.key(ticket, key, true).await?;
-        self.key(ticket, key, false).await
-    }
-
     /// The windows may have moved since the action was checked.
     fn not_in_own_window(&self, at: Point) -> Result<(), Halt> {
         if self.in_own_window(at) { Err(Halt::Refused(OWN_WINDOW.into())) } else { Ok(()) }
@@ -359,27 +362,41 @@ impl Executor {
     }
 
     fn remember_typed(&self, action: &Action) {
-        let line = &mut self.line.lock().unwrap().1;
+        let mut lines = self.lines.lock().unwrap();
+        let Some(shell) = lines.current.clone() else { return };
+        let line = lines.known.entry(shell).or_default();
         match action {
-            Action::Type { text } => {
-                line.push_str(text);
-                if let Some(end) = line.rfind(['\n', '\r']) {
-                    line.drain(..=end);
-                }
-            }
-            Action::Keypress { keys } => match keys.as_slice() {
-                [key] if key.chars().count() == 1 => line.push_str(key),
-                [key] if key == "space" => line.push(' '),
-                [key] if key == "backspace" => {
-                    line.pop();
-                }
-                // Moving within the line does not change what it says.
-                [key] if ["left", "right", "home", "end", "shift"].contains(&key.as_str()) => {}
-                _ => line.clear(),
-            },
-            Action::OpenApp { .. } => line.clear(),
+            Action::Type { text } => line.text.push_str(text),
+            Action::Keypress { keys } => follow_keys(line, keys),
             _ => {}
         }
+        if line.text.len() > MAX_TEXT {
+            *line = Line { text: String::new(), unseen: true };
+        }
+    }
+}
+
+/// What a combination does to the line of a shell. Whatever is not known to leave it
+/// alone may have changed it: a paste, the history, a completion.
+fn follow_keys(line: &mut Line, keys: &[String]) {
+    let keys: Vec<String> =
+        keys.iter().map(|key| if key.chars().count() == 1 { key.clone() } else { key.to_lowercase() }).collect();
+    let mut keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    keys.sort_by_key(|key| (!["ctrl", "mod", "alt", "super", "shift"].contains(key), *key));
+    match keys.as_slice() {
+        // Enter sends it off, and Control+C throws it away. `mod` may be Command, which copies.
+        [.., "enter"] | ["ctrl", "c" | "j" | "m" | "o"] | ["mod", "j" | "m" | "o"] => *line = Line::default(),
+        ["space"] => line.text.push(' '),
+        [key] | ["shift", key] if key.chars().count() == 1 => line.text.push_str(key),
+        ["backspace"] => drop(line.text.pop()),
+        ["ctrl", "u"] if !line.unseen => line.text.clear(),
+        ["left" | "right" | "home" | "end" | "delete"] => line.unseen |= !line.text.is_empty(),
+        ["ctrl" | "alt" | "shift" | "super" | "mod" | "escape" | "caps_lock" | "print_screen"]
+        | ["ctrl", "l"]
+        | ["mod" | "super", "c"]
+        | ["ctrl", "shift", "c"]
+        | ["shift", "page_up" | "page_down"] => {}
+        _ => line.unseen = true,
     }
 }
 
@@ -417,4 +434,50 @@ fn typing_pause(speed: ActionSpeed) -> Duration {
         ActionSpeed::Balanced => 4,
         ActionSpeed::Fast => 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_known_only_while_we_type_it() {
+        let after = |start: &Line, combinations: &[&str]| {
+            let mut line = start.clone();
+            for keys in combinations {
+                follow_keys(&mut line, &keys.split('+').map(String::from).collect::<Vec<_>>());
+            }
+            line
+        };
+        let empty = Line::default();
+        assert_eq!(
+            after(&empty, &["l", "x", "backspace", "s", "space", "shift+A"]),
+            Line { text: "ls A".into(), unseen: false }
+        );
+        for keys in [
+            "up",
+            "down",
+            "tab",
+            "ctrl+r",
+            "ctrl+p",
+            "ctrl+n",
+            "ctrl+v",
+            "ctrl+shift+v",
+            "shift+insert",
+            "super+v",
+            "ctrl+y",
+            "alt+.",
+            "shift+ctrl+v",
+        ] {
+            assert!(after(&empty, &[keys]).unseen, "{keys}");
+            assert!(after(&empty, &[keys, "ctrl+u"]).unseen, "{keys}: the cursor may stand anywhere");
+            assert_eq!(after(&empty, &[keys, "ctrl+c"]), empty, "{keys}");
+        }
+        for keys in ["ctrl+l", "shift", "escape", "left", "ctrl+shift+c"] {
+            assert_eq!(after(&empty, &[keys]), empty, "{keys}");
+        }
+        assert!(after(&empty, &["a", "home"]).unseen, "what comes next goes before it");
+        assert_eq!(after(&empty, &["a", "ctrl+u"]), empty);
+        assert_eq!(after(&empty, &["up", "enter"]), empty);
+    }
 }

@@ -4,17 +4,20 @@
 //! [`History`], and the next run continues from there.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use freesky_api::{
-    Action, Event, Risk,
+    Action, Event, Point, Risk,
     config::{Decision, ModelRef},
     model::{
         CoordinateSpace, ModelError, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Usage, VisionModel,
     },
-    platform::{APP_ID, Element},
+    platform::{Element, WindowInfo},
     protocol::{ActionOutcome, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
@@ -44,7 +47,16 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(500);
 const LONGEST_BACKOFF: Duration = Duration::from_secs(30);
 /// Thinking models can be silent for a long time, but not for this long.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+/// Until then nobody wonders.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// A provider that falls silent twice in a row is not going to answer the third time.
+const MAX_SILENCES: u32 = 2;
 const STUCK_AFTER: u32 = 3;
+/// How long the focus may take to follow a Tab, and how long we wait to see whether Enter moves it.
+const FOCUS_LIMIT: Duration = Duration::from_millis(500);
+const FOCUS_POLL: Duration = Duration::from_millis(40);
+/// How long the question may take to get out of the way once it is answered.
+const RETURN_LIMIT: Duration = Duration::from_secs(1);
 const GRANT_LIFETIME: Duration = Duration::from_secs(60);
 
 pub(crate) enum Start {
@@ -87,6 +99,8 @@ pub(crate) struct Run {
     pub access: Mutex<Access>,
     /// Approved, but not carried out because the focus moved while the user answered.
     pub grant: Mutex<Option<(String, Risk, Instant)>>,
+    /// The user knows that the provider is taking its time.
+    pub told_waiting: AtomicBool,
 }
 
 /// This run's claim on the desktop.
@@ -109,6 +123,8 @@ struct Reply {
     state: Option<Value>,
     usage: Usage,
     error: Option<ModelError>,
+    /// The error is that nothing came.
+    silent: bool,
 }
 
 #[derive(Default)]
@@ -157,7 +173,7 @@ impl Run {
         let mut before: Option<(Vec<Screen>, Vec<Action>)> = None;
         // How often the last actions were done in a row while the screen stood still.
         let mut streak = 0;
-        let mut failures = 0;
+        let (mut failures, mut silences) = (0, 0);
         let mut since = None;
         loop {
             if history.steps >= config.control.max_turns {
@@ -228,7 +244,8 @@ impl Run {
             if let Some(error) = error {
                 self.suspend();
                 failures += 1;
-                if !error.is_transient() || failures > MAX_RETRIES {
+                silences = if reply.silent { silences + 1 } else { 0 };
+                if !error.is_transient() || failures > MAX_RETRIES || silences >= MAX_SILENCES {
                     let trouble = trouble(&error, &config.agent.provider);
                     return End::Failed { trouble, resumable: error.is_transient() };
                 }
@@ -246,7 +263,7 @@ impl Run {
                 }
                 continue;
             }
-            failures = 0;
+            (failures, silences) = (0, 0);
             let same = unchanged && before.is_some_and(|(_, inputs)| alike(&inputs, &acted.inputs));
             streak = if same { streak + 1 } else { 1 };
             before = Some((screens, acted.inputs));
@@ -353,10 +370,15 @@ impl Run {
         reply: &mut Reply,
         message: &mut Option<u64>,
     ) -> Result<(), ModelError> {
-        let silent = |_| ModelError::Network("it stopped answering".into());
-        let mut stream = timeout(SILENCE_LIMIT, model.stream(request, halt.clone())).await.map_err(silent)??;
+        let silent = || ModelError::Network("it stopped answering".into());
+        // Until something arrives.
+        reply.silent = true;
+        let mut stream = self.patiently(model.stream(request, halt.clone())).await.ok_or_else(silent)??;
         loop {
-            match timeout(SILENCE_LIMIT, stream.next()).await.map_err(silent)? {
+            reply.silent = true;
+            let next = self.patiently(stream.next()).await.ok_or_else(silent)?;
+            reply.silent = false;
+            match next {
                 Some(event) => match event? {
                     ModelEvent::TextDelta(delta) => {
                         reply.text.push_str(&delta);
@@ -376,6 +398,20 @@ impl Run {
                 None => return Err(ModelError::Network("the answer ended early".into())),
             }
         }
+    }
+
+    /// Waits for a provider, and tells the user once if that takes long.
+    async fn patiently<T>(&self, answer: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(answer);
+        if let Ok(answer) = timeout(PATIENCE, &mut answer).await {
+            return Some(answer);
+        }
+        if !self.told_waiting.swap(true, Ordering::Relaxed) {
+            let provider = &self.shared.config().agent.provider;
+            let hint = "It goes on by itself. If this happens often, choose a faster model.";
+            self.shared.events.problem((format!("Still waiting for {provider} to answer."), Some(hint.into())));
+        }
+        timeout(SILENCE_LIMIT - PATIENCE, answer).await.ok()
     }
 
     fn say(&self, id: u64, text: &str, done: bool) {
@@ -459,7 +495,9 @@ impl Run {
         self.shared.events.emit(Event::ActionFinished { id, outcome: outcome.clone() });
         match outcome {
             ActionOutcome::Done => Ok(detail),
-            ActionOutcome::Failed { message } => Err(format!("Failed: {message}")),
+            ActionOutcome::Failed { message } => {
+                Err(format!("Failed: {}", if detail.is_empty() { message } else { detail }))
+            }
             ActionOutcome::Refused { message } => {
                 Err(format!("Refused: {}", if detail.is_empty() { message } else { detail }))
             }
@@ -467,7 +505,7 @@ impl Run {
                 let lost = halt.is_cancelled() && !self.cancel.is_cancelled();
                 let why =
                     if lost { "Interrupted: the connection to the model was lost" } else { "Cancelled by the user" };
-                Err(format!("{why}. It may have been carried out in part."))
+                Err(format!("{why}. It may have been carried out in part. {detail}").trim_end().to_string())
             }
         }
     }
@@ -509,59 +547,93 @@ impl Run {
             return done("Shown to the user.");
         }
 
-        let mut detail = "Done.".to_string();
-        if action.is_input() {
-            match self.judge(&action, why, declared, halt).await {
-                Ok(target) => {
-                    if let Some(name) = target {
-                        detail = format!("Done, on {name}.");
+        if !action.is_input() {
+            return (self.perform(action, screens, acted).await, "Done.".into());
+        }
+        let seen = match self.judge(&action, why, declared, None, halt).await {
+            Ok(seen) => seen,
+            Err(verdict) => return verdict.outcome(acted),
+        };
+        let detail = seen.target.as_ref().map_or("Done.".into(), |name| format!("Done, on {name}."));
+        // A Tab or Enter inside a text moves on, so what follows is judged where it will land.
+        let pieces = pieces(action);
+        let mut place = seen.now.clone();
+        for (n, piece) in pieces.iter().enumerate() {
+            let so_far = |(outcome, to_model): (ActionOutcome, String)| {
+                let to_model = match &outcome {
+                    ActionOutcome::Refused { message } | ActionOutcome::Failed { message } if to_model.is_empty() => {
+                        message.clone()
                     }
+                    _ => to_model,
+                };
+                (outcome, format!("{to_model} {}", progress(&pieces[..n])))
+            };
+            if n > 0 {
+                if !self.focus_followed(&pieces[n - 1], &place).await {
+                    let message = "It is not clear where the text would go after the Tab.".to_string();
+                    let to_model = format!("{message} Look at the screen, click the next field and go on from there.");
+                    return so_far((ActionOutcome::Failed { message }, to_model));
                 }
-                Err(Verdict::Refused { to_user, to_model }) => {
-                    return (ActionOutcome::Refused { message: to_user }, to_model);
+                match self.judge(piece, None, None, Some(&seen), halt).await {
+                    Ok(seen) => place = seen.now,
+                    Err(verdict) => return so_far(verdict.outcome(acted)),
                 }
-                Err(Verdict::Rejected) => {
-                    // The user will say what they want instead.
-                    acted.end = Some(End::Cancelled);
-                    let message = "You did not allow this step.".into();
-                    return (ActionOutcome::Refused { message }, "The user looked at this step and said no.".into());
-                }
-                Err(Verdict::Moved) => {
-                    let message =
-                        "The user agreed, but the focus or the control changed meanwhile, so nothing was done. Look \
-                                   again and repeat the step if it is still right."
-                            .into();
-                    return (ActionOutcome::Failed { message }, String::new());
-                }
-                Err(Verdict::Interrupted) => return (ActionOutcome::Cancelled, String::new()),
+            }
+            let outcome = self.perform(piece.clone(), screens, acted).await;
+            if outcome != ActionOutcome::Done {
+                return if n > 0 { so_far((outcome, String::new())) } else { (outcome, String::new()) };
             }
         }
-        let Access::Open(ticket) = *self.access.lock().unwrap() else {
-            return (ActionOutcome::Cancelled, String::new());
-        };
+        (ActionOutcome::Done, detail)
+    }
+
+    async fn perform(&self, action: Action, screens: &[Screen], acted: &Acted) -> ActionOutcome {
+        let Access::Open(ticket) = *self.access.lock().unwrap() else { return ActionOutcome::Cancelled };
         let pointer = screens.iter().find_map(|s| s.frame.cursor).filter(|_| acted.inputs.len() <= 1);
         let speed = self.shared.config().control.action_speed;
-        (self.shared.executor.perform(ticket, action, speed, pointer).await, detail)
+        self.shared.executor.perform(ticket, action, speed, pointer).await
+    }
+
+    /// Waits until the focus has moved, so that what is typed next is judged by the right
+    /// field. `false` if a Tab should have moved it and nothing shows that it did.
+    async fn focus_followed(&self, key: &Action, before: &Situation) -> bool {
+        let Some(field) = &before.focused else {
+            // Nobody can tell, and typing it in two steps would be no better.
+            sleep(FOCUS_POLL).await;
+            return true;
+        };
+        // In a longer text a Tab usually stays in it.
+        let moves =
+            !["terminal", "text_area", "document", "editor", "list_item", "table_cell"].contains(&field.role.as_str());
+        let tab = matches!(key, Action::Keypress { keys } if keys == &["tab"]);
+        if !tab && !moves {
+            return true;
+        }
+        let limit = if tab && moves { FOCUS_LIMIT } else { FOCUS_LIMIT / 3 };
+        let begun = Instant::now();
+        while begun.elapsed() < limit {
+            sleep(FOCUS_POLL).await;
+            let now = self.shared.situation(None, None).await;
+            let same = |e: &Element| (&e.role, &e.name, e.bounds) == (&field.role, &field.name, field.bounds);
+            if now.focused.as_ref().is_some_and(|e| !same(e)) {
+                return true;
+            }
+        }
+        !(tab && moves)
     }
 
     /// Decides whether an action may happen, asking the user if the policy says so.
-    /// Returns the name of the control it is aimed at.
+    /// `covered` is what the user has already seen of it.
     async fn judge(
         &self,
         action: &Action,
         why: Option<&str>,
         declared: Option<Risk>,
+        covered: Option<&Seen>,
         halt: &CancellationToken,
-    ) -> Result<Option<String>, Verdict> {
-        let points = match action {
-            Action::Move { to: at } | Action::Click { at, .. } | Action::Scroll { at, .. } => (Some(*at), None),
-            Action::Drag { from, to } => (Some(*from), Some(*to)),
-            _ => (None, None),
-        };
-        if [points.0, points.1].into_iter().flatten().any(|at| self.shared.executor.in_own_window(at)) {
-            return Err(Verdict::own_window(OWN_WINDOW));
-        }
-        let now = self.shared.situation(points.0, points.1).await;
+    ) -> Result<Seen, Verdict> {
+        let (from, to) = points(action);
+        let now = self.shared.situation(from, to).await;
         self.permitted(action, &now)?;
         let config = self.shared.config();
         let own = safety::assess(action, why, &now);
@@ -569,8 +641,16 @@ impl Run {
         let named =
             |e: &Element| (!e.name.trim().is_empty()).then(|| format!("{} {:?}", e.role.replace('_', " "), e.name));
         let target = now.target.as_ref().and_then(named);
+        let seen = |asked, now: Situation| {
+            // Only what is carried out changes the line.
+            if safety::pastes(action, &now) {
+                let place = now.drop_under.as_ref().or(now.window.as_ref());
+                self.shared.executor.line_is_unseen(place.map(|w| w.app_id.clone()).unwrap_or_default());
+            }
+            Ok(Seen { target: target.clone(), risk, asked, unseen_command: own.unseen_command, now })
+        };
         match decision {
-            Decision::Allow => return Ok(target),
+            Decision::Allow => return seen(false, now),
             Decision::Deny => {
                 return Err(Verdict::Refused {
                     to_user: format!("{} Your safety settings do not allow it.", consequence(risk)),
@@ -583,45 +663,71 @@ impl Run {
             }
             Decision::Confirm => {}
         }
+        if covered.is_some_and(|seen| seen.covers(risk, own.unseen_command, &now)) {
+            return seen(true, now);
+        }
         let focused = now.focused.as_ref().and_then(named);
         let what = question(action, risk, &now, target.as_deref(), focused.as_deref());
         // Only something that can be told apart may be asked about just once.
         let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
-        let known = if typing { focused.is_some() } else { target.is_some() };
+        let known = if typing { focused.is_some() && !own.unseen_command } else { target.is_some() };
         let key = known.then(|| format!("{what}{:?}", title(&now)));
         if key.as_ref().is_some_and(|key| self.use_grant(key, risk)) {
-            return Ok(target);
+            return seen(true, now);
         }
-        let blind = own.unknown_target && risk < Risk::Communicate;
-        let note = if blind { "FreeSky cannot read what is there." } else { consequence(risk) };
-        let mut message = format!("{what}\n{note}");
+        let mut message = what.clone();
+        if own.unseen_command {
+            message.push_str(
+                "\nFreeSky has not seen the whole command: part of it was pasted, recalled or filled in by the shell.",
+            );
+        }
+        if own.unknown_target && risk < Risk::Communicate {
+            message.push_str("\nFreeSky cannot read what is there.");
+        } else if !own.unseen_command || risk >= Risk::Communicate {
+            message.push_str(&format!("\n{}", consequence(risk)));
+        }
         if let Some(why) = why {
             message.push_str(&format!("\nThe agent's reason: \"{}\"", shortened(why, 200)));
         }
         self.confirm(message, risk, halt).await?;
-        // The screen went on living while the user was deciding.
-        let after = self.shared.situation(points.0, points.1).await;
-        if self.permitted(action, &after).is_err() || !same_place(action, &now, &after) {
-            *self.grant.lock().unwrap() = key.map(|key| (key, risk, Instant::now()));
-            return Err(Verdict::Moved);
+        // The screen went on living while the user was deciding, and our own window has to
+        // give the keyboard back first.
+        let answered = Instant::now();
+        loop {
+            let after = self.shared.situation(from, to).await;
+            if self.permitted(action, &after).is_ok() && same_place(action, &now, &after) {
+                return seen(true, after);
+            }
+            if answered.elapsed() >= RETURN_LIMIT || halt.is_cancelled() {
+                *self.grant.lock().unwrap() = key.map(|key| (key, risk, Instant::now()));
+                return Err(Verdict::Moved);
+            }
+            sleep(FOCUS_POLL).await;
         }
-        Ok(target)
     }
 
     fn permitted(&self, action: &Action, now: &Situation) -> Result<(), Verdict> {
         if let Some(reason) = safety::off_limits(action, now, &self.shared.config().privacy.excluded_apps) {
-            let to_user = "It was meant for an application you have excluded.".into();
+            let to_user = "It was meant for an application that FreeSky may not use.".into();
             return Err(Verdict::Refused { to_user, to_model: reason });
         }
         let executor = &self.shared.executor;
+        let active = now.window.as_ref();
+        let (from, to) = points(action);
+        let hits = |at: Option<Point>, under: &Option<WindowInfo>| {
+            at.is_some_and(|at| executor.in_own_window(at) || safety::hits_us(at, under.as_ref(), active))
+        };
+        if hits(from, &now.under) || hits(to, &now.drop_under) {
+            return Err(Verdict::own_window(OWN_WINDOW));
+        }
         let field_is_ours =
             now.focused.as_ref().and_then(|e| e.bounds).is_some_and(|b| executor.in_own_window(b.center()));
-        let window_is_ours = now.window.as_ref().is_some_and(|w| {
-            // Some desktops do not say where a window is, only whose it is.
-            w.app_id.eq_ignore_ascii_case(APP_ID) || w.bounds.is_some_and(|b| executor.is_own_window(b))
-        });
+        // Some desktops do not say where a window is, only whose it is.
+        let window_is_ours =
+            active.is_some_and(|w| safety::is_ours(w) || w.bounds.is_some_and(|b| executor.is_own_window(b)));
         if matches!(action, Action::Type { .. } | Action::Keypress { .. }) && (field_is_ours || window_is_ours) {
-            let message = "The keyboard focus is in FreeSky's own window. Click where the text should go first.";
+            let message =
+                "The keyboard focus is in FreeSky's own window. Click where the text should go first, or use open_app.";
             return Err(Verdict::own_window(message));
         }
         Ok(())
@@ -686,10 +792,90 @@ enum Verdict {
     Interrupted,
 }
 
+/// An action that may happen, and what the user knows of it.
+struct Seen {
+    /// The name of the control it is aimed at.
+    target: Option<String>,
+    risk: Risk,
+    asked: bool,
+    unseen_command: bool,
+    now: Situation,
+}
+
+impl Seen {
+    /// Whether a yes to this was a yes to one of its pieces too: no worse, and in the same field.
+    fn covers(&self, risk: Risk, unseen_command: bool, now: &Situation) -> bool {
+        let place = |s: &Situation| {
+            let field = s.focused.as_ref().map(|e| (e.role.clone(), e.name.clone()));
+            (field, s.window.as_ref().map(|w| w.app_id.clone()))
+        };
+        self.asked && risk <= self.risk && (self.unseen_command || !unseen_command) && place(&self.now) == place(now)
+    }
+}
+
 impl Verdict {
+    /// What the user is told, and what the model is told if that is not the same.
+    fn outcome(self, acted: &mut Acted) -> (ActionOutcome, String) {
+        match self {
+            Self::Refused { to_user, to_model } => (ActionOutcome::Refused { message: to_user }, to_model),
+            Self::Rejected => {
+                // The user will say what they want instead.
+                acted.end = Some(End::Cancelled);
+                let message = "You did not allow this step.".into();
+                (ActionOutcome::Refused { message }, "The user looked at this step and said no.".into())
+            }
+            Self::Moved => {
+                let message = "The user agreed, but the focus or the control changed meanwhile, so nothing was done. Look \
+                               again and repeat the step if it is still right.";
+                (ActionOutcome::Failed { message: message.into() }, String::new())
+            }
+            Self::Interrupted => (ActionOutcome::Cancelled, String::new()),
+        }
+    }
+
     fn own_window(to_model: &str) -> Self {
         let to_user = "It was aimed at FreeSky itself, which only you may use.".into();
         Self::Refused { to_user, to_model: to_model.into() }
+    }
+}
+
+fn points(action: &Action) -> (Option<Point>, Option<Point>) {
+    match action {
+        Action::Move { to: at } | Action::Click { at, .. } | Action::Scroll { at, .. } => (Some(*at), None),
+        Action::Drag { from, to } => (Some(*from), Some(*to)),
+        _ => (None, None),
+    }
+}
+
+/// A text with every Tab and Enter as a key of its own, and everything else as it is.
+fn pieces(action: Action) -> Vec<Action> {
+    let Action::Type { text } = &action else { return vec![action] };
+    let mut pieces = Vec::new();
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    for part in text.split_inclusive(['\n', '\t']) {
+        let words = part.trim_end_matches(['\n', '\t']);
+        if !words.is_empty() {
+            pieces.push(Action::Type { text: words.into() });
+        }
+        if words.len() < part.len() {
+            let key = if part.ends_with('\t') { "tab" } else { "enter" };
+            pieces.push(Action::Keypress { keys: vec![key.into()] });
+        }
+    }
+    pieces
+}
+
+/// So that the model does not type the beginning again.
+fn progress(done: &[Action]) -> String {
+    let count = |piece: &Action| match piece {
+        Action::Type { text } => text.chars().count(),
+        _ => 1,
+    };
+    let count: usize = done.iter().map(count).sum();
+    if count == 0 {
+        String::new()
+    } else {
+        format!("The first {count} characters, counting Tab and Enter, have been typed.")
     }
 }
 
@@ -722,6 +908,9 @@ fn question(action: &Action, risk: Risk, now: &Situation, target: Option<&str>, 
         // The secret itself does not belong in a dialog.
         Action::Type { .. } if risk == Risk::Credential => format!("type a secret{}", into("into")),
         Action::Type { text } => format!("type \"{}\"{}", shortened(text, 400), into("into")),
+        Action::Keypress { keys } if !now.line.text.trim().is_empty() && keys.iter().any(|key| key == "enter") => {
+            format!("run \"{}\"", shortened(now.line.text.trim(), 400))
+        }
         Action::Keypress { keys } => format!("press {}{}", keys.join("+"), into("on")),
         Action::Click { .. } => format!("click {target}"),
         Action::Drag { .. } => format!("drag {target}"),
