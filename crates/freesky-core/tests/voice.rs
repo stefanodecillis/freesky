@@ -335,6 +335,28 @@ async fn a_transcriber_stands_in_while_the_voice_model_is_used_up() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_transcriber_stands_in_when_the_key_of_the_voice_model_cannot_be_read() {
+    let mut config = both();
+    let locked = freesky_api::config::Provider { id: "locked".into(), keyless: false, ..config.providers[0].clone() };
+    config.providers.push(locked);
+    config.live.as_mut().unwrap().provider = "locked".into();
+    let mut rig = Rig::with(config, [vec![finish()]]);
+    rig.models.transcripts.lock().unwrap().push_back("open the mail");
+    rig.core.send(Command::Activate);
+    rig.until("a word about it", |e| match e {
+        Event::Problem { message, hint } => {
+            assert!(message.contains("key for locked"), "{message}");
+            hint.as_ref().filter(|hint| hint.contains("mock writes down what you say")).map(drop)
+        }
+        _ => None,
+    })
+    .await;
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    speak(&rig).await;
+    rig.until("the instruction", instruction("open the mail")).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_voice_model_comes_back_without_a_new_session() {
     let mut rig = Rig::with(both(), [vec![finish()]]);
     rig.models.used_up_secs.store(3600, SeqCst);

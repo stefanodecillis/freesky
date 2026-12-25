@@ -13,6 +13,7 @@ use std::{
 use freesky_api::{
     Event,
     audio::AudioIo,
+    config::ModelRef,
     model::{LiveEvent, LiveInput, LiveModel, LiveSession, LiveSetup, ModelError, ToolCall, ToolResult, ToolSpec},
     platform::PlatformError,
     protocol::Speaker,
@@ -132,7 +133,16 @@ impl Task {
             return self.transcribe(notes, None).await;
         }
         let provider = self.shared.provider(model, "for the conversation")?;
-        let key = self.shared.key(&provider).await?;
+        let key = match (self.shared.key(&provider).await, &config.transcriber) {
+            (Ok(key), _) => key,
+            // The credential store may have asked the user, who said no or was not there.
+            (Err((message, hint)), Some(stand_in)) => {
+                let until = format!("{} Until then,", hint.unwrap_or_default());
+                self.shared.events.problem((message, Some(stands_in(&until, stand_in))));
+                return self.transcribe(notes, None).await;
+            }
+            (Err(trouble), None) => return Err(trouble),
+        };
         let failed = |e| trouble(&e, &provider.id);
         let live = self.shared.models.live(&provider, model, key.as_deref()).map_err(failed)?;
         let (error, sounds) = match self.live(live.as_ref(), &mut notes, &provider.id).await {
@@ -149,9 +159,7 @@ impl Task {
             Some(wait) => format!("It can be used again in {}. Until then,", in_words(wait)),
             None => format!("{} Until then,", hint.unwrap_or_default()),
         };
-        let hint =
-            format!("{until} {} writes down what you say, and the answers appear here as text.", stand_in.provider);
-        self.shared.events.problem((message, Some(hint.trim_start().into())));
+        self.shared.events.problem((message, Some(stands_in(&until, stand_in))));
         self.transcribe(notes, Some(sounds)).await
     }
 
@@ -387,6 +395,11 @@ impl Task {
             () = understand => Ok(()),
         }
     }
+}
+
+fn stands_in(until: &str, transcriber: &ModelRef) -> String {
+    let who = &transcriber.provider;
+    format!("{until} {who} writes down what you say, and the answers appear here as text.").trim_start().into()
 }
 
 /// Why a voice model no longer listens.
