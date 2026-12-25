@@ -189,6 +189,15 @@ impl Drop for LinuxPlatform {
     }
 }
 
+fn window_info(window: &windows::Window, apps: &[App]) -> WindowInfo {
+    WindowInfo {
+        app_id: window.app_id.clone(),
+        app_name: apps::of_window(apps, &window.app_id).map_or_else(|| window.app_id.clone(), |app| app.name.clone()),
+        title: window.title.clone(),
+        bounds: Some(window.outer),
+    }
+}
+
 fn desktop_name(otherwise: &str) -> String {
     let name = std::env::var("XDG_CURRENT_DESKTOP").ok().filter(|name| !name.is_empty());
     format!("{} (Wayland)", name.as_deref().unwrap_or(otherwise))
@@ -378,18 +387,16 @@ impl Platform for LinuxPlatform {
         receiver
     }
 
+    async fn window_at(&self, at: Point) -> Option<WindowInfo> {
+        let windows = self.list_windows()?;
+        Some(window_info(windows::at(&windows, at)?, &self.apps()))
+    }
+
     async fn active_window(&self) -> Option<WindowInfo> {
         let apps = self.apps();
-        let name_of = |id: &str| apps::of_window(&apps, id).map(|app| app.name.clone());
         if self.windows.is_some() {
             let windows = self.list_windows()?;
-            let window = windows::focused(&windows)?;
-            return Some(WindowInfo {
-                app_id: window.app_id.clone(),
-                app_name: name_of(&window.app_id).unwrap_or_else(|| window.app_id.clone()),
-                title: window.title.clone(),
-                bounds: Some(window.outer),
-            });
+            return Some(window_info(windows::focused(&windows)?, &apps));
         }
         let (front, origin) = self.front().await?;
         let ids = front.pid.map(accessibility::app_ids_of_process).unwrap_or_default();
