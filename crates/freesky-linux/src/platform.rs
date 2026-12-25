@@ -411,7 +411,8 @@ impl Platform for LinuxPlatform {
 
     async fn window_at(&self, at: Point) -> Option<WindowInfo> {
         let windows = self.list_windows()?;
-        Some(window_info(windows::at(&windows, at)?, &self.apps()))
+        let (window, _) = windows::at(&windows, at)?;
+        Some(window_info(window, &self.apps()))
     }
 
     async fn active_window(&self) -> Option<WindowInfo> {
