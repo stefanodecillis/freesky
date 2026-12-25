@@ -56,6 +56,9 @@ public protocol HostPlatformBridge: AnyObject, Sendable {
     func handleRequest(_ request: HostRequest) async -> HostReplyPayload
     /// Synchronous on the calling thread: the input event must be posted before returning.
     func performInput(_ event: InputEvent) -> InputDispatchStatus
+    /// The agent is being stopped. An input event that is still waiting to be posted is dropped. Must
+    /// not wait itself: the core calls `releaseAll` only after the event that is waiting.
+    func interruptInput()
     /// Synchronous on the calling thread: release every held button and key before returning.
     func releaseAll()
     /// Synchronous enqueue of mono PCM16 playback samples.

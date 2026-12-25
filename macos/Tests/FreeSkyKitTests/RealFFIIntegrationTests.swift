@@ -56,6 +56,7 @@ final class RealFFIIntegrationTests: XCTestCase {
             return .ok
         }
 
+        func interruptInput() {}
         func releaseAll() {}
         func playAudio(rate: UInt32, samples: [Int16]) {}
     }

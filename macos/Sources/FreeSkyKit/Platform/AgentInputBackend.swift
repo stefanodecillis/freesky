@@ -121,7 +121,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var settledAt: TimeInterval = 0
     private let interruptLock = NSLock()
-    private var interrupts = 0
+    private var interrupted = false
     private var pointer: Point = .zero
     private var lastHover: TimeInterval = -1
     private var press: Press?
@@ -299,6 +299,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             let inPanel = receiver != targets.current?.pid
             if down, !isModifier, inPanel || modifiers.contains(.maskCommand) {
                 settledAt = clock() + (inPanel ? Self.panelSettleTime : Self.settleTime)
+                // An earlier stop was about an earlier wait.
+                interruptLock.withLock { interrupted = false }
             }
             return system.sendKey(
                 keyCode: keyCode, down: down, isModifier: isModifier, modifiers: modifiers, to: receiver
@@ -320,6 +322,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         lock.withLock {
             if press?.route == .pressed { press = nil }
         }
+        interruptLock.withLock { interrupted = false }
     }
 
     /// The task is over: the next one starts from what is in front then.
@@ -329,19 +332,19 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     }
 
     public func interruptWait() {
-        interruptLock.withLock { interrupts += 1 }
+        interruptLock.withLock { interrupted = true }
     }
 
-    /// False if the agent was stopped meanwhile.
+    /// False if the agent was stopped meanwhile, or just before this began.
     private func settle() -> Bool {
-        let before = interruptLock.withLock { interrupts }
         // Never longer than this, whatever the clock does.
         var left = min(settledAt - clock(), Self.panelSettleTime)
         while left > 0 {
+            if interruptLock.withLock({ interrupted }) { return false }
             let slice = min(left, 0.02)
             pause(slice)
             left -= slice
-            if interruptLock.withLock({ interrupts }) != before { return false }
+            if left <= 0, interruptLock.withLock({ interrupted }) { return false }
         }
         return true
     }

@@ -11,7 +11,8 @@ public protocol InputPostingBackend: Sendable {
     func postUnicodeText(_ text: String) -> Bool
     /// Before a release that is not the end of a click: what is held is let go without effect.
     func cancelPress()
-    /// Ends a wait before a key, which is then not sent. Called while another call may still be waiting.
+    /// The agent is being stopped: a wait before a key ends, and that key is not sent. Called while
+    /// another call may still be waiting. Holds until `cancelPress` or the next wait.
     func interruptWait()
 }
 
@@ -132,8 +133,12 @@ public final class InputController: @unchecked Sendable {
         }
     }
 
-    public func releaseAll() {
+    /// Without the lock, which the call that waits is holding.
+    public func interruptWait() {
         backend.interruptWait()
+    }
+
+    public func releaseAll() {
         lock.withLock {
             backend.cancelPress()
             let releasePoint = lastPointerLocation
