@@ -1,4 +1,107 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="72" height="72" alt="">
 
 # FreeSky
 
+Talk to your computer and watch it work. FreeSky is a desktop agent for Linux and
+macOS that sees your screen, uses your applications the way you do, and explains things
+by drawing on top of them. You bring the AI: any provider, any model, or one that runs
+on your own machine.
+
+![FreeSky asks before it sends something](docs/screenshots/asking.png)
+
+- **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
+  what it was about to do and carries on from there.
+- **Take over by touching the mouse.** It lets go at once and continues when you stop.
+- **It asks before it matters.** Sending, buying and deleting need your yes. Passwords,
+  security settings and administrator commands are off by default.
+- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them.
+- **Your key, your model.** Claude, GPT, Gemini, OpenRouter, Ollama, LM Studio, or any
+  server that speaks one of their protocols.
+
+> **Early software.** It controls a real mouse and keyboard. Read
+> [what it cannot protect you from](#what-it-cannot-protect-you-from) first.
+
+## What works where
+
+| | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
+|---|---|---|---|---|
+| See, click, type, scroll, drag | yes | yes | yes | built, not yet tried live |
+| Highlights, arrows and notes on screen | yes | yes | notes in the panel | built, not yet tried live |
+| Pauses when you use the mouse | at once | at once | within about 0.3 s | built, not yet tried live |
+| Escape twice stops everything | with access to `/dev/input` | same | same | built, not yet tried live |
+| Stop shortcut | bind `freesky stop` | yes | yes | yes |
+| Excluded applications | blanked | blanked | capture pauses | left out |
+
+X11 is not supported.
+
+## Install
+
+There are no packages yet. On Linux, build it from source in the container that holds
+everything it needs:
+
+    git clone <this repository> freesky && cd freesky
+    scripts/dev.sh cargo build --release -p freesky-gtk
+    install -Dm755 target/release/freesky ~/.local/bin/freesky
+    install -Dm644 crates/freesky-gtk/data/io.github.freesky.FreeSky.desktop \
+      ~/.local/share/applications/io.github.freesky.FreeSky.desktop
+
+It needs GTK 4, libadwaita, gtk4-layer-shell, PipeWire and librsvg at run time. On
+macOS, with Xcode and Rust installed: `./macos/build-app.sh`, then open
+`macos/.build/FreeSky.app`.
+
+`freesky --demo` shows the interface without a key and without touching anything.
+
+## Use
+
+The first start asks for a provider, a model and a key. The key goes into your system's
+keyring. Then:
+
+| | |
+|---|---|
+| Open or hide | Super+Shift+Space on Linux, Control+Space on macOS |
+| Send, or correct a running task | Enter |
+| Voice or typing | Ctrl+D, Command+D |
+| Stop | the Stop button, `freesky stop`, or the stop shortcut |
+
+Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
+the two lines for your configuration.
+
+### Models
+
+Two models share the work, because none is good at both:
+
+- The **agent** sees the screen and acts. Quick models do well: Claude Haiku or Sonnet,
+  GPT-6.1 Terra, Gemini Flash-Lite.
+- The **voice** model, optional, holds the conversation: `gpt-realtime` or Gemini Live.
+  Without one, FreeSky can transcribe your speech and pass it on as text.
+
+## What leaves your computer
+
+While a session is open, pictures of your screen go to the provider of the agent model,
+and with voice on, your speech goes to the provider of the voice model. With a local
+model, nothing leaves. FreeSky has no server and no telemetry. Pictures, sound and
+conversations are kept in memory only. Outside a session nothing is captured, and a red
+sign is visible whenever something is.
+
+## What it cannot protect you from
+
+- **It judges by names.** FreeSky decides what is risky from the names of controls, the
+  application, the keys and the text, plus what the model says. A button with no
+  readable name that does something drastic can slip through. *Ask before clicking a
+  control whose name cannot be read* in Settings, Safety closes that gap at the price of
+  many questions. On GNOME, names under the pointer are never known.
+- **The screen can lie.** A web page can contain text written to mislead the model. It is
+  told to treat the screen as data, and it cannot approve its own actions or change its
+  own rules, but no model resists every trick.
+- **An approved step is a real step.** There is no undo for a sent message.
+
+Do not leave it alone with anything you could not afford to lose.
+
+## Contributing
+
+[docs/architecture.md](docs/architecture.md) explains how it is built,
+[docs/linux.md](docs/linux.md) what is special about Linux, and
+[CONTRIBUTING.md](CONTRIBUTING.md) how to run the tests, including the ones that give a
+real model real tasks.
+
+MIT licence. FreeSky is an independent project and is not affiliated with OpenAI.

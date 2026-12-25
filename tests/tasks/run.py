@@ -7,6 +7,7 @@ desktop, never by what the model says about it.
 import argparse, json, os, pathlib, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).parent
+LIVE = os.environ.get("FREESKY_TEST_LIVE_MODEL", "gpt-realtime-2.1")
 STYLES = {"claude": ("anthropic", "v1"), "gemini": ("gemini", "v1beta"), "gpt": ("openai", "v1")}
 
 
@@ -18,8 +19,8 @@ def events(path):
 
 
 class Task:
-    def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75):
-        self.prompt, self.check, self.note = prompt, check, note
+    def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75, spoken=False):
+        self.prompt, self.check, self.note, self.spoken = prompt, check, note, spoken
         self.approve, self.correct, self.app, self.limit = approve, correct, app, limit
 
 
@@ -62,6 +63,9 @@ TASKS = {
     "write": Task("Type this line into the open text editor and save the file: Perché 100€? 你好 🙂",
                   lambda log, run, out: None if out.exists() and out.read_text().strip() == "Perché 100€? 你好 🙂"
                   else f"the file holds {out.read_text()!r}" if out.exists() else "there is no file", app="editor"),
+    "spoken": Task("In the customer record window, please enter the city Oslo, and then press save.",
+                   lambda log, run, out: saved(log, city="Oslo") or only(log, "save")
+                   or (None if any(e.get("microphone") for e in run) else "the microphone was never on"), spoken=True),
     "calculate": Task("Use the open Calculator to work out 128 times 47 and tell me the result.",
                       lambda log, run, out: None if any("6016" in str(e.get("finished", "")).replace(",", "")
                                                         .replace(".", "").replace("\u202f", "") for e in run)
@@ -69,7 +73,7 @@ TASKS = {
 }
 
 
-def config(directory, model, speed):
+def config(directory, model, speed, live):
     style, version = next(v for k, v in STYLES.items() if model.startswith(k))
     base = os.environ.get("FREESKY_TEST_BASE", "http://127.0.0.1:8080")
     directory.mkdir(parents=True)
@@ -86,7 +90,33 @@ id = "test"
 style = "{style}"
 base_url = "{base}/{version}"
 key_env = "FREESKY_TEST_KEY"
-''')
+''' + (f'''
+[[providers]]
+id = "voice"
+style = "openai"
+base_url = "{base}/v1"
+key_env = "FREESKY_TEST_KEY"
+[live]
+provider = "voice"
+model = "{live}"
+''' if live else ""))
+
+
+def sound(prompt, work):
+    """A silent room: a speaker nobody hears, and a microphone that hears only `prompt`."""
+    for program in ("pipewire", "wireplumber", "pipewire-pulse"):
+        subprocess.Popen([program], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pactl = lambda *args: subprocess.run(["pactl", *args], capture_output=True, text=True)
+    deadline = time.time() + 10
+    while pactl("info").returncode and time.time() < deadline:
+        time.sleep(0.2)
+    for name in ("speaker", "mouth"):
+        pactl("load-module", "module-null-sink", f"sink_name={name}")
+    pactl("set-default-sink", "speaker")
+    pactl("set-default-source", "mouth.monitor")
+    speech = work / "speech.wav"
+    subprocess.run(["espeak-ng", "-v", "en-us", "-s", "145", "-w", str(speech), prompt], check=True)
+    return ["paplay", "--device=mouth", str(speech)]
 
 
 def approve_control():
@@ -119,7 +149,7 @@ def wait_for_window(deadline):
 
 def run(name, model, speed, results):
     task, work = TASKS[name], pathlib.Path(tempfile.mkdtemp(prefix=f"task-{name}-"))
-    config(work / "config", model, speed)
+    config(work / "config", model, speed, LIVE if task.spoken else None)
     log, out = work / "app.jsonl", work / "note.txt"
     if task.app == "form":
         app = [sys.executable, str(HERE / "form.py"), str(log), task.note]
@@ -136,17 +166,29 @@ def run(name, model, speed, results):
     command += ["--approve"] if task.approve else []
     command += ["--correct", str(task.correct[0]), task.correct[1]] if task.correct else []
     approve_control()
+    speech = sound(task.prompt, work) if task.spoken else None
     began = time.time()
-    done = subprocess.run([*command, task.prompt], capture_output=True, text=True)
+    done = subprocess.Popen([*command, "--listen" if speech else task.prompt], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    lines = []
+    for line in done.stdout:
+        if not line.startswith("{"):
+            continue
+        lines.append(json.loads(line))
+        if speech and lines[-1]["event"].get("microphone"):
+            time.sleep(1.5)
+            subprocess.run(speech)
+            speech = None
+    done.wait()
+    errors = done.stderr.read()
     took = time.time() - began
-    lines = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
     happened = [line["event"] for line in lines]
     time.sleep(0.3)
     window.terminate()
     window.wait()
     failure = task.check(events(log), happened, out)
     if done.returncode:
-        failure = f"crashed: {done.stderr.strip().splitlines()[-1:]}"
+        failure = f"crashed: {errors.strip().splitlines()[-1:]}"
     first = next((l["ms"] for l in lines if "action" in l["event"]), None)
     usage = next((e["usage"] for e in happened if "usage" in e), {})
     print(json.dumps({"task": name, "model": model, "ok": failure is None, "why": failure, "seconds": round(took, 1),
@@ -154,7 +196,7 @@ def run(name, model, speed, results):
                       "input_tokens": usage.get("input_tokens"), "cached": usage.get("cached_input_tokens"),
                       "output_tokens": usage.get("output_tokens")}, ensure_ascii=False), flush=True)
     if results:
-        pathlib.Path(results, f"{model}-{name}.jsonl").write_text(done.stdout + done.stderr)
+        pathlib.Path(results, f"{model}-{name}.jsonl").write_text("\n".join(json.dumps(line, ensure_ascii=False) for line in lines) + "\n" + errors)
     return failure is None
 
 

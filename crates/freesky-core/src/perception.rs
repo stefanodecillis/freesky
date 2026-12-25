@@ -371,9 +371,7 @@ impl Inner {
         if !self.must_watch_apps() {
             return None;
         }
-        let Some(window) = self.platform.active_window().await else {
-            return None;
-        };
+        let window = self.platform.active_window().await?;
         self.unknown_in_front.store(0, Ordering::Relaxed);
         safety::is_excluded(&window, &self.excluded.lock().unwrap()).then(|| safety::app(&window).to_string())
     }

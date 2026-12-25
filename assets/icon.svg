@@ -1,4 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0284c7"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">F</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#2ea8f2"/>
+      <stop offset="100%" stop-color="#0b5da8"/>
+    </linearGradient>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.10"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded sky tile -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#sky)"/>
+  <!-- Open desktop frame with bottom-right cut for the pointer -->
+  <rect x="13" y="14" width="36" height="27" rx="5.5" fill="url(#frame)"/>
+  <path d="M 30 41 L 18.5 41 A 5.5 5.5 0 0 1 13 35.5 L 13 19.5 A 5.5 5.5 0 0 1 18.5 14 L 43.5 14 A 5.5 5.5 0 0 1 49 19.5 L 49 28"
+        fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.92"/>
+  <!-- Beacon dot inside the open frame -->
+  <circle cx="24" cy="24" r="3.2" fill="#bae6fd"/>
+  <!-- Guiding desktop pointer entering the frame -->
+  <path d="M 31 27 L 31 50.5 L 38.2 44.2 L 44.6 52.8 L 49.4 49.4 L 43.0 40.8 L 51.5 39.2 Z"
+        fill="#ffffff" stroke="#084885" stroke-width="1.5" stroke-linejoin="round"/>
 </svg>

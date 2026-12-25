@@ -43,7 +43,9 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
         if kind == Kind::Input {
             properties.insert("why".into(), text("The purpose, in a few words"));
             let names: Vec<_> = RISKS.iter().map(|(name, _)| *name).collect();
-            let what = "What this commits to, if more than navigating or editing";
+            let what = "Leave out for ordinary clicks, typing and saving. communicate: sends or publishes something to \
+                        other people. delete: destroys something for good. purchase: spends money. credential: enters or \
+                        shows a secret. security: changes a security setting. privileged: acts as administrator";
             properties.insert("risk".into(), json!({"type": "string", "enum": names, "description": what}));
         }
         ToolSpec {

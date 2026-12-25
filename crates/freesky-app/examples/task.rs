@@ -3,6 +3,8 @@
 //!
 //!     task <config dir> [--approve] [--correct <seconds> <text>] [--limit <seconds>] <task>
 //!
+//! With `--listen` the task is spoken: the microphone is switched on instead.
+//!
 //! Typed text and pictures are left out of the output.
 
 #[cfg(target_os = "linux")]
@@ -17,17 +19,17 @@ async fn main() {
 
     let mut args = std::env::args().skip(1);
     let directory = args.next().expect("the config directory is missing");
-    let (mut approve, mut correction, mut limit, mut task) = (false, None, 60, None);
+    let (mut approve, mut listen, mut correction, mut limit, mut task) = (false, false, None, 60, None);
     while let Some(arg) = args.next() {
         let mut value = || args.next().expect("a value is missing");
         match arg.as_str() {
             "--approve" => approve = true,
+            "--listen" => listen = true,
             "--limit" => limit = value().parse().expect("seconds"),
             "--correct" => correction = Some((value().parse::<f64>().expect("seconds"), value())),
             _ => task = Some(arg),
         }
     }
-    let task = task.expect("the task is missing");
 
     let platform = Arc::new(LinuxPlatform::connect(APP_ID).await.unwrap_or_else(|error| panic!("{error}")));
     let begun = Instant::now();
@@ -38,7 +40,11 @@ async fn main() {
     let (core, mut events) =
         freesky_app::start(platform, Arc::new(LinuxAudio::default()), Arc::new(Keyring), directory.into());
     core.send(Command::Activate);
-    core.send(Command::Instruct { text: task });
+    if listen {
+        core.send(Command::SetMicrophone { on: true });
+    } else {
+        core.send(Command::Instruct { text: task.expect("the task is missing") });
+    }
 
     let correct_at = begun + Duration::from_secs_f64(correction.as_ref().map_or(1e6, |c| c.0));
     let (mut worked, mut outcome) = (false, "time ran out");
@@ -63,6 +69,10 @@ async fn main() {
                 }
                 Event::ActionFinished { outcome, .. } => say(json!({"outcome": outcome})),
                 Event::Message { speaker: Speaker::Agent, text, done: true, .. } => say(json!({"says": text})),
+                Event::Message { speaker: Speaker::User, text, done: true, .. } if listen => {
+                    say(json!({"heard": text}))
+                }
+                Event::Capturing { screen, microphone } => say(json!({"screen": screen, "microphone": microphone})),
                 Event::ConfirmationNeeded { id, message, risk } => {
                     say(json!({"asks": message, "risk": risk, "approved": approve}));
                     core.send(Command::Answer { id, approve });
