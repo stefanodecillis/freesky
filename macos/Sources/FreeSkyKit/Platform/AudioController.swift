@@ -470,7 +470,7 @@ public struct SystemMicrophonePermissionChecker: MicrophonePermissionChecking, S
 }
 
 /// Real `AVAudioEngine` driver with voice processing (AEC), mono PCM16 resampling, and playback.
-/// Compiled here; never invoked in unit tests.
+/// Unit tests only use it where no audio device is touched.
 public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
@@ -496,8 +496,12 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
     public var isPlayerPlaying: Bool { playerNode.isPlaying }
     public var isVoiceProcessingEnabled: Bool { engine.inputNode.isVoiceProcessingEnabled }
 
+    // AVFAudio raises exceptions that Swift cannot catch when a player is used without its engine.
+    // A voice session can end before there was any sound, for example when its key is missing.
+
     public func currentPlayerPosition() -> PlayerSamplePosition? {
-        guard let nodeTime = playerNode.lastRenderTime,
+        guard isAttached,
+              let nodeTime = playerNode.lastRenderTime,
               let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
               playerTime.sampleRate > 0,
               playerTime.sampleTime >= 0 else {
@@ -560,10 +564,13 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
     }
 
     public func startPlayer() {
+        // If macOS has just stopped the engine, `recover()` follows.
+        guard isAttached, engine.isRunning else { return }
         playerNode.play()
     }
 
     public func stopPlayer() {
+        guard isAttached else { return }
         playerNode.stop()
     }
 

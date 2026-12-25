@@ -680,6 +680,18 @@ final class PlatformSubsystemsTests: XCTestCase {
         }
     }
 
+    /// With the real player: AVFAudio ends the process if it is asked for its position too early.
+    func testStoppingPlaybackBeforeAnySoundIsHarmless() async {
+        let driver = SystemAVAudioEngineDriver()
+        let controller = AudioController(driver: driver, permission: AlwaysAuthorizedMic())
+        let heardMs = await controller.stopPlayback()
+        XCTAssertEqual(heardMs, 0)
+        XCTAssertNil(driver.currentPlayerPosition())
+        driver.startPlayer()
+        driver.stopPlayer()
+        XCTAssertFalse(driver.isPlayerPlaying)
+    }
+
     /// macOS stops the engine right after voice processing is switched on. Nobody is told but us.
     func testMicrophoneComesBackAfterMacOSStopsTheEngine() async throws {
         final class FakeClock: @unchecked Sendable { var now: TimeInterval = 100 }
