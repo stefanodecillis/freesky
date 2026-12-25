@@ -8,6 +8,7 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case startCapture(options: CaptureOptions)
     case stopCapture
     case activeWindow
+    case windowAt(at: Point)
     case elementAt(at: Point)
     case focusedElement
     case elements(limit: Int)
@@ -48,6 +49,8 @@ extension HostRequest: Codable {
             self = .stopCapture
         case "active_window":
             self = .activeWindow
+        case "window_at":
+            self = .windowAt(at: try container.decode(Point.self, forKey: .at))
         case "element_at":
             self = .elementAt(at: try container.decode(Point.self, forKey: .at))
         case "focused_element":
@@ -98,6 +101,9 @@ extension HostRequest: Codable {
             try container.encode("stop_capture", forKey: .type)
         case .activeWindow:
             try container.encode("active_window", forKey: .type)
+        case .windowAt(let at):
+            try container.encode("window_at", forKey: .type)
+            try container.encode(at, forKey: .at)
         case .elementAt(let at):
             try container.encode("element_at", forKey: .type)
             try container.encode(at, forKey: .at)

@@ -38,7 +38,7 @@ final class RealFFIIntegrationTests: XCTestCase {
                     stoppedCapture = true
                 }
                 return .okNull
-            case .activeWindow, .elementAt, .focusedElement:
+            case .activeWindow, .windowAt, .elementAt, .focusedElement:
                 return .okNull
             case .elements:
                 return .ok([Element]())
@@ -126,6 +126,15 @@ final class RealFFIIntegrationTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertTrue(host.lock.withLock { host.stoppedCapture })
+
+        // Verify the real Rust core handles reset_memory and emits memory_cleared.
+        XCTAssertTrue(core.send(.resetMemory))
+        let memDeadline = Date().addingTimeInterval(3.0)
+        while Date() < memDeadline {
+            if bucket.contains({ $0 == .memoryCleared }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(bucket.contains { $0 == .memoryCleared })
 
         core.shutdown()
         await reader.value

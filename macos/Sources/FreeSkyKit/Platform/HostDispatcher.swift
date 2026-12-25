@@ -73,6 +73,10 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
                 let window = await accessibility.activeWindow()
                 return .okOptional(window)
 
+            case .windowAt(let at):
+                let window = await accessibility.windowAt(at)
+                return .okOptional(window)
+
             case .elementAt(let at):
                 let element = await accessibility.elementAt(at)
                 return .okOptional(element)

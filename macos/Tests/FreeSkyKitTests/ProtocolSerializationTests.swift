@@ -116,6 +116,10 @@ final class ProtocolSerializationTests: XCTestCase {
         // Mirrors crates/freesky-ffi/tests/host.rs
         XCTAssertEqual(try decodeJSON(HostRequest.self, #"{"type":"displays"}"#), .displays)
         XCTAssertEqual(
+            try decodeJSON(HostRequest.self, #"{"type":"window_at","at":{"x":5.0,"y":6.0}}"#),
+            .windowAt(at: Point(x: 5, y: 6))
+        )
+        XCTAssertEqual(
             try decodeJSON(HostRequest.self, #"{"type":"get_secret","name":"openai"}"#),
             .getSecret(name: "openai")
         )
@@ -154,6 +158,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .startCapture(options: CaptureOptions(maxFps: 30, excludedApps: ["com.1password.1password"])),
             .stopCapture,
             .activeWindow,
+            .windowAt(at: Point(x: 5, y: 6)),
             .elementAt(at: Point(x: 12, y: 34)),
             .focusedElement,
             .elements(limit: 50),

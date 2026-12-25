@@ -89,7 +89,7 @@ public enum HostRequestLane: Equatable, Sendable {
         case .startInput, .stopInput, .stopPlayback:
             return .audio
         case .displays, .permission, .requestPermission,
-             .activeWindow, .elementAt, .focusedElement, .elements,
+             .activeWindow, .windowAt, .elementAt, .focusedElement, .elements,
              .openApp, .getSecret, .setSecret, .deleteSecret:
             return .concurrent
         }

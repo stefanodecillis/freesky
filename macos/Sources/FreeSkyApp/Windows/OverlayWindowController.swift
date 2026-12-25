@@ -7,12 +7,14 @@ import SwiftUI
 @MainActor
 public final class OverlayWindowController {
     private let viewModel: AppViewModel
+    private let ignoredWindowRegistry: IgnoredWindowRegistry?
     private var displayWindows: [DisplayId: (window: NSWindow, bounds: Rect)] = [:]
     private var noteCloseButtons: [UInt64: NSPanel] = [:]
     private var screenObserver: NSObjectProtocol?
 
-    public init(viewModel: AppViewModel) {
+    public init(viewModel: AppViewModel, ignoredWindowRegistry: IgnoredWindowRegistry? = nil) {
         self.viewModel = viewModel
+        self.ignoredWindowRegistry = ignoredWindowRegistry
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
@@ -94,6 +96,7 @@ public final class OverlayWindowController {
         }
 
         syncNoteCloseTargets(primaryHeight: primaryHeight)
+        publishIgnoredOverlayWindowIDs()
     }
 
     public func hideAll() {
@@ -104,6 +107,16 @@ public final class OverlayWindowController {
             panel.orderOut(nil)
         }
         noteCloseButtons.removeAll()
+        ignoredWindowRegistry?.set([])
+    }
+
+    private func publishIgnoredOverlayWindowIDs() {
+        let ids = Set(
+            displayWindows.values
+                .filter { $0.window.isVisible && $0.window.windowNumber > 0 }
+                .map { UInt32($0.window.windowNumber) }
+        )
+        ignoredWindowRegistry?.set(ids)
     }
 
     private func syncNoteCloseTargets(primaryHeight: Double) {
