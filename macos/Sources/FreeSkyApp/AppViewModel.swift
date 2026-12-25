@@ -179,6 +179,8 @@ public final class AppViewModel {
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
+    /// What the owner did that made the agent wait; nil after Pause or trouble, which do not end by themselves.
+    public private(set) var takeoverReason: HumanActivity?
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -213,6 +215,9 @@ public final class AppViewModel {
     private var lastConfirmedConfig: Config?
     private var eventTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
+    private var lastHumanActivity: (kind: HumanActivity, at: TimeInterval)?
+    private var humanControlSince: TimeInterval = 0
+    private var pauseRequested = false
     private var confirmationUnlockTask: Task<Void, Never>?
 
     public init(
@@ -295,6 +300,16 @@ public final class AppViewModel {
         }
     }
 
+    /// Why the agent waits while the owner has control.
+    public var takeoverReasonLine: String? {
+        guard sessionState == .humanControl else { return nil }
+        switch takeoverReason {
+        case .pointer: return Strings.Status.tookOverWithPointer
+        case .keyboard: return Strings.Status.tookOverWithKeyboard
+        case .emergencyStop, nil: return nil
+        }
+    }
+
     /// Action text shown only when an action is on hold (never duplicated with "Working: ...").
     public var heldActionLine: String? {
         guard isOnHold, let action = currentAction, !action.summary.isEmpty else {
@@ -356,6 +371,10 @@ public final class AppViewModel {
         case .state(let newState):
             let previous = sessionState
             sessionState = newState
+            if newState != .humanControl {
+                takeoverReason = nil
+                pauseRequested = false
+            }
             if newState == .idle {
                 currentAction = nil
                 agentCursor = nil
@@ -367,7 +386,10 @@ public final class AppViewModel {
                 stopCountdown()
             } else if newState == .humanControl {
                 if previous != .humanControl {
-                    startResumeCountdown()
+                    humanControlSince = clock()
+                    if !pauseRequested, let last = lastHumanActivity, humanControlSince - last.at <= Self.activityMemory {
+                        noteTakeover(by: last.kind)
+                    }
                 }
             } else {
                 stopCountdown()
@@ -580,6 +602,7 @@ public final class AppViewModel {
     }
 
     public func pauseTask() {
+        pauseRequested = true
         _ = core.send(.pause)
     }
 
@@ -676,10 +699,23 @@ public final class AppViewModel {
         _ = core.send(.setOwnWindows(rects: rects))
     }
 
-    public func noteLocalHumanActivity() {
-        if sessionState == .humanControl {
-            startResumeCountdown()
+    /// The core says only that the owner has control, not why, and this may arrive on either side of it.
+    public func noteLocalHumanActivity(_ activity: HumanActivity) {
+        guard activity != .emergencyStop else { return }
+        let now = clock()
+        lastHumanActivity = (activity, now)
+        guard sessionState == .humanControl, !pauseRequested else { return }
+        if takeoverReason != nil || now - humanControlSince <= Self.activityMemory {
+            noteTakeover(by: activity)
         }
+    }
+
+    /// How far apart the owner's hand and the core's answer to it may be.
+    private static let activityMemory: TimeInterval = 1
+
+    private func noteTakeover(by activity: HumanActivity) {
+        takeoverReason = activity
+        startResumeCountdown()
     }
 
     public func setCorner(_ corner: TopCorner) {

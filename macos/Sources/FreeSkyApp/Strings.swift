@@ -14,6 +14,8 @@ public enum Strings {
         public static func humanControlResuming(seconds: Int) -> String {
             "You have control, resuming\u{00A0}in\u{00A0}\(seconds)\u{00A0}s"
         }
+        public static let tookOverWithPointer = "You used the mouse where FreeSky is working"
+        public static let tookOverWithKeyboard = "You typed where FreeSky is working"
         public static let waitingForAnswer = "Waiting for your answer"
         public static func onHold(_ summary: String) -> String { "On hold: \(summary)" }
     }
@@ -170,7 +172,7 @@ public enum Strings {
             public static let resumeAfter = "Resume after you take control"
             public static let resumeManual = "Wait for Resume"
             public static func resumeSeconds(_ secs: UInt32) -> String { "After \(secs) seconds" }
-            public static let resumeHint = "Touching the mouse or keyboard pauses the agent immediately."
+            public static let resumeHint = "Clicking, scrolling or typing where FreeSky is working pauses it at once. Everywhere else you can work on."
             public static let maxTurns = "Maximum steps per task"
             public static let launchAtLogin = "Open FreeSky at login"
             public static let launchAtLoginNeedsApproval =

@@ -251,6 +251,7 @@ final class ScreenshotRenderTests: XCTestCase {
         let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
         vm.apply(.message(id: 1, speaker: .user, text: "Fill out the invoice number in Numbers.", done: true))
         vm.apply(.actionStarted(id: 11, action: .type(text: "INV-204"), summary: "typing in Numbers"))
+        vm.noteLocalHumanActivity(.pointer)
         vm.apply(.state(state: .humanControl))
         vm.resumeCountdownSecs = 3
         return vm

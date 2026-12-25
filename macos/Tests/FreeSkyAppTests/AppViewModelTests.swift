@@ -82,6 +82,7 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertTrue(vm.isTaskRunning)
 
         // When user takes over, status line never says "Working" and heldActionLine names what is on hold.
+        vm.noteLocalHumanActivity(.pointer)
         vm.apply(.state(state: .humanControl))
         XCTAssertEqual(vm.statusLine.replacingOccurrences(of: "\u{00A0}", with: " "), "You have control, resuming in 3 s")
         XCTAssertFalse(vm.statusLine.contains("Working"))
@@ -213,6 +214,8 @@ final class AppViewModelTests: XCTestCase {
             Strings.Status.workingOn("opening Finder"),
             Strings.Status.humanControl,
             Strings.Status.humanControlResuming(seconds: 3),
+            Strings.Status.tookOverWithPointer,
+            Strings.Status.tookOverWithKeyboard,
             Strings.Status.waitingForAnswer,
             Strings.Status.onHold("clicking Send"),
             Strings.Panel.inputPlaceholder,
@@ -225,6 +228,7 @@ final class AppViewModelTests: XCTestCase {
             Strings.Settings.savesImmediately,
             Strings.Settings.lockedWhileWorking,
             Strings.Settings.Control.keepFocusHint,
+            Strings.Settings.Control.resumeHint,
             Strings.Settings.Control.launchAtLoginNeedsApproval,
             Strings.Settings.Control.launchAtLoginFailed,
             Strings.Settings.Privacy.localOnlyNote,
@@ -458,6 +462,58 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.areProtectedSettingsLocked)
         vm.apply(.state(state: .idle))
         XCTAssertFalse(vm.areProtectedSettingsLocked)
+    }
+
+    func testPanelSaysWhyItWaits() {
+        final class Clock: @unchecked Sendable { var now: TimeInterval = 100 }
+        let clock = Clock()
+        let vm = AppViewModel(core: RecordingCore(), clock: { clock.now })
+        func takeControl() { vm.apply(.state(state: .executing)); clock.now += 10; vm.apply(.state(state: .humanControl)) }
+
+        // The activity is noticed before the core answers, or just after it.
+        vm.apply(.state(state: .executing))
+        vm.noteLocalHumanActivity(.pointer)
+        XCTAssertNil(vm.takeoverReasonLine, "Nothing waits yet")
+        clock.now += 0.1
+        vm.apply(.state(state: .humanControl))
+        XCTAssertEqual(vm.takeoverReasonLine, "You used the mouse where FreeSky is working")
+        XCTAssertEqual(vm.resumeCountdownSecs, 3)
+
+        // Whatever the owner does last is what it waits for.
+        clock.now += 20
+        vm.noteLocalHumanActivity(.keyboard)
+        XCTAssertEqual(vm.takeoverReasonLine, "You typed where FreeSky is working")
+
+        vm.apply(.state(state: .executing))
+        XCTAssertNil(vm.takeoverReasonLine)
+        takeControl()
+        XCTAssertNil(vm.takeoverReasonLine)
+        vm.noteLocalHumanActivity(.pointer)
+        XCTAssertNotNil(vm.takeoverReasonLine)
+    }
+
+    func testPauseAndTroubleDoNotPromiseToResume() {
+        final class Clock: @unchecked Sendable { var now: TimeInterval = 100 }
+        let clock = Clock()
+        let vm = AppViewModel(core: RecordingCore(), clock: { clock.now })
+
+        // The core waits for Resume after Pause, whatever the owner does meanwhile.
+        vm.apply(.state(state: .executing))
+        vm.noteLocalHumanActivity(.pointer)
+        vm.pauseTask()
+        vm.apply(.state(state: .humanControl))
+        vm.noteLocalHumanActivity(.pointer)
+        XCTAssertEqual(vm.statusLine, "You have control")
+        XCTAssertNil(vm.takeoverReasonLine)
+
+        // The same when the task could not go on, for example without a connection.
+        vm.apply(.state(state: .executing))
+        clock.now += 10
+        vm.apply(.state(state: .humanControl))
+        clock.now += 10
+        vm.noteLocalHumanActivity(.keyboard)
+        XCTAssertEqual(vm.statusLine, "You have control")
+        XCTAssertNil(vm.takeoverReasonLine)
     }
 
     func testOpenAtLoginShowsWhatMacOSSaysAndNotWhatTheFileSays() {

@@ -82,6 +82,13 @@ public struct FloatingPanelView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("panel-status-line")
 
+                if let reason = viewModel.takeoverReasonLine {
+                    Text(reason)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if let heldLine = viewModel.heldActionLine {
                     Text(heldLine)
                         .font(.system(size: 11.5))

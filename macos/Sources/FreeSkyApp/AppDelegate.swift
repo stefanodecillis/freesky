@@ -126,7 +126,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             onActivity: { activity in
                 activeCore.reportHumanActivity(activity)
                 Task { @MainActor in
-                    vmBox.vm?.noteLocalHumanActivity()
+                    vmBox.vm?.noteLocalHumanActivity(activity)
                 }
             },
             onEmergencyStop: {
@@ -306,6 +306,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.config.control.keepFocus
             _ = vm.configRevision
             _ = vm.resumeCountdownSecs
+            _ = vm.takeoverReason
             _ = vm.isEarlierExpanded
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
