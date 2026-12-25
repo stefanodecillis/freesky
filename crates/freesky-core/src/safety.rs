@@ -58,7 +58,7 @@ const COMMITS: &[(Risk, &str)] = &[
     ),
     (
         Risk::Delete,
-        "delete|erase|uninstall|wipe|empty trash|empty the trash|empty bin|empty recycle bin|clear all data|clear data|\
+        "delete|erase|uninstall|wipe|empty trash|empty the trash|empty bin|empty recycle bin|clear all data|clear data|close account|delete account|deactivate account|\
          clear browsing data|clear history|clear search history|clear recent history|clear cookies|factory reset|format disk|format partition|\
          close without saving|quit without saving|exit without saving|discard all|discard draft|overwrite|\
          chiudi senza salvare|esci senza salvare|cancella dati|cancella cronologia|sovrascrivi|\
@@ -114,12 +114,17 @@ const COMMITS_LAST: &[(Risk, &str)] = &[
 /// Too common inside other names: these count only as the whole name.
 const COMMITS_EXACT: &[(Risk, &str)] = &[
     (
+        Risk::Purchase,
+        "transfer|withdraw|sell|trasferisci|preleva|vendi|transferir|retirar|vender|vendre|uberweisen|verkaufen",
+    ),
+    (
         Risk::Communicate,
-        "comment|commenta|comentar|commenter|kommentieren|retweet|post|post now|post all|post comment|post reply|schedule send|share now|call|chiama|llamar|appeler|anrufen|ligar",
+        "merge|go live|adopt and sign|sign and send|sign and submit|comment|commenta|comentar|commenter|kommentieren|retweet|post|post now|post all|post comment|post reply|schedule send|share now|call|chiama|llamar|appeler|anrufen|ligar",
     ),
     (
         Risk::Delete,
-        "empty|svuota|vaciar|vider|leeren|esvaziar|replace|sostituisci|reemplazar|remplacer|ersetzen|substituir|\
+        "cancel order|cancel booking|cancel reservation|cancel subscription|cancel membership|annulla ordine|\
+         annulla prenotazione|annulla abbonamento|empty|svuota|vaciar|vider|leeren|esvaziar|replace|sostituisci|reemplazar|remplacer|ersetzen|substituir|\
          discard|discard changes|don't save|scarta|scarta modifiche|scarta le modifiche|non salvare|descartar|\
          descartar cambios|no guardar|ne pas enregistrer|ignorer les modifications|verwerfen|anderungen verwerfen|\
          nicht speichern|nicht sichern|descartar alteracoes|nao salvar|nao guardar",
@@ -635,17 +640,17 @@ mod tests {
             (
                 Risk::Communicate,
                 "Send|Send (Ctrl+Enter)|\u{202a}Send\u{202c}|SEND NOW|Submit form|Post|Save and send|Invia|Salva e invia|\
-                 Comment|Create pull request|Confirm merge|Enviar mensaje|Envoyer|Publier|Senden|Nachricht senden|Jetzt veröffentlichen|Enviar|Schedule send",
+                 Merge|Adopt and Sign|Comment|Create pull request|Confirm merge|Enviar mensaje|Envoyer|Publier|Senden|Nachricht senden|Jetzt veröffentlichen|Enviar|Schedule send",
             ),
             (
                 Risk::Delete,
-                "Clear data|Close without Saving|Discard All|Overwrite|Format|Empty Trash…|Clear search history|Replace|\
+                "Cancel order|Annulla prenotazione|Close account|Clear data|Close without Saving|Discard All|Overwrite|Format|Empty Trash…|Clear search history|Replace|\
                  Delete|Delete 3 items|Yes, delete|Permanently delete|Erase All Content and Settings|Don't Save|Don’t save|\
                  Elimina|Svuota il Cestino|Borrar|Eliminar archivo|Supprimer|Löschen|Lo\u{308}schen|Datei löschen|Excluir|Apagar",
             ),
             (
                 Risk::Purchase,
-                "Complete booking|Book now|Place bid|Confirm transfer|Send money|Buy now|Pay €20|Place your order|Confirm and pay|Acquista ora|Conferma l’ordine|Paga|Comprar ahora|\
+                "Transfer|Sell|Complete booking|Book now|Place bid|Confirm transfer|Send money|Buy now|Pay €20|Place your order|Confirm and pay|Acquista ora|Conferma l’ordine|Paga|Comprar ahora|\
                  Realizar pedido|Payer|Passer la commande|Jetzt kaufen|Zahlungspflichtig bestellen|Finalizar compra",
             ),
             (Risk::Security, "Turn off Firewall|Disattiva firewall|Desactivar el firewall"),
