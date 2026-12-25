@@ -618,15 +618,20 @@ def check_keyring(probe, _):
 
 def check_shortcuts(probe, _):
     """global shortcuts are heard, or refused where there are none"""
-    answer = probe.ask("shortcuts super+shift+space ctrl+alt+escape")
+    keys = ("super shift space", "ctrl alt escape")
+    if DESKTOP == "gnome":
+        # GNOME uses both of those itself.
+        keys = ("super alt space", "super alt escape")
+        approve.gnome_shortcuts()
+    answer = probe.ask("shortcuts " + " ".join(key.replace(" ", "+") for key in keys))
     note(answer)
     if DESKTOP == "sway":
         assert "freesky toggle" in answer["error"], answer
         return
     assert answer["ok"], answer
-    probe("press super shift space")
+    probe(f"press {keys[0]}")
     assert probe("pressed") == "Open"
-    probe("press ctrl alt escape")
+    probe(f"press {keys[1]}")
     assert probe("pressed") == "Stop"
 
 
@@ -644,8 +649,18 @@ def note(text):
     print(f"       {text}", flush=True)
 
 
+def install():
+    """Portals only know applications that have a .desktop file and exist."""
+    folder = os.path.expanduser("~/.local/share/applications")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "org.freesky.Probe.desktop"), "w") as entry:
+        entry.write(f"[Desktop Entry]\nType=Application\nName=FreeSky probe\nExec={os.path.abspath(PROBE)}\n")
+    time.sleep(0.5)
+
+
 def main():
     failures = 0
+    install()
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
     if not {"audio"} >= set(sys.argv[1:]):

@@ -60,6 +60,29 @@ class Mutter:
 TAB, SPACE = 0xFF09, 0x20
 
 
+def gnome_shortcuts():
+    """Presses Add in the dialog that offers new shortcuts."""
+    threading.Thread(target=_add_shortcuts, daemon=True).start()
+
+
+def _add_shortcuts():
+    program = "shortcuts-provider"
+    end = time.monotonic() + 15
+    while not any(name == "Add" for _, name, *_ in _controls(program)):
+        if time.monotonic() > end:
+            return
+        time.sleep(0.1)
+    hands = Mutter()
+    time.sleep(0.5)
+    for _ in range(20):
+        hands.key(TAB)
+        time.sleep(0.06)
+        if any(name == "Add" and "focused" in states for _, name, states, _ in _controls(program)):
+            hands.key(SPACE)
+            break
+    hands.stop()
+
+
 def gnome_stop():
     """Clicks the sign in the top bar that says the screen is shared."""
     from gi.repository import Atspi
