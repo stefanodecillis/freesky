@@ -33,7 +33,7 @@ trap cleanup EXIT
 
 kill_freesky() {
   pkill -f "$BIN" 2>/dev/null || true
-  for _ in $(seq 40); do
+  for _ in $(seq 200); do
     pgrep -f "$BIN" >/dev/null 2>&1 || break
     sleep 0.05
   done
