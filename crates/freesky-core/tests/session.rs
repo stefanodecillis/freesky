@@ -318,7 +318,8 @@ async fn nothing_is_captured_or_sent_while_an_excluded_app_is_in_front() {
 
 #[tokio::test(start_paused = true)]
 async fn the_user_is_told_once_when_exclusions_cannot_be_kept() {
-    let mut rig = Rig::new([vec![type_text("a")], vec![type_text("b")], vec![Say::Text("done")]]);
+    let replies = ["a", "b", "c", "d"].map(|text| vec![type_text(text)]);
+    let mut rig = Rig::new(replies.into_iter().chain([vec![Say::Text("done")]]));
     rig.desktop.capabilities.lock().unwrap().excludes_apps = false;
     *rig.desktop.window.lock().unwrap() = None;
     rig.begin("go");
@@ -374,6 +375,24 @@ async fn a_lost_connection_suspends_at_once_and_is_retried() {
     assert_eq!(rig.requests(), 3);
     assert!(rig.told().contains("connection to the model was lost"));
     rig.models.requests.lock().unwrap().iter().for_each(assert_well_formed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn answering_the_permission_dialog_is_not_a_takeover() {
+    let mut rig = Rig::new([vec![type_text("a"), Say::Hang]]);
+    rig.desktop.dialog_ms.store(5000, SeqCst);
+    rig.begin("go");
+    rig.state(SessionState::Executing).await;
+    for _ in 0..10 {
+        sleep(Duration::from_millis(500)).await;
+        rig.desktop.human.send(HumanActivity::Pointer).unwrap();
+    }
+    rig.eventually("the agent acts", |r| !r.desktop.inputs().is_empty()).await;
+    assert!(!rig.seen.iter().any(|e| matches!(e, Event::State { state: SessionState::HumanControl })));
+    // From then on the mouse is the user's again.
+    sleep(Duration::from_millis(500)).await;
+    rig.desktop.human.send(HumanActivity::Pointer).unwrap();
+    rig.state(SessionState::HumanControl).await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -115,8 +115,8 @@ struct Inner {
     news: Notify,
     events: Events,
     excluded: Mutex<Vec<String>>,
-    /// The user has been told that exclusions cannot be kept.
-    warned: AtomicBool,
+    /// How many pictures in a row were taken without knowing which application was in front.
+    unknown_in_front: AtomicU32,
     restart: Notify,
 }
 
@@ -146,7 +146,7 @@ impl Perception {
             news: Notify::new(),
             events,
             excluded: Mutex::new(excluded),
-            warned: AtomicBool::new(false),
+            unknown_in_front: AtomicU32::new(0),
             restart: Notify::new(),
         });
         let cancel = CancellationToken::new();
@@ -208,6 +208,7 @@ impl Perception {
         if let Some(app) = self.inner.excluded_in_front().await {
             return Err(NoScreen::Excluded(app));
         }
+        self.inner.warn_if_blind();
         let mut screens = Vec::new();
         for display in displays {
             let Some(frame) = frames.get(&display.id).cloned() else { continue };
@@ -356,19 +357,24 @@ impl Inner {
         !self.excluded.lock().unwrap().is_empty() && !self.platform.capabilities().excludes_apps
     }
 
+    /// Going on is a choice the user has to be able to make, so say it, but only once and
+    /// not for a moment in which nothing was open.
+    fn warn_if_blind(&self) {
+        if self.must_watch_apps() && self.unknown_in_front.fetch_add(1, Ordering::Relaxed) == 2 {
+            let message = "FreeSky cannot tell which application is in front, so the model may see excluded ones.";
+            let hint = "Keep private windows closed or minimised while a session is open.";
+            self.events.problem((message.into(), Some(hint.into())));
+        }
+    }
+
     async fn excluded_in_front(&self) -> Option<String> {
         if !self.must_watch_apps() {
             return None;
         }
         let Some(window) = self.platform.active_window().await else {
-            // Going on is a choice the user has to be able to make, so say it once.
-            if !self.warned.swap(true, Ordering::Relaxed) {
-                let message = "FreeSky cannot tell which application is in front, so the model may see excluded ones.";
-                let hint = "Keep private windows closed or minimised while a session is open.";
-                self.events.problem((message.into(), Some(hint.into())));
-            }
             return None;
         };
+        self.unknown_in_front.store(0, Ordering::Relaxed);
         safety::is_excluded(&window, &self.excluded.lock().unwrap()).then(|| safety::app(&window).to_string())
     }
 }

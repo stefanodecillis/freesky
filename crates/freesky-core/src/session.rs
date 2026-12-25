@@ -132,7 +132,10 @@ async fn watch_human(shared: Arc<Shared>, human: Arc<Human>, mut activity: broad
         };
         let now = Instant::now();
         *human.last_seen.lock().unwrap() = now;
-        if may_resume && now < *human.ignore_until.lock().unwrap() {
+        // Before the first picture the desktop may be asking for permission, and the hand on
+        // the mouse is giving it.
+        let settled = shared.events.0.watching_since.lock().unwrap().is_some_and(|since| now >= since + GRACE);
+        if may_resume && (!settled || now < *human.ignore_until.lock().unwrap()) {
             continue;
         }
         if let Some(closure) = shared.gate.take_over() {
@@ -262,6 +265,7 @@ impl Session {
             return;
         }
         let config = self.shared.config();
+        *self.shared.events.0.watching_since.lock().unwrap() = None;
         self.perception = Some(Arc::new(Perception::start(
             self.shared.platform.clone(),
             config.privacy.excluded_apps.clone(),

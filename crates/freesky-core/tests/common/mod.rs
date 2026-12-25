@@ -35,6 +35,8 @@ pub struct Desktop {
     pub opened: Mutex<Vec<String>>,
     pub human: broadcast::Sender<HumanActivity>,
     pub window: Mutex<Option<WindowInfo>>,
+    /// How long the user takes to answer the desktop's question about the screen.
+    pub dialog_ms: AtomicU64,
     pub element: Mutex<Option<Element>>,
     pub focused: Mutex<Option<Element>>,
     pub captures: Mutex<Vec<CaptureOptions>>,
@@ -69,6 +71,7 @@ impl Desktop {
             opened: Mutex::default(),
             human: broadcast::channel(64).0,
             window: Mutex::new(Some(window("org.example.Editor"))),
+            dialog_ms: AtomicU64::new(0),
             element: Mutex::default(),
             focused: Mutex::default(),
             captures: Mutex::default(),
@@ -162,6 +165,7 @@ impl Platform for Desktop {
         Ok(self.displays.lock().unwrap().clone())
     }
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>, PlatformError> {
+        tokio::time::sleep(Duration::from_millis(self.dialog_ms.load(SeqCst))).await;
         let (sender, receiver) = mpsc::channel(8);
         self.captures.lock().unwrap().push(options);
         *self.frames.lock().unwrap() = Some(sender);

@@ -31,7 +31,10 @@ use freesky_api::{
     platform::{Element, Platform, SecretStore},
     protocol::{OverlayItem, OverlayShape},
 };
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{
+    sync::mpsc,
+    time::{Instant, timeout},
+};
 
 use crate::{
     executor::Executor,
@@ -132,7 +135,11 @@ struct Shared {
 
 impl Shared {
     fn new(parts: Parts, events: mpsc::UnboundedSender<Event>, inbox: mpsc::WeakUnboundedSender<Msg>) -> Self {
-        let events = Events(Arc::new(EventsInner { sender: events, capturing: Mutex::default() }));
+        let events = Events(Arc::new(EventsInner {
+            sender: events,
+            capturing: Mutex::default(),
+            watching_since: Mutex::default(),
+        }));
         let gate = Arc::new(Gate::default());
         let (store, config, trouble) = Store::open(parts.config_dir);
         Self {
@@ -258,6 +265,8 @@ struct Events(Arc<EventsInner>);
 struct EventsInner {
     sender: mpsc::UnboundedSender<Event>,
     capturing: Mutex<(bool, bool)>,
+    /// When this session first saw the screen.
+    watching_since: Mutex<Option<Instant>>,
 }
 
 impl Events {
@@ -270,6 +279,9 @@ impl Events {
     }
 
     fn capturing(&self, screen: Option<bool>, microphone: Option<bool>) {
+        if screen == Some(true) {
+            self.0.watching_since.lock().unwrap().get_or_insert_with(Instant::now);
+        }
         let mut now = self.0.capturing.lock().unwrap();
         let next = (screen.unwrap_or(now.0), microphone.unwrap_or(now.1));
         if next != *now {
