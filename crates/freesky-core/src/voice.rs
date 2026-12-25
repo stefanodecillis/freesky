@@ -33,6 +33,8 @@ const TELL_AFTER: u32 = 3;
 const LASTING: Duration = Duration::from_secs(10);
 /// Seconds. The most patient turn detection we know waits four.
 const CLOSING_SILENCE: usize = 4;
+/// Even a quiet room delivers samples all the time.
+const NO_SOUND: Duration = Duration::from_secs(5);
 /// Sound waiting for a slow connection. Older sound than this is no conversation.
 const MAX_WAITING_AUDIO: usize = 100;
 
@@ -476,6 +478,7 @@ async fn listen(
         }
         let mut chunks = start_input(shared.audio.as_ref(), rate).await?;
         shared.events.capturing(None, Some(true));
+        let mut complain_at = Some(Instant::now() + NO_SOUND);
         loop {
             let chunk = tokio::select! {
                 biased;
@@ -484,7 +487,14 @@ async fn listen(
                     let hint = "Check that it is connected, then turn it on again.";
                     ("The microphone stopped.".to_string(), Some(hint.to_string()))
                 })?,
+                () = sleep_until(complain_at.unwrap_or_else(Instant::now)), if complain_at.is_some() => {
+                    complain_at = None;
+                    let hint = "Turn it off and on again, or choose another microphone in the system settings.";
+                    shared.events.problem(("No sound arrives from the microphone.".into(), Some(hint.into())));
+                    continue;
+                }
             };
+            complain_at = Some(Instant::now() + NO_SOUND);
             if level_at <= Instant::now() {
                 level_at = Instant::now() + LEVEL_EVERY;
                 // Speech is quiet on a linear scale; the root spreads it out.
