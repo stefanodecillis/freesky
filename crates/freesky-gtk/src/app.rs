@@ -1,7 +1,7 @@
 //! Single-instance GApplication lifecycle, event dispatch, and UI coordination.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -36,6 +36,8 @@ struct AppRuntime {
     settings: Rc<SettingsWindow>,
     onboarding: Rc<OnboardingWindow>,
     started_at: Instant,
+    /// Asked to open before the settings had arrived, which decide what to open.
+    opening: Cell<bool>,
     _hold: gio::ApplicationHoldGuard,
 }
 
@@ -52,6 +54,21 @@ impl AppRuntime {
         self.state.borrow_mut().panel_visible = true;
         self.render_all();
         self.report_own_windows();
+    }
+
+    fn open_first_window(&self) {
+        if !self.state.borrow().configured {
+            self.opening.set(true);
+            return;
+        }
+        if self.state.borrow().needs_onboarding() {
+            self.onboarding.present();
+            self.report_own_windows();
+        } else {
+            // The user is working in another window and keeps the keyboard.
+            self.show_panel(false);
+            self.backend.send(Command::Activate);
+        }
     }
 
     fn hide_panel(&self) {
@@ -410,6 +427,7 @@ fn init_runtime(
         settings,
         onboarding,
         started_at,
+        opening: Cell::new(false),
         _hold: hold,
     });
 
@@ -424,6 +442,9 @@ fn init_runtime(
             let now_ms = rt.now_ms();
             let effects = rt.state.borrow_mut().apply_event(event, now_ms);
             rt.render_all();
+            if rt.state.borrow().configured && rt.opening.take() {
+                rt.open_first_window();
+            }
             if effects.confirmation_opened || effects.confirmation_closed || effects.capture_changed {
                 rt.report_own_windows();
             }
@@ -452,19 +473,8 @@ fn dispatch_cli(rt: &Rc<AppRuntime>, action: CliAction, background: bool, first_
             if background {
                 return;
             }
-            // Wait briefly on first launch so initial ConfigChanged arrives before checking onboarding.
             if first_launch {
-                let rt_later = rt.clone();
-                glib::idle_add_local_once(move || {
-                    let needs_onboarding = rt_later.state.borrow().needs_onboarding();
-                    if needs_onboarding {
-                        rt_later.onboarding.present();
-                    } else {
-                        // Do not steal keyboard focus from the user's active window on launch.
-                        rt_later.show_panel(false);
-                        rt_later.backend.send(Command::Activate);
-                    }
-                });
+                rt.open_first_window();
             } else {
                 rt.show_panel(true);
                 rt.backend.send(Command::Activate);

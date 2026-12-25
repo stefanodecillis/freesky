@@ -103,6 +103,8 @@ pub struct StateEffects {
 pub struct ViewState {
     pub session: SessionState,
     pub panel_visible: bool,
+    /// The user's settings have arrived. Until then `config` holds the defaults.
+    pub configured: bool,
     pub draft_text: String,
     pub messages: Vec<PanelMessage>,
     pub current_action: Option<RunningAction>,
@@ -144,6 +146,7 @@ impl ViewState {
         Self {
             session: SessionState::Idle,
             panel_visible: false,
+            configured: false,
             draft_text: String::new(),
             messages: Vec::new(),
             current_action: None,
@@ -272,6 +275,7 @@ impl ViewState {
                 effects.capabilities_changed = true;
             }
             Event::ConfigChanged { config } => {
+                self.configured = true;
                 self.config = *config;
                 effects.config_changed = true;
             }
@@ -773,6 +777,16 @@ mod tests {
             s.apply_event(Event::State { state }, 3);
             assert!(!s.ends_when_hidden(), "{state:?}");
         }
+    }
+
+    #[test]
+    fn defaults_are_not_mistaken_for_the_users_settings() {
+        let mut s = ViewState::new(true, false);
+        assert!(!s.configured, "nothing may be decided from the settings yet");
+        let mut config = Config::default();
+        config.general.onboarded = true;
+        s.apply_event(Event::ConfigChanged { config: Box::new(config) }, 0);
+        assert!(s.configured && !s.needs_onboarding());
     }
 
     #[test]
