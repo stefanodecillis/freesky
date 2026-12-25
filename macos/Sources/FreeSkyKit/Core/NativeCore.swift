@@ -76,7 +76,7 @@ public enum NativeCoreError: Error, Equatable, Sendable {
 }
 
 /// Thread-safe reader/writer lock wrapper so concurrent calls (including `emergencyStop`
-/// from the event tap thread) do not block each other while `shutdown` drains safely.
+/// from the event tap thread and `reply` during shutdown) do not block each other.
 private final class RWLock: @unchecked Sendable {
     private var lock = pthread_rwlock_t()
 
@@ -107,15 +107,18 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         let host: any HostPlatformBridge
         let continuation: AsyncStream<Event>.Continuation
         let replyHandler: @Sendable (UInt64, HostReplyPayload) -> Void
+        let onEventDecodeFailure: (@Sendable (String) -> Void)?
 
         init(
             host: any HostPlatformBridge,
             continuation: AsyncStream<Event>.Continuation,
-            replyHandler: @escaping @Sendable (UInt64, HostReplyPayload) -> Void
+            replyHandler: @escaping @Sendable (UInt64, HostReplyPayload) -> Void,
+            onEventDecodeFailure: (@Sendable (String) -> Void)?
         ) {
             self.host = host
             self.continuation = continuation
             self.replyHandler = replyHandler
+            self.onEventDecodeFailure = onEventDecodeFailure
         }
     }
 
@@ -140,7 +143,8 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         configDir: String,
         capabilities: Capabilities,
         host: any HostPlatformBridge,
-        interface: FreeSkyCInterface
+        interface: FreeSkyCInterface,
+        onEventDecodeFailure: (@Sendable (String) -> Void)? = nil
     ) throws {
         var streamContinuation: AsyncStream<Event>.Continuation!
         let stream = AsyncStream<Event> { continuation in
@@ -174,7 +178,8 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         let context = CallbackContext(
             host: host,
             continuation: streamContinuation,
-            replyHandler: replyHandler
+            replyHandler: replyHandler,
+            onEventDecodeFailure: onEventDecodeFailure
         )
         let retained = Unmanaged.passRetained(context)
         self.retainedContext = retained
@@ -315,23 +320,32 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         }
         guard shouldShutdown else { return }
 
-        // Ask the core to deactivate before invalidating the handle so StopCapture/StopInput
-        // host requests can still send replies safely before freesky_shutdown frees the box.
-        _ = send(.deactivate)
-
-        // Drain concurrent callers and clear handle before invoking freesky_shutdown
-        // without holding rwLock so final C callbacks cannot deadlock or use-after-free.
-        let handleToClose: OpaquePointer? = state.rwLock.withWriteLock {
-            let current = state.handle
-            state.handle = nil
-            return current
+        // Keep `state.handle` set while `freesky_shutdown` runs (without holding rwLock) so
+        // async replies to `stop_capture` / `stop_input` reach the core during shutdown.
+        let handleToClose: OpaquePointer? = state.rwLock.withReadLock {
+            state.handle
         }
-
         if let handleToClose {
             interface.shutdown(handleToClose)
         }
+
+        // No callbacks run after `freesky_shutdown` returns, and the Rust handle is never freed.
+        state.rwLock.withWriteLock {
+            state.handle = nil
+        }
         continuation.finish()
         retainedContext.release()
+    }
+
+    /// Extracts only the `"type"` discriminator from a JSON event without touching payload fields.
+    public static func extractEventType(from json: String) -> String {
+        struct TypeTag: Decodable {
+            let type: String
+        }
+        if let tag = try? FreeSkyJSON.decode(TypeTag.self, from: json) {
+            return tag.type
+        }
+        return "<invalid>"
     }
 
     // MARK: - C Trampolines
@@ -341,8 +355,20 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         guard let rawContext, let rawJSON else { return }
         let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
         let json = String(cString: rawJSON)
-        if let event = try? FreeSkyJSON.decode(Event.self, from: json) {
+        do {
+            let event = try FreeSkyJSON.decode(Event.self, from: json)
             context.continuation.yield(event)
+        } catch {
+            // Log only the event's `type`, never its content, so secrets/text/transcripts are never logged.
+            let eventType = NativeCore.extractEventType(from: json)
+            if let handler = context.onEventDecodeFailure {
+                handler(eventType)
+            } else {
+                fputs("FreeSky: failed to decode event of type '\(eventType)'\n", stderr)
+                #if DEBUG
+                assertionFailure("Failed to decode FreeSky event of type '\(eventType)'")
+                #endif
+            }
         }
     }
 

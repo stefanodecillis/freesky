@@ -165,7 +165,31 @@ public final class SystemInputBackend: InputPostingBackend, @unchecked Sendable 
     /// Positive `dy` in FreeSky moves content up (reads further down), which is negative wheel lines in Quartz.
     public static let linesPerWheelNotch: Double = 3.0
 
-    public init() {}
+    /// Shared event source configured so synthetic input never suppresses local hardware
+    /// mouse/keyboard events (preserving immediate takeover and double-Escape detection).
+    private let eventSource: CGEventSource?
+
+    public init() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        if let source {
+            source.userData = InputController.injectedEventTag
+            source.localEventsSuppressionInterval = 0.0
+            let permitAllLocal: CGEventFilterMask = [
+                .permitLocalMouseEvents,
+                .permitLocalKeyboardEvents,
+                .permitSystemDefinedEvents,
+            ]
+            source.setLocalEventsFilterDuringSuppressionState(
+                permitAllLocal,
+                state: .eventSuppressionStateSuppressionInterval
+            )
+            source.setLocalEventsFilterDuringSuppressionState(
+                permitAllLocal,
+                state: .eventSuppressionStateRemoteMouseDrag
+            )
+        }
+        self.eventSource = source
+    }
 
     public var isPermitted: Bool {
         AXIsProcessTrusted() || CGPreflightPostEventAccess()
@@ -311,9 +335,7 @@ public final class SystemInputBackend: InputPostingBackend, @unchecked Sendable 
     }
 
     private func makeEventSource() -> CGEventSource? {
-        let source = CGEventSource(stateID: .hidSystemState)
-        source?.userData = InputController.injectedEventTag
-        return source
+        eventSource
     }
 
     private func tagAndPost(_ event: CGEvent) {
