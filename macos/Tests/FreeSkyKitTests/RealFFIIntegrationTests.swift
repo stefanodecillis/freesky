@@ -131,6 +131,38 @@ final class RealFFIIntegrationTests: XCTestCase {
         await reader.value
     }
 
+    func testShutdownWhileCapturingAnswersStopCaptureWithoutTimeout() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("freesky-swift-ffi-midstop-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let host = FakeHostBridge()
+        let core = try NativeCore(
+            configDir: tempDir.path,
+            capabilities: .currentMacOS(),
+            host: host
+        )
+
+        XCTAssertTrue(core.send(.activate))
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline {
+            if host.lock.withLock({ host.capturing }) { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(host.lock.withLock { host.capturing })
+
+        // Shut down directly while capturing: handle must stay set during freesky_shutdown so
+        // stop_capture replies immediately without waiting out the core's 1-second timeout.
+        let started = Date()
+        core.shutdown()
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertTrue(host.lock.withLock { host.stoppedCapture })
+        XCTAssertFalse(host.lock.withLock { host.capturing })
+        XCTAssertLessThan(elapsed, 0.5, "Shutdown waited too long (\(elapsed) s), suggesting stop_capture reply was dropped")
+    }
+
     func testImmediateStartAndShutdownDoesNotCrash() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("freesky-swift-ffi-immediate-\(UUID().uuidString)", isDirectory: true)

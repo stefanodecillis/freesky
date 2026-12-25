@@ -152,6 +152,19 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(ProviderPreset.gemini.liveModels, ["gemini-live-1", "gemini-4-live"])
         XCTAssertEqual(ProviderPreset.ollama.suggestedModels, ["qwen3-vl", "qwen2.5vl"])
         XCTAssertEqual(ProviderPreset.lmStudio.suggestedModels, ["qwen3-vl", "qwen2.5-vl"])
+        XCTAssertEqual(ProviderPreset.displayName(for: "anthropic"), "Anthropic")
+        XCTAssertEqual(ProviderPreset.displayName(for: "gemini"), "Google Gemini")
+        XCTAssertEqual(ProviderPreset.displayName(for: "lmstudio"), "LM Studio")
+        XCTAssertEqual(ProviderPreset.displayName(for: "my-proxy"), "my-proxy")
+
+        // macOS default excluded apps match crates/freesky-api/src/config.rs and resolve friendly names.
+        XCTAssertEqual(
+            Privacy.defaultExcludedApps,
+            ["com.1password.1password", "com.apple.Passwords", "com.bitwarden.desktop", "org.keepassxc.keepassxc"]
+        )
+        XCTAssertEqual(AppCatalog.entry(for: "com.1password.1password", resolveSystemMetadata: false).displayName, "1Password")
+        XCTAssertEqual(AppCatalog.entry(for: "com.apple.Passwords", resolveSystemMetadata: false).displayName, "Passwords")
+        XCTAssertEqual(AppCatalog.entry(for: "org.keepassxc.keepassxc", resolveSystemMetadata: false).displayName, "KeePassXC")
     }
 
     func testUITextHasNoExclamationMarksEmojiOrExtraConfirmationClaims() {
@@ -178,7 +191,7 @@ final class AppViewModelTests: XCTestCase {
             Strings.FirstRun.modelSubtitle,
             Strings.FirstRun.permissionsSubtitle,
             Strings.FirstRun.firstTaskSubtitle,
-        ] + Risk.allCases.map(Strings.Confirmation.categoryLine)
+        ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
           + ActionSpeed.allCases.map(Strings.Settings.Control.actionSpeedHint)
 
         for text in sampleStrings {
@@ -191,11 +204,12 @@ final class AppViewModelTests: XCTestCase {
             }
         }
 
-        // Confirmation category lines only name the category and never add claims like "permanently".
+        // Confirmation explanation lines only name the category and where to configure it.
         for risk in Risk.allCases {
-            let line = Strings.Confirmation.categoryLine(risk)
+            let line = Strings.Confirmation.explanationLine(risk)
             XCTAssertFalse(line.lowercased().contains("permanently"))
-            XCTAssertTrue(line.hasPrefix("Category: "))
+            XCTAssertTrue(line.hasPrefix("Counts as "))
+            XCTAssertTrue(line.hasSuffix("You decide this in Settings, Safety."))
         }
     }
 }
