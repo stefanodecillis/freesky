@@ -12,7 +12,7 @@ on your own machine.
 - **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
   what it was about to do and carries on from there.
 - **Take over by touching the mouse.** It lets go at once and continues when you stop.
-- **It asks before it matters.** Sending, buying and deleting need your yes. Passwords,
+- **It asks before it matters.** Sending, buying and deleting for good need your yes. Passwords,
   security settings and administrator commands are off by default.
 - **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them.
 - **Your key, your model.** Claude, GPT, Gemini, OpenRouter, Ollama, LM Studio, or any
@@ -87,10 +87,14 @@ sign is visible whenever something is.
 ## What it cannot protect you from
 
 - **It judges by names.** FreeSky decides what is risky from the names of controls, the
-  application, the keys and the text, plus what the model says. A button with no
-  readable name that does something drastic can slip through. *Ask before clicking a
-  control whose name cannot be read* in Settings, Safety closes that gap at the price of
-  many questions. On GNOME, names under the pointer are never known.
+  application, the keys and the text, plus what the model says. It knows common names in
+  seven languages, not all of them: an unusual button or a rare command can pass unasked.
+  Where the desktop does not reveal a name, only the model's word is left. *Ask before
+  clicking a control whose name cannot be read* in Settings, Safety closes that gap at the
+  price of more questions.
+- **It cannot see inside scripts.** It reads the commands the agent types, not the programs
+  they start. An installer or a line of Python can delete or send things without a question.
+- **Stop ends the agent, not what it started.** A command that is already running goes on.
 - **The screen can lie.** A web page can contain text written to mislead the model. It is
   told to treat the screen as data, and it cannot approve its own actions or change its
   own rules, but no model resists every trick.
