@@ -183,11 +183,13 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         )
     }
 
-    /// The owner of the window under a point, not counting FreeSky's click-through windows.
-    static func owner(at point: Point, ignoring ignored: Set<UInt32>) -> Int32? {
+    /// The window under a point and its owner, not counting FreeSky's click-through windows. Judging,
+    /// clicking and noticing the owner all ask this, so that they never mean different windows.
+    static func owner(at point: Point, ignoring ignored: Set<UInt32>) -> (windowID: UInt32, pid: Int32)? {
         let place = CGPoint(x: point.x, y: point.y)
         guard let hit = WindowServer.shared?.window(at: place) else { return nil }
-        return ignored.contains(hit.id) ? windowBelow(ignored, at: place)?.pid : hit.pid
+        guard ignored.contains(hit.id) else { return (hit.id, hit.pid) }
+        return windowBelow(ignored, at: place).map { ($0.id, $0.pid) }
     }
 
     private static func windowBelow(_ ignored: Set<UInt32>, at place: CGPoint) -> ListedWindow? {
@@ -219,9 +221,10 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         }
     }
 
+    /// In step with `ADMIN_PROMPTS` and `PERMISSION_PROMPTS` in `crates/freesky-core/src/safety.rs`.
     private static let promptNames: Set<String> = [
         "UserNotificationCenter", "SecurityAgent", "universalAccessAuthWarn", "coreautha", "coreauthd",
-        "tccd", "LocalAuthenticationRemoteService",
+        "tccd", "LocalAuthenticationRemoteService", "CoreServicesUIAgent",
     ]
 
     /// What cannot be named might be one.
@@ -231,7 +234,7 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         guard length > 0 else { return true }
         let text = String(decoding: path.prefix(length).map(UInt8.init(bitPattern:)), as: UTF8.self)
         guard let name = text.split(separator: "/").last else { return true }
-        return Self.promptNames.contains(String(name))
+        return Self.promptNames.contains(String(name)) || name.hasPrefix("pinentry")
     }
 
     // MARK: Focus
@@ -381,13 +384,17 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 
     // MARK: Accessibility
 
-    public func press(at point: Point, button: MouseButton) -> Bool {
+    public func press(at point: Point, button: MouseButton, in window: HitWindow) -> Bool {
         guard AXIsProcessTrusted(), button != .middle else { return false }
         let everything = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(everything, 0.5)
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(everything, Float(point.x), Float(point.y), &hit) == .success,
               let hit else {
+            return false
+        }
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(hit, &owner) == .success, owner == window.pid || owner == window.hostPID else {
             return false
         }
         // For a hosted panel only the panel itself is found, so go on to what lies in it.
@@ -511,6 +518,6 @@ public final class SystemTakeoverSurroundings: TakeoverSurroundings, @unchecked 
     }
 
     public func pidUnderPointer(at point: Point) -> Int32? {
-        MacAgentInputSystem.owner(at: point, ignoring: ignoredWindows.snapshot())
+        MacAgentInputSystem.owner(at: point, ignoring: ignoredWindows.snapshot())?.pid
     }
 }

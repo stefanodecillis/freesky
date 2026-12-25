@@ -21,6 +21,7 @@ final class AgentInputTests: XCTestCase {
         var prompts: Set<Int32> = []
         var panelServices: [Int32: Int32] = [:]
         var pressWorks = true
+        var onPress: (() -> Void)?
         var holdsButton = false
         var calls: [Call] = []
 
@@ -58,8 +59,9 @@ final class AgentInputTests: XCTestCase {
             return true
         }
 
-        func press(at point: Point, button: MouseButton) -> Bool {
+        func press(at point: Point, button: MouseButton, in window: HitWindow) -> Bool {
             calls.append(.press(point))
+            onPress?()
             return pressWorks
         }
 
@@ -284,6 +286,34 @@ final class AgentInputTests: XCTestCase {
         system.pressWorks = false
         XCTAssertTrue(click(backend))
         XCTAssertEqual(system.calls, [.press(at), .borrow(at, .click(.left, clickCount: 1, modifiers: []))])
+    }
+
+    func testNothingIsPressedWhenSomethingElseCameUpMeanwhile() {
+        let (backend, _) = make()
+        let panel = HitWindow(windowID: 7, pid: 70, hostPID: 71)
+        let other = HitWindow(windowID: 9, pid: 80)
+        system.window = panel
+        XCTAssertTrue(backend.postMouseButton(button: .left, down: true, at: at, clickCount: 1, modifiers: []))
+        system.window = other
+        XCTAssertFalse(backend.postMouseButton(button: .left, down: false, at: at, clickCount: 1, modifiers: []))
+        XCTAssertEqual(system.calls, [])
+
+        // Or while Accessibility tried.
+        system.window = panel
+        system.pressWorks = false
+        system.onPress = { [system] in system.window = other }
+        XCTAssertFalse(click(backend))
+        XCTAssertEqual(system.calls, [.press(at)])
+    }
+
+    func testAClickNeedsTheApplicationThatWasJudgedUnderThePoint() {
+        let (backend, targets) = make()
+        targets.note(70, under: at)
+        system.window = HitWindow(windowID: 9, pid: 80)
+        XCTAssertFalse(click(backend))
+        XCTAssertEqual(system.calls, [])
+        system.window = HitWindow(windowID: 7, pid: 70)
+        XCTAssertTrue(click(backend))
     }
 
     func testAccessibilityHasNoDoubleClickSoThePointerIsBorrowed() {

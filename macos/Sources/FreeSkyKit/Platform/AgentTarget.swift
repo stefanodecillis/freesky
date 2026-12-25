@@ -19,6 +19,7 @@ public final class AgentTargetStore: @unchecked Sendable {
     private var target: AgentTarget?
     private var judgedWindowOf: Int32?
     private var judgedFocusOf: Int32?
+    private var judgedPoints: [(point: Point, pid: Int32)] = []
 
     public init(isAlive: @escaping @Sendable (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) {
         self.isAlive = isAlive
@@ -80,6 +81,23 @@ public final class AgentTargetStore: @unchecked Sendable {
             judgedFocusOf = nil
             target = AgentTarget(pid: pid)
             return target
+        }
+    }
+
+    /// The core was told that the window under this point belongs to this application.
+    public func note(_ pid: Int32, under point: Point) {
+        lock.withLock {
+            judgedPoints.removeAll { $0.point == point }
+            judgedPoints.append((point, pid))
+            // The two ends of a drag, and those of the action before.
+            judgedPoints.removeFirst(max(0, judgedPoints.count - 4))
+        }
+    }
+
+    /// Whether something else lies under the point than when the core judged it.
+    public func hasChanged(under point: Point, now pid: Int32) -> Bool {
+        lock.withLock {
+            judgedPoints.last { $0.point == point }.map { $0.pid != pid } ?? false
         }
     }
 }

@@ -59,8 +59,8 @@ public protocol AgentInputSystem: Sendable {
     func sendKey(keyCode: UInt16, down: Bool, isModifier: Bool, modifiers: CGEventFlags, to pid: Int32) -> Bool
     func sendText(_ text: String, to pid: Int32) -> Bool
 
-    /// Presses the control at the point through Accessibility.
-    func press(at point: Point, button: MouseButton) -> Bool
+    /// Presses the control at the point through Accessibility, if it belongs to this window.
+    func press(at point: Point, button: MouseButton, in window: HitWindow) -> Bool
     func ownerHoldsButton() -> Bool
     /// Uses the real pointer for a few milliseconds and puts it back.
     func borrowPointer(at point: Point, for action: BorrowedAction) -> Bool
@@ -154,7 +154,10 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     }
 
     private func pressDown(_ button: MouseButton, at point: Point, clickCount: UInt8, modifiers: CGEventFlags) -> Bool {
-        guard let window = system.hitWindow(at: point), mayTouch(window) else { return false }
+        guard let window = system.hitWindow(at: point), mayTouch(window),
+              !targets.hasChanged(under: point, now: window.pid) else {
+            return false
+        }
         let route = DeliveryRoute.choose(for: window)
         if window.layer == 20 {
             // The Dock brings another application forward, and that is where the work goes on.
@@ -188,14 +191,20 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
                 .up, button: button, to: press.window, at: point, clickCount: clickCount, modifiers: modifiers
             )
         }
-        guard !press.dragged else { return false }
-        if clickCount <= 1, modifiers.isEmpty, system.press(at: press.at, button: button) {
+        guard !press.dragged, isStillThere(press) else { return false }
+        if clickCount <= 1, modifiers.isEmpty, system.press(at: press.at, button: button, in: press.window) {
             return true
         }
-        guard !system.ownerHoldsButton() else { return false }
+        guard !system.ownerHoldsButton(), isStillThere(press) else { return false }
         return system.borrowPointer(
             at: press.at, for: .click(button, clickCount: clickCount, modifiers: modifiers)
         )
+    }
+
+    /// Something may have come up over the window since the button went down.
+    private func isStillThere(_ press: Press) -> Bool {
+        guard let now = system.hitWindow(at: press.at) else { return false }
+        return now.windowID == press.window.windowID && now.pid == press.window.pid && mayTouch(now)
     }
 
     public func postScroll(dx: Double, dy: Double) -> Bool {
