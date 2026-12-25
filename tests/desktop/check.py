@@ -6,6 +6,7 @@
 Run it through one of the session scripts, for example:
     scripts/dev.sh tests/desktop/sway.sh tests/desktop/check.py input
 """
+import array
 import json
 import os
 import shutil
@@ -527,7 +528,111 @@ def check_lost(probe, target):
     until("pictures again", lambda: colours(probe))
 
 
+def sound_server():
+    """A speaker that goes nowhere, whose sound is the microphone."""
+    if not os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "pipewire-0")):
+        for program in ("pipewire", "wireplumber"):
+            subprocess.Popen([program], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.7)
+    subprocess.Popen(["pipewire-pulse"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pactl = lambda *args: subprocess.run(["pactl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: E731
+    until("the sound server", lambda: pactl("info").returncode == 0)
+    pactl("load-module", "module-null-sink", "sink_name=nowhere", "rate=48000")
+    pactl("load-module", "module-remap-source", "master=nowhere.monitor", "source_name=echo")
+    until("the speaker", lambda: pactl("set-default-sink", "nowhere").returncode == 0)
+    until("the microphone", lambda: pactl("set-default-source", "echo").returncode == 0)
+    time.sleep(0.5)
+
+
+def recorded(seconds):
+    """Records the speaker. Returns a function that gives when it was not silent."""
+    path = os.path.join(TMP, "speaker.wav")
+    command = ["parecord", "-d", "nowhere.monitor", "--format=s16le", "--channels=1", "--rate=48000",
+               "--latency-msec=10", "--file-format=wav", path]
+    recorder = subprocess.Popen(command, stderr=subprocess.DEVNULL)
+
+    def finish():
+        time.sleep(seconds)
+        recorder.terminate()
+        recorder.wait()
+        with open(path, "rb") as file:
+            samples = array.array("h", file.read()[44:][: 1 << 24])
+        loud = [index for index, sample in enumerate(samples) if abs(sample) > 200]
+        return (loud[-1] - loud[0]) / 48 if loud else 0
+
+    return finish
+
+
+def check_no_sound(probe, _):
+    """without a sound server the error says so"""
+    if os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "pipewire-0")):
+        return note("there is one here")
+    for command in ("tone 100", "listen 1"):
+        assert "PipeWire" in probe.ask(command)["error"]
+
+
+def check_speaker(probe, _):
+    """playback stops at once, and says how much was heard"""
+    sound_server()
+    finish = recorded(0.4)
+    time.sleep(0.3)
+    probe("tone 3000")
+    time.sleep(1)
+    heard = probe("silence")
+    audible = finish()
+    note(f"heard {heard} ms by our count, {audible:.0f} ms on the recording")
+    assert 700 < audible < 1200 and abs(heard - audible) < 60, (heard, audible)
+    assert probe("silence") == 0
+    finish = recorded(0.9)
+    time.sleep(0.3)
+    for _ in range(5):
+        probe("tone 100")
+    audible = finish()
+    heard = probe("silence")
+    note(f"in five parts: heard {heard} ms, {audible:.0f} ms on the recording")
+    assert heard == 500 and abs(audible - 500) < 15, (heard, audible)
+
+
+def check_microphone(probe, _):
+    """the microphone arrives at the rate asked for, in short pieces"""
+    for rate in (16000, 24000):
+        probe("tone 2500")
+        found = probe(f"listen 1.5 {rate}")
+        probe("silence")
+        note(found)
+        assert 20 <= found["chunk_ms"]["min"] and found["chunk_ms"]["max"] <= 100, found
+        assert abs(found["pitch"] - 440) < 25 and found["peak"] > 5000, found
+        assert abs(found["seconds"] - 1.5) < 0.2, found
+
+
+def check_keyring(probe, _):
+    """keys are kept in the keyring, or refused if there is none"""
+    if DESKTOP == "gnome":
+        daemon = ["gnome-keyring-daemon", "--replace", "--unlock", "--components=secrets"]
+        subprocess.run(daemon, input="test", text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        assert probe("keyring") == {"was_empty": True, "kept": True, "deleted": True}
+    else:
+        error = probe.ask("keyring")["error"]
+        assert "no keyring is running" in error and "key_env" in error, error
+
+
+def check_shortcuts(probe, _):
+    """global shortcuts are heard, or refused where there are none"""
+    answer = probe.ask("shortcuts super+shift+space ctrl+alt+escape")
+    note(answer)
+    if DESKTOP == "sway":
+        assert "freesky toggle" in answer["error"], answer
+        return
+    assert answer["ok"], answer
+    probe("press super shift space")
+    assert probe("pressed") == "Open"
+    probe("press ctrl alt escape")
+    assert probe("pressed") == "Stop"
+
+
 SUITES |= {
+    "audio": [check_no_sound, check_speaker, check_microphone],
+    "services": [check_keyring, check_shortcuts],
     "access": [check_elements, check_focus, check_window],
     "apps": [check_open, check_excluded],
     "typing": [check_clipboard, check_layout],
@@ -543,9 +648,10 @@ def main():
     failures = 0
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
-    agree()
-    probe("capture 30")
-    target = Target() if sys.argv[1:] != ["displays"] else None
+    if not {"audio"} >= set(sys.argv[1:]):
+        agree()
+        probe("capture 30")
+    target = Target() if not {"displays", "audio", "services"} >= set(sys.argv[1:]) else None
     time.sleep(0.5)
     for name in sys.argv[1:]:
         for check in SUITES[name]:

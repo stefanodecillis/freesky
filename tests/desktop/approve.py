@@ -10,12 +10,13 @@ import time
 
 def kde():
     """Plasma has a permission store for programs its user trusts beforehand."""
-    subprocess.run(
-        ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
-         "/org/freedesktop/impl/portal/PermissionStore", "org.freedesktop.impl.portal.PermissionStore",
-         "SetPermission", "sbssas", "kde-authorized", "true", "remote-desktop", "", "1", "yes"],
-        check=True, stdout=subprocess.DEVNULL,
-    )
+    for app in ("", "org.freesky.Probe"):
+        subprocess.run(
+            ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
+             "/org/freedesktop/impl/portal/PermissionStore", "org.freedesktop.impl.portal.PermissionStore",
+             "SetPermission", "sbssas", "kde-authorized", "true", "remote-desktop", app, "1", "yes"],
+            check=True, stdout=subprocess.DEVNULL,
+        )
 
 
 class Mutter:

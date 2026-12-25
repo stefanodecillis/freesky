@@ -12,7 +12,8 @@ const COMMANDS: &str = "\
   capture [FPS [EXCLUDED_APP...]] | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
-  watch | activity | open NAME | wait MS";
+  watch | activity | open NAME | wait MS
+  tone MS [RATE] | silence | listen SECONDS [RATE] | keyring | shortcuts OPEN STOP | pressed";
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -39,13 +40,16 @@ mod linux {
         Frame, MouseButton, PixelFormat, Point,
         platform::{CaptureOptions, HumanActivity, InputEvent, Permission, Platform},
     };
-    use freesky_linux::LinuxPlatform;
+    use freesky_api::{audio::AudioIo, platform::SecretStore};
+    use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform, Shortcuts};
     use serde_json::{Value, json};
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
         sync::broadcast,
         time::sleep,
     };
+
+    const APP_ID: &str = "org.freesky.Probe";
 
     type Answer = Result<Value, String>;
 
@@ -56,8 +60,14 @@ mod linux {
             eprintln!("freesky-probe [do COMMAND... | serve]\nCommands:\n{}", super::COMMANDS);
             return ExitCode::from(64);
         }
-        let mut probe = match LinuxPlatform::connect("org.freesky.Probe").await {
-            Ok(platform) => Probe { platform, frames: Arc::default(), activity: None },
+        let mut probe = match LinuxPlatform::connect(APP_ID).await {
+            Ok(platform) => Probe {
+                platform,
+                frames: Arc::default(),
+                activity: None,
+                audio: LinuxAudio::default(),
+                shortcuts: None,
+            },
             Err(error) => {
                 eprintln!("{error}");
                 return ExitCode::FAILURE;
@@ -94,6 +104,8 @@ mod linux {
         platform: LinuxPlatform,
         frames: Arc<Mutex<Frames>>,
         activity: Option<broadcast::Receiver<HumanActivity>>,
+        audio: LinuxAudio,
+        shortcuts: Option<Shortcuts>,
     }
 
     impl Probe {
@@ -217,6 +229,27 @@ mod linux {
                     }
                     return Ok(json!(seen));
                 }
+                "tone" => {
+                    let rate = number(1).unwrap_or(24000.0);
+                    let wave = |n: u32| (f64::from(n) * 440.0 * std::f64::consts::TAU / rate).sin() * 12000.0;
+                    let samples = (0..(number(0)? * rate / 1000.0) as u32).map(|n| wave(n) as i16).collect();
+                    self.audio.play(rate as u32, samples).await.map_err(text)?;
+                }
+                "silence" => return Ok(json!(self.audio.stop_playback().await)),
+                "listen" => return self.listen(number(0)?, number(1).unwrap_or(24000.0) as u32).await,
+                "keyring" => return keyring().await,
+                "shortcuts" => {
+                    let (open, stop) = rest.split_once(' ').ok_or("shortcuts: which two?")?;
+                    let shortcuts = Shortcuts::register(APP_ID, open, stop).await.map_err(text)?;
+                    let answer = json!({"open": shortcuts.open, "stop": shortcuts.stop});
+                    self.shortcuts = Some(shortcuts);
+                    return Ok(answer);
+                }
+                "pressed" => {
+                    let shortcuts = self.shortcuts.as_mut().ok_or("register shortcuts first")?;
+                    let press = tokio::time::timeout(Duration::from_secs(3), shortcuts.next()).await;
+                    return Ok(json!(press.ok().flatten().map(|press| format!("{press:?}"))));
+                }
                 _ => return Err(format!("no such command. There are:\n{}", super::COMMANDS)),
             }
             Ok(Value::Null)
@@ -224,6 +257,30 @@ mod linux {
 
         async fn input(&self, event: InputEvent) -> Result<(), String> {
             self.platform.input(event).await.map_err(text)
+        }
+
+        /// Says how the microphone sounds, not what it heard.
+        async fn listen(&self, seconds: f64, rate: u32) -> Answer {
+            let mut chunks = self.audio.start_input(rate).await.map_err(text)?;
+            let start = Instant::now();
+            let (mut sizes, mut samples) = (Vec::new(), Vec::new());
+            while start.elapsed().as_secs_f64() < seconds {
+                match tokio::time::timeout(Duration::from_millis(500), chunks.recv()).await {
+                    Ok(Some(chunk)) => {
+                        sizes.push(chunk.len() as u32 * 1000 / rate);
+                        samples.extend(chunk);
+                    }
+                    _ => break,
+                }
+            }
+            self.audio.stop_input().await;
+            let crossings = samples.windows(2).filter(|pair| pair[0] < 0 && pair[1] >= 0).count();
+            Ok(json!({
+                "chunk_ms": {"min": sizes.iter().min(), "max": sizes.iter().max()},
+                "seconds": samples.len() as f64 / f64::from(rate),
+                "peak": samples.iter().map(|sample| sample.unsigned_abs()).max(),
+                "pitch": crossings as f64 * f64::from(rate) / samples.len().max(1) as f64,
+            }))
         }
 
         async fn info(&self) -> Answer {
@@ -273,6 +330,18 @@ mod linux {
             Ok(json!({"display": frame.display, "seq": frame.seq, "width": frame.width, "height": frame.height,
                 "age_ms": frame.captured_at.elapsed().as_millis() as u64, "cursor": frame.cursor}))
         }
+    }
+
+    /// Tries the keyring with a value of its own, which it takes away again.
+    async fn keyring() -> Answer {
+        let (name, value) = ("probe-test", format!("test-{}", std::process::id()));
+        let before = Keyring.get(name).await.map_err(text)?;
+        Keyring.set(name, "replaced").await.map_err(text)?;
+        Keyring.set(name, &value).await.map_err(text)?;
+        let same = Keyring.get(name).await.map_err(text)? == Some(value);
+        Keyring.delete(name).await.map_err(text)?;
+        let gone = Keyring.get(name).await.map_err(text)?.is_none();
+        Ok(json!({"was_empty": before.is_none(), "kept": same, "deleted": gone}))
     }
 
     fn name(value: &impl serde::Serialize) -> String {
