@@ -513,15 +513,13 @@ impl Session {
             let hint = "Open FreeSky first, then turn the microphone on.";
             return self.shared.events.problem(("FreeSky is not active.".into(), Some(hint.into())));
         }
-        if self.voice.is_none()
-            && let Some(perception) = &self.perception
-        {
+        if self.voice.is_none() {
             let config = self.shared.config();
             if config.live.is_none() && config.transcriber.is_none() {
                 let hint = "Choose a live model or a transcriber in the settings.";
                 return self.shared.events.problem(("No model is set up for speech.".into(), Some(hint.into())));
             }
-            self.voice = Some(Voice::start(self.shared.clone(), perception.clone(), self.voice_turn.clone()));
+            self.voice = Some(Voice::start(self.shared.clone(), self.voice_turn.clone()));
         }
         if let Some(voice) = &self.voice {
             voice.set_microphone(true);
