@@ -290,6 +290,7 @@ public enum Strings {
         public static let stepFirstTask = "3. First task"
         public static let modelHeading = "Choose a model and key"
         public static let modelSubtitle = "Pick a provider for the desktop agent and enter its API key."
+        public static let keepKeyPlaceholder = "Leave empty to keep the saved key"
         public static let permissionsHeading = "Grant macOS permissions"
         public static let permissionsSubtitle = "Screen Recording and Accessibility are required. Microphone is optional."
         public static let firstTaskHeading = "Try a first task"

@@ -12,10 +12,7 @@ public struct FirstRunView: View {
 
     @Bindable var viewModel: AppViewModel
     @State private var step: FirstRunStep
-    @State private var selectedPreset: ProviderPreset = .anthropic
-    @State private var customBaseUrl: String = ""
-    @State private var customApiStyle: ApiStyle = .openaiChat
-    @State private var modelName: String = ProviderPreset.anthropic.suggestedModel
+    @State private var setup: ModelSetup
     @State private var apiKeyInput: String = ""
     @State private var taskDraft: String = ""
 
@@ -32,6 +29,7 @@ public struct FirstRunView: View {
     ) {
         self.viewModel = viewModel
         self._step = State(initialValue: initialStep)
+        self._setup = State(initialValue: ModelSetup(config: viewModel.config))
         self.onFinish = onFinish
     }
 
@@ -61,11 +59,6 @@ public struct FirstRunView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .background(palette.windowBackground)
-        .onAppear {
-            if !viewModel.config.agent.model.isEmpty {
-                modelName = viewModel.config.agent.model
-            }
-        }
         .task(id: step) {
             guard !isStaticPreviewRender, step == .permissions else { return }
             while !Task.isCancelled {
@@ -123,22 +116,27 @@ public struct FirstRunView: View {
 
         VStack(alignment: .leading, spacing: 12) {
             labeledRow(Strings.Settings.Models.presetLabel, palette: palette) {
-                Picker(Strings.Settings.Models.presetLabel, selection: $selectedPreset) {
+                Picker(Strings.Settings.Models.presetLabel, selection: $setup.preset) {
                     ForEach(ProviderPreset.allCases) { preset in
                         Text(preset.displayName).tag(preset)
                     }
                 }
                 .labelsHidden()
-                .onChange(of: selectedPreset) { _, next in
-                    modelName = next.suggestedModel
-                    customBaseUrl = next.defaultBaseUrl
-                    customApiStyle = next.defaultApiStyle
+            }
+
+            if let address = setup.otherAddress {
+                labeledRow(Strings.Settings.Models.baseUrlLabel, palette: palette) {
+                    Text(address)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(palette.secondaryText)
+                        .textSelection(.enabled)
+                        .padding(.top, 4)
                 }
             }
 
-            if selectedPreset == .custom {
+            if setup.preset == .custom {
                 labeledRow(Strings.Settings.Models.apiStyleLabel, palette: palette) {
-                    Picker(Strings.Settings.Models.apiStyleLabel, selection: $customApiStyle) {
+                    Picker(Strings.Settings.Models.apiStyleLabel, selection: $setup.customApiStyle) {
                         ForEach(ApiStyle.allCases, id: \.self) { style in
                             Text(Strings.Settings.Models.apiStyleName(style)).tag(style)
                         }
@@ -146,20 +144,20 @@ public struct FirstRunView: View {
                     .labelsHidden()
                 }
                 labeledRow(Strings.Settings.Models.baseUrlLabel, palette: palette) {
-                    AdaptiveTextField(placeholder: Strings.Settings.Models.baseUrlPlaceholder, text: $customBaseUrl, monospaced: true)
+                    AdaptiveTextField(placeholder: Strings.Settings.Models.baseUrlPlaceholder, text: $setup.customBaseUrl, monospaced: true)
                 }
             }
 
             labeledRow(Strings.Settings.Models.modelLabel, palette: palette) {
                 VStack(alignment: .leading, spacing: 6) {
-                    AdaptiveTextField(placeholder: Strings.Settings.Models.modelPlaceholder, text: $modelName)
+                    AdaptiveTextField(placeholder: Strings.Settings.Models.modelPlaceholder, text: $setup.model)
 
-                    if !selectedPreset.suggestedModels.isEmpty {
+                    if !setup.preset.suggestedModels.isEmpty {
                         HStack(spacing: 6) {
-                            ForEach(selectedPreset.suggestedModels, id: \.self) { suggestion in
-                                let selected = modelName == suggestion
+                            ForEach(setup.preset.suggestedModels, id: \.self) { suggestion in
+                                let selected = setup.model == suggestion
                                 Button(suggestion) {
-                                    modelName = suggestion
+                                    setup.model = suggestion
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11, weight: selected ? .semibold : .regular))
@@ -176,9 +174,14 @@ public struct FirstRunView: View {
                 }
             }
 
-            if !selectedPreset.defaultKeyless {
+            if !setup.provider.keyless {
                 labeledRow(Strings.Settings.Models.apiKeyLabel, palette: palette) {
-                    AdaptiveSecureField(placeholder: Strings.Settings.Models.apiKeyPlaceholder, text: $apiKeyInput)
+                    AdaptiveSecureField(
+                        placeholder: setup.saved == nil
+                            ? Strings.Settings.Models.apiKeyPlaceholder
+                            : Strings.FirstRun.keepKeyPlaceholder,
+                        text: $apiKeyInput
+                    )
                 }
             } else {
                 Text(Strings.Settings.Models.keylessBadge)
@@ -189,12 +192,12 @@ public struct FirstRunView: View {
             HStack(spacing: 10) {
                 Button(Strings.Settings.Models.testButton) {
                     saveModelSelection()
-                    viewModel.testProvider(provider: selectedPreset.defaultProviderId, model: modelName)
+                    viewModel.testProvider(provider: setup.providerId, model: setup.model)
                 }
                 .buttonStyle(.bordered)
-                .disabled(modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(setup.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                if let test = viewModel.testResult(provider: selectedPreset.defaultProviderId, model: modelName) {
+                if let test = viewModel.testResult(provider: setup.providerId, model: setup.model) {
                     testStatusView(test, palette: palette)
                 }
                 Spacer()
@@ -469,30 +472,12 @@ public struct FirstRunView: View {
     }
 
     private func saveModelSelection() {
-        let providerId = selectedPreset.defaultProviderId
-        let baseUrl = selectedPreset == .custom ? customBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines) : selectedPreset.defaultBaseUrl
-        let style = selectedPreset == .custom ? customApiStyle : selectedPreset.defaultApiStyle
-        let provider = Provider(
-            id: providerId,
-            style: style,
-            baseUrl: baseUrl,
-            keyEnv: nil,
-            keyless: selectedPreset.defaultKeyless
-        )
-
-        viewModel.updateConfig { config in
-            if let index = config.providers.firstIndex(where: { $0.id == providerId }) {
-                config.providers[index] = provider
-            } else {
-                config.providers.append(provider)
-            }
-            config.agent.provider = providerId
-            config.agent.model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let setup = self.setup
+        viewModel.updateConfig { setup.apply(to: &$0) }
 
         let trimmedKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKey.isEmpty {
-            viewModel.setKey(provider: providerId, key: trimmedKey)
+            viewModel.setKey(provider: setup.providerId, key: trimmedKey)
         }
     }
 

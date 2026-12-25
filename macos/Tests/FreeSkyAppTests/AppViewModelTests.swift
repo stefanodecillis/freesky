@@ -521,4 +521,53 @@ final class AppViewModelTests: XCTestCase {
         vm.resetMemory()
         XCTAssertFalse(vm.memoryResetNoticeVisible)
     }
+
+    func testSetupKeepsAProviderThatIsAlreadyConfigured() {
+        let proxy = Provider(id: "openai", style: .openai, baseUrl: "https://proxy.example/v1")
+        var config = Config()
+        config.providers = [proxy]
+        config.agent.provider = "openai"
+        config.agent.model = "gpt-6.1-terra"
+        XCTAssertTrue(ModelSetup.isDone(config))
+
+        var setup = ModelSetup(config: config)
+        XCTAssertEqual(setup.preset, .openAI)
+        XCTAssertEqual(setup.model, "gpt-6.1-terra")
+        XCTAssertEqual(setup.otherAddress, "https://proxy.example/v1")
+        var saved = config
+        setup.apply(to: &saved)
+        XCTAssertEqual(saved, config)
+
+        // Another provider is added with its own address, and the first one stays as it was.
+        setup.preset = .anthropic
+        XCTAssertNil(setup.otherAddress)
+        setup.apply(to: &saved)
+        XCTAssertEqual(saved.agent.provider, "anthropic")
+        XCTAssertEqual(saved.agent.model, ProviderPreset.anthropic.suggestedModel)
+        XCTAssertEqual(saved.providers.first, proxy)
+        XCTAssertEqual(saved.providers.last?.baseUrl, ProviderPreset.anthropic.defaultBaseUrl)
+    }
+
+    func testSetupKeepsAProviderWithItsOwnName() {
+        var config = Config()
+        config.providers = [Provider(id: "office", style: .openai, baseUrl: "http://10.0.0.2/v1", keyEnv: "OFFICE", keyless: true)]
+        config.agent.provider = "office"
+        config.agent.model = "some-model"
+
+        let setup = ModelSetup(config: config)
+        XCTAssertEqual(setup.preset, .custom)
+        var saved = config
+        setup.apply(to: &saved)
+        XCTAssertEqual(saved, config)
+    }
+
+    func testSetupStartsEmptyWithoutAProvider() {
+        var config = Config()
+        config.providers = []
+        XCTAssertFalse(ModelSetup.isDone(config))
+        let setup = ModelSetup(config: config)
+        XCTAssertEqual(setup.preset, .anthropic)
+        setup.apply(to: &config)
+        XCTAssertEqual(config.providers.map(\.baseUrl), [ProviderPreset.anthropic.defaultBaseUrl])
+    }
 }

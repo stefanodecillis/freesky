@@ -121,3 +121,80 @@ public enum ProviderPreset: String, CaseIterable, Identifiable, Sendable {
         matching(providerId: providerId)?.displayName ?? providerId
     }
 }
+
+/// The model step of the setup window: what it starts with and what it saves. A provider that is
+/// already configured is offered, and kept, with its own address.
+public struct ModelSetup: Equatable, Sendable {
+    public var preset: ProviderPreset {
+        didSet {
+            guard preset != oldValue else { return }
+            model = preset.suggestedModel
+            customBaseUrl = preset.defaultBaseUrl
+            customApiStyle = preset.defaultApiStyle
+        }
+    }
+    public var model: String
+    public var customBaseUrl: String
+    public var customApiStyle: ApiStyle
+    private let configured: [Provider]
+    private let ownProviderId: String?
+
+    public init(config: Config) {
+        configured = config.providers
+        let current = config.providers.first { $0.id == config.agent.provider }
+        let known = current.map { ProviderPreset.matching(providerId: $0.id) ?? .custom }
+        ownProviderId = known == .custom ? current?.id : nil
+        preset = known ?? .anthropic
+        model = config.agent.model.isEmpty ? (known ?? .anthropic).suggestedModel : config.agent.model
+        customBaseUrl = current?.baseUrl ?? ""
+        customApiStyle = current?.style ?? .openaiChat
+    }
+
+    /// Whether a model was chosen before, so that setup can go on with the permissions.
+    public static func isDone(_ config: Config) -> Bool {
+        !config.agent.model.isEmpty && config.providers.contains { $0.id == config.agent.provider }
+    }
+
+    public var providerId: String {
+        preset == .custom ? ownProviderId ?? preset.defaultProviderId : preset.defaultProviderId
+    }
+
+    public var saved: Provider? {
+        configured.first { $0.id == providerId }
+    }
+
+    public var provider: Provider {
+        if preset == .custom {
+            return Provider(
+                id: providerId,
+                style: customApiStyle,
+                baseUrl: customBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+                keyEnv: saved?.keyEnv,
+                keyless: saved?.keyless ?? false
+            )
+        }
+        return saved ?? Provider(
+            id: providerId,
+            style: preset.defaultApiStyle,
+            baseUrl: preset.defaultBaseUrl,
+            keyEnv: nil,
+            keyless: preset.defaultKeyless
+        )
+    }
+
+    /// Set when a known provider is reached at another address than its own, for example a proxy.
+    public var otherAddress: String? {
+        preset != .custom && provider.baseUrl != preset.defaultBaseUrl ? provider.baseUrl : nil
+    }
+
+    public func apply(to config: inout Config) {
+        let provider = provider
+        if let index = config.providers.firstIndex(where: { $0.id == provider.id }) {
+            config.providers[index] = provider
+        } else {
+            config.providers.append(provider)
+        }
+        config.agent.provider = provider.id
+        config.agent.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

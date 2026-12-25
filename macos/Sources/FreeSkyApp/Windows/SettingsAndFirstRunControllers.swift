@@ -58,7 +58,8 @@ public final class FirstRunWindowController {
             return
         }
 
-        let content = FirstRunView(viewModel: viewModel) { [weak self] firstTask in
+        let firstStep: FirstRunStep = ModelSetup.isDone(viewModel.config) ? .permissions : .model
+        let content = FirstRunView(viewModel: viewModel, initialStep: firstStep) { [weak self] firstTask in
             self?.window?.orderOut(nil)
             self?.tracker.publishCurrentFrames()
             self?.viewModel.showPanel()
