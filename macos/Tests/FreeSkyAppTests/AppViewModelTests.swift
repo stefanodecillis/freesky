@@ -740,6 +740,18 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(DesktopText(kind: .note, text: "x").lasts, 5)
     }
 
+    func testDesktopTextDoesNotStretchItsWindow() {
+        _ = NSApplication.shared
+        let text = DesktopText(kind: .question, text: "There are two files called \"Report\". Do you want the one from today?")
+        let (view, size) = DesktopTextController.fitted(text, in: NSSize(width: 1440, height: 800))
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = DesktopTextController.host(view)
+        window.setFrame(NSRect(origin: .zero, size: size), display: true)
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(window.frame.size, size)
+    }
+
     func testDesktopTextTakesTheLargestLettersThatFitAndStaysOnItsScreen() {
         let visible = NSRect(x: 1920, y: 30, width: 1440, height: 800)
         let short = DesktopTextController.fitted(DesktopText(kind: .answer, text: "It is 21 °C."), in: visible.size)

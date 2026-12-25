@@ -52,7 +52,7 @@ public final class DesktopTextController {
         } onClose: { [weak self] in
             self?.viewModel.dismissDesktopText()
         }
-        panel.contentView = NSHostingView(rootView: view)
+        panel.contentView = Self.host(view)
         panel.setFrame(
             Self.frame(size, for: content.kind, in: visible, besides: viewModel.panelCorner), display: true
         )
@@ -66,6 +66,14 @@ public final class DesktopTextController {
             }
         }
         tracker.publishCurrentFrames()
+    }
+
+    /// The window is as large as `fitted` says. Left to itself, SwiftUI makes it as high as the text
+    /// would be in its narrowest form, which is thousands of points below the screen.
+    static func host(_ view: DesktopTextView) -> NSView {
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        return host
     }
 
     /// The text in the largest letters that fit, and how much room that takes with the haze.

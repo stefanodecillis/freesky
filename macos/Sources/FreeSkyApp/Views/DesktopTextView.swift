@@ -7,6 +7,9 @@ public struct DesktopTextView: View {
     /// From a few words to a page. The largest that fits is taken.
     public static let sizes: [CGFloat] = [46, 39, 33, 28, 24, 21]
 
+    /// Where a scrolling text fades out instead of being cut through a line.
+    private static let scrollFade: CGFloat = 26
+
     let content: DesktopText
     let size: CGFloat
     /// Set if the text is longer than the screen even in the smallest letters. Then it scrolls.
@@ -37,7 +40,13 @@ public struct DesktopTextView: View {
     public var body: some View {
         VStack(alignment: isAnswer ? .leading : .center, spacing: 14) {
             if let scrollHeight {
-                ScrollView { lines }.frame(height: scrollHeight)
+                ScrollView {
+                    lines
+                        .frame(maxWidth: .infinity, alignment: isAnswer ? .leading : .center)
+                        .padding(.vertical, Self.scrollFade)
+                }
+                .frame(height: scrollHeight)
+                .mask(scrollMask)
             } else {
                 lines
             }
@@ -51,6 +60,21 @@ public struct DesktopTextView: View {
         .padding(Self.haze)
         .background(Haze(fade: Self.haze))
         .onAppear { isWritten = true }
+    }
+
+    private var scrollMask: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.scrollFade)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.scrollFade)
+        }
+    }
+
+    /// All points begin at the same place, also when their numbers have one and two digits.
+    private var widestMark: String {
+        content.blocks.reduce("") { widest, block in
+            if case .point(let mark, _) = block, mark.count > widest.count { mark } else { widest }
+        }
     }
 
     private var lines: some View {
@@ -73,9 +97,12 @@ public struct DesktopTextView: View {
             words(text, size: size * 1.22, weight: .bold)
         case .point(let mark, let text):
             HStack(alignment: .firstTextBaseline, spacing: size * 0.5) {
-                Text(mark)
-                    .font(.system(size: size, weight: .bold))
-                    .foregroundStyle(Color(red: 0.77, green: 0.65, blue: 1.0))
+                ZStack(alignment: .trailingFirstTextBaseline) {
+                    Text(widestMark).hidden()
+                    Text(mark)
+                }
+                .font(.system(size: size, weight: .bold).monospacedDigit())
+                .foregroundStyle(Color(red: 0.77, green: 0.65, blue: 1.0))
                 words(text, size: size, weight: .regular)
             }
         case .text(let text):
