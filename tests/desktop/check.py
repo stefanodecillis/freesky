@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Checks FreeSky's real effects inside the running session.
+
+    check.py SUITE...
+
+Run it through one of the session scripts, for example:
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/check.py input
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
+DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
+TMP = tempfile.mkdtemp(prefix="freesky-check-")
+TEXT = "Perché 100€? 你好 🙂"
+
+
+def until(what, get, seconds=5.0):
+    end = time.monotonic() + seconds
+    while True:
+        value = get()
+        if value:
+            return value
+        if time.monotonic() > end:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(0.02)
+
+
+class Probe:
+    """One FreeSky connection. A second one is, to the first, somebody else."""
+
+    def __init__(self):
+        self.process = subprocess.Popen([PROBE, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def ask(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+        answer = self.process.stdout.readline()
+        assert answer, f"the probe died on {line!r}"
+        return json.loads(answer)
+
+    def __call__(self, line):
+        answer = self.ask(line)
+        assert answer["ok"], f"{line!r}: {answer.get('error')}"
+        self.ms = answer["ms"]
+        return answer["value"]
+
+    def picture(self, display=""):
+        path = os.path.join(TMP, "frame.ppm")
+        info = self(f"frame {path} {display}")
+        image = Image.open(path)
+        image.load()
+        os.unlink(path)
+        return image, info
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(10)
+
+
+class Target:
+    count = 0
+
+    def __init__(self, *args):
+        Target.count += 1
+        self.path = os.path.join(TMP, f"target-{Target.count}.log")
+        open(self.path, "w").close()
+        self.process = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
+        )
+        self.origin = (0, 0)
+        ready = until("the target window", lambda: self.events("ready"), 20)[-1]
+        self.size = ready["size"]
+
+    def events(self, *kinds, since=0):
+        with open(self.path) as log:
+            events = [json.loads(line) for line in log if line.endswith("\n")]
+        return [e for e in events[since:] if not kinds or e["event"] in kinds]
+
+    def mark(self):
+        return len(self.events())
+
+    def place(self, name, dx=0, dy=0):
+        x, y = self.events("ready")[-1]["places"][name]
+        return f"{self.origin[0] + x + dx} {self.origin[1] + y + dy}"
+
+    def text(self):
+        events = self.events("text")
+        return events[-1]["text"] if events else ""
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+
+
+def near(color, wanted, slack=12):
+    return all(abs(a - b) <= slack for a, b in zip(color[:3], wanted))
+
+
+def display_of(probe, index=0):
+    return probe("displays")[index]
+
+
+def pixel(probe, display, x, y):
+    """The colour shown at a logical position."""
+    image, _ = probe.picture(display["id"])
+    bounds = display["bounds"]
+    return image.getpixel(
+        (int((x - bounds["x"]) * image.width / bounds["w"]), int((y - bounds["y"]) * image.height / bounds["h"]))
+    )
+
+
+# Every check gets a probe that is already capturing and a target that fills the first display.
+
+
+def check_click(probe, target):
+    """a click hits a known button"""
+    mark = target.mark()
+    probe(f"click {target.place('button')}")
+    until("the button", lambda: target.events("clicked", since=mark))
+
+
+def check_text(probe, target):
+    """accents, currency, Chinese and emoji arrive intact"""
+    probe(f"click {target.place('entry')}")
+    probe("press ctrl a")
+    probe("press backspace")
+    probe(f"type {TEXT}")
+    until("the text", lambda: target.text() == TEXT, 10)
+
+
+def check_shortcut(probe, target):
+    """shortcuts reach the application"""
+    probe(f"click {target.place('entry')}")
+    probe("press ctrl a")
+    probe("type one two")
+    until("the text", lambda: target.text() == "one two")
+    probe("press ctrl backspace")
+    until("a word to go", lambda: target.text() == "one ")
+    probe("press ctrl A")
+    probe("press delete")
+    until("the text to go", lambda: target.text() == "")
+
+
+def check_double_click(probe, target):
+    """a double click counts as one"""
+    mark = target.mark()
+    probe(f"click {target.place('pad')} left 2")
+    until("two presses", lambda: [e["n"] for e in target.events("press", since=mark)] == [1, 2])
+    time.sleep(0.6)
+
+
+def check_right_click(probe, target):
+    """the right and middle buttons are themselves"""
+    mark = target.mark()
+    probe(f"click {target.place('pad')} right")
+    probe(f"click {target.place('pad')} middle")
+    until("two presses", lambda: [e["button"] for e in target.events("press", since=mark)] == [3, 2])
+
+
+def check_drag(probe, target):
+    """a drag covers the distance"""
+    mark = target.mark()
+    probe(f"drag {target.place('pad', -100, -20)} {target.place('pad', 100, 20)}")
+    drag = until("the drag", lambda: target.events("drag", since=mark))[-1]
+    assert abs(drag["dx"] - 200) <= 2 and abs(drag["dy"] - 40) <= 2, drag
+
+
+def check_scroll(probe, target):
+    """scrolling goes the right way, by the right amount"""
+    for notches in ("0 3", "0 -2", "2 0"):
+        mark = target.mark()
+        probe(f"scroll {target.place('roll')} {notches}")
+        until("scrolling", lambda: target.events("scroll", since=mark))
+        time.sleep(0.2)
+        events = target.events("scroll", since=mark)
+        total = [sum(e["dx"] for e in events), sum(e["dy"] for e in events)]
+        assert total == [float(n) for n in notches.split()], (notches, total)
+
+
+def check_release_all(probe, target):
+    """release_all lets go of keys, modifiers and buttons"""
+    probe(f"move {target.place('pad')}")
+    mark = target.mark()
+    probe("hold ctrl")
+    probe("hold shift")
+    probe(f"down {target.place('pad')}")
+    until("the press", lambda: target.events("press", since=mark))
+    probe("release")
+    ups = until("releases", lambda: len(e := target.events("key-up", since=mark)) >= 2 and e)
+    assert {e["key"] for e in ups} == {"Control_L", "Shift_L"}, ups
+    until("the button to go up", lambda: target.events("release", since=mark))
+    mark = target.mark()
+    probe("press x")
+    key = until("a key", lambda: target.events("key", since=mark))[0]
+    assert key["key"] == "x" and key["state"] == 0, key
+    probe("release")
+
+
+def check_colours(probe, target):
+    """captured pixels show the right colour in the right place"""
+    display = display_of(probe)
+    x, y = map(float, target.place("swatch").split())
+    until("red", lambda: near(pixel(probe, display, x, y), (255, 0, 0)))
+    for dx, dy, wanted in ((-48, -28, (255, 0, 0)), (48, 28, (255, 0, 0)), (-54, 0, (0x1E, 0x6F, 0xD9)),
+                           (0, 34, (0x1E, 0x6F, 0xD9))):
+        found = pixel(probe, display, x + dx, y + dy)
+        assert near(found, wanted), (dx, dy, found, wanted)
+
+
+def check_rate(probe, target):
+    """a changing screen is captured fast enough"""
+    spinner = subprocess.Popen([sys.executable, os.path.join(HERE, "spinner.py")], stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.5)
+        fps = max(probe("rate 2")["fps"].values())
+        note(f"{fps:.0f} frames/s with a 30 fps limit")
+        assert fps >= 15, fps
+    finally:
+        spinner.kill()
+        spinner.wait()
+
+
+def check_latency(probe, target):
+    """input is accepted quickly"""
+    times = []
+    for step in range(60):
+        probe(f"move {200 + step * 3} {300 + step}")
+        times.append(probe.ms)
+    times.sort()
+    note(f"move: median {times[30]:.2f} ms, p95 {times[57]:.2f} ms")
+    # And what matters to a person: from asking to the application having seen it.
+    delays = []
+    for step in range(20):
+        mark = target.mark()
+        start = time.monotonic()
+        probe(f"move {300 + step * 10} {200 + step * 5}")
+        seen = until("motion", lambda: target.events("motion", since=mark))[0]
+        delays.append((seen["t"] - start) * 1000)
+    delays.sort()
+    note(f"until the application sees it: median {delays[10]:.1f} ms")
+
+
+def check_own_input(probe, target):
+    """our own input is never taken for a person"""
+    probe("watch")
+    probe("activity")
+    for _ in range(3):
+        probe(f"drag {target.place('pad', -100, -20)} {target.place('pad', 100, 20)}")
+        probe(f"click {target.place('entry')}")
+        probe("type hello")
+        probe(f"scroll {target.place('roll')} 0 1")
+        probe("press ctrl a")
+        time.sleep(0.4)
+    time.sleep(1)
+    seen = probe("activity")
+    assert seen == [], seen
+
+
+def check_foreign_input(probe, target):
+    """somebody else's pointer and keys are noticed"""
+    probe("watch")
+    probe(f"move {target.place('pad')}")
+    time.sleep(0.6)
+    probe("activity")
+    other = Probe()
+    try:
+        until_seen = lambda: probe("activity")  # noqa: E731
+        for step in range(8):
+            other(f"move {400 + step * 9} {300 + step * 5}")
+            time.sleep(0.03)
+        until("the pointer to be noticed", until_seen, 2)
+        time.sleep(1)
+        probe("activity")
+        for _ in range(4):
+            other("press shift")
+            time.sleep(0.05)
+        until("the keyboard to be noticed", until_seen, 2)
+    finally:
+        other.close()
+
+
+SUITES = {
+    "input": [check_click, check_text, check_shortcut, check_double_click, check_right_click, check_drag, check_scroll,
+              check_release_all],
+    "capture": [check_colours, check_rate, check_latency],
+    "takeover": [check_own_input, check_foreign_input],
+}
+
+
+def note(text):
+    print(f"       {text}", flush=True)
+
+
+def main():
+    failures = 0
+    probe = Probe()
+    print(probe("info")["capabilities"], flush=True)
+    target = Target()
+    probe("capture 30")
+    time.sleep(0.5)
+    for name in sys.argv[1:] or SUITES:
+        for check in SUITES[name]:
+            try:
+                check(probe, target)
+                print(f"  ok   {name}: {check.__doc__}", flush=True)
+            except Exception as error:
+                failures += 1
+                print(f"  FAIL {name}: {check.__doc__}: {error}", flush=True)
+                if not isinstance(error, AssertionError):
+                    traceback.print_exc()
+                probe.ask("release")
+    target.close()
+    probe.close()
+    print(f"{failures} failed" if failures else "all passed", flush=True)
+    sys.exit(bool(failures))
+
+
+main()

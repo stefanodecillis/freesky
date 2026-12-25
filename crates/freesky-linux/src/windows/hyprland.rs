@@ -1,0 +1,123 @@
+//! Hyprland's IPC socket. One connection per request.
+
+use std::{
+    io::{self, Read, Write},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    time::Duration,
+};
+
+use freesky_api::{Point, Rect};
+use serde_json::Value;
+
+use super::{Window, Windows};
+use crate::error::{Context, Result, failed};
+
+pub struct Hyprland {
+    path: PathBuf,
+}
+
+impl Hyprland {
+    pub fn detect() -> Option<Self> {
+        let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+        let runtime: PathBuf = std::env::var_os("XDG_RUNTIME_DIR")?.into();
+        let hyprland = Self { path: runtime.join("hypr").join(instance).join(".socket.sock") };
+        hyprland.version().is_some().then_some(hyprland)
+    }
+
+    pub fn version(&self) -> Option<String> {
+        let version = self.json("version").ok()?;
+        let text = version["version"].as_str().or(version["tag"].as_str())?;
+        Some(text.trim_start_matches('v').to_owned())
+    }
+
+    fn ask(&self, request: &str) -> io::Result<String> {
+        let mut stream = UnixStream::connect(&self.path)?;
+        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+        stream.set_write_timeout(Some(Duration::from_millis(500)))?;
+        stream.write_all(request.as_bytes())?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    }
+
+    fn json(&self, request: &str) -> io::Result<Value> {
+        serde_json::from_str(&self.ask(&format!("j/{request}"))?).map_err(Into::into)
+    }
+}
+
+impl Windows for Hyprland {
+    fn list(&self) -> Option<Vec<Window>> {
+        let (clients, monitors) = (self.json("clients").ok()?, self.json("monitors").ok()?);
+        Some(windows(&clients, &monitors))
+    }
+
+    fn focus(&self, id: &str) -> Result<()> {
+        let answer = self.ask(&format!("dispatch focuswindow address:{id}")).context("Hyprland did not answer")?;
+        if answer.trim() == "ok" { Ok(()) } else { Err(failed("Hyprland would not focus that window")) }
+    }
+
+    fn cursor(&self) -> Option<Point> {
+        let at = self.json("cursorpos").ok()?;
+        Some(Point::new(at["x"].as_f64()?, at["y"].as_f64()?))
+    }
+}
+
+fn windows(clients: &Value, monitors: &Value) -> Vec<Window> {
+    let shown: Vec<i64> = monitors
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|monitor| [&monitor["activeWorkspace"]["id"], &monitor["specialWorkspace"]["id"]])
+        .filter_map(Value::as_i64)
+        .filter(|id| *id != 0)
+        .collect();
+    let mut found: Vec<_> = (clients.as_array().into_iter().flatten())
+        .filter(|client| client["mapped"] != false)
+        .map(|client| {
+            let pair = |key: &str| (client[key][0].as_f64().unwrap_or(0.0), client[key][1].as_f64().unwrap_or(0.0));
+            let ((x, y), (w, h)) = (pair("at"), pair("size"));
+            let text = |key: &str| client[key].as_str().unwrap_or_default().to_owned();
+            let recent = client["focusHistoryID"].as_i64().unwrap_or(i64::MAX);
+            let fullscreen = client["fullscreen"].as_i64().is_some_and(|mode| mode > 0) || client["fullscreen"] == true;
+            let pinned_or_shown =
+                client["pinned"] == true || client["workspace"]["id"].as_i64().is_some_and(|id| shown.contains(&id));
+            let layer = (fullscreen, client["floating"] == true, std::cmp::Reverse(recent));
+            let window = Window {
+                id: text("address"),
+                app_id: text("class"),
+                title: text("title"),
+                pid: client["pid"].as_u64().map(|pid| pid as u32),
+                content: Rect::new(x, y, w, h),
+                outer: Rect::new(x, y, w, h),
+                focused: recent == 0,
+                visible: client["hidden"] != true && pinned_or_shown,
+            };
+            (layer, window)
+        })
+        .collect();
+    found.sort_by_key(|(layer, _)| *layer);
+    found.into_iter().map(|(_, window)| window).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clients_become_a_stack_of_windows() {
+        let client = |class: &str, workspace: i64, floating: bool, history: i64| {
+            json!({"address": "0x1", "class": class, "title": "t", "pid": 7, "at": [10, 20], "size": [300, 200],
+                "workspace": {"id": workspace}, "floating": floating, "fullscreen": 0, "hidden": false,
+                "mapped": true, "focusHistoryID": history})
+        };
+        let clients =
+            json!([client("float", 1, true, 1), client("tiled", 1, false, 0), client("elsewhere", 2, false, 2)]);
+        let monitors = json!([{"activeWorkspace": {"id": 1}, "specialWorkspace": {"id": 0}}]);
+        let found = windows(&clients, &monitors);
+        let names: Vec<_> = found.iter().map(|window| (&*window.app_id, window.visible, window.focused)).collect();
+        assert_eq!(names, [("elsewhere", false, false), ("tiled", true, true), ("float", true, false)]);
+        assert_eq!(found[1].content, Rect::new(10.0, 20.0, 300.0, 200.0));
+    }
+}
