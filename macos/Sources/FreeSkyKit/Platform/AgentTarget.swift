@@ -19,7 +19,7 @@ public final class AgentTargetStore: @unchecked Sendable {
     private var target: AgentTarget?
     private var judgedWindowOf: Int32?
     private var judgedFocusOf: Int32?
-    private var judgedPoints: [(point: Point, pid: Int32)] = []
+    private var judgedPoints: [(point: Point, pid: Int32, windowID: UInt32)] = []
 
     public init(isAlive: @escaping @Sendable (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) {
         self.isAlive = isAlive
@@ -84,20 +84,21 @@ public final class AgentTargetStore: @unchecked Sendable {
         }
     }
 
-    /// The core was told that the window under this point belongs to this application.
-    public func note(_ pid: Int32, under point: Point) {
+    /// The core was told that this window lies under the point, or that nothing is known.
+    public func note(_ window: (windowID: UInt32, pid: Int32)?, under point: Point) {
         lock.withLock {
             judgedPoints.removeAll { $0.point == point }
-            judgedPoints.append((point, pid))
+            guard let window else { return }
+            judgedPoints.append((point, window.pid, window.windowID))
             // The two ends of a drag, and those of the action before.
             judgedPoints.removeFirst(max(0, judgedPoints.count - 4))
         }
     }
 
-    /// Whether something else lies under the point than when the core judged it.
-    public func hasChanged(under point: Point, now pid: Int32) -> Bool {
+    /// Whether this is the window that the core judged for a press at the point.
+    public func isJudged(_ window: HitWindow, under point: Point) -> Bool {
         lock.withLock {
-            judgedPoints.last { $0.point == point }.map { $0.pid != pid } ?? false
+            judgedPoints.contains { $0.point == point && $0.pid == window.pid && $0.windowID == window.windowID }
         }
     }
 }

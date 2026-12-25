@@ -883,10 +883,9 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         let ownPID = ProcessInfo.processInfo.processIdentifier
         if WindowServer.shared != nil {
             // The same answer that a click at this point will get.
-            guard let hit = MacAgentInputSystem.owner(at: point, ignoring: ignoredWindowRegistry.snapshot()) else {
-                return nil
-            }
-            targets.note(hit.pid, under: point)
+            let hit = MacAgentInputSystem.owner(at: point, ignoring: ignoredWindowRegistry.snapshot())
+            targets.note(hit, under: point)
+            guard let hit else { return nil }
             let app = NSRunningApplication(processIdentifier: hit.pid)
             let window = candidates.first { $0.windowID == hit.windowID }
             return WindowInfo(

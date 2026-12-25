@@ -62,6 +62,15 @@ public protocol AgentInputSystem: Sendable {
     /// Presses the control at the point through Accessibility, if it belongs to this window.
     func press(at point: Point, button: MouseButton, in window: HitWindow) -> Bool
     func ownerHoldsButton() -> Bool
+    /// Remembers the state before a press, for `fileDragBegan`.
+    func expectDrag()
+    /// Whether the application made files or other content of the drag since `expectDrag`.
+    func fileDragBegan() -> Bool
+    /// Keeps movements of the real mouse from the applications, until `releaseMouse` or until this
+    /// has not been asked for a moment. A button of the owner calls `onPress` first, then counts.
+    func holdMouse(onPress: @escaping @Sendable () -> Void)
+    /// Lets go once the application has had the time to take what was dropped.
+    func releaseMouse()
     /// Uses the real pointer for a few milliseconds and puts it back.
     func borrowPointer(at point: Point, for action: BorrowedAction) -> Bool
 }
@@ -87,6 +96,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     static let hoverInterval: TimeInterval = 0.03
     /// A shortcut may open a panel, and what follows is meant for that. Nobody types faster.
     static let settleTime: TimeInterval = 0.3
+    /// So long it may take until an application has begun to drag files.
+    static let dragBeginTime: TimeInterval = 0.25
     /// A press that moved further than this was meant as a drag.
     static let pressSlack: Double = 6
 
@@ -96,6 +107,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         let route: DeliveryRoute
         let at: Point
         var dragged = false
+        /// Since when the real mouse is held back for this drag.
+        var holdingSince: TimeInterval?
     }
 
     private let system: any AgentInputSystem
@@ -128,17 +141,49 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         lock.withLock {
             pointer = point
             if let button = dragging {
-                guard press != nil else { return false }
-                if let start = press?.at, hypot(point.x - start.x, point.y - start.y) > Self.pressSlack {
-                    press?.dragged = true
-                }
-                guard let press, press.route == .posted else { return true }
-                return system.sendMouse(
-                    .dragged, button: button, to: press.window, at: point, clickCount: 1, modifiers: modifiers
-                )
+                return drag(button, to: point, modifiers: modifiers)
             }
             hover(at: point, modifiers: modifiers)
             return true
+        }
+    }
+
+    private func drag(_ button: MouseButton, to point: Point, modifiers: CGEventFlags) -> Bool {
+        guard var press else { return false }
+        if !press.dragged, hypot(point.x - press.at.x, point.y - press.at.y) > Self.pressSlack {
+            press.dragged = true
+            if press.route == .posted {
+                guard !system.ownerHoldsButton() else { return false }
+                press.holdingSince = clock()
+            }
+        }
+        defer { self.press = press }
+        guard press.route == .posted else { return true }
+        // macOS lets files follow the real pointer, and a hand on the mouse would end the drag there.
+        if let since = press.holdingSince {
+            if system.fileDragBegan() || clock() - since < Self.dragBeginTime {
+                system.holdMouse { [weak self] in self?.takeBackDrag() }
+            } else {
+                system.releaseMouse()
+                press.holdingSince = nil
+            }
+        }
+        return system.sendMouse(
+            .dragged, button: button, to: press.window, at: point, clickCount: 1, modifiers: modifiers
+        )
+    }
+
+    /// Goes back to where the drag began and lets go there, so that nothing is dropped on the way.
+    private func takeBackDrag() {
+        lock.withLock {
+            guard let press, press.route == .posted, press.dragged else { return }
+            self.press = nil
+            for phase in [MousePhase.dragged, .up] {
+                _ = system.sendMouse(
+                    phase, button: press.button, to: press.window, at: press.at, clickCount: 1, modifiers: []
+                )
+            }
+            if press.holdingSince != nil { system.releaseMouse() }
         }
     }
 
@@ -155,7 +200,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
 
     private func pressDown(_ button: MouseButton, at point: Point, clickCount: UInt8, modifiers: CGEventFlags) -> Bool {
         guard let window = system.hitWindow(at: point), mayTouch(window),
-              !targets.hasChanged(under: point, now: window.pid) else {
+              targets.isJudged(window, under: point) else {
             return false
         }
         let route = DeliveryRoute.choose(for: window)
@@ -175,6 +220,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         if !window.isMenu, window.layer >= 0, clickCount <= 1 {
             system.prepare(pid: window.pid, windowID: window.windowID)
         }
+        system.expectDrag()
         _ = system.sendMouse(.moved, button: button, to: window, at: point, clickCount: 0, modifiers: modifiers)
         let sent = system.sendMouse(
             .down, button: button, to: window, at: point, clickCount: clickCount, modifiers: modifiers
@@ -187,6 +233,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         guard let press else { return false }
         self.press = nil
         if press.route == .posted {
+            defer { if press.holdingSince != nil { system.releaseMouse() } }
             return system.sendMouse(
                 .up, button: button, to: press.window, at: point, clickCount: clickCount, modifiers: modifiers
             )
@@ -250,8 +297,10 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         }
     }
 
-    /// A press that only happens at the release must not happen because the agent was stopped.
+    /// The agent was stopped. A press that only happens at the release must not happen now, and what
+    /// is being dragged goes back.
     public func cancelPress() {
+        takeBackDrag()
         lock.withLock {
             if press?.route == .pressed { press = nil }
         }

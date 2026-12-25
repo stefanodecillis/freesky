@@ -13,11 +13,19 @@ final class AgentInputTests: XCTestCase {
             case text(String, Int32)
             case press(Point)
             case borrow(Point, BorrowedAction)
+            case hold
+            case release
         }
 
         var isPermitted = true
         let ownPID: Int32 = 1
-        var window: HitWindow?
+        /// Judged by the core as soon as it is there, as in every action.
+        var window: HitWindow? {
+            didSet { if let window { onWindow?(window) } }
+        }
+        var onWindow: ((HitWindow) -> Void)?
+        var dragsFiles = false
+        var onOwnerPress: (() -> Void)?
         var prompts: Set<Int32> = []
         var panelServices: [Int32: Int32] = [:]
         var pressWorks = true
@@ -66,6 +74,16 @@ final class AgentInputTests: XCTestCase {
         }
 
         func ownerHoldsButton() -> Bool { holdsButton }
+        func expectDrag() {}
+        func fileDragBegan() -> Bool { dragsFiles }
+        func holdMouse(onPress: @escaping @Sendable () -> Void) {
+            if calls.last != .hold, onOwnerPress == nil { calls.append(.hold) }
+            onOwnerPress = onPress
+        }
+        func releaseMouse() {
+            calls.append(.release)
+            onOwnerPress = nil
+        }
 
         func borrowPointer(at point: Point, for action: BorrowedAction) -> Bool {
             calls.append(.borrow(point, action))
@@ -88,6 +106,8 @@ final class AgentInputTests: XCTestCase {
         let backend = AgentInputBackend(
             system: system, targets: targets, clock: { clock.now }, pause: { clock.now += $0; clock.waited += $0 }
         )
+        let at = at
+        system.onWindow = { targets.note(($0.windowID, $0.pid), under: at) }
         return (backend, targets)
     }
 
@@ -294,6 +314,7 @@ final class AgentInputTests: XCTestCase {
         let other = HitWindow(windowID: 9, pid: 80)
         system.window = panel
         XCTAssertTrue(backend.postMouseButton(button: .left, down: true, at: at, clickCount: 1, modifiers: []))
+        system.onWindow = nil
         system.window = other
         XCTAssertFalse(backend.postMouseButton(button: .left, down: false, at: at, clickCount: 1, modifiers: []))
         XCTAssertEqual(system.calls, [])
@@ -306,13 +327,20 @@ final class AgentInputTests: XCTestCase {
         XCTAssertEqual(system.calls, [.press(at)])
     }
 
-    func testAClickNeedsTheApplicationThatWasJudgedUnderThePoint() {
+    func testAClickNeedsTheWindowThatWasJudgedUnderThePoint() {
         let (backend, targets) = make()
-        targets.note(70, under: at)
-        system.window = HitWindow(windowID: 9, pid: 80)
-        XCTAssertFalse(click(backend))
-        XCTAssertEqual(system.calls, [])
+        system.onWindow = nil
         system.window = HitWindow(windowID: 7, pid: 70)
+        XCTAssertFalse(click(backend), "nothing was judged")
+        for other in [(UInt32(9), Int32(80)), (9, 70), (7, 80)] {
+            targets.note((other.0, other.1), under: at)
+            XCTAssertFalse(click(backend))
+        }
+        targets.note((7, 70), under: at)
+        targets.note(nil, under: at)
+        XCTAssertFalse(click(backend), "it is not known any more")
+        XCTAssertEqual(system.calls, [])
+        targets.note((7, 70), under: at)
         XCTAssertTrue(click(backend))
     }
 
@@ -351,9 +379,61 @@ final class AgentInputTests: XCTestCase {
         XCTAssertTrue(backend.postPointerMove(to: to, dragging: .left, modifiers: []))
         XCTAssertTrue(backend.postMouseButton(button: .left, down: false, at: to, clickCount: 1, modifiers: []))
         XCTAssertEqual(system.actions, [
-            .prepare(70, 7), .mouse(.down, 7, at, clicks: 1),
-            .mouse(.dragged, 7, to, clicks: 1), .mouse(.up, 7, to, clicks: 1),
+            .prepare(70, 7), .mouse(.down, 7, at, clicks: 1), .hold,
+            .mouse(.dragged, 7, to, clicks: 1), .mouse(.up, 7, to, clicks: 1), .release,
         ])
+    }
+
+    private func beginDrag(files: Bool) -> AgentInputBackend {
+        let (backend, _) = make()
+        system.window = HitWindow(windowID: 7, pid: 70)
+        system.dragsFiles = files
+        XCTAssertTrue(backend.postMouseButton(button: .left, down: true, at: at, clickCount: 1, modifiers: []))
+        for step in 1...50 {
+            clock.now += 0.008
+            XCTAssertTrue(backend.postPointerMove(to: Point(x: 200 + Double(step), y: 100), dragging: .left, modifiers: []))
+        }
+        return backend
+    }
+
+    func testTheRealMouseIsHeldBackAsLongAsFilesAreDraggedAndNoLongerForText() {
+        _ = beginDrag(files: true)
+        XCTAssertFalse(system.calls.contains(.release))
+        system.calls = []
+        system.onOwnerPress = nil
+        _ = beginDrag(files: false)
+        XCTAssertEqual(system.calls.filter { $0 == .release }.count, 1)
+        XCTAssertNil(system.onOwnerPress)
+    }
+
+    private let takenBack: [FakeSystem.Call] = [
+        .mouse(.dragged, 7, Point(x: 200, y: 100), clicks: 1), .mouse(.up, 7, Point(x: 200, y: 100), clicks: 1), .release,
+    ]
+
+    func testAButtonOfTheOwnerTakesTheDragBack() {
+        let backend = beginDrag(files: true)
+        system.calls = []
+        system.onOwnerPress?()
+        XCTAssertEqual(system.calls, takenBack)
+        XCTAssertFalse(backend.postPointerMove(to: at, dragging: .left, modifiers: []))
+        XCTAssertFalse(backend.postMouseButton(button: .left, down: false, at: at, clickCount: 1, modifiers: []))
+        XCTAssertEqual(system.calls, takenBack)
+    }
+
+    func testStoppingTakesTheDragBack() {
+        let backend = beginDrag(files: true)
+        system.calls = []
+        backend.cancelPress()
+        XCTAssertFalse(backend.postMouseButton(button: .left, down: false, at: Point(x: 250, y: 100), clickCount: 1, modifiers: []))
+        XCTAssertEqual(system.calls, takenBack)
+    }
+
+    func testNoDragBeginsWhileTheOwnerHoldsAButton() {
+        let (backend, _) = make()
+        system.window = HitWindow(windowID: 7, pid: 70)
+        XCTAssertTrue(backend.postMouseButton(button: .left, down: true, at: at, clickCount: 1, modifiers: []))
+        system.holdsButton = true
+        XCTAssertFalse(backend.postPointerMove(to: Point(x: 300, y: 300), dragging: .left, modifiers: []))
     }
 
     func testAPassingPointerIsNotToldAtEveryStep() {

@@ -144,6 +144,8 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
     private var receiver: (pid: Int32, keys: Int32, at: TimeInterval)?
     private var prepared: (pid: Int32, at: TimeInterval)?
     private var eventNumber: Int64 = 0
+    private let mouseHold = MouseHold()
+    private var dragCount = 0
 
     /// `nil` when this macOS lacks what is needed.
     public init?(frontmost: FrontmostTracker, ignoredWindows: IgnoredWindowRegistry) {
@@ -456,6 +458,22 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 
     // MARK: The owner's pointer
 
+    /// Every application writes what it drags to this pasteboard.
+    private var dragPasteboardCount: Int { NSPasteboard(name: .drag).changeCount }
+
+    public func expectDrag() {
+        let count = dragPasteboardCount
+        lock.withLock { dragCount = count }
+    }
+
+    public func fileDragBegan() -> Bool {
+        let count = dragPasteboardCount
+        return lock.withLock { count != dragCount }
+    }
+
+    public func holdMouse(onPress: @escaping @Sendable () -> Void) { mouseHold.hold(onPress: onPress) }
+    public func releaseMouse() { mouseHold.release(after: 0.2) }
+
     public func ownerHoldsButton() -> Bool {
         [CGMouseButton.left, .right, .center].contains {
             CGEventSource.buttonState(.combinedSessionState, button: $0)
@@ -493,6 +511,93 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         CGWarpMouseCursorPosition(home)
         CGAssociateMouseAndMouseCursorPosition(1)
         return true
+    }
+}
+
+/// Keeps movements of the real mouse from the applications for the moment of a drag. The pointer
+/// itself goes on moving, and buttons and keys always get through.
+private final class MouseHold: @unchecked Sendable {
+    /// Without being asked again it ends, whatever happened to the drag.
+    private static let longest: TimeInterval = 1.0
+
+    private let lock = NSLock()
+    private var until: TimeInterval = 0
+    private var onPress: (@Sendable () -> Void)?
+    private var tap: CFMachPort?
+    private var isStarted = false
+
+    func hold(onPress: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            until = ProcessInfo.processInfo.systemUptime + Self.longest
+            self.onPress = onPress
+        }
+        start()
+        if let tap = lock.withLock({ tap }), !CGEvent.tapIsEnabled(tap: tap) {
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+    }
+
+    func release(after delay: TimeInterval) {
+        lock.withLock {
+            until = min(until, ProcessInfo.processInfo.systemUptime + delay)
+            onPress = nil
+        }
+    }
+
+    private func start() {
+        let isFirst = lock.withLock {
+            defer { isStarted = true }
+            return !isStarted
+        }
+        guard isFirst else { return }
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread { [self] in
+            let types: [CGEventType] = [
+                .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                .leftMouseDown, .rightMouseDown, .otherMouseDown,
+            ]
+            let tap = CGEvent.tapCreate(
+                tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+                eventsOfInterest: types.reduce(0) { $0 | (1 << $1.rawValue) },
+                callback: { _, type, event, info in
+                    let hold = Unmanaged<MouseHold>.fromOpaque(info!).takeUnretainedValue()
+                    return hold.lets(type, event) ? Unmanaged.passUnretained(event) : nil
+                },
+                // Lives as long as the app.
+                userInfo: Unmanaged.passRetained(self).toOpaque()
+            )
+            lock.withLock { self.tap = tap }
+            ready.signal()
+            guard let tap else { return }
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+            CFRunLoopRun()
+        }
+        thread.name = "io.github.freesky.mouse-hold"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+    }
+
+    private func lets(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        let (isHolding, onPress, tap) = lock.withLock {
+            (ProcessInfo.processInfo.systemUptime < until, self.onPress, self.tap)
+        }
+        guard isHolding else {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+            return true
+        }
+        switch type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            return event.getIntegerValueField(.eventSourceUnixProcessID) == ProcessInfo.processInfo.processIdentifier
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            onPress?()
+            return true
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return true
+        default:
+            return true
+        }
     }
 }
 
