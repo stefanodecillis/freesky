@@ -9,43 +9,105 @@ public protocol DisplayStreamHandle: AnyObject, Sendable {
     func stop() async
 }
 
+/// Result of starting or updating a display stream, including which excluded bundle IDs
+/// were actually present in ScreenCaptureKit's content filter.
+public struct StartedDisplayStream: Sendable {
+    public let handle: any DisplayStreamHandle
+    public let coveredExcludedBundleIDs: Set<String>
+
+    public init(handle: any DisplayStreamHandle, coveredExcludedBundleIDs: Set<String>) {
+        self.handle = handle
+        self.coveredExcludedBundleIDs = coveredExcludedBundleIDs
+    }
+}
+
+/// Pure privacy decision type deciding whether a frame may be delivered and whether a
+/// workspace event requires rebuilding the ScreenCaptureKit exclusion filter.
+public struct CaptureExclusionGuard: Equatable, Sendable {
+    public var excludedBundleIDs: Set<String>
+    public var filterCoveredBundleIDs: Set<String>
+    public var frontmostBundleID: String?
+
+    public init(
+        excludedBundleIDs: Set<String> = [],
+        filterCoveredBundleIDs: Set<String> = [],
+        frontmostBundleID: String? = nil
+    ) {
+        self.excludedBundleIDs = excludedBundleIDs
+        self.filterCoveredBundleIDs = filterCoveredBundleIDs
+        self.frontmostBundleID = frontmostBundleID
+    }
+
+    /// Drops frames as a safety net whenever the frontmost application is excluded
+    /// but is not yet covered by the active ScreenCaptureKit content filter.
+    public func shouldDeliverFrame() -> Bool {
+        guard let front = frontmostBundleID, !front.isEmpty else {
+            return true
+        }
+        if excludedBundleIDs.contains(front) && !filterCoveredBundleIDs.contains(front) {
+            return false
+        }
+        return true
+    }
+
+    public func shouldRefreshFilter(forBundleID bundleID: String?) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else {
+            return true
+        }
+        return excludedBundleIDs.contains(bundleID)
+    }
+}
+
 public protocol CaptureBackend: Sendable {
     func displays() async throws -> [DisplayInfo]
     func startStream(
         for display: DisplayInfo,
         options: CaptureOptions,
         excludedBundleIDs: Set<String>,
-        onFrame: @escaping @Sendable (CapturedFrame) -> Void
-    ) async throws -> any DisplayStreamHandle
+        onFrame: @escaping @Sendable (CapturedFrame) -> Void,
+        onStoppedWithError: @escaping @Sendable (Error) -> Void
+    ) async throws -> StartedDisplayStream
     func updateFilter(
         stream: any DisplayStreamHandle,
         display: DisplayInfo,
         excludedBundleIDs: Set<String>
-    ) async throws
+    ) async throws -> Set<String>
 }
 
 /// Manages one capture stream per active display, excludes FreeSky and configured apps,
-/// updates filters when apps launch, and handles displays added or removed while running.
+/// prevents post-stop stream leaks across suspension points via a session number, restarts
+/// streams that stop with error, and drops frames while an uncovered excluded app is frontmost.
 public actor ScreenCaptureManager {
     private struct ActiveStream {
+        let token: UInt64
         var display: DisplayInfo
         var handle: any DisplayStreamHandle
+        var coveredExcluded: Set<String>
     }
 
     private let backend: any CaptureBackend
     private let ownBundleID: String
+    private let restartBackoffNanoseconds: [UInt64]
+    private let exclusionGate = ExclusionGate()
+
+    private var sessionID: UInt64 = 0
+    private var nextStreamToken: UInt64 = 0
     private var activeStreams: [DisplayId: ActiveStream] = [:]
-    private var sequences: [DisplayId: UInt64] = [:]
+    private var restartTasks: [DisplayId: Task<Void, Never>] = [:]
+    private var consecutiveFailures: [DisplayId: Int] = [:]
+    private var sequences: [DisplayId: SequenceCounter] = [:]
     private var currentOptions: CaptureOptions?
     private var frameHandler: (@Sendable (CapturedFrame) -> Void)?
     private var isCapturing = false
 
     public init(
         backend: any CaptureBackend,
-        ownBundleID: String = Bundle.main.bundleIdentifier ?? "io.github.freesky.FreeSky"
+        ownBundleID: String = Bundle.main.bundleIdentifier ?? "io.github.freesky.FreeSky",
+        restartBackoffNanoseconds: [UInt64] = [200_000_000, 500_000_000, 1_000_000_000]
     ) {
         self.backend = backend
         self.ownBundleID = ownBundleID
+        self.restartBackoffNanoseconds = restartBackoffNanoseconds.isEmpty ? [200_000_000] : restartBackoffNanoseconds
     }
 
     public func displays() async throws -> [DisplayInfo] {
@@ -54,78 +116,156 @@ public actor ScreenCaptureManager {
 
     public func startCapture(
         options: CaptureOptions,
+        initialFrontmostBundleID: String? = nil,
         onFrame: @escaping @Sendable (CapturedFrame) -> Void
     ) async throws {
-        await stopCapture()
+        // Advance session first so any in-flight start/restart from an earlier session discards itself.
+        sessionID += 1
+        let mySession = sessionID
+
+        await tearDownActiveStreams()
+        guard sessionID == mySession else { return }
+
         currentOptions = options
         frameHandler = onFrame
         isCapturing = true
+        consecutiveFailures.removeAll()
+        sequences.removeAll()
 
-        let displayList = try await backend.displays()
         let excluded = excludedSet(for: options)
+        exclusionGate.configure(
+            excluded: excluded,
+            covered: [],
+            frontmost: initialFrontmostBundleID
+        )
+
+        let displayList: [DisplayInfo]
+        do {
+            displayList = try await backend.displays()
+        } catch {
+            if sessionID == mySession {
+                await stopCapture()
+            }
+            throw error
+        }
+        guard sessionID == mySession else { return }
+
         for display in displayList {
-            try await startStreamLocked(for: display, options: options, excluded: excluded)
+            do {
+                try await startStreamForDisplay(display, options: options, excluded: excluded, session: mySession)
+            } catch {
+                // Roll back every stream already started in this session when any display fails.
+                if sessionID == mySession {
+                    await stopCapture()
+                }
+                throw error
+            }
+            guard sessionID == mySession else { return }
         }
     }
 
     public func stopCapture() async {
+        sessionID += 1
         isCapturing = false
-        let handles = activeStreams.values.map(\.handle)
-        activeStreams.removeAll()
-        sequences.removeAll()
         currentOptions = nil
         frameHandler = nil
-        for handle in handles {
-            await handle.stop()
-        }
+        consecutiveFailures.removeAll()
+        sequences.removeAll()
+        exclusionGate.reset()
+        await tearDownActiveStreams()
     }
 
     public func updateExcludedApps(_ excludedApps: [String]) async {
         guard isCapturing, var options = currentOptions else { return }
         options.excludedApps = excludedApps
         currentOptions = options
-        await refreshFilters()
+        let excluded = excludedSet(for: options)
+        exclusionGate.setExcluded(excluded)
+        await refreshFilters(session: sessionID)
     }
 
     public func handleAppLaunched(bundleID: String?) async {
         guard isCapturing, let options = currentOptions else { return }
         let excluded = excludedSet(for: options)
-        if let bundleID, !excluded.contains(bundleID) {
-            return
-        }
-        await refreshFilters()
+        let guardState = CaptureExclusionGuard(excludedBundleIDs: excluded)
+        guard guardState.shouldRefreshFilter(forBundleID: bundleID) else { return }
+        await refreshFilters(session: sessionID)
+    }
+
+    public func handleAppActivated(bundleID: String?) async {
+        exclusionGate.setFrontmost(bundleID)
+        guard isCapturing, let options = currentOptions else { return }
+        let excluded = excludedSet(for: options)
+        let guardState = CaptureExclusionGuard(excludedBundleIDs: excluded)
+        guard guardState.shouldRefreshFilter(forBundleID: bundleID) else { return }
+        await refreshFilters(session: sessionID)
+    }
+
+    public func handleAppUnhidden(bundleID: String?) async {
+        guard isCapturing, let options = currentOptions else { return }
+        let excluded = excludedSet(for: options)
+        let guardState = CaptureExclusionGuard(excludedBundleIDs: excluded)
+        guard guardState.shouldRefreshFilter(forBundleID: bundleID) else { return }
+        await refreshFilters(session: sessionID)
     }
 
     public func handleDisplaysChanged() async {
         guard isCapturing, let options = currentOptions else { return }
+        let mySession = sessionID
         guard let latestDisplays = try? await backend.displays() else { return }
+        guard sessionID == mySession, isCapturing else { return }
 
         let latestById = Dictionary(uniqueKeysWithValues: latestDisplays.map { ($0.id, $0) })
         let excluded = excludedSet(for: options)
 
         // Stop streams for disconnected displays.
         for (id, active) in activeStreams where latestById[id] == nil {
-            await active.handle.stop()
+            restartTasks.removeValue(forKey: id)?.cancel()
             activeStreams.removeValue(forKey: id)
             sequences.removeValue(forKey: id)
+            consecutiveFailures.removeValue(forKey: id)
+            await active.handle.stop()
+            guard sessionID == mySession, isCapturing else { return }
         }
+        recomputeGateCoverage()
 
-        // Start streams for newly added displays, or restart streams whose geometry/scale changed.
+        // Start streams for newly added displays or restart streams whose geometry/scale changed.
         for display in latestDisplays {
+            guard sessionID == mySession, isCapturing else { return }
             if let existing = activeStreams[display.id] {
                 if existing.display.bounds != display.bounds || existing.display.scale != display.scale {
-                    await existing.handle.stop()
+                    restartTasks.removeValue(forKey: display.id)?.cancel()
                     activeStreams.removeValue(forKey: display.id)
-                    try? await startStreamLocked(for: display, options: options, excluded: excluded)
+                    await existing.handle.stop()
+                    guard sessionID == mySession, isCapturing else { return }
+                    try? await startStreamForDisplay(display, options: options, excluded: excluded, session: mySession)
                 }
             } else {
-                try? await startStreamLocked(for: display, options: options, excluded: excluded)
+                try? await startStreamForDisplay(display, options: options, excluded: excluded, session: mySession)
             }
         }
     }
 
     public var activeDisplayIDs: Set<DisplayId> {
         Set(activeStreams.keys)
+    }
+
+    public var currentExclusionGuard: CaptureExclusionGuard {
+        exclusionGate.snapshot()
+    }
+
+    // MARK: - Internals
+
+    private func tearDownActiveStreams() async {
+        for task in restartTasks.values {
+            task.cancel()
+        }
+        restartTasks.removeAll()
+        let handles = activeStreams.values.map(\.handle)
+        activeStreams.removeAll()
+        for handle in handles {
+            await handle.stop()
+        }
     }
 
     private func excludedSet(for options: CaptureOptions) -> Set<String> {
@@ -136,39 +276,212 @@ public actor ScreenCaptureManager {
         return set
     }
 
-    private func refreshFilters() async {
-        guard let options = currentOptions else { return }
+    private func refreshFilters(session mySession: UInt64) async {
+        guard sessionID == mySession, isCapturing, let options = currentOptions else { return }
         let excluded = excludedSet(for: options)
-        for active in activeStreams.values {
-            try? await backend.updateFilter(stream: active.handle, display: active.display, excludedBundleIDs: excluded)
+        let snapshot = Array(activeStreams.values)
+
+        for active in snapshot {
+            guard sessionID == mySession, isCapturing else { return }
+            if let covered = try? await backend.updateFilter(
+                stream: active.handle,
+                display: active.display,
+                excludedBundleIDs: excluded
+            ) {
+                guard sessionID == mySession, isCapturing else { return }
+                if var current = activeStreams[active.display.id], current.token == active.token {
+                    current.coveredExcluded = covered
+                    activeStreams[active.display.id] = current
+                    recomputeGateCoverage()
+                }
+            }
         }
     }
 
-    private func startStreamLocked(
-        for display: DisplayInfo,
+    private func startStreamForDisplay(
+        _ display: DisplayInfo,
         options: CaptureOptions,
-        excluded: Set<String>
+        excluded: Set<String>,
+        session mySession: UInt64
     ) async throws {
+        guard sessionID == mySession, isCapturing else { return }
         let sink = frameHandler
-        let counter = SequenceCounter()
-        let handle = try await backend.startStream(
+        let gate = exclusionGate
+        let counter = sequences[display.id] ?? {
+            let created = SequenceCounter()
+            sequences[display.id] = created
+            return created
+        }()
+        nextStreamToken += 1
+        let token = nextStreamToken
+
+        let started = try await backend.startStream(
             for: display,
             options: options,
-            excludedBundleIDs: excluded
-        ) { rawFrame in
-            let nextSeq = counter.next()
-            let sequenced = CapturedFrame(
-                display: rawFrame.display,
-                seq: nextSeq,
-                width: rawFrame.width,
-                height: rawFrame.height,
-                stride: rawFrame.stride,
-                pixels: rawFrame.pixels,
-                cursor: rawFrame.cursor
-            )
-            sink?(sequenced)
+            excludedBundleIDs: excluded,
+            onFrame: { rawFrame in
+                guard gate.shouldDeliverFrame() else { return }
+                let nextSeq = counter.next()
+                let sequenced = CapturedFrame(
+                    display: rawFrame.display,
+                    seq: nextSeq,
+                    width: rawFrame.width,
+                    height: rawFrame.height,
+                    stride: rawFrame.stride,
+                    pixels: rawFrame.pixels,
+                    cursor: rawFrame.cursor
+                )
+                sink?(sequenced)
+            },
+            onStoppedWithError: { [weak self] _ in
+                Task { [weak self] in
+                    await self?.handleStreamStoppedWithError(
+                        displayID: display.id,
+                        token: token,
+                        session: mySession
+                    )
+                }
+            }
+        )
+
+        // Check session number after `await`: if stopped or superseded while starting, stop immediately.
+        guard sessionID == mySession, isCapturing else {
+            await started.handle.stop()
+            return
         }
-        activeStreams[display.id] = ActiveStream(display: display, handle: handle)
+
+        if let replaced = activeStreams[display.id] {
+            await replaced.handle.stop()
+            guard sessionID == mySession, isCapturing else {
+                await started.handle.stop()
+                return
+            }
+        }
+
+        activeStreams[display.id] = ActiveStream(
+            token: token,
+            display: display,
+            handle: started.handle,
+            coveredExcluded: started.coveredExcludedBundleIDs
+        )
+        consecutiveFailures[display.id] = 0
+        recomputeGateCoverage()
+    }
+
+    private func handleStreamStoppedWithError(displayID: DisplayId, token: UInt64, session mySession: UInt64) {
+        guard sessionID == mySession, isCapturing else { return }
+        if let current = activeStreams[displayID] {
+            guard current.token == token else { return }
+            activeStreams.removeValue(forKey: displayID)
+            recomputeGateCoverage()
+        }
+
+        restartTasks[displayID]?.cancel()
+        let attempt = consecutiveFailures[displayID, default: 0]
+        consecutiveFailures[displayID] = attempt + 1
+        let delayIndex = min(attempt, restartBackoffNanoseconds.count - 1)
+        let delayNs = restartBackoffNanoseconds[delayIndex]
+
+        restartTasks[displayID] = Task { [weak self] in
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            guard !Task.isCancelled else { return }
+            await self?.performStreamRestart(displayID: displayID, session: mySession)
+        }
+    }
+
+    private func performStreamRestart(displayID: DisplayId, session mySession: UInt64) async {
+        restartTasks.removeValue(forKey: displayID)
+        guard sessionID == mySession, isCapturing, let options = currentOptions else { return }
+
+        guard let latestDisplays = try? await backend.displays() else {
+            scheduleRetryIfStillOpen(displayID: displayID, session: mySession)
+            return
+        }
+        guard sessionID == mySession, isCapturing else { return }
+        guard let display = latestDisplays.first(where: { $0.id == displayID }) else {
+            // Display was disconnected; nothing to restart.
+            consecutiveFailures.removeValue(forKey: displayID)
+            return
+        }
+
+        let excluded = excludedSet(for: options)
+        do {
+            try await startStreamForDisplay(display, options: options, excluded: excluded, session: mySession)
+        } catch {
+            scheduleRetryIfStillOpen(displayID: displayID, session: mySession)
+        }
+    }
+
+    private func scheduleRetryIfStillOpen(displayID: DisplayId, session mySession: UInt64) {
+        guard sessionID == mySession, isCapturing else { return }
+        let attempt = consecutiveFailures[displayID, default: 0]
+        consecutiveFailures[displayID] = attempt + 1
+        let delayIndex = min(attempt, restartBackoffNanoseconds.count - 1)
+        let delayNs = restartBackoffNanoseconds[delayIndex]
+        restartTasks[displayID] = Task { [weak self] in
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            guard !Task.isCancelled else { return }
+            await self?.performStreamRestart(displayID: displayID, session: mySession)
+        }
+    }
+
+    private func recomputeGateCoverage() {
+        // An excluded app is only considered safely covered when EVERY active stream filter covers it.
+        guard let first = activeStreams.values.first else {
+            exclusionGate.setCovered([])
+            return
+        }
+        var intersection = first.coveredExcluded
+        for stream in activeStreams.values.dropFirst() {
+            intersection.formIntersection(stream.coveredExcluded)
+        }
+        exclusionGate.setCovered(intersection)
+    }
+}
+
+private final class ExclusionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state = CaptureExclusionGuard()
+
+    func configure(excluded: Set<String>, covered: Set<String>, frontmost: String?) {
+        lock.withLock {
+            state.excludedBundleIDs = excluded
+            state.filterCoveredBundleIDs = covered
+            if let frontmost {
+                state.frontmostBundleID = frontmost
+            }
+        }
+    }
+
+    func setExcluded(_ excluded: Set<String>) {
+        lock.withLock { state.excludedBundleIDs = excluded }
+    }
+
+    func setCovered(_ covered: Set<String>) {
+        lock.withLock { state.filterCoveredBundleIDs = covered }
+    }
+
+    func setFrontmost(_ frontmost: String?) {
+        lock.withLock { state.frontmostBundleID = frontmost }
+    }
+
+    func reset() {
+        lock.withLock {
+            state.excludedBundleIDs.removeAll()
+            state.filterCoveredBundleIDs.removeAll()
+        }
+    }
+
+    func shouldDeliverFrame() -> Bool {
+        lock.withLock { state.shouldDeliverFrame() }
+    }
+
+    func snapshot() -> CaptureExclusionGuard {
+        lock.withLock { state }
     }
 }
 
@@ -190,13 +503,21 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         let displayID: DisplayId
         private let lock = NSLock()
         private var _stream: SCStream?
+        private var stoppedIntentionally = false
         let queue: DispatchQueue
         let onFrame: @Sendable (CapturedFrame) -> Void
+        let onStoppedWithError: @Sendable (Error) -> Void
 
-        init(displayID: DisplayId, queue: DispatchQueue, onFrame: @escaping @Sendable (CapturedFrame) -> Void) {
+        init(
+            displayID: DisplayId,
+            queue: DispatchQueue,
+            onFrame: @escaping @Sendable (CapturedFrame) -> Void,
+            onStoppedWithError: @escaping @Sendable (Error) -> Void
+        ) {
             self.displayID = displayID
             self.queue = queue
             self.onFrame = onFrame
+            self.onStoppedWithError = onStoppedWithError
         }
 
         func attach(stream: SCStream) {
@@ -208,7 +529,11 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         }
 
         func stop() async {
-            if let activeStream = stream {
+            let activeStream = lock.withLock { () -> SCStream? in
+                stoppedIntentionally = true
+                return _stream
+            }
+            if let activeStream {
                 try? await activeStream.stopCapture()
             }
         }
@@ -249,7 +574,9 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         }
 
         func stream(_ stream: SCStream, didStopWithError error: Error) {
-            // Stream stopped externally (for example display sleep or permission revocation).
+            let intentional = lock.withLock { stoppedIntentionally }
+            guard !intentional else { return }
+            onStoppedWithError(error)
         }
     }
 
@@ -261,7 +588,8 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         }
         let content: SCShareableContent
         do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            // Include hidden/minimised apps so exclusion filters stay consistent with running apps.
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         } catch {
             throw PlatformError.failed(message: "Could not list displays: \(error.localizedDescription)")
         }
@@ -294,17 +622,19 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         for display: DisplayInfo,
         options: CaptureOptions,
         excludedBundleIDs: Set<String>,
-        onFrame: @escaping @Sendable (CapturedFrame) -> Void
-    ) async throws -> any DisplayStreamHandle {
+        onFrame: @escaping @Sendable (CapturedFrame) -> Void,
+        onStoppedWithError: @escaping @Sendable (Error) -> Void
+    ) async throws -> StartedDisplayStream {
         guard CGPreflightScreenCaptureAccess() else {
             throw PlatformError.permissionDenied(permission: .screenCapture)
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // `onScreenWindowsOnly: false` ensures minimised or hidden excluded apps are already in the filter.
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else {
             throw PlatformError.failed(message: "Display \(display.id) is no longer connected.")
         }
 
-        let filter = makeFilter(content: content, display: scDisplay, excludedBundleIDs: excludedBundleIDs)
+        let (filter, covered) = makeFilter(content: content, display: scDisplay, excludedBundleIDs: excludedBundleIDs)
         let config = SCStreamConfiguration()
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.width = max(1, Int((display.bounds.w * display.scale).rounded()))
@@ -314,36 +644,44 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         config.queueDepth = 2
 
         let queue = DispatchQueue(label: "io.github.freesky.capture.\(display.id)", qos: .userInitiated)
-        let box = StreamBox(displayID: display.id, queue: queue, onFrame: onFrame)
+        let box = StreamBox(
+            displayID: display.id,
+            queue: queue,
+            onFrame: onFrame,
+            onStoppedWithError: onStoppedWithError
+        )
         let stream = SCStream(filter: filter, configuration: config, delegate: box)
         box.attach(stream: stream)
         try stream.addStreamOutput(box, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
-        return box
+        return StartedDisplayStream(handle: box, coveredExcludedBundleIDs: covered)
     }
 
     public func updateFilter(
         stream: any DisplayStreamHandle,
         display: DisplayInfo,
         excludedBundleIDs: Set<String>
-    ) async throws {
-        guard let box = stream as? StreamBox, let activeStream = box.stream else { return }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else { return }
-        let filter = makeFilter(content: content, display: scDisplay, excludedBundleIDs: excludedBundleIDs)
+    ) async throws -> Set<String> {
+        guard let box = stream as? StreamBox, let activeStream = box.stream else { return [] }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else { return [] }
+        let (filter, covered) = makeFilter(content: content, display: scDisplay, excludedBundleIDs: excludedBundleIDs)
         try await activeStream.updateContentFilter(filter)
+        return covered
     }
 
     private func makeFilter(
         content: SCShareableContent,
         display: SCDisplay,
         excludedBundleIDs: Set<String>
-    ) -> SCContentFilter {
+    ) -> (SCContentFilter, Set<String>) {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let excludedApps = content.applications.filter { app in
             app.processID == ownPID || excludedBundleIDs.contains(app.bundleIdentifier)
         }
-        return SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
+        let covered = Set(excludedApps.map(\.bundleIdentifier).filter { !$0.isEmpty })
+        let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
+        return (filter, covered)
     }
 
     @MainActor
@@ -365,11 +703,12 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
     }
 }
 
-/// Observes application launches and display configuration changes to keep `ScreenCaptureManager` synced.
+/// Observes application launches, activations, unhides, and display changes to keep
+/// `ScreenCaptureManager` filters and frontmost exclusion state current.
 @MainActor
 public final class SystemCaptureEnvironmentObserver {
     private let manager: ScreenCaptureManager
-    private var launchObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var displayObserver: NSObjectProtocol?
 
     public init(manager: ScreenCaptureManager) {
@@ -377,19 +716,56 @@ public final class SystemCaptureEnvironmentObserver {
     }
 
     public func start() {
-        guard launchObserver == nil else { return }
+        guard workspaceObservers.isEmpty else { return }
         let manager = self.manager
-        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { notification in
-            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let bundleID = app?.bundleIdentifier
-            Task {
-                await manager.handleAppLaunched(bundleID: bundleID)
-            }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+
+        let initialFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        Task {
+            await manager.handleAppActivated(bundleID: initialFrontmost)
         }
+
+        workspaceObservers.append(
+            wsCenter.addObserver(
+                forName: NSWorkspace.didLaunchApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let bundleID = app?.bundleIdentifier
+                Task {
+                    await manager.handleAppLaunched(bundleID: bundleID)
+                }
+            }
+        )
+
+        workspaceObservers.append(
+            wsCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let bundleID = app?.bundleIdentifier
+                Task {
+                    await manager.handleAppActivated(bundleID: bundleID)
+                }
+            }
+        )
+
+        workspaceObservers.append(
+            wsCenter.addObserver(
+                forName: NSWorkspace.didUnhideApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let bundleID = app?.bundleIdentifier
+                Task {
+                    await manager.handleAppUnhidden(bundleID: bundleID)
+                }
+            }
+        )
 
         displayObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -403,10 +779,11 @@ public final class SystemCaptureEnvironmentObserver {
     }
 
     public func stop() {
-        if let launchObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(launchObserver)
-            self.launchObserver = nil
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for token in workspaceObservers {
+            wsCenter.removeObserver(token)
         }
+        workspaceObservers.removeAll()
         if let displayObserver {
             NotificationCenter.default.removeObserver(displayObserver)
             self.displayObserver = nil
