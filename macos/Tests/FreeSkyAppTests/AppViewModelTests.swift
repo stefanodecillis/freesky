@@ -1,0 +1,371 @@
+import XCTest
+@testable import FreeSkyApp
+@testable import FreeSkyKit
+
+@MainActor
+final class AppViewModelTests: XCTestCase {
+    private final class RecordingCore: FreeSkyCore, @unchecked Sendable {
+        let events: AsyncStream<Event>
+        private let continuation: AsyncStream<Event>.Continuation
+        private let lock = NSLock()
+        private var recorded: [Command] = []
+        private var emergencyStopCalls = 0
+
+        init() {
+            var cont: AsyncStream<Event>.Continuation!
+            self.events = AsyncStream { cont = $0 }
+            self.continuation = cont
+        }
+
+        var commands: [Command] {
+            lock.withLock { recorded }
+        }
+
+        var emergencyStopCount: Int {
+            lock.withLock { emergencyStopCalls }
+        }
+
+        func clearCommands() {
+            lock.withLock { recorded.removeAll() }
+        }
+
+        func send(_ command: Command) -> Bool {
+            lock.withLock { recorded.append(command) }
+            return true
+        }
+
+        func emergencyStop() {
+            lock.withLock { emergencyStopCalls += 1 }
+        }
+        func pushFrame(_ frame: CapturedFrame) {}
+        func pushAudio(_ samples: [Int16]) {}
+        func reportHumanActivity(_ activity: HumanActivity) {}
+        func shutdown() { continuation.finish() }
+    }
+
+    func testViewStateUpdatedByEventsAndStatusLines() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(vm.statusLine, "Listening")
+        XCTAssertFalse(vm.isTaskRunning)
+
+        vm.apply(.state(state: .executing))
+        vm.apply(.actionStarted(id: 1, action: .openApp(name: "Finder"), summary: "opening Finder"))
+        XCTAssertEqual(vm.statusLine, "Working: opening Finder")
+        XCTAssertNil(vm.heldActionLine)
+        XCTAssertTrue(vm.isTaskRunning)
+
+        // When user takes over, status line never says "Working" and heldActionLine names what is on hold.
+        vm.apply(.state(state: .humanControl))
+        XCTAssertEqual(vm.statusLine.replacingOccurrences(of: "\u{00A0}", with: " "), "You have control, resuming in 3 s")
+        XCTAssertFalse(vm.statusLine.contains("Working"))
+        XCTAssertEqual(vm.heldActionLine, "On hold: opening Finder")
+        XCTAssertTrue(vm.isTaskRunning)
+
+        // When confirmation is open, status line never says "Working".
+        vm.apply(.state(state: .awaitingConfirmation))
+        XCTAssertEqual(vm.statusLine, "Waiting for your answer")
+        XCTAssertFalse(vm.statusLine.contains("Working"))
+        XCTAssertEqual(vm.heldActionLine, "On hold: opening Finder")
+        XCTAssertTrue(vm.isTaskRunning)
+
+        // Latest request, latest reply, and older messages behind Earlier.
+        vm.apply(.message(id: 1, speaker: .user, text: "First request", done: true))
+        vm.apply(.message(id: 2, speaker: .agent, text: "First reply", done: true))
+        vm.apply(.message(id: 3, speaker: .user, text: "Second request", done: true))
+        vm.apply(.message(id: 4, speaker: .agent, text: "Second reply", done: false))
+        vm.apply(.message(id: 4, speaker: .agent, text: "Second reply updated", done: true))
+
+        XCTAssertEqual(vm.latestUserRequest?.text, "Second request")
+        XCTAssertEqual(vm.latestAgentReply?.text, "Second reply updated")
+        XCTAssertEqual(vm.earlierMessages.map(\.text), ["First request", "First reply"])
+
+        // Agent cursor clears when returning to idle.
+        vm.apply(.agentCursor(at: Point(x: 200, y: 150)))
+        XCTAssertNotNil(vm.agentCursor)
+        vm.apply(.state(state: .idle))
+        XCTAssertNil(vm.agentCursor)
+    }
+
+    func testDraftSurvivesMinimiseAndStopAndFocusHonoursKeepFocus() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        vm.showPanel()
+        vm.draftText = "Move the invoice to"
+        vm.minimisePanel()
+        XCTAssertEqual(vm.draftText, "Move the invoice to")
+
+        vm.showPanel()
+        vm.apply(.state(state: .executing))
+        vm.stopTask()
+        XCTAssertEqual(vm.draftText, "Move the invoice to")
+
+        // Focus policy honours control.keep_focus.
+        vm.apply(.state(state: .executing))
+        vm.config.control.keepFocus = true
+        XCTAssertTrue(vm.canPanelKeepFocus)
+        vm.config.control.keepFocus = false
+        XCTAssertFalse(vm.canPanelKeepFocus)
+        vm.apply(.state(state: .listening))
+        XCTAssertTrue(vm.canPanelKeepFocus)
+
+        // Submitting clears draft and sends Instruct.
+        vm.submitDraft()
+        XCTAssertEqual(vm.draftText, "")
+        XCTAssertTrue(core.commands.contains(.instruct(text: "Move the invoice to")))
+    }
+
+    func testConfirmation400msInputGuard() {
+        let core = RecordingCore()
+        final class FakeClock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: TimeInterval = 100.0
+            var now: TimeInterval {
+                get { lock.withLock { value } }
+                set { lock.withLock { value = newValue } }
+            }
+        }
+        let clock = FakeClock()
+        let vm = AppViewModel(core: core, clock: { clock.now })
+
+        vm.apply(.confirmationNeeded(id: 42, message: "Delete Drafts folder", risk: .delete))
+        XCTAssertNotNil(vm.pendingConfirmation)
+
+        // Immediate and 399 ms inputs must be ignored.
+        XCTAssertFalse(vm.answerConfirmation(approve: true, now: 100.000))
+        XCTAssertFalse(vm.answerConfirmation(approve: false, now: 100.399))
+        XCTAssertTrue(core.commands.isEmpty)
+
+        // At 400 ms and later, input is accepted.
+        XCTAssertTrue(vm.answerConfirmation(approve: false, now: 100.400))
+        XCTAssertEqual(core.commands, [.answer(id: 42, approve: false)])
+
+        XCTAssertTrue(vm.answerConfirmation(approve: true, now: 100.500))
+        XCTAssertEqual(core.commands.last, .answer(id: 42, approve: true))
+
+        vm.apply(.confirmationClosed(id: 42))
+        XCTAssertNil(vm.pendingConfirmation)
+    }
+
+    func testPresetsMatchRustPresetsContract() {
+        XCTAssertEqual(
+            ProviderPreset.allCases.map(\.id),
+            ["openai", "anthropic", "gemini", "openrouter", "ollama", "lmstudio", "custom"]
+        )
+        XCTAssertEqual(ProviderPreset.openAI.suggestedModels, ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"])
+        XCTAssertEqual(ProviderPreset.openAI.liveModels, ["gpt-realtime-2.1", "gpt-realtime-2.1-mini"])
+        XCTAssertEqual(ProviderPreset.openAI.transcriptionModels, ["gpt-4o-mini-transcribe", "whisper-1"])
+        XCTAssertEqual(ProviderPreset.anthropic.suggestedModels, ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
+        XCTAssertEqual(ProviderPreset.gemini.suggestedModels, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon"])
+        XCTAssertEqual(ProviderPreset.gemini.liveModels, ["gemini-live-1", "gemini-4-live"])
+        XCTAssertEqual(ProviderPreset.ollama.suggestedModels, ["qwen3-vl", "qwen2.5vl"])
+        XCTAssertEqual(ProviderPreset.lmStudio.suggestedModels, ["qwen3-vl", "qwen2.5-vl"])
+        XCTAssertEqual(ProviderPreset.displayName(for: "anthropic"), "Anthropic")
+        XCTAssertEqual(ProviderPreset.displayName(for: "gemini"), "Google Gemini")
+        XCTAssertEqual(ProviderPreset.displayName(for: "lmstudio"), "LM Studio")
+        XCTAssertEqual(ProviderPreset.displayName(for: "my-proxy"), "my-proxy")
+
+        // macOS default excluded apps match crates/freesky-api/src/config.rs and resolve friendly names.
+        XCTAssertEqual(
+            Privacy.defaultExcludedApps,
+            ["com.1password.1password", "com.apple.Passwords", "com.bitwarden.desktop", "org.keepassxc.keepassxc"]
+        )
+        XCTAssertEqual(AppCatalog.entry(for: "com.1password.1password", resolveSystemMetadata: false).displayName, "1Password")
+        XCTAssertEqual(AppCatalog.entry(for: "com.apple.Passwords", resolveSystemMetadata: false).displayName, "Passwords")
+        XCTAssertEqual(AppCatalog.entry(for: "org.keepassxc.keepassxc", resolveSystemMetadata: false).displayName, "KeePassXC")
+    }
+
+    func testUITextHasNoExclamationMarksEmojiOrExtraConfirmationClaims() {
+        let sampleStrings: [String] = [
+            Strings.appName,
+            Strings.Status.ready,
+            Strings.Status.listening,
+            Strings.Status.working,
+            Strings.Status.workingOn("opening Finder"),
+            Strings.Status.humanControl,
+            Strings.Status.humanControlResuming(seconds: 3),
+            Strings.Status.waitingForAnswer,
+            Strings.Status.onHold("clicking Send"),
+            Strings.Panel.inputPlaceholder,
+            Strings.Panel.stop,
+            Strings.Panel.resume,
+            Strings.Panel.minimise,
+            Strings.Confirmation.title,
+            Strings.Confirmation.dontAllow,
+            Strings.Confirmation.allowOnce,
+            Strings.Settings.savesImmediately,
+            Strings.Settings.Privacy.localOnlyNote,
+            Strings.Settings.Shortcuts.doubleEscapeNote,
+            Strings.FirstRun.modelSubtitle,
+            Strings.FirstRun.permissionsSubtitle,
+            Strings.FirstRun.firstTaskSubtitle,
+        ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
+          + ActionSpeed.allCases.map(Strings.Settings.Control.actionSpeedHint)
+
+        for text in sampleStrings {
+            XCTAssertFalse(text.contains("!"), "Unexpected exclamation mark in: \(text)")
+            for scalar in text.unicodeScalars {
+                XCTAssertFalse(
+                    scalar.properties.isEmojiPresentation,
+                    "Unexpected emoji in: \(text)"
+                )
+            }
+        }
+
+        // Confirmation explanation lines only name the category and where to configure it.
+        for risk in Risk.allCases {
+            let line = Strings.Confirmation.explanationLine(risk)
+            XCTAssertFalse(line.lowercased().contains("permanently"))
+            XCTAssertTrue(line.hasPrefix("Counts as "))
+            XCTAssertTrue(line.hasSuffix("You decide this in Settings, Safety."))
+        }
+    }
+
+    func testTakeoverRetriesOnPermissionGrantAndBlocksSessionWhenTapFails() {
+        final class FakeTakeoverMonitor: TakeoverMonitoring, @unchecked Sendable {
+            private let lock = NSLock()
+            var shouldFail = true
+            var startCalls = 0
+            func start(
+                onActivity: @escaping @Sendable (HumanActivity) -> Void,
+                onEmergencyStop: @escaping @Sendable () -> Void
+            ) throws {
+                try lock.withLock {
+                    startCalls += 1
+                    if shouldFail {
+                        throw PlatformError.permissionDenied(permission: .inputControl)
+                    }
+                }
+            }
+            func stop() {}
+        }
+
+        // Case A: launch fails before permission -> Accessibility granted -> retries and succeeds.
+        let coreA = RecordingCore()
+        let monitorA = FakeTakeoverMonitor()
+        let coordinatorA = TakeoverCoordinator(monitor: monitorA, onActivity: { _ in }, onEmergencyStop: {})
+        XCTAssertEqual(coordinatorA.ensureRunning(inputControlGranted: false), .waitingForPermission)
+
+        let vmA = AppViewModel(core: coreA, takeover: coordinatorA)
+        monitorA.shouldFail = false
+        vmA.apply(.permission(permission: .accessibility, status: .granted))
+        XCTAssertEqual(coordinatorA.state, .running)
+        XCTAssertNil(vmA.problem)
+
+        // Case B: input control is granted, yet tap still cannot start -> notice shown and no session opens.
+        let coreB = RecordingCore()
+        let monitorB = FakeTakeoverMonitor()
+        let coordinatorB = TakeoverCoordinator(monitor: monitorB, onActivity: { _ in }, onEmergencyStop: {})
+        let vmB = AppViewModel(core: coreB, takeover: coordinatorB)
+        vmB.apply(.permission(permission: .accessibility, status: .granted))
+
+        XCTAssertEqual(coordinatorB.state, .failed)
+        XCTAssertEqual(
+            vmB.problem?.message,
+            "FreeSky cannot notice when you use the mouse or press Escape twice. Use Stop, or restart FreeSky."
+        )
+
+        coreB.clearCommands()
+        vmB.showPanel()
+        XCTAssertTrue(coreB.commands.isEmpty, "Must not send activate when takeover failed with input control granted")
+
+        vmB.draftText = "Open Finder"
+        vmB.submitDraft()
+        XCTAssertTrue(coreB.commands.isEmpty, "Must not send activate or instruct without takeover protection")
+        XCTAssertEqual(vmB.draftText, "Open Finder", "Draft must survive refused activation")
+    }
+
+    func testInitialConfigDecidesOnboardingAndShortcutsOnce() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        var initialConfigs: [Config] = []
+        var shortcutUpdates: [General] = []
+        vm.onInitialConfigReceived = { initialConfigs.append($0) }
+        vm.onShortcutsChanged = { shortcutUpdates.append($0) }
+
+        // Nothing runs before the core emits the first config_changed.
+        XCTAssertTrue(initialConfigs.isEmpty)
+        XCTAssertTrue(shortcutUpdates.isEmpty)
+
+        // First config_changed delivers saved user settings (onboarded: true, custom shortcut).
+        var saved = Config()
+        saved.general.onboarded = true
+        saved.general.shortcut = "mod+shift+k"
+        vm.apply(.configChanged(config: saved))
+
+        XCTAssertEqual(initialConfigs.count, 1)
+        XCTAssertEqual(initialConfigs[0].general.onboarded, true)
+        XCTAssertEqual(initialConfigs[0].general.shortcut, "mod+shift+k")
+        XCTAssertTrue(shortcutUpdates.isEmpty, "Initial shortcuts come from onInitialConfigReceived, not defaults")
+
+        // Subsequent config_changed never re-runs initial launch routing, only updates changed shortcuts.
+        var updated = saved
+        updated.general.onboarded = false
+        updated.general.shortcut = "ctrl+alt+p"
+        vm.apply(.configChanged(config: updated))
+
+        XCTAssertEqual(initialConfigs.count, 1, "Initial onboarding decision must run only once")
+        XCTAssertEqual(shortcutUpdates.map(\.shortcut), ["ctrl+alt+p"])
+    }
+
+    func testSubmitDraftAndSubmitInstructionSendActivateFirst() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        // After Stop the session is idle; submitDraft must send activate before instruct.
+        vm.apply(.state(state: .idle))
+        vm.draftText = "Open Notes"
+        vm.submitDraft()
+        XCTAssertEqual(core.commands, [.activate, .instruct(text: "Open Notes")])
+
+        core.clearCommands()
+        vm.submitInstruction("Create a new note")
+        XCTAssertEqual(core.commands, [.activate, .instruct(text: "Create a new note")])
+    }
+
+    func testMinimisePanelKeepsSessionAliveWhileMicrophoneIsOn() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        // Listening with microphone ON: hiding panel must NOT deactivate the session.
+        vm.apply(.state(state: .listening))
+        vm.apply(.capturing(screen: true, microphone: true))
+        vm.minimisePanel()
+        XCTAssertFalse(core.commands.contains(.deactivate), "Must not cut off user while microphone is active")
+
+        // Listening with microphone OFF and no task running: hiding panel deactivates.
+        vm.apply(.capturing(screen: true, microphone: false))
+        vm.minimisePanel()
+        XCTAssertEqual(core.commands, [.deactivate])
+
+        // Executing with microphone OFF: hiding panel must NOT deactivate.
+        core.clearCommands()
+        vm.apply(.state(state: .executing))
+        vm.minimisePanel()
+        XCTAssertTrue(core.commands.isEmpty)
+    }
+
+    func testEmergencyStopHotKeyCallsCoreDirectlyBeforeMainActorRuns() async {
+        let core = RecordingCore()
+        let startedMainActorStop = expectation(description: "MainActor UI stop ran")
+
+        // Dispatch from a background thread while MainActor is blocked/not yet running this task:
+        // core.emergencyStop() must execute immediately before returning from handle().
+        let countRightAfterCall = await Task.detached { () -> Int in
+            HotKeyActionRouter.handle(
+                slot: .emergencyStop,
+                core: core,
+                onTogglePanel: {},
+                onStopUI: { startedMainActorStop.fulfill() }
+            )
+            return core.emergencyStopCount
+        }.value
+
+        XCTAssertEqual(countRightAfterCall, 1, "core.emergencyStop() must run directly in hotkey handler")
+        await fulfillment(of: [startedMainActorStop], timeout: 2.0)
+    }
+}

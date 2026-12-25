@@ -1,0 +1,483 @@
+import Foundation
+
+public enum SessionState: String, Codable, Equatable, Hashable, Sendable {
+    case idle
+    case listening
+    case executing
+    case humanControl = "human_control"
+    case awaitingConfirmation = "awaiting_confirmation"
+}
+
+public enum Speaker: String, Codable, Equatable, Hashable, Sendable {
+    case user
+    case agent
+}
+
+public struct OverlayItem: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: UInt64
+    public var shape: OverlayShape
+
+    public init(id: UInt64, shape: OverlayShape) {
+        self.id = id
+        self.shape = shape
+    }
+}
+
+public enum OverlayShape: Equatable, Hashable, Sendable {
+    case highlight(bounds: Rect, label: String?)
+    case arrow(from: Point, to: Point, label: String?)
+    case note(at: Point, text: String)
+}
+
+extension OverlayShape: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case bounds
+        case label
+        case from
+        case to
+        case at
+        case text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "highlight":
+            self = .highlight(
+                bounds: try container.decode(Rect.self, forKey: .bounds),
+                label: try container.decodeIfPresent(String.self, forKey: .label)
+            )
+        case "arrow":
+            self = .arrow(
+                from: try container.decode(Point.self, forKey: .from),
+                to: try container.decode(Point.self, forKey: .to),
+                label: try container.decodeIfPresent(String.self, forKey: .label)
+            )
+        case "note":
+            self = .note(
+                at: try container.decode(Point.self, forKey: .at),
+                text: try container.decode(String.self, forKey: .text)
+            )
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: container,
+                debugDescription: "Unknown OverlayShape type: \(type)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .highlight(let bounds, let label):
+            try container.encode("highlight", forKey: .type)
+            try container.encode(bounds, forKey: .bounds)
+            try container.encode(label, forKey: .label)
+        case .arrow(let from, let to, let label):
+            try container.encode("arrow", forKey: .type)
+            try container.encode(from, forKey: .from)
+            try container.encode(to, forKey: .to)
+            try container.encode(label, forKey: .label)
+        case .note(let at, let text):
+            try container.encode("note", forKey: .type)
+            try container.encode(at, forKey: .at)
+            try container.encode(text, forKey: .text)
+        }
+    }
+}
+
+public enum ActionOutcome: Equatable, Hashable, Sendable {
+    case done
+    case failed(message: String)
+    case cancelled
+    case refused(message: String)
+}
+
+extension ActionOutcome: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case message
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "done":
+            self = .done
+        case "failed":
+            self = .failed(message: try container.decode(String.self, forKey: .message))
+        case "cancelled":
+            self = .cancelled
+        case "refused":
+            self = .refused(message: try container.decode(String.self, forKey: .message))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: container,
+                debugDescription: "Unknown ActionOutcome type: \(type)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .done:
+            try container.encode("done", forKey: .type)
+        case .failed(let message):
+            try container.encode("failed", forKey: .type)
+            try container.encode(message, forKey: .message)
+        case .cancelled:
+            try container.encode("cancelled", forKey: .type)
+        case .refused(let message):
+            try container.encode("refused", forKey: .type)
+            try container.encode(message, forKey: .message)
+        }
+    }
+}
+
+public enum Command: Equatable, Hashable, Sendable {
+    case activate
+    case deactivate
+    case instruct(text: String)
+    case stop
+    case pause
+    case resume
+    case answer(id: UInt64, approve: Bool)
+    case setMicrophone(on: Bool)
+    case setConfig(config: Config)
+    case setKey(provider: String, key: String?)
+    case testProvider(provider: String, model: String)
+    case setOwnWindows(rects: [Rect])
+    case dismissOverlay(id: UInt64)
+    case requestPermission(permission: Permission)
+    case resetMemory
+}
+
+extension Command: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case text
+        case id
+        case approve
+        case on
+        case config
+        case provider
+        case key
+        case model
+        case rects
+        case permission
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "activate":
+            self = .activate
+        case "deactivate":
+            self = .deactivate
+        case "instruct":
+            self = .instruct(text: try container.decode(String.self, forKey: .text))
+        case "stop":
+            self = .stop
+        case "pause":
+            self = .pause
+        case "resume":
+            self = .resume
+        case "answer":
+            self = .answer(
+                id: try container.decode(UInt64.self, forKey: .id),
+                approve: try container.decode(Bool.self, forKey: .approve)
+            )
+        case "set_microphone":
+            self = .setMicrophone(on: try container.decode(Bool.self, forKey: .on))
+        case "set_config":
+            self = .setConfig(config: try container.decode(Config.self, forKey: .config))
+        case "set_key":
+            self = .setKey(
+                provider: try container.decode(String.self, forKey: .provider),
+                key: try container.decodeIfPresent(String.self, forKey: .key)
+            )
+        case "test_provider":
+            self = .testProvider(
+                provider: try container.decode(String.self, forKey: .provider),
+                model: try container.decode(String.self, forKey: .model)
+            )
+        case "set_own_windows":
+            self = .setOwnWindows(rects: try container.decode([Rect].self, forKey: .rects))
+        case "dismiss_overlay":
+            self = .dismissOverlay(id: try container.decode(UInt64.self, forKey: .id))
+        case "request_permission":
+            self = .requestPermission(permission: try container.decode(Permission.self, forKey: .permission))
+        case "reset_memory":
+            self = .resetMemory
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: container,
+                debugDescription: "Unknown Command type: \(type)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .activate:
+            try container.encode("activate", forKey: .type)
+        case .deactivate:
+            try container.encode("deactivate", forKey: .type)
+        case .instruct(let text):
+            try container.encode("instruct", forKey: .type)
+            try container.encode(text, forKey: .text)
+        case .stop:
+            try container.encode("stop", forKey: .type)
+        case .pause:
+            try container.encode("pause", forKey: .type)
+        case .resume:
+            try container.encode("resume", forKey: .type)
+        case .answer(let id, let approve):
+            try container.encode("answer", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(approve, forKey: .approve)
+        case .setMicrophone(let on):
+            try container.encode("set_microphone", forKey: .type)
+            try container.encode(on, forKey: .on)
+        case .setConfig(let config):
+            try container.encode("set_config", forKey: .type)
+            try container.encode(config, forKey: .config)
+        case .setKey(let provider, let key):
+            try container.encode("set_key", forKey: .type)
+            try container.encode(provider, forKey: .provider)
+            try container.encode(key, forKey: .key)
+        case .testProvider(let provider, let model):
+            try container.encode("test_provider", forKey: .type)
+            try container.encode(provider, forKey: .provider)
+            try container.encode(model, forKey: .model)
+        case .setOwnWindows(let rects):
+            try container.encode("set_own_windows", forKey: .type)
+            try container.encode(rects, forKey: .rects)
+        case .dismissOverlay(let id):
+            try container.encode("dismiss_overlay", forKey: .type)
+            try container.encode(id, forKey: .id)
+        case .requestPermission(let permission):
+            try container.encode("request_permission", forKey: .type)
+            try container.encode(permission, forKey: .permission)
+        case .resetMemory:
+            try container.encode("reset_memory", forKey: .type)
+        }
+    }
+}
+
+public enum Event: Equatable, Hashable, Sendable {
+    case state(state: SessionState)
+    case message(id: UInt64, speaker: Speaker, text: String, done: Bool)
+    case actionStarted(id: UInt64, action: Action, summary: String)
+    case actionFinished(id: UInt64, outcome: ActionOutcome)
+    case overlays(items: [OverlayItem])
+    case agentCursor(at: Point)
+    case confirmationNeeded(id: UInt64, message: String, risk: Risk)
+    case confirmationClosed(id: UInt64)
+    case capturing(screen: Bool, microphone: Bool)
+    case microphoneLevel(level: Float)
+    case taskFinished(summary: String, usage: Usage)
+    case permission(permission: Permission, status: PermissionStatus)
+    case capabilities(capabilities: Capabilities)
+    case configChanged(config: Config)
+    case keyStatus(provider: String, present: Bool)
+    case providerTested(provider: String, model: String, error: String?, latencyMs: UInt32)
+    case problem(message: String, hint: String?)
+}
+
+extension Event: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case state
+        case id
+        case speaker
+        case text
+        case done
+        case action
+        case summary
+        case outcome
+        case items
+        case at
+        case message
+        case risk
+        case screen
+        case microphone
+        case level
+        case usage
+        case permission
+        case status
+        case capabilities
+        case config
+        case provider
+        case present
+        case model
+        case error
+        case latencyMs = "latency_ms"
+        case hint
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "state":
+            self = .state(state: try container.decode(SessionState.self, forKey: .state))
+        case "message":
+            self = .message(
+                id: try container.decode(UInt64.self, forKey: .id),
+                speaker: try container.decode(Speaker.self, forKey: .speaker),
+                text: try container.decode(String.self, forKey: .text),
+                done: try container.decode(Bool.self, forKey: .done)
+            )
+        case "action_started":
+            self = .actionStarted(
+                id: try container.decode(UInt64.self, forKey: .id),
+                action: try container.decode(Action.self, forKey: .action),
+                summary: try container.decode(String.self, forKey: .summary)
+            )
+        case "action_finished":
+            self = .actionFinished(
+                id: try container.decode(UInt64.self, forKey: .id),
+                outcome: try container.decode(ActionOutcome.self, forKey: .outcome)
+            )
+        case "overlays":
+            self = .overlays(items: try container.decode([OverlayItem].self, forKey: .items))
+        case "agent_cursor":
+            self = .agentCursor(at: try container.decode(Point.self, forKey: .at))
+        case "confirmation_needed":
+            self = .confirmationNeeded(
+                id: try container.decode(UInt64.self, forKey: .id),
+                message: try container.decode(String.self, forKey: .message),
+                risk: try container.decode(Risk.self, forKey: .risk)
+            )
+        case "confirmation_closed":
+            self = .confirmationClosed(id: try container.decode(UInt64.self, forKey: .id))
+        case "capturing":
+            self = .capturing(
+                screen: try container.decode(Bool.self, forKey: .screen),
+                microphone: try container.decode(Bool.self, forKey: .microphone)
+            )
+        case "microphone_level":
+            self = .microphoneLevel(level: try container.decode(Float.self, forKey: .level))
+        case "task_finished":
+            self = .taskFinished(
+                summary: try container.decode(String.self, forKey: .summary),
+                usage: try container.decode(Usage.self, forKey: .usage)
+            )
+        case "permission":
+            self = .permission(
+                permission: try container.decode(Permission.self, forKey: .permission),
+                status: try container.decode(PermissionStatus.self, forKey: .status)
+            )
+        case "capabilities":
+            self = .capabilities(capabilities: try container.decode(Capabilities.self, forKey: .capabilities))
+        case "config_changed":
+            self = .configChanged(config: try container.decode(Config.self, forKey: .config))
+        case "key_status":
+            self = .keyStatus(
+                provider: try container.decode(String.self, forKey: .provider),
+                present: try container.decode(Bool.self, forKey: .present)
+            )
+        case "provider_tested":
+            self = .providerTested(
+                provider: try container.decode(String.self, forKey: .provider),
+                model: try container.decode(String.self, forKey: .model),
+                error: try container.decodeIfPresent(String.self, forKey: .error),
+                latencyMs: try container.decode(UInt32.self, forKey: .latencyMs)
+            )
+        case "problem":
+            self = .problem(
+                message: try container.decode(String.self, forKey: .message),
+                hint: try container.decodeIfPresent(String.self, forKey: .hint)
+            )
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: container,
+                debugDescription: "Unknown Event type: \(type)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .state(let state):
+            try container.encode("state", forKey: .type)
+            try container.encode(state, forKey: .state)
+        case .message(let id, let speaker, let text, let done):
+            try container.encode("message", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(speaker, forKey: .speaker)
+            try container.encode(text, forKey: .text)
+            try container.encode(done, forKey: .done)
+        case .actionStarted(let id, let action, let summary):
+            try container.encode("action_started", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(action, forKey: .action)
+            try container.encode(summary, forKey: .summary)
+        case .actionFinished(let id, let outcome):
+            try container.encode("action_finished", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(outcome, forKey: .outcome)
+        case .overlays(let items):
+            try container.encode("overlays", forKey: .type)
+            try container.encode(items, forKey: .items)
+        case .agentCursor(let at):
+            try container.encode("agent_cursor", forKey: .type)
+            try container.encode(at, forKey: .at)
+        case .confirmationNeeded(let id, let message, let risk):
+            try container.encode("confirmation_needed", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(message, forKey: .message)
+            try container.encode(risk, forKey: .risk)
+        case .confirmationClosed(let id):
+            try container.encode("confirmation_closed", forKey: .type)
+            try container.encode(id, forKey: .id)
+        case .capturing(let screen, let microphone):
+            try container.encode("capturing", forKey: .type)
+            try container.encode(screen, forKey: .screen)
+            try container.encode(microphone, forKey: .microphone)
+        case .microphoneLevel(let level):
+            try container.encode("microphone_level", forKey: .type)
+            try container.encode(level, forKey: .level)
+        case .taskFinished(let summary, let usage):
+            try container.encode("task_finished", forKey: .type)
+            try container.encode(summary, forKey: .summary)
+            try container.encode(usage, forKey: .usage)
+        case .permission(let permission, let status):
+            try container.encode("permission", forKey: .type)
+            try container.encode(permission, forKey: .permission)
+            try container.encode(status, forKey: .status)
+        case .capabilities(let capabilities):
+            try container.encode("capabilities", forKey: .type)
+            try container.encode(capabilities, forKey: .capabilities)
+        case .configChanged(let config):
+            try container.encode("config_changed", forKey: .type)
+            try container.encode(config, forKey: .config)
+        case .keyStatus(let provider, let present):
+            try container.encode("key_status", forKey: .type)
+            try container.encode(provider, forKey: .provider)
+            try container.encode(present, forKey: .present)
+        case .providerTested(let provider, let model, let error, let latencyMs):
+            try container.encode("provider_tested", forKey: .type)
+            try container.encode(provider, forKey: .provider)
+            try container.encode(model, forKey: .model)
+            try container.encode(error, forKey: .error)
+            try container.encode(latencyMs, forKey: .latencyMs)
+        case .problem(let message, let hint):
+            try container.encode("problem", forKey: .type)
+            try container.encode(message, forKey: .message)
+            try container.encode(hint, forKey: .hint)
+        }
+    }
+}

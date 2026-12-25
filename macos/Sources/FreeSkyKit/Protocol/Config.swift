@@ -1,0 +1,428 @@
+import Foundation
+
+public enum CoordinateSpace: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case pixels
+    case normalized1000
+}
+
+public struct Usage: Codable, Equatable, Hashable, Sendable {
+    public var inputTokens: UInt64
+    public var cachedInputTokens: UInt64
+    public var outputTokens: UInt64
+
+    public init(inputTokens: UInt64 = 0, cachedInputTokens: UInt64 = 0, outputTokens: UInt64 = 0) {
+        self.inputTokens = inputTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.outputTokens = outputTokens
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inputTokens = "input_tokens"
+        case cachedInputTokens = "cached_input_tokens"
+        case outputTokens = "output_tokens"
+    }
+}
+
+public enum ActionSpeed: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case deliberate
+    case balanced
+    case fast
+}
+
+public enum ModelSpeed: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case `default`
+    case fastest
+}
+
+public enum Decision: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case allow
+    case confirm
+    case deny
+}
+
+public enum ApiStyle: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case openaiChat = "openai_chat"
+    case openai
+    case anthropic
+    case gemini
+}
+
+public struct General: Codable, Equatable, Hashable, Sendable {
+    public var shortcut: String
+    public var stopShortcut: String
+    public var customInstructions: String
+    public var launchAtLogin: Bool
+    public var onboarded: Bool
+
+    public init(
+        shortcut: String = "ctrl+space",
+        stopShortcut: String = "ctrl+alt+escape",
+        customInstructions: String = "",
+        launchAtLogin: Bool = false,
+        onboarded: Bool = false
+    ) {
+        self.shortcut = shortcut
+        self.stopShortcut = stopShortcut
+        self.customInstructions = customInstructions
+        self.launchAtLogin = launchAtLogin
+        self.onboarded = onboarded
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case shortcut
+        case stopShortcut = "stop_shortcut"
+        case customInstructions = "custom_instructions"
+        case launchAtLogin = "launch_at_login"
+        case onboarded
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = General()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        shortcut = try container.decodeIfPresent(String.self, forKey: .shortcut) ?? defaults.shortcut
+        stopShortcut = try container.decodeIfPresent(String.self, forKey: .stopShortcut) ?? defaults.stopShortcut
+        customInstructions =
+            try container.decodeIfPresent(String.self, forKey: .customInstructions) ?? defaults.customInstructions
+        launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
+        onboarded = try container.decodeIfPresent(Bool.self, forKey: .onboarded) ?? defaults.onboarded
+    }
+}
+
+public struct Control: Codable, Equatable, Hashable, Sendable {
+    public var actionSpeed: ActionSpeed
+    public var modelSpeed: ModelSpeed
+    public var keepFocus: Bool
+    public var resumeAfterSecs: UInt32?
+    public var maxTurns: UInt32
+
+    public init(
+        actionSpeed: ActionSpeed = .balanced,
+        modelSpeed: ModelSpeed = .default,
+        keepFocus: Bool = true,
+        resumeAfterSecs: UInt32? = 3,
+        maxTurns: UInt32 = 100
+    ) {
+        self.actionSpeed = actionSpeed
+        self.modelSpeed = modelSpeed
+        self.keepFocus = keepFocus
+        self.resumeAfterSecs = resumeAfterSecs
+        self.maxTurns = maxTurns
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case actionSpeed = "action_speed"
+        case modelSpeed = "model_speed"
+        case keepFocus = "keep_focus"
+        case resumeAfterSecs = "resume_after_secs"
+        case maxTurns = "max_turns"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = Control()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        actionSpeed = try container.decodeIfPresent(ActionSpeed.self, forKey: .actionSpeed) ?? defaults.actionSpeed
+        modelSpeed = try container.decodeIfPresent(ModelSpeed.self, forKey: .modelSpeed) ?? defaults.modelSpeed
+        keepFocus = try container.decodeIfPresent(Bool.self, forKey: .keepFocus) ?? defaults.keepFocus
+        if container.contains(.resumeAfterSecs) {
+            resumeAfterSecs = try container.decodeIfPresent(UInt32.self, forKey: .resumeAfterSecs)
+        } else {
+            resumeAfterSecs = defaults.resumeAfterSecs
+        }
+        maxTurns = try container.decodeIfPresent(UInt32.self, forKey: .maxTurns) ?? defaults.maxTurns
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(actionSpeed, forKey: .actionSpeed)
+        try container.encode(modelSpeed, forKey: .modelSpeed)
+        try container.encode(keepFocus, forKey: .keepFocus)
+        try container.encode(resumeAfterSecs, forKey: .resumeAfterSecs)
+        try container.encode(maxTurns, forKey: .maxTurns)
+    }
+}
+
+public struct Voice: Codable, Equatable, Hashable, Sendable {
+    public var listenOnOpen: Bool
+    public var speakReplies: Bool
+    public var voice: String?
+
+    public init(listenOnOpen: Bool = false, speakReplies: Bool = true, voice: String? = nil) {
+        self.listenOnOpen = listenOnOpen
+        self.speakReplies = speakReplies
+        self.voice = voice
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case listenOnOpen = "listen_on_open"
+        case speakReplies = "speak_replies"
+        case voice
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = Voice()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        listenOnOpen = try container.decodeIfPresent(Bool.self, forKey: .listenOnOpen) ?? defaults.listenOnOpen
+        speakReplies = try container.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? defaults.speakReplies
+        voice = try container.decodeIfPresent(String.self, forKey: .voice)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(listenOnOpen, forKey: .listenOnOpen)
+        try container.encode(speakReplies, forKey: .speakReplies)
+        try container.encode(voice, forKey: .voice)
+    }
+}
+
+public struct Privacy: Codable, Equatable, Hashable, Sendable {
+    /// Matches `Privacy::default()` for `cfg!(target_os = "macos")` in `crates/freesky-api/src/config.rs`.
+    public static let defaultExcludedApps: [String] = [
+        "com.1password.1password",
+        "com.apple.Passwords",
+        "com.bitwarden.desktop",
+        "org.keepassxc.keepassxc",
+    ]
+
+    public var excludedApps: [String]
+    public var remember: Bool
+
+    public init(excludedApps: [String] = Privacy.defaultExcludedApps, remember: Bool = true) {
+        self.excludedApps = excludedApps
+        self.remember = remember
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case excludedApps = "excluded_apps"
+        case remember
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = Privacy()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        excludedApps = try container.decodeIfPresent([String].self, forKey: .excludedApps) ?? defaults.excludedApps
+        remember = try container.decodeIfPresent(Bool.self, forKey: .remember) ?? defaults.remember
+    }
+}
+
+public struct Safety: Codable, Equatable, Hashable, Sendable {
+    public var communicate: Decision
+    public var delete: Decision
+    public var purchase: Decision
+    public var credential: Decision
+    public var security: Decision
+    public var privileged: Decision
+    public var confirmUnknownTargets: Bool
+
+    public init(
+        communicate: Decision = .confirm,
+        delete: Decision = .confirm,
+        purchase: Decision = .confirm,
+        credential: Decision = .deny,
+        security: Decision = .deny,
+        privileged: Decision = .deny,
+        confirmUnknownTargets: Bool = false
+    ) {
+        self.communicate = communicate
+        self.delete = delete
+        self.purchase = purchase
+        self.credential = credential
+        self.security = security
+        self.privileged = privileged
+        self.confirmUnknownTargets = confirmUnknownTargets
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case communicate
+        case delete
+        case purchase
+        case credential
+        case security
+        case privileged
+        case confirmUnknownTargets = "confirm_unknown_targets"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = Safety()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        communicate = try container.decodeIfPresent(Decision.self, forKey: .communicate) ?? defaults.communicate
+        delete = try container.decodeIfPresent(Decision.self, forKey: .delete) ?? defaults.delete
+        purchase = try container.decodeIfPresent(Decision.self, forKey: .purchase) ?? defaults.purchase
+        credential = try container.decodeIfPresent(Decision.self, forKey: .credential) ?? defaults.credential
+        security = try container.decodeIfPresent(Decision.self, forKey: .security) ?? defaults.security
+        privileged = try container.decodeIfPresent(Decision.self, forKey: .privileged) ?? defaults.privileged
+        confirmUnknownTargets =
+            try container.decodeIfPresent(Bool.self, forKey: .confirmUnknownTargets) ?? defaults.confirmUnknownTargets
+    }
+
+    public func decide(_ risk: Risk) -> Decision {
+        switch risk {
+        case .observe, .navigate, .edit:
+            return .allow
+        case .communicate:
+            return communicate
+        case .delete:
+            return delete
+        case .purchase:
+            return purchase
+        case .credential:
+            return credential
+        case .security:
+            return security
+        case .privileged:
+            return privileged
+        }
+    }
+}
+
+public struct ModelRef: Codable, Equatable, Hashable, Sendable {
+    public var provider: String
+    public var model: String
+    public var coordinates: CoordinateSpace?
+
+    public init(provider: String = "", model: String = "", coordinates: CoordinateSpace? = nil) {
+        self.provider = provider
+        self.model = model
+        self.coordinates = coordinates
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case provider
+        case model
+        case coordinates
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        provider = try container.decodeIfPresent(String.self, forKey: .provider) ?? ""
+        model = try container.decodeIfPresent(String.self, forKey: .model) ?? ""
+        coordinates = try container.decodeIfPresent(CoordinateSpace.self, forKey: .coordinates)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(model, forKey: .model)
+        try container.encode(coordinates, forKey: .coordinates)
+    }
+}
+
+public struct Provider: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var style: ApiStyle
+    public var baseUrl: String
+    public var keyEnv: String?
+    public var keyless: Bool
+
+    public init(
+        id: String,
+        style: ApiStyle,
+        baseUrl: String,
+        keyEnv: String? = nil,
+        keyless: Bool = false
+    ) {
+        self.id = id
+        self.style = style
+        self.baseUrl = baseUrl
+        self.keyEnv = keyEnv
+        self.keyless = keyless
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case style
+        case baseUrl = "base_url"
+        case keyEnv = "key_env"
+        case keyless
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        style = try container.decode(ApiStyle.self, forKey: .style)
+        baseUrl = try container.decode(String.self, forKey: .baseUrl)
+        keyEnv = try container.decodeIfPresent(String.self, forKey: .keyEnv)
+        keyless = try container.decodeIfPresent(Bool.self, forKey: .keyless) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(style, forKey: .style)
+        try container.encode(baseUrl, forKey: .baseUrl)
+        // Mirrors #[serde(skip_serializing_if = "Option::is_none")] in config.rs.
+        try container.encodeIfPresent(keyEnv, forKey: .keyEnv)
+        try container.encode(keyless, forKey: .keyless)
+    }
+}
+
+public struct Config: Codable, Equatable, Hashable, Sendable {
+    public var general: General
+    public var control: Control
+    public var voice: Voice
+    public var privacy: Privacy
+    public var safety: Safety
+    public var agent: ModelRef
+    public var live: ModelRef?
+    public var transcriber: ModelRef?
+    public var providers: [Provider]
+
+    public init(
+        general: General = General(),
+        control: Control = Control(),
+        voice: Voice = Voice(),
+        privacy: Privacy = Privacy(),
+        safety: Safety = Safety(),
+        agent: ModelRef = ModelRef(),
+        live: ModelRef? = nil,
+        transcriber: ModelRef? = nil,
+        providers: [Provider] = []
+    ) {
+        self.general = general
+        self.control = control
+        self.voice = voice
+        self.privacy = privacy
+        self.safety = safety
+        self.agent = agent
+        self.live = live
+        self.transcriber = transcriber
+        self.providers = providers
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case general
+        case control
+        case voice
+        case privacy
+        case safety
+        case agent
+        case live
+        case transcriber
+        case providers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        general = try container.decodeIfPresent(General.self, forKey: .general) ?? General()
+        control = try container.decodeIfPresent(Control.self, forKey: .control) ?? Control()
+        voice = try container.decodeIfPresent(Voice.self, forKey: .voice) ?? Voice()
+        privacy = try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? Privacy()
+        safety = try container.decodeIfPresent(Safety.self, forKey: .safety) ?? Safety()
+        agent = try container.decodeIfPresent(ModelRef.self, forKey: .agent) ?? ModelRef()
+        live = try container.decodeIfPresent(ModelRef.self, forKey: .live)
+        transcriber = try container.decodeIfPresent(ModelRef.self, forKey: .transcriber)
+        providers = try container.decodeIfPresent([Provider].self, forKey: .providers) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(general, forKey: .general)
+        try container.encode(control, forKey: .control)
+        try container.encode(voice, forKey: .voice)
+        try container.encode(privacy, forKey: .privacy)
+        try container.encode(safety, forKey: .safety)
+        try container.encode(agent, forKey: .agent)
+        try container.encode(live, forKey: .live)
+        try container.encode(transcriber, forKey: .transcriber)
+        try container.encode(providers, forKey: .providers)
+    }
+}
