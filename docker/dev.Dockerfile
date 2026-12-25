@@ -35,3 +35,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 # The capability only buys real-time priority, and containers refuse to run a binary that has it.
 RUN setcap -r /usr/bin/kwin_wayland
+
+# Hyprland is not in Debian. This stage only runs tests: build in the others.
+FROM archlinux:base AS hyprland
+RUN pacman -Syu --noconfirm --needed hyprland gtk4 python-gobject python-pillow at-spi2-core \
+      pipewire wireplumber libpulse xkeyboard-config mesa jq procps-ng gnome-calculator gnome-text-editor \
+      ttf-dejavu dbus sway \
+ && pacman -Scc --noconfirm
+ENV LANG=C.UTF-8
+WORKDIR /src

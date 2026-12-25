@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command in the FreeSky build container as the current user.
-#   scripts/dev.sh [--image base|gnome|kde] command...
+#   scripts/dev.sh [--image base|gnome|kde|hyprland] command...
 # Builds the image on first use. Each checkout keeps its own target directory.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,9 +19,9 @@ mkdir -p "$cache/cargo" "$root/target"
 printf 'root:x:0:0:root:/root:/bin/sh\nmessagebus:x:100:101::/nonexistent:/usr/sbin/nologin\ndev:x:%s:%s:dev:/tmp/home:/bin/bash\n' \
   "$(id -u)" "$(id -g)" > "$cache/passwd"
 
-# KWin records the screen only when it renders on a GPU.
+# KWin records the screen only when it renders on a GPU, and Hyprland needs one to start.
 gpu=(); node=/dev/dri/renderD128
-[[ $image == kde && -r $node ]] && gpu=(--device "$node" --group-add "$(stat -c %g "$node")")
+[[ $image =~ ^(kde|hyprland)$ && -r $node ]] && gpu=(--device "$node" --group-add "$(stat -c %g "$node")")
 
 tty=(); [[ -t 0 && -t 1 ]] && tty=(-it)
 exec docker run --rm --init "${tty[@]}" -u "$(id -u):$(id -g)" \
