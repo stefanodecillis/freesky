@@ -37,12 +37,13 @@ typedef struct {
 // `config_dir` is a plain path. `capabilities` is a `Capabilities`. Returns NULL and
 // logs to stderr if either is malformed.
 FreeSky *freesky_start(const char *config_dir, const char *capabilities, FreeSkyHost host);
-// Stops everything, waits up to a second for it, and frees the handle. No callback runs
-// afterwards. Must not be called from inside a callback, and callbacks must not wait for
-// the thread that calls this.
+// Stops everything and waits up to a second for it. No callback runs afterwards, and later
+// calls with this handle do nothing, so threads that are still answering need no care.
+// Must not be called from inside a callback, and callbacks must not wait for the thread
+// that calls this.
 void freesky_shutdown(FreeSky *core);
 
-// A `Command`. Returns false if it is malformed.
+// A `Command`. Returns false if it is malformed or the core has shut down.
 _Bool freesky_send(FreeSky *core, const char *command);
 // {"ok": value} or {"error": PlatformError}. Unknown ids are ignored: the core may have given up waiting.
 void freesky_reply(FreeSky *core, uint64_t id, const char *reply);
