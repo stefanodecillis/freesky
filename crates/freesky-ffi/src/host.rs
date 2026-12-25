@@ -55,6 +55,10 @@ pub enum HostRequest<'a> {
     },
     StopCapture,
     ActiveWindow,
+    /// The topmost window at a position, whoever owns it.
+    WindowAt {
+        at: Point,
+    },
     ElementAt {
         at: Point,
     },
@@ -271,6 +275,10 @@ impl Platform for HostPlatform {
 
     async fn active_window(&self) -> Option<WindowInfo> {
         self.ask(HostRequest::ActiveWindow, LOOKUP_TIMEOUT).await.ok().flatten()
+    }
+
+    async fn window_at(&self, at: Point) -> Option<WindowInfo> {
+        self.ask(HostRequest::WindowAt { at }, LOOKUP_TIMEOUT).await.ok().flatten()
     }
 
     async fn element_at(&self, at: Point) -> Option<Element> {

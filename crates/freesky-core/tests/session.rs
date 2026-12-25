@@ -512,13 +512,31 @@ async fn a_slow_application_is_given_time_to_react() {
     rig.desktop.paint();
     let reacted = Instant::now();
     rig.eventually("the next request", |r| r.requests() == 2).await;
-    assert!(reacted.elapsed() < Duration::from_millis(250), "{:?}", reacted.elapsed());
+    assert!(reacted.elapsed() < Duration::from_millis(850), "{:?}", reacted.elapsed());
 
     // Some clicks change nothing, and that must not hold things up for long.
     rig.eventually("a click", |r| r.desktop.clicks().len() == 2).await;
     let clicked = Instant::now();
     rig.eventually("the next request", |r| r.requests() == 3).await;
-    assert!((500..800).contains(&clicked.elapsed().as_millis()), "{:?}", clicked.elapsed());
+    assert!((700..1000).contains(&clicked.elapsed().as_millis()), "{:?}", clicked.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_opens_in_steps_is_seen_open() {
+    // As measured on a busy machine, and what the same steps look like on an idle one.
+    for (steps, at_most) in [([200, 490, 100], 1400), ([20, 45, 12], 260)] {
+        let rig = Rig::new([vec![click(1, 1)], vec![finish()]]);
+        rig.begin("go");
+        rig.eventually("a click", |r| r.desktop.clicks().len() == 1).await;
+        let clicked = Instant::now();
+        for step in steps {
+            sleep(Duration::from_millis(step)).await;
+            assert_eq!(rig.requests(), 1, "asked before the list was open: {steps:?}");
+            rig.desktop.paint();
+        }
+        rig.eventually("the next request", |r| r.requests() == 2).await;
+        assert!(clicked.elapsed() < Duration::from_millis(at_most), "{steps:?} took {:?}", clicked.elapsed());
+    }
 }
 
 #[tokio::test(start_paused = true)]

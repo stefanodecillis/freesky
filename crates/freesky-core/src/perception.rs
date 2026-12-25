@@ -1,7 +1,7 @@
 //! Watches the screen, decides when it has settled, and prepares it for a model.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -32,13 +32,19 @@ const TILE: usize = 32;
 const QUIET: Duration = Duration::from_millis(150);
 /// How long an application may take to show any reaction to an input. Until then a still
 /// screen means that it has not reacted yet, not that nothing will happen.
-const REACTION_LIMIT: Duration = Duration::from_millis(600);
+const REACTION_LIMIT: Duration = Duration::from_millis(800);
+/// A click often shows in steps: the button darkens, and only then does its list open. The
+/// first step tells how fast this application is right now, and so how long to expect
+/// between the steps. Measured on a busy machine: 200, 690 and 790 ms.
+const STEPS: f64 = 2.5;
+const LONGEST_QUIET: Duration = Duration::from_millis(800);
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 /// A small area that keeps changing is a spinner or a caret, not the page.
 const SMALL_AREA: usize = 12;
 const RESTLESS_AFTER: u8 = 3;
 const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
 /// The first picture may have to wait for the user to answer a system prompt.
+const MOST_CHANGES: usize = 64;
 const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(60);
 const OTHER_DISPLAYS_LIMIT: Duration = Duration::from_millis(300);
 const EXCLUSION_POLL: Duration = Duration::from_millis(150);
@@ -105,7 +111,8 @@ enum Status {
 
 struct State {
     seen: BTreeMap<DisplayId, Seen>,
-    last_change: Instant,
+    /// When something meaningful changed, the latest last.
+    changes: VecDeque<Instant>,
     status: Status,
 }
 
@@ -142,7 +149,7 @@ impl Perception {
     ) -> Self {
         let inner = Arc::new(Inner {
             platform,
-            state: Mutex::new(State { seen: BTreeMap::new(), last_change: Instant::now(), status: Status::Running }),
+            state: Mutex::new(State { seen: BTreeMap::new(), changes: VecDeque::new(), status: Status::Running }),
             news: Notify::new(),
             events,
             excluded: Mutex::new(excluded),
@@ -182,16 +189,20 @@ impl Perception {
         self.inner.restart.notify_one();
     }
 
-    /// Waits until nothing meaningful has changed for a moment. After an input, that
-    /// moment begins with the application's first reaction to it.
+    /// Waits until nothing meaningful has changed for a moment. After an input, that moment
+    /// begins with the application's first reaction to it, and lasts longer if that was slow.
     pub async fn settle(&self, since: Instant, after_input: bool) {
         loop {
             let news = self.inner.news.notified();
-            let last_change = self.inner.state.lock().unwrap().last_change;
-            let until = if after_input && last_change <= since {
-                since + REACTION_LIMIT
-            } else {
-                last_change.max(since) + QUIET
+            let (first, last) = {
+                let state = self.inner.state.lock().unwrap();
+                let first = state.changes.iter().find(|at| **at > since).copied();
+                (first, state.changes.back().copied().filter(|at| *at > since).unwrap_or(since))
+            };
+            let until = match first {
+                None if after_input => since + REACTION_LIMIT,
+                Some(first) if after_input => last + (first - since).mul_f64(STEPS).clamp(QUIET, LONGEST_QUIET),
+                _ => last + QUIET,
             };
             let until = until.min(since + SETTLE_LIMIT);
             if Instant::now() >= until {
@@ -347,7 +358,10 @@ impl Inner {
         self.update(|state| {
             let mut motion = state.seen.remove(&frame.display).map(|seen| seen.motion).unwrap_or_default();
             if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
-                state.last_change = now;
+                if state.changes.len() == MOST_CHANGES {
+                    state.changes.pop_front();
+                }
+                state.changes.push_back(now);
             }
             state.seen.insert(frame.display, Seen { frame, motion });
         });

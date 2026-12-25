@@ -130,6 +130,23 @@ async fn a_silent_shell_cannot_hold_up_a_click() {
 }
 
 #[tokio::test]
+async fn the_window_under_the_pointer_is_known() {
+    let (shell, platform) = start(
+        |request| {
+            (request == r#"{"type":"window_at","at":{"x":5.0,"y":6.0}}"#).then_some(
+            r#"{"ok":{"app_id":"io.github.freesky.FreeSky","app_name":"FreeSky","title":"Settings","bounds":null}}"#,
+        )
+        },
+        0,
+    );
+    let window = platform.window_at(Point::new(5.0, 6.0)).await.unwrap();
+    assert_eq!(window.app_id, freesky_api::platform::APP_ID);
+    // A shell that does not know the question leaves it open.
+    assert_eq!(platform.window_at(Point::new(1.0, 1.0)).await, None);
+    assert_eq!(shell.seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_malformed_reply_is_an_error() {
     let (_, platform) = start(|_| Some("nonsense"), 0);
     assert!(matches!(platform.displays().await, Err(PlatformError::Failed { .. })));
