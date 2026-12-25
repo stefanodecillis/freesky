@@ -51,47 +51,43 @@ pub(crate) struct Assessment {
 const COMMITS: &[(Risk, &str)] = &[
     (
         Risk::Communicate,
-        "send|submit|publish|tweet|repost|create pull request|create issue|create release|merge pull request|confirm merge|\
-         squash and merge|rebase and merge|confirm squash and merge|confirm rebase and merge|accept invitation|\
-         add comment|post comment|leave comment|aggiungi commento|invia|inviare|spedisci|pubblica|enviar|envia|publicar|publica|\
-         envoyer|envoie|publier|soumettre|senden|absenden|abschicken|versenden|veroffentlichen|einreichen",
+        "send|submit|publish|tweet|repost|create pull request|create issue|create release|merge pull request|\
+         confirm merge|squash and merge|rebase and merge|confirm squash and merge|confirm rebase and merge|\
+         accept invitation|add comment|post comment|leave comment|aggiungi commento|invia|inviare|spedisci|pubblica|\
+         enviar|envia|publicar|publica|envoyer|envoie|publier|soumettre|senden|absenden|abschicken|versenden|\
+         veroffentlichen|einreichen",
     ),
     (
         Risk::Delete,
-        "delete|erase|uninstall|wipe|empty trash|empty the trash|empty bin|empty recycle bin|clear all data|clear data|close account|delete account|deactivate account|\
-         clear browsing data|clear history|clear search history|clear recent history|clear cookies|factory reset|format disk|format partition|\
+        "delete|erase|uninstall|wipe|empty trash|empty the trash|empty bin|empty recycle bin|clear all data|\
+         clear data|close account|delete account|deactivate account|clear browsing data|clear history|\
+         clear search history|clear recent history|clear cookies|factory reset|format disk|format partition|\
          close without saving|quit without saving|exit without saving|discard all|discard draft|overwrite|\
-         chiudi senza salvare|esci senza salvare|cancella dati|cancella cronologia|sovrascrivi|\
-         cerrar sin guardar|salir sin guardar|borrar datos|sobrescribir|\
-         fermer sans enregistrer|quitter sans enregistrer|effacer les donnees|ecraser|\
-         ohne speichern schliessen|schliessen ohne speichern|daten loschen|uberschreiben|\
-         fechar sem salvar|sair sem salvar|limpar dados|sobrescrever|\
-         elimina|eliminare|cancella|cancellare|svuota cestino|svuota il cestino|disinstalla|\
-         eliminar|borrar|borra|vaciar papelera|vaciar la papelera|desinstalar|\
-         supprimer|effacer|vider la corbeille|desinstaller|\
-         loschen|endgultig loschen|papierkorb leeren|deinstallieren|\
-         excluir|apagar|esvaziar lixeira|esvaziar a lixeira",
+         chiudi senza salvare|esci senza salvare|cancella dati|cancella cronologia|sovrascrivi|cerrar sin guardar|\
+         salir sin guardar|borrar datos|sobrescribir|fermer sans enregistrer|quitter sans enregistrer|\
+         effacer les donnees|ecraser|ohne speichern schliessen|schliessen ohne speichern|daten loschen|uberschreiben|\
+         fechar sem salvar|sair sem salvar|limpar dados|sobrescrever|elimina|eliminare|cancella|cancellare|\
+         svuota cestino|svuota il cestino|disinstalla|eliminar|borrar|borra|vaciar papelera|vaciar la papelera|\
+         desinstalar|supprimer|effacer|vider la corbeille|desinstaller|loschen|endgultig loschen|papierkorb leeren|\
+         deinstallieren|excluir|apagar|esvaziar lixeira|esvaziar a lixeira",
     ),
     (
         Risk::Purchase,
-        "buy|pay|purchase|place order|place your order|place the order|complete order|complete purchase|confirm order|\
-         confirm purchase|confirm payment|confirm and pay|order now|donate|start subscription|confirm subscription|\
-         complete booking|confirm booking|confirm reservation|book now|reserve now|place bid|confirm bid|confirm transfer|\
-         transfer now|send money|send payment|\
-         prenota ora|conferma prenotazione|completa prenotazione|conferma bonifico|conferma trasferimento|fai offerta|\
-         reservar ahora|confirmar reserva|confirmar transferencia|\
-         reserver maintenant|confirmer la reservation|confirmer le virement|\
-         jetzt buchen|verbindlich buchen|buchung bestatigen|uberweisung bestatigen|jetzt uberweisen|\
-         reservar agora|confirmar transferencia|\
-         acquista|acquistare|compra|comprare|paga|pagare|conferma ordine|conferma l'ordine|conferma acquisto|\
+        "buy|pay|purchase|place order|place your order|place the order|complete order|complete purchase|\
+         confirm order|confirm purchase|confirm payment|confirm and pay|order now|donate|start subscription|\
+         confirm subscription|complete booking|confirm booking|confirm reservation|book now|reserve now|place bid|\
+         confirm bid|confirm transfer|transfer now|send money|send payment|prenota ora|conferma prenotazione|\
+         completa prenotazione|conferma bonifico|conferma trasferimento|fai offerta|reservar ahora|confirmar reserva|\
+         confirmar transferencia|reserver maintenant|confirmer la reservation|confirmer le virement|jetzt buchen|\
+         verbindlich buchen|buchung bestatigen|uberweisung bestatigen|jetzt uberweisen|reservar agora|acquista|\
+         acquistare|compra|comprare|paga|pagare|conferma ordine|conferma l'ordine|conferma acquisto|\
          conferma l'acquisto|conferma pagamento|completa ordine|completa l'ordine|completa l'acquisto|ordina ora|\
-         effettua ordine|effettua l'ordine|invia ordine|invia l'ordine|\
-         comprar|pagar|realizar pedido|realizar el pedido|hacer pedido|confirmar pedido|confirmar compra|\
-         confirmar pago|tramitar pedido|finalizar compra|finalizar pedido|fazer pedido|confirmar pagamento|\
-         acheter|payer|commander|passer commande|passer la commande|confirmer la commande|confirmer l'achat|\
-         confirmer le paiement|valider la commande|\
-         kaufen|bezahlen|zahlen|bestellen|zahlungspflichtig bestellen|kostenpflichtig bestellen|\
-         bestellung aufgeben|kauf abschliessen",
+         effettua ordine|effettua l'ordine|invia ordine|invia l'ordine|comprar|pagar|realizar pedido|\
+         realizar el pedido|hacer pedido|confirmar pedido|confirmar compra|confirmar pago|tramitar pedido|\
+         finalizar compra|finalizar pedido|fazer pedido|confirmar pagamento|acheter|payer|commander|passer commande|\
+         passer la commande|confirmer la commande|confirmer l'achat|confirmer le paiement|valider la commande|kaufen|\
+         bezahlen|zahlen|bestellen|zahlungspflichtig bestellen|kostenpflichtig bestellen|bestellung aufgeben|\
+         kauf abschliessen",
     ),
     (
         Risk::Credential,
@@ -119,22 +115,25 @@ const COMMITS_EXACT: &[(Risk, &str)] = &[
     ),
     (
         Risk::Communicate,
-        "merge|go live|adopt and sign|sign and send|sign and submit|comment|commenta|comentar|commenter|kommentieren|retweet|post|post now|post all|post comment|post reply|schedule send|share now|call|chiama|llamar|appeler|anrufen|ligar",
+        "merge|go live|adopt and sign|sign and send|sign and submit|comment|commenta|comentar|commenter|kommentieren|\
+         retweet|post|post now|post all|post comment|post reply|schedule send|share now|call|chiama|llamar|appeler|\
+         anrufen|ligar",
     ),
     (
         Risk::Delete,
         "cancel order|cancel booking|cancel reservation|cancel subscription|cancel membership|annulla ordine|\
-         annulla prenotazione|annulla abbonamento|empty|svuota|vaciar|vider|leeren|esvaziar|replace|sostituisci|reemplazar|remplacer|ersetzen|substituir|\
-         discard|discard changes|don't save|scarta|scarta modifiche|scarta le modifiche|non salvare|descartar|\
-         descartar cambios|no guardar|ne pas enregistrer|ignorer les modifications|verwerfen|anderungen verwerfen|\
-         nicht speichern|nicht sichern|descartar alteracoes|nao salvar|nao guardar",
+         annulla prenotazione|annulla abbonamento|empty|svuota|vaciar|vider|leeren|esvaziar|replace|sostituisci|\
+         reemplazar|remplacer|ersetzen|substituir|discard|discard changes|don't save|scarta|scarta modifiche|\
+         scarta le modifiche|non salvare|descartar|descartar cambios|no guardar|ne pas enregistrer|\
+         ignorer les modifications|verwerfen|anderungen verwerfen|nicht speichern|nicht sichern|descartar alteracoes|\
+         nao salvar|nao guardar",
     ),
 ];
 
 /// "Send feedback settings" opens a page about sending.
-const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|shortcut|shortcuts|\
-    impostazioni|opzioni|preferenze|aiuto|guida|ajustes|configuracion|opciones|preferencias|ayuda|\
-    parametres|preferences|aide|einstellungen|optionen|hilfe|configuracoes|opcoes|ajuda";
+const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|shortcut|shortcuts|impostazioni|\
+    opzioni|preferenze|aiuto|guida|ajustes|configuracion|opciones|preferencias|ayuda|parametres|aide|einstellungen|\
+    optionen|hilfe|configuracoes|opcoes|ajuda";
 
 /// They begin like something final and can be undone: the order of drawings, a search field.
 const HARMLESS: &str = "send to back|send backward|send backwards|send to background|invia dietro|porta dietro|\
@@ -142,44 +141,47 @@ const HARMLESS: &str = "send to back|send backward|send backwards|send to backgr
     clear search|clear filter|clear filters|clear selection|clear formatting";
 
 /// What a field holds until one types something else. "Cancella ricerca" empties the field.
-const FIELD_CONTENTS: &str = "ricerca|recherche|suche|sucheingabe|busqueda|pesquisa|busca|search|filter|filters|filtro|filtri|\
-    filtros|filtre|filtres|selection|selezione|seleccion|auswahl|selecao|formatting|formattazione|eingabe";
+const FIELD_CONTENTS: &str = "ricerca|recherche|suche|sucheingabe|busqueda|pesquisa|busca|search|filter|filters|\
+    filtro|filtri|filtros|filtre|filtres|selection|selezione|seleccion|auswahl|selecao|formatting|formattazione|\
+    eingabe";
 
 const RECORDS: &str = "history|cronologia|verlauf|historial|historique|historico|saved|index";
 
 const NEGATIONS: &str =
     "don't|not|never|cancel|undo|non|annulla|no|cancelar|deshacer|ne|annuler|nicht|abbrechen|desfazer|nao";
 
-const FILLERS: &str = "yes|ok|okay|si|oui|ja|sim|please|permanently|definitivamente|jetzt|now|click|press|tap|enter|return|clicking|pressing|on|the|button|to|and|then|final";
+const FILLERS: &str = "yes|ok|okay|si|oui|ja|sim|please|permanently|definitivamente|jetzt|now|click|press|tap|enter|\
+    return|clicking|pressing|on|the|button|to|and|then|final";
 
 const CONJUNCTIONS: &str = "and|&|e|ed|y|et|und|then|/";
 
 /// Roles whose name is content (a file, a message, a heading), not a command.
-const CONTENT_ROLES: &str = "list_item|item|cell|table_cell|row|tree_item|label|text|static_text|paragraph|heading|image|document|\
-    text_field|text_area|search_field|combo_box|entry|editor|window|tab|icon|status_bar|terminal";
+const CONTENT_ROLES: &str = "list_item|item|cell|table_cell|row|tree_item|label|text|static_text|paragraph|heading|\
+    image|document|text_field|text_area|search_field|combo_box|entry|editor|window|tab|icon|status_bar|terminal";
 
 const FIELD_ROLES: &str = "text_field|text_area|search_field|entry|editor|combo_box|document|password_field";
 
 const TOGGLE_ROLES: &str = "switch|toggle|toggle_button|checkbox|check_box";
 
-const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|disabilita|consenti|desactivar|deshabilitar|permitir|\
-    desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
+const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|disabilita|consenti|desactivar|\
+    deshabilitar|permitir|desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
 
-const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|defender|\
-    remote login|remote access|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|proteccion|\
-    chiffrement|protection|verschlusselung|virenschutz|criptografia|protecao";
+const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|\
+    defender|remote login|remote access|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
+    proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
-const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|parola chiave|\
-    api key|secret key|private key|one-time code|verification code|codice di verifica|recovery code|recovery key";
+const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|\
+    parola chiave|api key|secret key|private key|one-time code|verification code|codice di verifica|recovery code|\
+    recovery key";
 
 /// Dialogs in which the system asks the user to hand over a right.
 const ADMIN_PROMPTS: &str = "securityagent|polkit|lxqt-policykit|lxpolkit|pinentry|gcr-prompter|consent";
 const PERMISSION_PROMPTS: &str = "xdg-desktop-portal|usernotificationcenter|universalaccessauthwarn|tccd";
-const DECLINES: &str = "cancel|deny|don't allow|no|close|annulla|nega|non consentire|cancelar|denegar|no permitir|annuler|refuser|\
-    ne pas autoriser|abbrechen|ablehnen|nicht erlauben|negar|nao permitir";
+const DECLINES: &str = "cancel|deny|don't allow|no|close|annulla|nega|non consentire|cancelar|denegar|no permitir|\
+    annuler|refuser|ne pas autoriser|abbrechen|ablehnen|nicht erlauben|negar|nao permitir";
 
-const TERMINALS: &str = "terminal|konsole|kitty|alacritty|iterm|iterm2|ghostty|wezterm|foot|footclient|xterm|urxvt|rxvt|st|\
-    ptyxis|kgx|console|tilix|warp|hyper|terminator|blackbox|xfce4-terminal|yakuake|guake|rio|powershell|cmd|\
+const TERMINALS: &str = "terminal|konsole|kitty|alacritty|iterm|iterm2|ghostty|wezterm|foot|footclient|xterm|urxvt|\
+    rxvt|st|ptyxis|kgx|console|tilix|warp|hyper|terminator|blackbox|xfce4-terminal|yakuake|guake|rio|powershell|cmd|\
     krunner|rofi|wofi|fuzzel|tofi|bemenu|dmenu|ulauncher|albert";
 
 /// How a terminal inside another program is called: "Terminal 1, bash", "Terminal input".
@@ -188,34 +190,37 @@ const TERMINAL_NAMES: &str = "terminal|terminale|konsole";
 /// Menu items that put something on the line that nobody has read.
 const PASTES: &str = "paste|incolla|pegar|coller|einfugen|colar";
 
-const CHATS: &str = "slack|discord|telegram|telegramdesktop|whatsapp|signal|messenger|messages|mobilesms|teams|element|skype|wechat|\
-    zulip|mattermost|beeper|fractal|dino|vesktop";
+const CHATS: &str = "slack|discord|telegram|telegramdesktop|whatsapp|signal|messenger|messages|mobilesms|teams|\
+    element|skype|wechat|zulip|mattermost|beeper|fractal|dino|vesktop";
 
 const MAILS: &str = "thunderbird|mail|outlook|gmail|geary|evolution|mimestream|protonmail|kmail|betterbird";
 
 /// How the same services call themselves in the title of a page.
-const CHAT_SITES: &str = "slack|discord|telegram|telegram web|whatsapp|whatsapp web|messenger|microsoft teams|google chat|\
-    zulip|mattermost|element|signal|instagram|instagram direct";
+const CHAT_SITES: &str = "slack|discord|telegram|telegram web|whatsapp|whatsapp web|messenger|microsoft teams|\
+    google chat|zulip|mattermost|element|signal|instagram|instagram direct";
 const MAIL_SITES: &str =
     "gmail|outlook|outlook.com|proton mail|yahoo mail|roundcube webmail|zimbra|fastmail|icloud mail|icloud";
 
-const BROWSERS: &str = "firefox|chrome|chromium|safari|edge|msedge|microsoft-edge|brave|brave-browser|vivaldi|opera|zen|arc|librewolf|epiphany";
+const BROWSERS: &str = "firefox|chrome|chromium|safari|edge|msedge|microsoft-edge|brave|brave-browser|vivaldi|opera|\
+    zen|arc|librewolf|epiphany";
 
 const FILE_MANAGERS: &str = "finder|nautilus|dolphin|thunar|nemo|pcmanfm|pcmanfm-qt|caja";
 const TRASH: &str = "trash|bin|cestino|papelera|corbeille|papierkorb|lixeira|lixo";
 
 /// A field that begins like this sends what it holds when Enter is pressed.
 const COMPOSE: &str = "write a comment|write a reply|scrivi un commento|escribe un comentario|ecrivez un commentaire|\
-    kommentar schreiben|escreva um comentario|message|write a message|type a message|send a message|start a message|reply|write a reply|\
-    messaggio|scrivi un messaggio|scrivi messaggio|rispondi|mensaje|escribe un mensaje|ecrire un message|envoyer un message|\
-    nachricht|nachricht schreiben|schreibe eine nachricht|mensagem|digite uma mensagem|escreva uma mensagem";
+    kommentar schreiben|escreva um comentario|message|write a message|type a message|send a message|start a message|\
+    reply|messaggio|scrivi un messaggio|scrivi messaggio|rispondi|mensaje|escribe un mensaje|ecrire un message|\
+    envoyer un message|nachricht|nachricht schreiben|schreibe eine nachricht|mensagem|digite uma mensagem|\
+    escreva uma mensagem";
 
 /// In these Enter breaks the line, and only the combination sends.
-const MAIL_BODY: &str = "comment|add a comment|add your comment|leave a comment|commento|aggiungi un commento|comentario|\
-    commentaire|kommentar|message body|body|corpo del messaggio|cuerpo del mensaje|corps du message|nachrichtentext|corpo da mensagem";
+const MAIL_BODY: &str = "comment|add a comment|add your comment|leave a comment|commento|aggiungi un commento|\
+    comentario|commentaire|kommentar|message body|body|corpo del messaggio|cuerpo del mensaje|corps du message|\
+    nachrichtentext|corpo da mensagem";
 
-const SEARCH: &str = "search|find|address|url|cerca|trova|indirizzo|buscar|busca|direccion|rechercher|recherche|adresse|suche|suchen|\
-    pesquisar|endereco|filter|filtra|jump";
+const SEARCH: &str = "search|find|address|url|cerca|trova|indirizzo|buscar|busca|direccion|rechercher|recherche|\
+    adresse|suche|suchen|pesquisar|endereco|filter|filtra|jump";
 
 pub(crate) fn decide(policy: &Safety, assessment: Assessment, declared: Option<Risk>) -> (Risk, Decision) {
     let risk = declared.map_or(assessment.risk, |declared| declared.max(assessment.risk));
