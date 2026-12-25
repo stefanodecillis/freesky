@@ -112,15 +112,22 @@ pub struct Privacy {
 
 impl Default for Privacy {
     fn default() -> Self {
-        let excluded = [
-            "com.1password.1password",
-            "com.apple.Passwords",
-            "com.bitwarden.desktop",
-            "org.keepassxc.KeePassXC",
-            "org.gnome.seahorse.Application",
-            "org.gnome.World.Secrets",
-        ];
-        Self { excluded_apps: excluded.map(String::from).to_vec(), remember: true }
+        // Password managers, under the names each system knows them by.
+        let excluded: &[&str] = if cfg!(target_os = "macos") {
+            &["com.1password.1password", "com.apple.Passwords", "com.bitwarden.desktop", "org.keepassxc.keepassxc"]
+        } else {
+            &[
+                "1password",
+                "com.onepassword.OnePassword",
+                "bitwarden",
+                "com.bitwarden.desktop",
+                "org.keepassxc.KeePassXC",
+                "org.gnome.seahorse.Application",
+                "org.gnome.World.Secrets",
+                "org.kde.kwalletmanager",
+            ]
+        };
+        Self { excluded_apps: excluded.iter().map(|id| id.to_string()).collect(), remember: true }
     }
 }
 
