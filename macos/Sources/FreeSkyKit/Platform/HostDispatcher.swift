@@ -132,6 +132,10 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
     }
 
     public func playAudio(rate: UInt32, samples: [Int16]) {
-        audio.play(rate: rate, samples: samples)
+        do {
+            try audio.play(rate: rate, samples: samples)
+        } catch {
+            fputs("FreeSky: audio playback failed (\(error.localizedDescription))\n", stderr)
+        }
     }
 }
