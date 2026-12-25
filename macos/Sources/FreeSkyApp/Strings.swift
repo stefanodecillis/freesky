@@ -164,7 +164,7 @@ public enum Strings {
             public static let modelFastest = "Fastest"
             public static let modelSpeedHint = "Fastest uses lower reasoning effort and priority tiers where available."
             public static let keepFocus = "Keep keyboard focus in FreeSky"
-            public static let keepFocusHint = "Lets you type corrections into FreeSky while the agent works in another app."
+            public static let keepFocusHint = "Type corrections while the agent works. It then has to click into a field before it can type."
             public static let resumeAfter = "Resume after you take control"
             public static let resumeManual = "Wait for Resume"
             public static func resumeSeconds(_ secs: UInt32) -> String { "After \(secs) seconds" }

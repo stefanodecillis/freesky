@@ -460,7 +460,9 @@ impl Run {
         match outcome {
             ActionOutcome::Done => Ok(detail),
             ActionOutcome::Failed { message } => Err(format!("Failed: {message}")),
-            ActionOutcome::Refused { message } => Err(format!("Refused: {message}")),
+            ActionOutcome::Refused { message } => {
+                Err(format!("Refused: {}", if detail.is_empty() { message } else { detail }))
+            }
             ActionOutcome::Cancelled => {
                 let lost = halt.is_cancelled() && !self.cancel.is_cancelled();
                 let why =
@@ -515,12 +517,14 @@ impl Run {
                         detail = format!("Done, on {name}.");
                     }
                 }
-                Err(Verdict::Refused(message)) => return (ActionOutcome::Refused { message }, String::new()),
+                Err(Verdict::Refused { to_user, to_model }) => {
+                    return (ActionOutcome::Refused { message: to_user }, to_model);
+                }
                 Err(Verdict::Rejected) => {
                     // The user will say what they want instead.
                     acted.end = Some(End::Cancelled);
-                    let message = "The user looked at this step and said no.".into();
-                    return (ActionOutcome::Refused { message }, String::new());
+                    let message = "You did not allow this step.".into();
+                    return (ActionOutcome::Refused { message }, "The user looked at this step and said no.".into());
                 }
                 Err(Verdict::Moved) => {
                     let message =
@@ -555,7 +559,7 @@ impl Run {
             _ => (None, None),
         };
         if [points.0, points.1].into_iter().flatten().any(|at| self.shared.executor.in_own_window(at)) {
-            return Err(Verdict::Refused(OWN_WINDOW.into()));
+            return Err(Verdict::own_window(OWN_WINDOW));
         }
         let now = self.shared.situation(points.0, points.1).await;
         self.permitted(action, &now)?;
@@ -568,11 +572,14 @@ impl Run {
         match decision {
             Decision::Allow => return Ok(target),
             Decision::Deny => {
-                return Err(Verdict::Refused(format!(
-                    "{} The user's settings do not allow this. Do not look for a way around it; tell the user, who can do it \
-                     themselves.",
-                    consequence(risk)
-                )));
+                return Err(Verdict::Refused {
+                    to_user: format!("{} Your safety settings do not allow it.", consequence(risk)),
+                    to_model: format!(
+                        "{} The user's settings do not allow this. Do not look for a way around it; tell the user, who can do \
+                         it themselves.",
+                        consequence(risk)
+                    ),
+                });
             }
             Decision::Confirm => {}
         }
@@ -603,7 +610,8 @@ impl Run {
 
     fn permitted(&self, action: &Action, now: &Situation) -> Result<(), Verdict> {
         if let Some(reason) = safety::off_limits(action, now, &self.shared.config().privacy.excluded_apps) {
-            return Err(Verdict::Refused(reason));
+            let to_user = "It was meant for an application you have excluded.".into();
+            return Err(Verdict::Refused { to_user, to_model: reason });
         }
         let executor = &self.shared.executor;
         let field_is_ours =
@@ -614,7 +622,7 @@ impl Run {
         });
         if matches!(action, Action::Type { .. } | Action::Keypress { .. }) && (field_is_ours || window_is_ours) {
             let message = "The keyboard focus is in FreeSky's own window. Click where the text should go first.";
-            return Err(Verdict::Refused(message.into()));
+            return Err(Verdict::own_window(message));
         }
         Ok(())
     }
@@ -672,10 +680,17 @@ impl Run {
 }
 
 enum Verdict {
-    Refused(String),
+    Refused { to_user: String, to_model: String },
     Rejected,
     Moved,
     Interrupted,
+}
+
+impl Verdict {
+    fn own_window(to_model: &str) -> Self {
+        let to_user = "It was aimed at FreeSky itself, which only you may use.".into();
+        Self::Refused { to_user, to_model: to_model.into() }
+    }
 }
 
 fn same_place(action: &Action, before: &Situation, after: &Situation) -> bool {

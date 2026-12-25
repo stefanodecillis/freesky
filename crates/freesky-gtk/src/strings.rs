@@ -102,7 +102,7 @@ pub fn outcome_failed(message: &str) -> String {
 }
 
 pub fn outcome_refused(message: &str) -> String {
-    format!("Not allowed: {message}")
+    format!("Not done. {message}")
 }
 
 pub const OUTCOME_CANCELLED: &str = "Stopped";
@@ -220,7 +220,8 @@ pub const CONTROL_ACTION_SPEED_SUB: &str = "How fast the agent moves and clicks"
 pub const CONTROL_MODEL_SPEED: &str = "Model speed";
 pub const CONTROL_MODEL_SPEED_SUB: &str = "Trade deeper reasoning for faster responses";
 pub const CONTROL_KEEP_FOCUS: &str = "Keep keyboard focus in FreeSky";
-pub const CONTROL_KEEP_FOCUS_SUB: &str = "Continue typing corrections while the agent works in another window";
+pub const CONTROL_KEEP_FOCUS_SUB: &str =
+    "Type corrections while the agent works. It then has to click into a field before it can type.";
 pub const CONTROL_RESUME_AFTER: &str = "Resume after manual input";
 pub const CONTROL_RESUME_AFTER_SUB: &str = "How long to wait after you stop touching the mouse or keyboard";
 pub const CONTROL_MAX_TURNS: &str = "Maximum turns per task";
@@ -376,6 +377,10 @@ pub const DEMO_NOTE_TEXT: &str = "Reviewing recent items before organising.";
 pub const DEMO_CONFIRM_DELETE_MSG: &str = "Move 14 screenshots in ~/Pictures/Screenshots to the trash.";
 pub const DEMO_CONFIRM_SEND_MSG: &str = "Send the draft message to the project channel.";
 
+pub const DESKTOP_UNAVAILABLE_HINT: &str = "FreeSky needs a Wayland session of GNOME, KDE Plasma, Sway or Hyprland.";
+pub const SHORTCUTS_UNAVAILABLE_HINT: &str =
+    "You can open FreeSky from the applications menu, or bind \"freesky toggle\" to a key in your desktop's settings.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,7 +459,3 @@ mod tests {
         }
     }
 }
-
-pub const DESKTOP_UNAVAILABLE_HINT: &str = "FreeSky needs a Wayland session of GNOME, KDE Plasma, Sway or Hyprland.";
-pub const SHORTCUTS_UNAVAILABLE_HINT: &str =
-    "You can open FreeSky from the applications menu, or bind \"freesky toggle\" to a key in your desktop's settings.";

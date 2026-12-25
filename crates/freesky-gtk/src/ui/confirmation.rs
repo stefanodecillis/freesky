@@ -237,8 +237,11 @@ impl ConfirmationCard {
         }
 
         self.risk_label.set_text(strings::risk_title(conf.risk));
-        self.message_label.set_text(&conf.message);
-        self.explanation_label.set_text(strings::risk_explanation(conf.risk));
+        // The first line says what would happen, the others why that matters.
+        let (what, details) = conf.message.split_once('\n').unwrap_or((&conf.message, ""));
+        self.message_label.set_text(what);
+        let explanation = strings::risk_explanation(conf.risk);
+        self.explanation_label.set_text(format!("{details}\n{explanation}").trim_start());
         self.guard_label.set_visible(true);
         self.deny_btn.set_sensitive(false);
         self.allow_btn.set_sensitive(false);

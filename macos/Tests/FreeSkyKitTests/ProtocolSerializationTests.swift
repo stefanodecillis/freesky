@@ -173,12 +173,12 @@ final class ProtocolSerializationTests: XCTestCase {
         XCTAssertEqual(empty, Config())
         XCTAssertEqual(empty.general.shortcut, "ctrl+space")
         XCTAssertEqual(empty.control.resumeAfterSecs, 3)
-        XCTAssertTrue(empty.control.keepFocus)
+        XCTAssertFalse(empty.control.keepFocus)
 
         // Partial section keeps other defaults.
         let partial = try decodeJSON(Config.self, #"{"control":{"max_turns":5}}"#)
         XCTAssertEqual(partial.control.maxTurns, 5)
-        XCTAssertTrue(partial.control.keepFocus)
+        XCTAssertFalse(partial.control.keepFocus)
         XCTAssertEqual(partial.control.resumeAfterSecs, 3)
 
         // Explicit null for resume_after_secs overrides the default 3.

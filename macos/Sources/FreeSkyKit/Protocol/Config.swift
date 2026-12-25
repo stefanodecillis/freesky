@@ -98,7 +98,7 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
     public init(
         actionSpeed: ActionSpeed = .balanced,
         modelSpeed: ModelSpeed = .default,
-        keepFocus: Bool = true,
+        keepFocus: Bool = false,
         resumeAfterSecs: UInt32? = 3,
         maxTurns: UInt32 = 100
     ) {
