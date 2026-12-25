@@ -231,7 +231,7 @@ fn build_contents(turns: &[Turn]) -> Vec<Value> {
                     parts.push(Value::Object(part));
                 }
 
-                if let Some(sig) = trailing_sig {
+                if let Some(sig) = trailing_sig.or(text_sig) {
                     parts.push(json!({ "text": "", "thoughtSignature": sig }));
                 }
 
@@ -503,11 +503,13 @@ impl GeminiStreamState {
                 }
 
                 if let Some(text) = part.get("text").and_then(Value::as_str) {
-                    if let Some(s) = sig {
-                        self.text_signature = Some(s);
-                    }
                     if !text.is_empty() {
+                        if let Some(s) = sig {
+                            self.text_signature = Some(s);
+                        }
                         self.pending.push_back(Ok(ModelEvent::TextDelta(text.to_string())));
+                    } else if let Some(s) = sig {
+                        self.trailing_signature = Some(s);
                     }
                     continue;
                 }

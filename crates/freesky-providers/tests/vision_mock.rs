@@ -852,8 +852,9 @@ async fn gemini_thought_signature_replay_synthetic_ids_and_param_retry() {
     let seen_c = seen.clone();
 
     // First call omits id (synthetic id must be generated and omitted when echoed back),
-    // second call has a real id, and first carries a thoughtSignature.
-    let turn1_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"thinking...\",\"thoughtSignature\":\"sig_thought\"},{\"functionCall\":{\"name\":\"click\",\"args\":{\"x\":250,\"y\":500}},\"thoughtSignature\":\"sig_call1\"},{\"functionCall\":{\"id\":\"real_2\",\"name\":\"click\",\"args\":{\"x\":750,\"y\":800}}}]}}],\"usageMetadata\":{\"promptTokenCount\":90,\"cachedContentTokenCount\":30,\"candidatesTokenCount\":15,\"thoughtsTokenCount\":10}}\n\n";
+    // second call has a real id, first carries a thoughtSignature, and a trailing empty text part
+    // carries another thoughtSignature that must also be preserved across turns.
+    let turn1_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"thinking...\",\"thoughtSignature\":\"sig_thought\"},{\"functionCall\":{\"name\":\"click\",\"args\":{\"x\":250,\"y\":500}},\"thoughtSignature\":\"sig_call1\"},{\"functionCall\":{\"id\":\"real_2\",\"name\":\"click\",\"args\":{\"x\":750,\"y\":800}}},{\"text\":\"\",\"thoughtSignature\":\"sig_trailing\"}]}}],\"usageMetadata\":{\"promptTokenCount\":90,\"cachedContentTokenCount\":30,\"candidatesTokenCount\":15,\"thoughtsTokenCount\":10}}\n\n";
     let turn2_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Clicked both\"}]},\"finishReason\":\"STOP\"}]}\n\n";
 
     Mock::given(method("POST"))
@@ -929,13 +930,16 @@ async fn gemini_thought_signature_replay_synthetic_ids_and_param_retry() {
     assert_eq!(bodies[1]["generationConfig"]["thinkingConfig"]["thinkingLevel"], json!("LOW"));
     assert_eq!(bodies[2]["generationConfig"]["thinkingConfig"]["thinkingLevel"], json!("LOW"));
 
-    // Verify replayed model turn has thought part + thoughtSignature on call 0, no synthetic id, real id on call 1.
+    // Verify replayed model turn has thought part + thoughtSignature on call 0, no synthetic id, real id on call 1,
+    // and the trailing empty text part's thoughtSignature.
     let model_parts = bodies[2]["contents"][1]["parts"].as_array().unwrap();
     assert_eq!(model_parts[0]["thought"], json!(true));
     assert_eq!(model_parts[0]["thoughtSignature"], json!("sig_thought"));
     assert_eq!(model_parts[1]["thoughtSignature"], json!("sig_call1"));
     assert!(model_parts[1]["functionCall"].get("id").is_none());
     assert_eq!(model_parts[2]["functionCall"]["id"], json!("real_2"));
+    assert_eq!(model_parts[3]["text"], json!(""));
+    assert_eq!(model_parts[3]["thoughtSignature"], json!("sig_trailing"));
 
     // Verify functionResponse omits synthetic id and preserves real id.
     let resp_parts = bodies[2]["contents"][2]["parts"].as_array().unwrap();
