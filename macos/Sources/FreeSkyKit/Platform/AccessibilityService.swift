@@ -208,6 +208,8 @@ public protocol AXNodeReading: Sendable {
     associatedtype NodeID: Hashable & Sendable
 
     func hitTest(at point: Point, timeout: TimeInterval) -> NodeID?
+    /// True for the content of a page in Chrome and everything built on it. See `AccessibilityLookup.settledHit`.
+    func answersFromMemory(_ node: NodeID, timeout: TimeInterval) -> Bool
     func focusedNode(timeout: TimeInterval) -> NodeID?
     func readSnapshot(of node: NodeID, timeout: TimeInterval) -> AXNodeSnapshot<NodeID>?
     func readStaticTextValue(of node: NodeID, timeout: TimeInterval) -> String?
@@ -222,16 +224,18 @@ public enum AccessibilityLookup {
     public static let defaultBudget: TimeInterval = 0.045
     public static let minCallTimeout: TimeInterval = 0.003
     public static let maxClimbDepth = 8
+    /// Chrome's page answered within 6 ms in every measurement.
+    public static let pageAnswerTime: TimeInterval = 0.010
 
     public static func elementAt<R: AXNodeReading>(
         _ point: Point,
         reader: R,
         budget: TimeInterval = defaultBudget,
-        clock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        clock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        pause: @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) -> Element? {
         let deadline = clock() + budget
-        guard let hitTimeout = remainingBudget(until: deadline, clock: clock),
-              let hitID = reader.hitTest(at: point, timeout: hitTimeout) else {
+        guard let hitID = settledHit(at: point, reader: reader, deadline: deadline, clock: clock, pause: pause) else {
             return nil
         }
         guard let snapTimeout = remainingBudget(until: deadline, clock: clock),
@@ -308,6 +312,34 @@ public enum AccessibilityLookup {
         }
 
         return bestElement
+    }
+
+    /// Asked about a new place, Chrome first answers with the element it found last time, if that also
+    /// covers the place, and only then asks the page. After a look at the middle of a page, a button in
+    /// it is reported as the group around it. So its first answer only sets it going and is never used:
+    /// an action would be judged by the wrong name. Nil when the page has no time left to answer.
+    private static func settledHit<R: AXNodeReading>(
+        at point: Point,
+        reader: R,
+        deadline: TimeInterval,
+        clock: @Sendable () -> TimeInterval,
+        pause: @Sendable (TimeInterval) -> Void
+    ) -> R.NodeID? {
+        guard let timeout = remainingBudget(until: deadline, clock: clock),
+              let first = reader.hitTest(at: point, timeout: timeout),
+              let checkTimeout = remainingBudget(until: deadline, clock: clock) else { return nil }
+        guard reader.answersFromMemory(first, timeout: checkTimeout) else { return first }
+
+        guard clock() + pageAnswerTime < deadline else { return nil }
+        pause(pageAnswerTime)
+        guard let secondTimeout = remainingBudget(until: deadline, clock: clock),
+              let second = reader.hitTest(at: point, timeout: secondTimeout) else { return nil }
+        // The same again is either right or a page that is still busy. Give it more time if there is
+        // enough left to read the element afterwards.
+        guard second == first, deadline - clock() > pageAnswerTime * 2 else { return second }
+        pause(pageAnswerTime)
+        guard let lastTimeout = remainingBudget(until: deadline, clock: clock) else { return nil }
+        return reader.hitTest(at: point, timeout: lastTimeout)
     }
 
     public static func focusedElement<R: AXNodeReading>(
@@ -593,6 +625,14 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit)
         guard status == .success, let hit else { return nil }
         return AXElementRef(element: control(in: hit, at: point, until: start + timeout * 0.7))
+    }
+
+    func answersFromMemory(_ node: AXElementRef, timeout: TimeInterval) -> Bool {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        var id: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(node.element, "ChromeAXNodeId" as CFString, &id)
+        // No answer in time says nothing about what it is, so do not rely on it either.
+        return status == .success || status == .cannotComplete
     }
 
     /// Of an open or save panel only the panel itself is found, so look for the control in it.

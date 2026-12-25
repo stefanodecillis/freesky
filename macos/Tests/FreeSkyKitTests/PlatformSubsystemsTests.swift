@@ -1074,6 +1074,65 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertFalse(finalAudioActive, "Microphone must end stopped after start_input -> stop_input")
     }
 
+    /// Chrome's first answer about a new place is the element of the last one.
+    func testAPageIsAskedAgainBeforeItsAnswerIsBelieved() {
+        final class Page: AXNodeReading, @unchecked Sendable {
+            var time: TimeInterval = 100
+            var isPage = true
+            /// How long the page needs to say what is really there.
+            var answerTime: TimeInterval = 0.006
+            var lookupCost: TimeInterval = 0.001
+            var asked: TimeInterval?
+            var looks = 0
+
+            func hitTest(at point: Point, timeout: TimeInterval) -> String? {
+                looks += 1
+                time += lookupCost
+                guard isPage else { return "button" }
+                defer { asked = asked ?? time }
+                return asked.map { time - $0 >= answerTime } == true ? "button" : "group"
+            }
+
+            func answersFromMemory(_ node: String, timeout: TimeInterval) -> Bool { isPage }
+            func focusedNode(timeout: TimeInterval) -> String? { nil }
+            func readSnapshot(of node: String, timeout: TimeInterval) -> AXNodeSnapshot<String>? {
+                node == "button"
+                    ? AXNodeSnapshot(id: node, role: "AXButton", title: "Delete account")
+                    : AXNodeSnapshot(id: node, role: "AXGroup")
+            }
+            func readStaticTextValue(of node: String, timeout: TimeInterval) -> String? { nil }
+            func readLabelText(of node: String, timeout: TimeInterval) -> String? { nil }
+            func readLinkedLabelElements(of node: String, timeout: TimeInterval) -> [String] { [] }
+        }
+        func look(_ page: Page) -> Element? {
+            AccessibilityLookup.elementAt(
+                Point(x: 1, y: 1), reader: page, clock: { page.time }, pause: { page.time += $0 }
+            )
+        }
+
+        let page = Page()
+        XCTAssertEqual(look(page)?.name, "Delete account")
+        XCTAssertEqual(page.looks, 2)
+
+        let slow = Page()
+        slow.answerTime = 0.018
+        XCTAssertEqual(look(slow)?.name, "Delete account")
+        XCTAssertEqual(slow.looks, 3)
+
+        // No time to ask again: no answer rather than a wrong one. The core asks once more, and by then it is known.
+        let busy = Page()
+        busy.lookupCost = 0.038
+        XCTAssertNil(look(busy))
+        busy.lookupCost = 0.001
+        XCTAssertEqual(look(busy)?.name, "Delete account")
+
+        // Everything else knows at once.
+        let native = Page()
+        native.isPage = false
+        XCTAssertEqual(look(native)?.name, "Delete account")
+        XCTAssertEqual(native.looks, 1)
+    }
+
     func testAccessibilityLookupBatchedClimbingAndSingleDeadline() throws {
         final class FakeClock: @unchecked Sendable {
             private let lock = NSLock()
@@ -1104,6 +1163,8 @@ final class PlatformSubsystemsTests: XCTestCase {
                 }
                 return lock.withLock { hitTarget }
             }
+
+            func answersFromMemory(_ node: String, timeout: TimeInterval) -> Bool { false }
 
             func focusedNode(timeout: TimeInterval) -> String? { nil }
 
