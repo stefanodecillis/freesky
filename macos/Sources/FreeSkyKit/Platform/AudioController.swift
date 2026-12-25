@@ -250,7 +250,8 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
         self.permission = permission
         self.clock = clock
         driver.onConfigurationChange { [weak self] in
-            self?.recoveryQueue.async { self?.recover() }
+            guard let self else { return }
+            recoveryQueue.async { [weak self] in self?.recover() }
         }
     }
 
