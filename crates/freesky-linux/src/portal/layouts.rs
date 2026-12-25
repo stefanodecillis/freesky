@@ -31,7 +31,7 @@ impl Layouts {
             return group;
         }
         let group = match self.desktop {
-            Desktop::Gnome => {
+            Desktop::Gnome { .. } => {
                 let source = tokio::task::spawn_blocking(gnome_source).await.ok().flatten();
                 source.and_then(|(layout_name, variant)| layout.group_of(&layout_name, &variant))
             }

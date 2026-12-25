@@ -1,12 +1,12 @@
 //! GNOME and KDE Plasma: one portal session that both sees the screen and controls it.
 //!
-//! Input goes through the portal's Notify methods rather than libei. Both reach the
-//! compositor equally fast (see the numbers in `docs/linux.md`), and on GNOME 48 and
-//! Plasma 6.3 neither can type a character that is missing from the user's layout nor
-//! say which layout is active, so libei would add a protocol and solve nothing.
+//! Input goes over libei and not through the portal's Notify methods, because on GNOME 48
+//! those cannot reach all of a scaled display: the portal refuses positions outside the
+//! logical size, and Mutter then divides what is left by the scale.
 
 mod clipboard;
 mod data_control;
+mod eis;
 mod layouts;
 mod session;
 mod stream;
@@ -31,10 +31,21 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Desktop {
-    Gnome,
+    Gnome {
+        major: u32,
+    },
     Kde,
     /// Some other desktop with a complete portal.
     Other,
+}
+
+impl Desktop {
+    /// Whether the screen cast may say where the pointer is. Up to version 48, Mutter
+    /// then sends the pointer alone first and counts that against the picture's rate
+    /// limit, so that the last change on a screen may never be shown.
+    fn reports_cursor(self) -> bool {
+        !matches!(self, Self::Gnome { major: ..=48 })
+    }
 }
 
 pub struct Portal {

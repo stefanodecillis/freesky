@@ -68,12 +68,15 @@ impl Reads {
         }
     }
 
-    /// Clipboard managers, and Mutter itself, read a new clipboard at once. Those reads
-    /// are let pass, so that the next one is the application's.
-    pub async fn settle(&self) {
-        let before = *self.sender.borrow();
+    pub fn count(&self) -> u64 {
+        *self.sender.borrow()
+    }
+
+    /// Lets the reads of clipboard managers pass, so that the next one is the
+    /// application's. `before` is the count from before the offer.
+    pub async fn settle(&self, before: u64, wait: Duration) {
         let mut receiver = self.sender.subscribe();
-        let _ = tokio::time::timeout(Duration::from_millis(30), receiver.wait_for(|count| *count > before)).await;
+        let _ = tokio::time::timeout(wait, receiver.wait_for(|count| *count > before)).await;
         *self.seen.lock().unwrap() = *self.sender.borrow();
     }
 
@@ -212,8 +215,11 @@ impl Clipboard for PortalClipboard {
             }
             self.state.lock().unwrap().saved = Some(saved);
         }
+        let before = self.reads.count();
         self.serve(text_contents(text)).await?;
-        self.reads.settle().await;
+        // Mutter keeps a copy of every new clipboard and always reads it first, however
+        // busy it is.
+        self.reads.settle(before, Duration::from_secs(1)).await;
         Ok(())
     }
 
@@ -256,7 +262,7 @@ mod tests {
     async fn a_clipboard_managers_read_is_not_the_applications() {
         let reads = Reads::default();
         reads.add("text/plain");
-        reads.settle().await;
+        reads.settle(0, Duration::from_secs(9)).await;
         assert!(!reads.wait(Duration::from_millis(20)).await);
         reads.add(DO_NOT_KEEP.0);
         assert!(!reads.wait(Duration::from_millis(20)).await, "only looking whether to keep it");

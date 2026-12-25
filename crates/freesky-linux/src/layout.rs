@@ -24,8 +24,11 @@ impl Output {
         if self.bounds.w <= 0.0 || width == 0 {
             return 1.0;
         }
-        // Logical sizes are rounded to whole units, scales are multiples of 1/120.
-        (f64::from(width) / self.bounds.w * 120.0).round() / 120.0
+        let exact = f64::from(width) / self.bounds.w;
+        // Logical sizes are rounded to whole units, so 1280 pixels at 1.5 are 853 wide.
+        // Most scales are multiples of 1/120, but GNOME also uses ones that are not.
+        let nice = (exact * 120.0).round() / 120.0;
+        if (f64::from(width) / nice - self.bounds.w).abs() < 1.0 { nice } else { exact }
     }
 }
 
@@ -111,6 +114,7 @@ mod tests {
     fn fractional_scale_survives_rounded_logical_sizes() {
         assert_eq!(output(1, Rect::new(0.0, 0.0, 853.0, 533.0), (1280, 800), 0).scale(), 1.5);
         assert_eq!(output(1, Rect::new(0.0, 0.0, 1536.0, 864.0), (1920, 1080), 0).scale(), 1.25);
+        assert_eq!(output(1, Rect::new(0.0, 0.0, 856.0, 535.0), (1280, 800), 0).scale(), 1280.0 / 856.0);
         assert_eq!(output(1, Rect::new(0.0, 0.0, 800.0, 1280.0), (1280, 800), 1).scale(), 1.0);
     }
 

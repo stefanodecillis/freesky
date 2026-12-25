@@ -103,8 +103,8 @@ impl LinuxPlatform {
                 };
                 let shell = version("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "ShellVersion").await;
                 if let Some(version) = shell {
-                    let major = version.split('.').next().unwrap_or_default().to_owned();
-                    (format!("GNOME {major} (Wayland)"), None, Some(Desktop::Gnome))
+                    let major = version.split('.').next().and_then(|major| major.parse().ok()).unwrap_or(0);
+                    (format!("GNOME {major} (Wayland)"), None, Some(Desktop::Gnome { major }))
                 } else if let Some(version) = kwin_version(bus.as_ref()).await {
                     if let Some(bus) = &bus {
                         kwin = Kwin::connect(bus).await.ok().map(Arc::new);
@@ -128,7 +128,7 @@ impl LinuxPlatform {
         };
         let capabilities = Capabilities {
             desktop: name,
-            // A portal session reports the pointer with every frame.
+            // GNOME counts idle time, Plasma reports the pointer with every frame.
             detects_takeover: keyboard && pointer || wayland.notices_activity || desktop.is_some(),
             global_escape: keyboard,
             hides_own_windows: false,
@@ -179,7 +179,7 @@ impl LinuxPlatform {
     async fn primary(&self) -> Option<String> {
         match self.desktop? {
             Desktop::Kde => self.kwin.as_ref()?.primary(),
-            Desktop::Gnome => gnome_primary(self.bus.as_ref()?).await,
+            Desktop::Gnome { .. } => gnome_primary(self.bus.as_ref()?).await,
             Desktop::Other => None,
         }
     }
@@ -415,7 +415,7 @@ impl Platform for LinuxPlatform {
                 devices.watch(self.takeover.clone(), self.stop.clone());
             }
             if !complete
-                && self.desktop == Some(Desktop::Gnome)
+                && matches!(self.desktop, Some(Desktop::Gnome { .. }))
                 && let (Some(bus), Ok(runtime)) = (self.bus.clone(), tokio::runtime::Handle::try_current())
             {
                 runtime.spawn(watch_gnome(bus, self.takeover.clone(), self.stop.clone()));

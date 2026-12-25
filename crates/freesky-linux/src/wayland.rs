@@ -1,9 +1,8 @@
-//! One Wayland connection for everything but capture: displays, the user's keymap,
-//! activity notices, activation tokens, and FreeSky's virtual devices on wlroots.
+//! One Wayland connection for everything but capture: displays, activity notices,
+//! activation tokens, and FreeSky's virtual devices on wlroots.
 
 use std::{
     collections::{BTreeMap, HashMap},
-    os::fd::AsFd,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -18,7 +17,6 @@ use wayland_client::{
     globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_callback::{self, WlCallback},
-        wl_keyboard::{self, WlKeyboard},
         wl_output::{self, WlOutput},
         wl_registry::{self, WlRegistry},
         wl_seat::{self, WlSeat},
@@ -49,7 +47,6 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 
 use crate::{
     error::{Context, Result, lost, unsupported},
-    keys::UserLayout,
     layout::{self, Output},
     takeover::Takeover,
 };
@@ -57,13 +54,11 @@ use crate::{
 /// Read by callers, written by the thread that receives events.
 struct Shared {
     outputs: Mutex<BTreeMap<u32, Output>>,
-    user_layout: Mutex<Option<Arc<UserLayout>>>,
     takeover: Arc<Takeover>,
     /// Injections the compositor has not confirmed yet. Activity it reports in the
     /// meantime is ours, because it answers one connection strictly in order.
     unconfirmed: AtomicUsize,
-    has_pointer: AtomicBool,
-    has_keyboard: AtomicBool,
+    has_input_devices: AtomicBool,
     closing: AtomicBool,
     dead: AtomicBool,
 }
@@ -88,22 +83,16 @@ impl Wayland {
         let qh = queue.handle();
         let shared = Arc::new(Shared {
             outputs: Mutex::default(),
-            user_layout: Mutex::default(),
             takeover,
             unconfirmed: AtomicUsize::new(0),
-            has_pointer: AtomicBool::new(false),
-            has_keyboard: AtomicBool::new(false),
+            has_input_devices: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             dead: AtomicBool::new(false),
         });
         let seat: WlSeat =
             globals.bind(&qh, 1..=7, ()).map_err(|_| unsupported("this compositor has no input seat"))?;
-        let mut state = State {
-            shared: shared.clone(),
-            xdg_outputs: globals.bind(&qh, 1..=3, ()).ok(),
-            outputs: HashMap::new(),
-            keyboard: None,
-        };
+        let mut state =
+            State { shared: shared.clone(), xdg_outputs: globals.bind(&qh, 1..=3, ()).ok(), outputs: HashMap::new() };
         let registry = globals.registry();
         for global in globals.contents().clone_list() {
             if global.interface == WlOutput::interface().name {
@@ -155,17 +144,9 @@ impl Wayland {
         self.shared.outputs.lock().unwrap().values().map(|output| output.bounds).collect()
     }
 
-    /// Whether applications know of a pointer. Without a mouse there is none at first.
-    pub fn has_pointer(&self) -> bool {
-        self.shared.has_pointer.load(Ordering::SeqCst)
-    }
-
-    pub fn has_keyboard(&self) -> bool {
-        self.shared.has_keyboard.load(Ordering::SeqCst)
-    }
-
-    pub fn user_layout(&self) -> Option<Arc<UserLayout>> {
-        self.shared.user_layout.lock().unwrap().clone()
+    /// Whether applications know of a pointer and a keyboard.
+    pub fn has_input_devices(&self) -> bool {
+        self.shared.has_input_devices.load(Ordering::SeqCst)
     }
 
     /// FreeSky's own pointer and keyboard, where the compositor allows them.
@@ -238,7 +219,6 @@ pub struct State {
     shared: Arc<Shared>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
     outputs: HashMap<u32, (WlOutput, Option<ZxdgOutputV1>, Output)>,
-    keyboard: Option<WlKeyboard>,
 }
 
 impl State {
@@ -339,37 +319,15 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
 }
 
 impl Dispatch<WlSeat, ()> for State {
-    fn event(state: &mut Self, seat: &WlSeat, event: wl_seat::Event, (): &(), _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(state: &mut Self, _: &WlSeat, event: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {
         let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event else { return };
-        state.shared.has_pointer.store(has.contains(wl_seat::Capability::Pointer), Ordering::SeqCst);
-        let keyboard = has.contains(wl_seat::Capability::Keyboard);
-        state.shared.has_keyboard.store(keyboard, Ordering::SeqCst);
-        if !keyboard {
-            state.keyboard = None;
-        } else if state.keyboard.is_none() {
-            state.keyboard = Some(seat.get_keyboard(qh, ()));
-        }
+        let both = wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard;
+        state.shared.has_input_devices.store(has.contains(both), Ordering::SeqCst);
     }
 }
 
-impl Dispatch<WlKeyboard, ()> for State {
-    fn event(
-        state: &mut Self,
-        _: &WlKeyboard,
-        event: wl_keyboard::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_keyboard::Event::Keymap { format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1), fd, size } = event
-            && let Some(text) = read_keymap(fd.as_fd(), size as usize)
-        {
-            *state.shared.user_layout.lock().unwrap() = UserLayout::parse(&text).map(Arc::new);
-        }
-    }
-}
-
-fn read_keymap(fd: std::os::fd::BorrowedFd, size: usize) -> Option<String> {
+/// The text of a keymap another program shares.
+pub fn read_keymap(fd: std::os::fd::BorrowedFd, size: usize) -> Option<String> {
     let mut bytes = vec![0; size];
     let mut read = 0;
     // The descriptor is shared with other clients, so its position cannot be trusted.

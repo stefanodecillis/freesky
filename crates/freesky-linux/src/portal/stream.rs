@@ -1,7 +1,8 @@
 //! Reading the screen casts a portal session offers, over PipeWire.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
+    collections::HashMap,
     os::fd::OwnedFd,
     rc::Rc,
     sync::Arc,
@@ -16,7 +17,7 @@ use pw::{
         self,
         buffer::{
             ChunkFlags, DataType,
-            meta::{MetaCursor, MetaVideoCrop, MetaVideoTransform},
+            meta::{MetaCursor, MetaHeader, MetaVideoCrop, MetaVideoTransform},
         },
         param::{
             ParamType,
@@ -66,8 +67,38 @@ struct Reading {
     format: VideoInfoRaw,
     seq: u64,
     cursor: Option<Point>,
-    /// A picture was kept back, so another is needed once the reason is gone.
-    withheld: Rc<RefCell<bool>>,
+    /// The number of the last buffer, pictures or not.
+    last: Option<u64>,
+    owed: Rc<RefCell<Owed>>,
+}
+
+/// Whether a picture is missing. Compositors send one only when something changes, so
+/// one that got lost, or that we kept back, would leave an old picture standing.
+#[derive(Default)]
+struct Owed {
+    since: Option<Instant>,
+    tries: u32,
+}
+
+impl Owed {
+    fn missing(&mut self, now: Instant) {
+        self.since.get_or_insert(now);
+    }
+
+    fn settled(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether to ask again. Patiently, since a display that is asleep sends nothing.
+    fn ask(&mut self, now: Instant) -> bool {
+        let patience = Duration::from_millis(200 << self.tries.min(5));
+        let due = self.since.is_some_and(|since| now.duration_since(since) >= patience);
+        if due {
+            self.since = Some(now);
+            self.tries += 1;
+        }
+        due
+    }
 }
 
 impl Reader {
@@ -146,20 +177,25 @@ fn run(
             },
         )?;
         let (node, fps) = (cast.node, capture_rate(cast.refresh, max_fps));
-        let withheld = Rc::new(RefCell::new(false));
+        let owed = Rc::new(RefCell::new(Owed::default()));
         let reading = Reading {
             cast,
             shared: shared.clone(),
             format: VideoInfoRaw::new(),
             seq: 0,
             cursor: None,
-            withheld: withheld.clone(),
+            last: None,
+            owed: owed.clone(),
         };
         let listener = stream
             .add_local_listener_with_user_data(reading)
             .state_changed({
                 let quit = quit.clone();
-                move |_, _, old, new| {
+                move |_, reading, old, new| {
+                    if new == StreamState::Streaming {
+                        reading.last = None;
+                        reading.owed.borrow_mut().missing(Instant::now());
+                    }
                     // The compositor ended the cast: the session is over for us.
                     if matches!(new, StreamState::Error(_))
                         || (new == StreamState::Unconnected && old != StreamState::Unconnected)
@@ -187,19 +223,18 @@ fn run(
             StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
             &mut params,
         )?;
-        streams.push((stream, listener, withheld));
+        streams.push((stream, listener, owed));
     }
     let _ = ready.send(Ok(()));
 
     // Restarting a stream makes the compositor send a whole picture again.
-    let restart: Vec<_> = streams.iter().map(|(stream, _, withheld)| (stream.clone(), withheld.clone())).collect();
+    let restart: Vec<_> = streams.iter().map(|(stream, _, owed)| (stream.clone(), owed.clone())).collect();
     let timer = main_loop.loop_().add_timer(move |_| {
         if shared.sink.is_closed() {
             return quit();
         }
-        for (stream, withheld) in &restart {
-            if *withheld.borrow() && shared.scene.excluded().is_some() {
-                *withheld.borrow_mut() = false;
+        for (stream, owed) in &restart {
+            if shared.scene.excluded().is_some() && owed.borrow_mut().ask(Instant::now()) {
                 let _ = stream.set_active(false);
                 let _ = stream.set_active(true);
             }
@@ -213,8 +248,9 @@ fn run(
 
 impl Reading {
     fn process(&mut self, stream: &Stream) {
-        // Only the newest buffer matters, but every one has the pointer in it.
+        // Only the newest picture matters, but every buffer has the pointer in it.
         let mut newest = None;
+        let mut lost = false;
         while let Some(buffer) = stream.dequeue_buffer() {
             self.follow_cursor(&buffer);
             let has_picture = |buffer: &mut pw::buffer::Buffer| {
@@ -222,10 +258,17 @@ impl Reading {
                     data.chunk().size() > 0 && !data.chunk().flags().contains(ChunkFlags::CORRUPTED)
                 })
             };
+            if let Some(number) = buffer.find_meta::<MetaHeader>().map(MetaHeader::seq) {
+                lost |= self.last.replace(number).is_some_and(|last| number > last + 1);
+            }
             let mut buffer = buffer;
             if has_picture(&mut buffer) {
                 newest = Some(buffer);
+                lost = false;
             }
+        }
+        if lost {
+            self.owed.borrow_mut().missing(Instant::now());
         }
         if let Some(mut buffer) = newest {
             self.deliver(&mut buffer);
@@ -267,7 +310,7 @@ impl Reading {
             .map(|region| (region.position(), region.size()));
         let transform = buffer.find_meta::<MetaVideoTransform>().map_or(0, |meta| meta.as_raw().transform);
         let Some(excluded) = self.shared.scene.excluded() else {
-            *self.withheld.borrow_mut() = true;
+            self.owed.borrow_mut().missing(captured_at);
             return;
         };
         let Some(data) = buffer.datas_mut().first_mut() else { return };
@@ -286,6 +329,7 @@ impl Reading {
         let scale = f64::from(shown) / bounds.w;
         let blank: Vec<_> = excluded.iter().map(|area| PixelRect::covering(*area, bounds, scale)).collect();
         let Some(upright) = self.shared.pool.borrow_mut().copy(self.cast.display, &picture, &blank) else { return };
+        self.owed.borrow_mut().settled();
         self.seq += 1;
         self.shared.sink.push(Frame {
             display: self.cast.display,
@@ -299,6 +343,69 @@ impl Reading {
             cursor: self.cursor,
         });
     }
+}
+
+/// The names of the nodes a portal session shares.
+pub fn node_names(fd: OwnedFd) -> HashMap<u32, String> {
+    let names = Rc::new(RefCell::new(HashMap::new()));
+    // Nothing found is an answer too: the caller decides what to do without names.
+    let _ = collect_names(fd, &names);
+    names.take()
+}
+
+fn collect_names(fd: OwnedFd, names: &Rc<RefCell<HashMap<u32, String>>>) -> std::result::Result<(), pw::Error> {
+    pw::init();
+    let main_loop = pw::main_loop::MainLoopRc::new(None)?;
+    let context = pw::context::ContextRc::new(&main_loop, None)?;
+    let core = context.connect_fd_rc(fd, None)?;
+    let registry = core.get_registry_rc()?;
+    let nodes = Rc::new(RefCell::new(Vec::new()));
+    let _found = registry
+        .add_listener_local()
+        .global({
+            let (registry, nodes, names) = (registry.downgrade(), nodes.clone(), names.clone());
+            move |object| {
+                let Some(registry) = registry.upgrade() else { return };
+                if object.type_ != pw::types::ObjectType::Node {
+                    return;
+                }
+                let (id, names) = (object.id, names.clone());
+                let Ok(node) = registry.bind::<pw::node::Node, _>(object) else { return };
+                let listener = node
+                    .add_listener_local()
+                    .info(move |info| {
+                        if let Some(name) = info.props().and_then(|props| props.get(*pw::keys::MEDIA_NAME)) {
+                            names.borrow_mut().insert(id, name.to_owned());
+                        }
+                    })
+                    .register();
+                nodes.borrow_mut().push((node, listener));
+            }
+        })
+        .register();
+    // One round trip lists the nodes, the second their properties.
+    let rounds = Cell::new(0);
+    let _done = core
+        .add_listener_local()
+        .done({
+            let (main_loop, core) = (main_loop.clone(), core.downgrade());
+            move |_, _| {
+                rounds.set(rounds.get() + 1);
+                match core.upgrade() {
+                    Some(core) if rounds.get() < 3 => drop(core.sync(rounds.get())),
+                    _ => main_loop.quit(),
+                }
+            }
+        })
+        .register();
+    core.sync(0)?;
+    let timer = main_loop.loop_().add_timer({
+        let main_loop = main_loop.clone();
+        move |_| main_loop.quit()
+    });
+    timer.update_timer(Some(Duration::from_secs(2)), None).into_result()?;
+    main_loop.run();
+    Ok(())
 }
 
 fn serialise(object: pod::Object) -> Vec<u8> {
@@ -382,7 +489,25 @@ fn update_buffers(stream: &Stream) -> std::result::Result<(), pw::Error> {
     let cursor = meta(sys::SPA_META_Cursor, cursor_size);
     let crop = meta(sys::SPA_META_VideoCrop, Value::Int(size_of::<sys::spa_meta_region>() as i32));
     let turn = meta(sys::SPA_META_VideoTransform, Value::Int(size_of::<sys::spa_meta_videotransform>() as i32));
-    let all = [buffers, cursor, crop, turn];
+    let header = meta(sys::SPA_META_Header, Value::Int(size_of::<sys::spa_meta_header>() as i32));
+    let all = [buffers, header, cursor, crop, turn];
     let mut params: Vec<&Pod> = all.iter().filter_map(|bytes| Pod::from_bytes(bytes)).collect();
     stream.update_params(&mut params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_picture_is_asked_for_ever_more_patiently() {
+        let (mut owed, start) = (Owed::default(), Instant::now());
+        assert!(!owed.ask(start + Duration::from_secs(9)), "nothing is missing");
+        owed.missing(start);
+        let asked: Vec<u32> = (0..600).filter(|n| owed.ask(start + Duration::from_millis(100) * *n)).collect();
+        assert_eq!(asked[..4], [2, 6, 14, 30]);
+        assert!(asked.len() < 16, "not all the time: {}", asked.len());
+        owed.settled();
+        assert!(!owed.ask(start + Duration::from_secs(99)));
+    }
 }

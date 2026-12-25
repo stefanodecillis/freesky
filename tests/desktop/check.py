@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks FreeSky's real effects inside the running session.
 
-    check.py SUITE...
+    check.py SUITE...        see SUITES below
 
 Run it through one of the session scripts, for example:
     scripts/dev.sh tests/desktop/sway.sh tests/desktop/check.py input
@@ -93,9 +93,9 @@ class Target:
         self.process = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
         )
-        self.origin = (0, 0)
         ready = until("the target window", lambda: self.events("ready"), 20)[-1]
-        self.size = ready["size"]
+        self.origin = ready["origin"]
+        self.scale = ready["scale"]
 
     def events(self, *kinds, since=0):
         with open(self.path) as log:
@@ -122,8 +122,13 @@ def near(color, wanted, slack=12):
     return all(abs(a - b) <= slack for a, b in zip(color[:3], wanted))
 
 
-def display_of(probe, index=0):
-    return probe("displays")[index]
+def keep(probe, display):
+    """Saves what was captured where a person can look at it. These are test windows only."""
+    folder = os.environ.get("FREESKY_KEEP")
+    image, info = probe.picture(display["id"])
+    if folder:
+        image.save(os.path.join(folder, f"{DESKTOP}-{info['display']}.png"))
+    return info
 
 
 def pixel(probe, display, x, y):
@@ -224,9 +229,9 @@ def check_release_all(probe, target):
 
 def check_colours(probe, target):
     """captured pixels show the right colour in the right place"""
-    display = display_of(probe)
+    display = next(d for d in probe("displays") if [d["bounds"]["x"], d["bounds"]["y"]] == target.origin)
     x, y = map(float, target.place("swatch").split())
-    until("red", lambda: near(pixel(probe, display, x, y), (255, 0, 0)))
+    until("red", lambda: near(pixel(probe, display, x, y), (255, 0, 0)), seen=lambda: keep(probe, display))
     for dx, dy, wanted in ((-48, -28, (255, 0, 0)), (48, 28, (255, 0, 0)), (-54, 0, (0x1E, 0x6F, 0xD9)),
                            (0, 34, (0x1E, 0x6F, 0xD9))):
         found = pixel(probe, display, x + dx, y + dy)
@@ -305,7 +310,45 @@ def check_foreign_input(probe, target):
         other.close()
 
 
+def check_displays(probe, _):
+    """every display is where it should be, at its scale, and works"""
+    count = int(os.environ.get("FREESKY_TEST_OUTPUTS", 1))
+    scale = float(os.environ.get("FREESKY_TEST_SCALE", 1))
+    displays = probe("displays")
+    note([(d["name"], d["bounds"], d["scale"], d["primary"]) for d in displays])
+    assert len(displays) == count and sum(d["primary"] for d in displays) == 1
+    assert all(abs(d["scale"] - scale) < 0.005 for d in displays)
+    probe("watch")
+    probe("activity")
+    for index in range(count):
+        target = Target("--monitor", str(index))
+        try:
+            time.sleep(0.5)
+            display = next(d for d in displays if [d["bounds"]["x"], d["bounds"]["y"]] == target.origin)
+            image, _ = probe.picture(display["id"])
+            assert abs(image.width - display["bounds"]["w"] * scale) <= 2, (image.size, display)
+            for check in (check_click, check_drag, check_colours, check_text):
+                check(probe, target)
+            check_corners(probe, target)
+        finally:
+            target.close()
+            time.sleep(0.3)
+    seen = probe("activity")
+    assert seen == [], f"our own input was taken for a person: {seen}"
+
+
+def check_corners(probe, target):
+    """the pointer lands exactly where it was sent"""
+    width, height = target.events("ready")[-1]["size"]
+    for x, y in ((3, 3), (width - 4, 5), (width - 4, height - 4), (5, height - 4), (width / 2 + 0.4, height / 2)):
+        mark = target.mark()
+        probe(f"move {target.origin[0] + x} {target.origin[1] + y}")
+        seen = until("motion", lambda: target.events("motion", since=mark))[-1]
+        assert abs(seen["x"] - x) <= 1.01 and abs(seen["y"] - y) <= 1.01, (x, y, seen)
+
+
 SUITES = {
+    "displays": [check_displays],
     "input": [check_click, check_text, check_shortcut, check_double_click, check_right_click, check_drag, check_scroll,
               check_release_all],
     "capture": [check_colours, check_rate, check_latency],
@@ -337,9 +380,9 @@ def main():
     print(probe("info")["capabilities"], flush=True)
     agree()
     probe("capture 30")
-    target = Target()
+    target = Target() if sys.argv[1:] != ["displays"] else None
     time.sleep(0.5)
-    for name in sys.argv[1:] or SUITES:
+    for name in sys.argv[1:]:
         for check in SUITES[name]:
             try:
                 check(probe, target)
@@ -350,7 +393,8 @@ def main():
                 if not isinstance(error, AssertionError):
                     traceback.print_exc()
                 probe.ask("release")
-    target.close()
+    if target:
+        target.close()
     probe.close()
     print(f"{failures} failed" if failures else "all passed", flush=True)
     sys.exit(bool(failures))

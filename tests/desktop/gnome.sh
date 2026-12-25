@@ -15,10 +15,18 @@ export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/sys/bus
 exec dbus-run-session -- bash -c '
   exec 3>&1 4>&2 >/tmp/session.log 2>&1
   pipewire & wireplumber &
-  gnome-shell --headless --wayland --no-x11 --virtual-monitor "${FREESKY_TEST_SIZE:-1280x800}" >/tmp/shell.log 2>&1 &
+  monitors=() layout=(--primary)
+  for ((n = 0; n < ${FREESKY_TEST_OUTPUTS:-1}; n++)); do
+    monitors+=(--virtual-monitor "${FREESKY_TEST_SIZE:-1280x800}")
+    layout=("${layout[@]}" --monitor "Meta-$n" --scale "${FREESKY_TEST_SCALE:-1}" --transform "${FREESKY_TEST_TRANSFORM:-normal}")
+    ((n + 1 == ${FREESKY_TEST_OUTPUTS:-1})) || layout+=(--logical-monitor --right-of "Meta-$n")
+  done
+  gsettings set org.gnome.mutter experimental-features "[\"scale-monitor-framebuffer\"]"
+  gnome-shell --headless --wayland --no-x11 "${monitors[@]}" >/tmp/shell.log 2>&1 &
   export WAYLAND_DISPLAY=wayland-0
   for _ in $(seq 100); do [[ -S $XDG_RUNTIME_DIR/wayland-0 ]] && busctl --user status org.gnome.Shell && break; sleep 0.1; done
   dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+  [[ ${FREESKY_TEST_SCALE:-1}${FREESKY_TEST_TRANSFORM:-} == 1 ]] || gdctl set --logical-monitor "${layout[@]}"
   # Something asks for the portals while the shell is still starting, and a portal that
   # finds no usable display then stays useless. Start over until it is complete.
   gnome_portal() { busctl --user introspect org.freedesktop.impl.portal.desktop.gnome /org/freedesktop/portal/desktop; }

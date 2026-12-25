@@ -132,7 +132,9 @@ def activate(app):
             for name, widget in widgets.items():
                 ok, box = widget.compute_bounds(window)
                 places[name] = [box.get_x() + box.get_width() / 2, box.get_y() + box.get_height() / 2]
-            write("ready", size=size, places=places, scale=window.get_surface().get_scale())
+            surface = window.get_surface()
+            area = surface.get_display().get_monitor_at_surface(surface).get_geometry()
+            write("ready", size=size, places=places, origin=[area.x, area.y], scale=surface.get_scale())
         return True
 
     GLib.timeout_add(150, report)

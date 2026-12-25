@@ -131,8 +131,10 @@ macro_rules! data_control {
                         let contents = self.read_current().await;
                         *self.saved.lock().unwrap() = Some(contents);
                     }
+                    let before = self.shared.reads.count();
                     self.serve(text_contents(text))?;
-                    self.shared.reads.settle().await;
+                    // Klipper is told not to read it. Others get a moment to.
+                    self.shared.reads.settle(before, Duration::from_millis(30)).await;
                     Ok(())
                 }
 

@@ -78,7 +78,7 @@ impl Pool {
         free.retain(|buffer| buffer.len() == len);
         match free.iter().position(|buffer| Arc::strong_count(buffer) == 1) {
             Some(index) => free.swap_remove(index),
-            None => std::iter::repeat_n(0, len).collect(),
+            None => vec![0; len].into(),
         }
     }
 
