@@ -102,6 +102,8 @@ pub(crate) struct Run {
     pub moved: Mutex<Option<Point>>,
     /// Approved, but not carried out because the focus moved while the user answered.
     pub grant: Mutex<Option<(String, Risk, Instant)>>,
+    /// The model wanted to finish early and was told to go on. It has not acted since.
+    pub sent_on: AtomicBool,
     /// The user knows that the provider is taking its time.
     pub told_waiting: AtomicBool,
 }
@@ -475,10 +477,17 @@ impl Run {
                 }
                 return self.shared.store.remember(&note).map(|()| "Remembered.".into());
             }
-            Step::Finish(_) if !acted.inputs.is_empty() => {
+            Step::Finish { .. } if !acted.inputs.is_empty() => {
                 return Err("Not yet: look at the screen after your last action first, then finish.".into());
             }
-            Step::Finish(summary) => {
+            // Once. After that it has either gone on or knows why it cannot.
+            Step::Finish { left: Some(left), .. } if !self.sent_on.swap(true, Ordering::Relaxed) => {
+                return Err(format!(
+                    "Not finished: you say this is left: {left}. Go on with it now. If it cannot be done, call finish again \
+                     and say why in the summary."
+                ));
+            }
+            Step::Finish { summary, .. } => {
                 acted.end = Some(End::Finished { summary, usage: Usage::default() });
                 return Ok("The task has ended.".into());
             }
@@ -489,6 +498,7 @@ impl Run {
         self.report(Report::Progress(summary));
         if action.is_input() {
             acted.inputs.push(action.clone());
+            self.sent_on.store(false, Ordering::Relaxed);
         }
         let is_input = action.is_input();
         let (outcome, detail) = self.carry_out(action, why.as_deref(), declared, screens, halt, acted).await;

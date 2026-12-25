@@ -66,6 +66,11 @@ TASKS = {
     "spoken": Task("In the customer record window, please enter the city Oslo, and then press save.",
                    lambda log, run, out: saved(log, city="Oslo") or only(log, "save")
                    or (None if any(e.get("microphone") for e in run) else "the microphone was never on"), spoken=True),
+    # Two things in one sentence, and a name as speech recognition writes it.
+    "chain": Task("Open the Calculadder and work out 12 times 12, then write the result into the open text editor and "
+                  "save the file.",
+                  lambda log, run, out: None if "144" in out.read_text() else f"the file holds {out.read_text()!r}",
+                  app="editor", limit=100),
     "calculate": Task("Use the open Calculator to work out 128 times 47 and tell me the result.",
                       lambda log, run, out: None if any("6016" in str(e.get("finished", "")).replace(",", "")
                                                         .replace(".", "").replace("\u202f", "") for e in run)

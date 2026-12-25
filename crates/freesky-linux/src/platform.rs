@@ -477,8 +477,10 @@ impl Platform for LinuxPlatform {
         let installed = tokio::task::spawn_blocking(apps::installed).await;
         let apps = Arc::new(installed.context("could not look for applications")?);
         *self.apps.write().unwrap() = apps.clone();
-        let app =
-            apps::find(&apps, name).ok_or_else(|| failed(format!("no application called {name} is installed")))?;
+        let app = apps::find(&apps, name).ok_or_else(|| {
+            let similar = apps::similar(&apps, name).join(", ");
+            failed(format!("no application called {name} is installed. Similar names: {similar}"))
+        })?;
         if let (Some(windows), Some(open)) = (&self.windows, self.list_windows())
             && let Some(window) = open.iter().rev().find(|window| apps::same_app(&app.id, &window.app_id, &apps))
             && windows.focus(&window.id).await.is_ok()

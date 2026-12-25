@@ -10,10 +10,18 @@ use crate::perception::Screen;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Step {
-    Act { action: Action, why: Option<String>, risk: Option<Risk> },
+    Act {
+        action: Action,
+        why: Option<String>,
+        risk: Option<Risk>,
+    },
     Ask(String),
     Remember(String),
-    Finish(String),
+    Finish {
+        summary: String,
+        /// What the model itself says is still to be done.
+        left: Option<String>,
+    },
 }
 
 const RISKS: [(&str, Risk); 9] = [
@@ -171,8 +179,17 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
         tool(
             "finish",
             "End the task once the screen shows that it is done, or that it cannot be done.",
-            &["summary"],
-            fields(&[("summary", text("What was achieved, in a sentence or two, for the user"))]),
+            &["left", "summary"],
+            fields(&[
+                (
+                    "left",
+                    text(
+                        "Compare the user's request with the screenshot, part by part. Name every part that is not done \
+                         yet. Leave empty if nothing is left",
+                    ),
+                ),
+                ("summary", text("What was achieved, in a sentence or two, for the user")),
+            ]),
             Kind::Other,
         ),
     ];
@@ -256,7 +273,16 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "clear_overlays" => Action::ClearOverlays,
         "ask_user" => return args.text("question").map(Step::Ask),
         "remember" => return args.text("note").map(Step::Remember),
-        "finish" => return Ok(Step::Finish(args.optional_text("summary").unwrap_or_default())),
+        "finish" => {
+            let nothing = |left: &String| {
+                let left = left.trim().trim_end_matches('.').to_lowercase();
+                !["", "-", "none", "nothing", "n/a", "empty", "niente", "nulla"].contains(&left.as_str())
+            };
+            return Ok(Step::Finish {
+                summary: args.optional_text("summary").unwrap_or_default(),
+                left: args.optional_text("left").filter(nothing),
+            });
+        }
         other => return Err(format!("There is no tool called {other:?}.")),
     };
     let risk = match args.optional_text("risk") {
@@ -355,6 +381,8 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
          then get a new screenshot. If a step changes the screen, look before you point at anything new.\n\
          - Check the new screenshot before going on. If an action had no effect, find out why instead of repeating it.\n\
          - Click a field before typing into it, unless it is already focused.\n\
+         - The user's words may come from speech recognition. If a name makes no sense, take what sounds like it and is there: \
+         open_app names similar applications.\n\
          - Set risk when an action sends, deletes, buys, or handles a secret or a security setting. FreeSky then asks the \
          user; do not ask as well. Never try to get around a refusal.\n\
          - Never touch FreeSky's own windows.\n\
@@ -375,6 +403,8 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
     }
     text.push_str(
         "\nEnding\n\
+         - \"Open this and do that\" is two things. Before you finish, read the user's request again from its beginning and go \
+         on with whatever is not done yet.\n\
          - Call finish only when a screenshot taken after your last action shows the result. If something is missing or \
          uncertain, say so in the summary. If you need a decision, use ask_user.\n",
     );

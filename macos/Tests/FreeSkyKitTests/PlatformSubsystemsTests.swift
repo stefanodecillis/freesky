@@ -767,6 +767,14 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertEqual(AppMatchResolver.bestMatch(query: "finder.app", candidates: apps)?.bundleID, "com.apple.finder")
         XCTAssertEqual(AppMatchResolver.bestMatch(query: "Saf", candidates: apps)?.bundleID, "com.apple.Safari")
 
+        // What speech recognition made of the owner's browser.
+        let names = ["Finder", "Notes", "Helium", "Safari", "Calculator", "Calendar", "TextEdit"]
+        let installed = names.map { AppCandidate(bundleID: "test.\($0)", localizedName: $0) }
+        let similar = AppMatchResolver.similarNames(to: "Iridium", candidates: installed)
+        XCTAssertEqual(similar.first, "Helium")
+        XCTAssertEqual(similar.count, 5)
+        XCTAssertEqual(AppMatchResolver.distance("iridium", "helium"), 4)
+
         final class ConflictHotKeyBackend: HotKeyBackend, @unchecked Sendable {
             func setHandler(_ handler: @escaping @Sendable (HotKeySlot) -> Void) {}
             func register(slot: HotKeySlot, keyCode: UInt32, carbonModifiers: UInt32) throws {

@@ -42,6 +42,33 @@ public enum AppMatchResolver {
         return nil
     }
 
+    /// The names most like `query`, the best first. Speech recognition turns Helium into Iridium.
+    public static func similarNames(to query: String, candidates: [AppCandidate]) -> [String] {
+        let wanted = stripAppSuffix(query.trimmingCharacters(in: .whitespacesAndNewlines)).lowercased()
+        let names = Set(candidates.map { stripAppSuffix($0.localizedName) }.filter { !$0.isEmpty })
+        let ranked = names.map { name in
+            let longest = max(1, max(name.count, wanted.count))
+            return (unlike: Double(distance(name.lowercased(), wanted)) / Double(longest), name: name)
+        }
+        return ranked.sorted { ($0.unlike, $0.name) < ($1.unlike, $1.name) }.prefix(5).map(\.name)
+    }
+
+    /// How many letters have to be changed, added or left out to turn one into the other.
+    static func distance(_ a: String, _ b: String) -> Int {
+        let b = Array(b)
+        var row = Array(0...b.count)
+        for (i, x) in a.enumerated() {
+            var corner = row[0]
+            row[0] = i + 1
+            for (j, y) in b.enumerated() {
+                let changed = corner + (x == y ? 0 : 1)
+                corner = row[j + 1]
+                row[j + 1] = min(changed, corner + 1, row[j] + 1)
+            }
+        }
+        return row[b.count]
+    }
+
     private static func stripAppSuffix(_ text: String) -> String {
         if text.lowercased().hasSuffix(".app") {
             return String(text.dropLast(4))
@@ -92,8 +119,9 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
         // Also for an application that runs: macOS does not let one application bring another
         // forward by itself, but it does follow a request to open it.
         guard let appURL = runningURL ?? resolveInstalledAppURL(named: trimmed) else {
+            let similar = AppMatchResolver.similarNames(to: trimmed, candidates: installedApps().map(\.0))
             throw PlatformError.failed(
-                message: "Could not find an application named \"\(trimmed)\". Check the name and try again."
+                message: "There is no application named \"\(trimmed)\". Similar names: \(similar.joined(separator: ", "))."
             )
         }
 
@@ -113,7 +141,14 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
         if let direct = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query) {
             return direct
         }
+        let installed = installedApps()
+        guard let match = AppMatchResolver.bestMatch(query: query, candidates: installed.map(\.0)) else {
+            return nil
+        }
+        return installed.first(where: { $0.0 == match })?.1
+    }
 
+    private func installedApps() -> [(AppCandidate, URL)] {
         let fileManager = FileManager.default
         let searchRoots = [
             URL(fileURLWithPath: "/Applications", isDirectory: true),
@@ -143,10 +178,6 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
                 urlByCandidate.append((candidate, url))
             }
         }
-
-        guard let match = AppMatchResolver.bestMatch(query: query, candidates: urlByCandidate.map(\.0)) else {
-            return nil
-        }
-        return urlByCandidate.first(where: { $0.0 == match })?.1
+        return urlByCandidate
     }
 }

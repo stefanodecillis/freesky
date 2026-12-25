@@ -192,6 +192,35 @@ pub fn find<'a>(apps: &'a [App], wanted: &str) -> Option<&'a App> {
     ranked.min_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2))).map(|(.., app)| app)
 }
 
+/// The names most like `wanted`, the best first. Speech recognition turns Helium into Iridium.
+pub fn similar(apps: &[App], wanted: &str) -> Vec<String> {
+    let wanted = wanted.trim().to_lowercase();
+    let unlike = |name: &str| {
+        let name = name.to_lowercase();
+        let longest = name.chars().count().max(wanted.chars().count()).max(1);
+        distance(&name, &wanted) * 1000 / longest
+    };
+    let mut names: Vec<&String> = apps.iter().filter(|app| !app.no_display).map(|app| &app.name).collect();
+    names.sort_by_key(|name| (unlike(name), name.to_lowercase()));
+    names.dedup();
+    names.into_iter().take(5).cloned().collect()
+}
+
+/// How many letters have to be changed, added or left out to turn one into the other.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut corner = std::mem::replace(&mut row[0], i + 1);
+        for (j, y) in b.iter().enumerate() {
+            let changed = corner + usize::from(x != *y);
+            corner = row[j + 1];
+            row[j + 1] = changed.min(corner + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
+}
+
 impl App {
     /// The program it starts, unless that is only something that starts another.
     fn program(&self) -> Option<&str> {
@@ -332,6 +361,17 @@ mod tests {
     fn entry(id: &str, body: &str) -> App {
         let text = format!("# comment\n[Desktop Entry]\nType=Application\n{body}\n[Desktop Action new]\nName=Wrong\n");
         parse(id, Path::new("/x/app.desktop"), &text, &locales("it_IT.UTF-8")).unwrap()
+    }
+
+    #[test]
+    fn names_that_sound_alike_are_suggested() {
+        let named = |name: &str| entry(&format!("test.{name}"), &format!("Name={name}\nExec=x"));
+        let apps: Vec<App> = ["Files", "Helium", "Calendar", "Calculator", "Settings", "Terminal"].map(named).into();
+        let similar = |wanted: &str| similar(&apps, wanted);
+        assert_eq!(similar("Iridium")[0], "Helium");
+        assert_eq!(similar("calculater")[0], "Calculator");
+        assert_eq!(similar("x").len(), 5);
+        assert_eq!((distance("", "abc"), distance("kitten", "sitting"), distance("è", "e")), (3, 3, 1));
     }
 
     fn catalogue() -> Vec<App> {

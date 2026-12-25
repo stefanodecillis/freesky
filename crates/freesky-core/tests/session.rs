@@ -137,6 +137,24 @@ async fn touching_the_mouse_takes_over_and_letting_go_gives_back() {
     assert!(rig.told().contains("user had control"));
 }
 
+/// "Open that and do this": small models like to stop after the first half.
+#[tokio::test(start_paused = true)]
+async fn a_task_is_not_over_while_the_model_says_that_something_is_left() {
+    let stop_at = |left: &'static str| Say::Call("finish", json!({"left": left, "summary": "It is open."}));
+    let early = || vec![stop_at("write the letter")];
+    let mut rig = Rig::new([vec![click(1, 1)], early(), vec![type_text("Dear")], vec![stop_at("None.")]]);
+    rig.begin("open the editor and write the letter");
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "Dear");
+    assert!(rig.told().contains("you say this is left: write the letter"));
+
+    // What cannot be done ends all the same.
+    let mut rig = Rig::new([vec![click(1, 1)], early(), early()]);
+    rig.begin("open the editor and write the letter");
+    assert_eq!(rig.finished().await, "It is open.");
+    assert_eq!(rig.requests(), 3);
+}
+
 /// A list that is sorted anew after a file was renamed has another file under the next click.
 #[tokio::test(start_paused = true)]
 async fn a_click_is_held_back_where_something_else_has_come() {

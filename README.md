@@ -74,8 +74,9 @@ the two lines for your configuration.
 
 Two models share the work, because none is good at both:
 
-- The **agent** sees the screen and acts. Quick models do well: Claude Haiku or Sonnet,
-  GPT-6.1 Terra, Gemini Flash-Lite.
+- The **agent** sees the screen and acts. Claude Sonnet and GPT-6.1 Terra do well with
+  requests of several parts. Claude Haiku and Gemini Flash-Lite cost less, and are more
+  likely to stop halfway.
 - The **voice** model, optional, holds the conversation: `gpt-realtime` or Gemini Live.
   Without one, or when its limit is used up, FreeSky can have your speech written down by a
   transcription model (OpenAI or Gemini) and pass it on as text.
