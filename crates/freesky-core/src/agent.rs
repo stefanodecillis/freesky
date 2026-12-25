@@ -162,7 +162,9 @@ impl Run {
         match start {
             Start::Instruct(text) => {
                 (history.steps, history.usage) = (0, Usage::default());
-                history.tell(format!("The user says: {text}"));
+                // Without it, a model takes the news of today for those of yesterday.
+                let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M");
+                history.tell(format!("[It is {now}.]\nThe user says: {text}"));
             }
             Start::Resume => history.tell(
                 "[The user had control of the computer and may have changed something. Continue the task from what the screen \
@@ -494,6 +496,7 @@ impl Run {
                 ));
             }
             Step::Finish { summary, answer, .. } => {
+                let answer = answer.map(|answer| easy_to_read(&answer));
                 acted.end = Some(End::Finished { summary, answer, usage: Usage::default() });
                 return Ok("The task has ended.".into());
             }
@@ -898,6 +901,22 @@ fn points(action: &Action) -> (Option<Point>, Option<Point>) {
     }
 }
 
+/// Real bullets instead of hyphens, and room between items that take more than a line.
+fn easy_to_read(answer: &str) -> String {
+    let item =
+        |line: &str| ["- ", "* ", "• "].iter().find_map(|sign| line.trim_start().strip_prefix(sign)).map(String::from);
+    let roomy = answer.lines().filter_map(item).any(|text| text.chars().count() > 60);
+    let mut lines: Vec<String> = Vec::new();
+    for line in answer.trim().lines() {
+        let text = item(line);
+        if text.is_some() && roomy && lines.last().is_some_and(|last| !last.is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(text.map_or_else(|| line.trim_end().to_string(), |text| format!("• {}", text.trim())));
+    }
+    lines.join("\n")
+}
+
 /// A text with every Tab and Enter as a key of its own, and everything else as it is.
 fn pieces(action: Action) -> Vec<Action> {
     let Action::Type { text } = &action else { return vec![action] };
@@ -1032,4 +1051,17 @@ fn add(total: &mut Usage, more: Usage) {
     total.input_tokens += more.input_tokens;
     total.cached_input_tokens += more.cached_input_tokens;
     total.output_tokens += more.output_tokens;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::easy_to_read;
+
+    #[test]
+    fn answers_are_easy_to_read() {
+        assert_eq!(easy_to_read("News:\n- One\n* Two\n\nFrom a page \n"), "News:\n• One\n• Two\n\nFrom a page");
+        let long = "x".repeat(70);
+        assert_eq!(easy_to_read(&format!("News:\n- {long}\n- Two")), format!("News:\n\n• {long}\n\n• Two"));
+        assert_eq!(easy_to_read("It is 5 - 3 = 2"), "It is 5 - 3 = 2");
+    }
 }

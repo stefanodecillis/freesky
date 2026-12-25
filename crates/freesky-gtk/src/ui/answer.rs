@@ -21,6 +21,7 @@ pub struct AnswerCard {
     question: gtk4::Label,
     text: gtk4::Label,
     scroller: gtk4::ScrolledWindow,
+    close: gtk4::Button,
     shown: RefCell<Option<Answer>>,
 }
 
@@ -125,7 +126,7 @@ impl AnswerCard {
             }
         });
         window.connect_unmap(move |_| on_geometry_changed());
-        Rc::new(Self { window, question, text, scroller, shown: RefCell::new(None) })
+        Rc::new(Self { window, question, text, scroller, close, shown: RefCell::new(None) })
     }
 
     pub fn render(&self, answer: Option<&Answer>) {
@@ -136,9 +137,12 @@ impl AnswerCard {
         let Some(answer) = answer else { return self.window.set_visible(false) };
         self.question.set_text(&answer.question);
         self.question.set_visible(!answer.question.is_empty());
-        self.text.set_text(&answer.text);
+        self.text.set_markup(&bold(&answer.text));
         self.scroller.vadjustment().set_value(0.0);
         self.window.present();
+        // A label that gets the focus selects all of its text.
+        self.close.grab_focus();
+        self.text.select_region(0, 0);
     }
 
     pub fn desktop_rect(&self) -> Option<Rect> {
@@ -149,5 +153,23 @@ impl AnswerCard {
         let (width, height) = window_size(&self.window).unwrap_or((f64::from(WIDTH), 220.0));
         let margin = f64::from(MARGIN);
         Some(Rect::new(monitor.x + margin, monitor.y + margin, width, height))
+    }
+}
+
+/// The one kind of Markdown models cannot do without.
+fn bold(text: &str) -> String {
+    let parts: Vec<_> = text.split("**").map(|part| gtk4::glib::markup_escape_text(part).to_string()).collect();
+    if parts.len() % 2 == 0 {
+        return gtk4::glib::markup_escape_text(text).to_string();
+    }
+    parts.iter().enumerate().map(|(n, part)| if n % 2 == 1 { format!("<b>{part}</b>") } else { part.clone() }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stars_become_bold_and_nothing_else_is_markup() {
+        assert_eq!(super::bold("**A & B** <i>"), "<b>A &amp; B</b> &lt;i&gt;");
+        assert_eq!(super::bold("2 ** 3"), "2 ** 3");
     }
 }

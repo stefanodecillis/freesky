@@ -142,7 +142,7 @@ async fn an_answer_is_handed_over_apart_from_the_summary() {
     let answered =
         |answer: &str| Say::Call("finish", json!({"left": "", "answer": answer, "summary": "I looked it up."}));
     let mut rig = Rig::new([vec![answered("- One\n- Two")], vec![answered("None.")], vec![Say::Text(LONG)]]);
-    for wanted in [Some("- One\n- Two"), None, Some(LONG)] {
+    for wanted in [Some("• One\n• Two"), None, Some(LONG)] {
         rig.begin("what is new?");
         let answer = |e: &Event| match e {
             Event::TaskFinished { answer, .. } => Some(answer.clone()),
