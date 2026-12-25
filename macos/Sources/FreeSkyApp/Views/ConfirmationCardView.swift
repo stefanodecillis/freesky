@@ -1,6 +1,24 @@
 import FreeSkyKit
 import SwiftUI
 
+/// Splits the core's multi-line confirmation message into the first-line headline (what would
+/// happen) and the remaining detail lines (why it matters and the agent's reason).
+public struct ConfirmationMessageParts: Equatable, Sendable {
+    public let headline: String
+    public let details: [String]
+
+    public static func parse(_ message: String) -> ConfirmationMessageParts {
+        let lines = message
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let first = lines.first else {
+            return ConfirmationMessageParts(headline: message, details: [])
+        }
+        return ConfirmationMessageParts(headline: first, details: Array(lines.dropFirst()))
+    }
+}
+
 public struct ConfirmationCardView: View {
     public static let width: CGFloat = 410
 
@@ -27,6 +45,7 @@ public struct ConfirmationCardView: View {
     public var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
         let accent = riskColor(confirmation.risk, palette: palette)
+        let parts = ConfirmationMessageParts.parse(confirmation.message)
 
         VStack(alignment: .leading, spacing: 0) {
             Rectangle()
@@ -36,21 +55,30 @@ public struct ConfirmationCardView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: riskIcon(confirmation.risk))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(accent)
                         .accessibilityHidden(true)
 
                     Text(Strings.Confirmation.title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
 
                     Spacer()
                 }
 
-                Text(confirmation.message)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(parts.headline)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ForEach(Array(parts.details.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(palette.primaryText.opacity(0.88))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
 
                 Text(Strings.Confirmation.explanationLine(confirmation.risk))
                     .font(.system(size: 12))

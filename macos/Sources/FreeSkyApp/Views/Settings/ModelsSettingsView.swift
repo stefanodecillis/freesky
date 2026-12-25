@@ -17,8 +17,14 @@ struct ModelsSettingsView: View {
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+        let locked = viewModel.areProtectedSettingsLocked
+        let _ = viewModel.configRevision
 
         VStack(alignment: .leading, spacing: 16) {
+            if locked {
+                SettingsLockedNotice()
+            }
+
             SettingsCard(title: Strings.Settings.Models.rolesHeading) {
                 roleEditor(
                     title: Strings.Settings.Models.agentRole,
@@ -73,6 +79,7 @@ struct ModelsSettingsView: View {
                     palette: palette
                 )
             }
+            .disabled(locked)
 
             SettingsCard(title: Strings.Settings.Models.providersHeading) {
                 if viewModel.config.providers.isEmpty {
@@ -87,6 +94,7 @@ struct ModelsSettingsView: View {
                     }
                 }
             }
+            .disabled(locked)
 
             SettingsCard(title: Strings.Settings.Models.addProviderHeading) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -144,6 +152,7 @@ struct ModelsSettingsView: View {
                     }
                 }
             }
+            .disabled(locked)
         }
     }
 

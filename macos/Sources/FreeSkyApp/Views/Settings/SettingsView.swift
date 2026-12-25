@@ -80,6 +80,7 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private func detailPane(palette: SurfacePalette) -> some View {
+        let _ = viewModel.configRevision
         AdaptiveScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(viewModel.selectedSettingsSection.title)
@@ -156,5 +157,39 @@ struct SettingsCard<Content: View>: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(palette.border, lineWidth: palette.borderWidth)
         )
+    }
+}
+
+struct SettingsLockedNotice: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(palette.secondaryText)
+                .accessibilityHidden(true)
+
+            Text(Strings.Settings.lockedWhileWorking)
+                .font(.system(size: 12))
+                .foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.subtleFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
+        )
+        .accessibilityElement(children: .combine)
     }
 }

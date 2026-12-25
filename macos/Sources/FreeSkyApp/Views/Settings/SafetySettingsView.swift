@@ -9,8 +9,14 @@ struct SafetySettingsView: View {
 
     var body: some View {
         let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+        let locked = viewModel.areProtectedSettingsLocked
+        let _ = viewModel.configRevision
 
         VStack(alignment: .leading, spacing: 16) {
+            if locked {
+                SettingsLockedNotice()
+            }
+
             SettingsCard(
                 title: Strings.Settings.Safety.heading,
                 subtitle: Strings.Settings.Safety.intro
@@ -82,6 +88,7 @@ struct SafetySettingsView: View {
                     )
                 }
             }
+            .disabled(locked)
 
             SettingsCard {
                 VStack(alignment: .leading, spacing: 4) {
@@ -96,6 +103,7 @@ struct SafetySettingsView: View {
                         .foregroundStyle(palette.secondaryText)
                 }
             }
+            .disabled(locked)
         }
     }
 

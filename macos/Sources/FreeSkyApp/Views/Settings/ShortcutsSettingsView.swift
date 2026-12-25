@@ -97,6 +97,10 @@ struct ShortcutsSettingsView: View {
             toggleDraft = viewModel.config.general.shortcut
             stopDraft = viewModel.config.general.stopShortcut
         }
+        .onChange(of: viewModel.configRevision) { _, _ in
+            toggleDraft = viewModel.config.general.shortcut
+            stopDraft = viewModel.config.general.stopShortcut
+        }
     }
 
     @ViewBuilder

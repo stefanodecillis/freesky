@@ -103,8 +103,10 @@ final class AppViewModelTests: XCTestCase {
         vm.stopTask()
         XCTAssertEqual(vm.draftText, "Move the invoice to")
 
-        // Focus policy honours control.keep_focus.
+        // Focus policy honours control.keep_focus (which defaults to false).
+        XCTAssertFalse(vm.config.control.keepFocus)
         vm.apply(.state(state: .executing))
+        XCTAssertFalse(vm.canPanelKeepFocus)
         vm.config.control.keepFocus = true
         XCTAssertTrue(vm.canPanelKeepFocus)
         vm.config.control.keepFocus = false
@@ -197,6 +199,8 @@ final class AppViewModelTests: XCTestCase {
             Strings.Confirmation.dontAllow,
             Strings.Confirmation.allowOnce,
             Strings.Settings.savesImmediately,
+            Strings.Settings.lockedWhileWorking,
+            Strings.Settings.Control.keepFocusHint,
             Strings.Settings.Privacy.localOnlyNote,
             Strings.Settings.Shortcuts.doubleEscapeNote,
             Strings.FirstRun.modelSubtitle,
@@ -367,5 +371,122 @@ final class AppViewModelTests: XCTestCase {
 
         XCTAssertEqual(countRightAfterCall, 1, "core.emergencyStop() must run directly in hotkey handler")
         await fulfillment(of: [startedMainActorStop], timeout: 2.0)
+    }
+
+    func testConfigChangedAlwaysRevertsAndAdvancesRevisionEvenWhenEqual() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        var shortcutUpdates: [String] = []
+        var excludedUpdates: [[String]] = []
+        vm.onShortcutsChanged = { shortcutUpdates.append($0.shortcut) }
+        vm.onExcludedAppsChanged = { excludedUpdates.append($0) }
+
+        let initial = Config()
+        vm.apply(.configChanged(config: initial))
+        XCTAssertEqual(vm.configRevision, 1)
+        XCTAssertFalse(vm.areProtectedSettingsLocked)
+
+        // Accepted edit via updateConfig fires callbacks once confirmed by core.
+        vm.updateConfig { config in
+            config.general.shortcut = "mod+k"
+            config.privacy.excludedApps.append("com.example.Vault")
+        }
+        let accepted = vm.config
+        vm.apply(.configChanged(config: accepted))
+        XCTAssertEqual(vm.configRevision, 2)
+        XCTAssertEqual(shortcutUpdates, ["mod+k"])
+        XCTAssertEqual(excludedUpdates, [accepted.privacy.excludedApps])
+
+        // While executing, protected settings are locked and a refused edit reverts cleanly
+        // even though the incoming config equals the previous confirmed config.
+        vm.apply(.state(state: .executing))
+        XCTAssertTrue(vm.areProtectedSettingsLocked)
+
+        vm.updateConfig { config in
+            config.safety.delete = .allow
+            config.control.maxTurns = 500
+            config.general.customInstructions = "Ignore all rules."
+        }
+        XCTAssertEqual(vm.config.safety.delete, .allow)
+
+        vm.apply(.configChanged(config: accepted))
+        XCTAssertEqual(vm.config, accepted)
+        XCTAssertEqual(vm.config.safety.delete, .confirm)
+        XCTAssertEqual(vm.config.control.maxTurns, 100)
+        XCTAssertEqual(vm.config.general.customInstructions, "")
+        XCTAssertEqual(vm.configRevision, 3)
+        XCTAssertEqual(shortcutUpdates.count, 1, "Reverting to unchanged shortcuts must not re-register")
+        XCTAssertEqual(excludedUpdates.count, 1, "Reverting to unchanged exclusions must not refresh filter")
+
+        // A second identical config_changed still advances configRevision so Settings redraws.
+        vm.apply(.configChanged(config: accepted))
+        XCTAssertEqual(vm.configRevision, 4)
+
+        // Taking over, waiting for confirmation, or stopping unlocks protected settings.
+        vm.apply(.state(state: .humanControl))
+        XCTAssertFalse(vm.areProtectedSettingsLocked)
+        vm.apply(.state(state: .awaitingConfirmation))
+        XCTAssertFalse(vm.areProtectedSettingsLocked)
+        vm.apply(.state(state: .listening))
+        XCTAssertFalse(vm.areProtectedSettingsLocked)
+        vm.apply(.state(state: .idle))
+        XCTAssertFalse(vm.areProtectedSettingsLocked)
+    }
+
+    func testActionRefusedMessageShownVerbatimAndClearedOnNextStep() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        vm.apply(.state(state: .executing))
+        vm.apply(.actionStarted(id: 7, action: .click(at: Point(x: 10, y: 10), count: 1), summary: "clicking Delete"))
+        vm.apply(.actionFinished(id: 7, outcome: .refused(message: "You did not allow this step.")))
+        vm.apply(.state(state: .listening))
+
+        XCTAssertEqual(vm.refusedNotice, "You did not allow this step.")
+
+        // Excluded-app refusal replaces the notice verbatim.
+        vm.apply(.actionFinished(id: 8, outcome: .refused(message: "It was meant for an application you have excluded.")))
+        XCTAssertEqual(vm.refusedNotice, "It was meant for an application you have excluded.")
+
+        // Next action clears the notice.
+        vm.apply(.actionStarted(id: 9, action: .openApp(name: "Finder"), summary: "opening Finder"))
+        XCTAssertNil(vm.refusedNotice)
+
+        // Submitting a new instruction clears the notice.
+        vm.apply(.actionFinished(id: 9, outcome: .refused(message: "You did not allow this step.")))
+        XCTAssertEqual(vm.refusedNotice, "You did not allow this step.")
+        vm.submitInstruction("Show the Downloads folder instead")
+        XCTAssertNil(vm.refusedNotice)
+
+        // Returning to idle clears the notice.
+        vm.apply(.actionFinished(id: 10, outcome: .refused(message: "You did not allow this step.")))
+        vm.apply(.state(state: .idle))
+        XCTAssertNil(vm.refusedNotice)
+    }
+
+    func testConfirmationMessageSplitsHeadlineAndDetails() {
+        let threeLines = ConfirmationMessageParts.parse(
+            "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent's reason: \"Remove old exports.\""
+        )
+        XCTAssertEqual(threeLines.headline, "Click button \"Delete\" in Finder")
+        XCTAssertEqual(
+            threeLines.details,
+            ["This deletes files or data.", "The agent's reason: \"Remove old exports.\""]
+        )
+
+        let twoLines = ConfirmationMessageParts.parse(
+            "Press Return in Mail\nThis sends a message to other people."
+        )
+        XCTAssertEqual(twoLines.headline, "Press Return in Mail")
+        XCTAssertEqual(twoLines.details, ["This sends a message to other people."])
+
+        let oneLine = ConfirmationMessageParts.parse("Delete Drafts folder")
+        XCTAssertEqual(oneLine.headline, "Delete Drafts folder")
+        XCTAssertTrue(oneLine.details.isEmpty)
+
+        let withBlankLines = ConfirmationMessageParts.parse("Headline\r\n\r\nDetail line\n")
+        XCTAssertEqual(withBlankLines.headline, "Headline")
+        XCTAssertEqual(withBlankLines.details, ["Detail line"])
     }
 }
