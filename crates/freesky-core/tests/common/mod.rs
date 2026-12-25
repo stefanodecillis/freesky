@@ -253,6 +253,8 @@ impl Platform for Desktop {
 #[derive(Default)]
 pub struct Audio {
     pub microphone: Mutex<Option<mpsc::Sender<Vec<i16>>>>,
+    /// It is on, but nothing comes.
+    pub dead: AtomicBool,
     pub played: Mutex<Vec<i16>>,
     pub stopped: AtomicU32,
 }
@@ -261,7 +263,18 @@ pub struct Audio {
 impl AudioIo for Audio {
     async fn start_input(&self, _: u32) -> Result<mpsc::Receiver<Vec<i16>>, PlatformError> {
         let (sender, receiver) = mpsc::channel(1000);
+        let hiss = sender.downgrade();
         *self.microphone.lock().unwrap() = Some(sender);
+        if !self.dead.load(SeqCst) {
+            // Even a quiet room delivers samples all the time.
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let Some(sender) = hiss.upgrade() else { return };
+                    let _ = sender.try_send(vec![0; 16]);
+                }
+            });
+        }
         Ok(receiver)
     }
     async fn stop_input(&self) {

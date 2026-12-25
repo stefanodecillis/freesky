@@ -527,6 +527,89 @@ async fn live_realtime_audio_in_and_talk_over_reply() {
     drop(session.input);
 }
 
+/// Whoever adds a word while the model is already answering must not lose the task: the
+/// answer is cut short, and with it the call that was still being written.
+#[tokio::test]
+#[ignore = "live provider test"]
+async fn live_realtime_a_word_too_late_does_not_lose_the_task() {
+    let order = load_or_synth_pcm24k("FREESKY_TEST_WAV", "Open the calculator.");
+    let more = load_or_synth_pcm24k("FREESKY_TEST_INTERRUPT_WAV", "Please, and thank you.");
+    let provider = Provider {
+        id: "live".into(),
+        style: ApiStyle::Openai,
+        base_url: format!("{}/v1", test_base()),
+        key_env: None,
+        keyless: false,
+    };
+    let model_ref = ModelRef { provider: "live".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
+    let adapter = live(&provider, &model_ref, Some(test_key())).expect("live construction failed");
+    // How long after the end of the first sentence the second one begins.
+    let attempts = [700, 800, 900, 950, 1000, 1025, 1050, 1075, 1100, 1150].map(|pause| {
+        let setup = LiveSetup {
+            instructions: "You are the voice of an agent that operates the user's computer. For anything on the computer, \
+                call start_task at once and say only a few words."
+                .into(),
+            tools: vec![ToolSpec {
+                name: "start_task".into(),
+                description: "Let the agent do something on the computer.".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": { "instruction": { "type": "string", "description": "Everything the agent needs to know" } },
+                    "required": ["instruction"]
+                }),
+            }],
+            voice: None,
+            speak: true,
+        };
+        let (adapter, order, more) = (&adapter, &order, &more);
+        async move {
+            let mut session = adapter.connect(setup, CancellationToken::new()).await.expect("no connection");
+            let silence = vec![0i16; 24 * pause];
+            let sound: Vec<i16> = order.iter().chain(&silence).chain(more).copied().collect();
+            let input = session.input.clone();
+            let microphone = tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(40));
+                for chunk in sound.chunks(960).map(<[i16]>::to_vec).chain(std::iter::repeat_with(|| vec![0; 960])) {
+                    tick.tick().await;
+                    if input.send(LiveInput::Audio(chunk)).await.is_err() {
+                        return;
+                    }
+                }
+            });
+            let (begun, mut seen, mut calls) = (Instant::now(), vec![], 0);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(16);
+            while let Ok(Some(event)) = tokio::time::timeout_at(deadline, session.events.recv()).await {
+                let what = match event {
+                    Ok(LiveEvent::Audio(_) | LiveEvent::Usage(_)) | Ok(LiveEvent::AgentTranscript { done: false, .. }) => continue,
+                    Ok(LiveEvent::SpeechStarted) => {
+                        session.input.send(LiveInput::Interrupted { heard_ms: 100 }).await.unwrap();
+                        "speech".to_string()
+                    }
+                    Ok(LiveEvent::ToolCall(call)) => {
+                        calls += 1;
+                        let result = ToolResult { call_id: call.id, name: call.name, text: "started".into(), is_error: false };
+                        session.input.send(LiveInput::ToolResult { result, speak: false }).await.unwrap();
+                        format!("CALL {}", call.arguments)
+                    }
+                    Ok(other) => format!("{other:?}"),
+                    Err(error) => format!("ERROR {error}"),
+                };
+                seen.push(format!("{:.1} {what}", begun.elapsed().as_secs_f32()));
+            }
+            microphone.abort();
+            (pause, calls, seen)
+        }
+    });
+    let results = futures_util::future::join_all(attempts).await;
+    for (pause, calls, seen) in &results {
+        eprintln!("[live-metric] pause={pause} calls={calls}\n    {}", seen.join("\n    "));
+    }
+    for (pause, calls, seen) in &results {
+        assert!(*calls >= 1, "the task was lost after a pause of {pause} ms");
+        assert!(!seen.iter().any(|line| line.contains("ERROR")), "pause {pause}");
+    }
+}
+
 /// The user corrects the agent after its first call: the rest of the reply is dropped
 /// and the conversation goes on. Providers that sign their reasoning are strict here.
 #[tokio::test]

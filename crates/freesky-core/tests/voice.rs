@@ -328,6 +328,28 @@ async fn what_was_said_just_before_switching_off_is_understood() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_microphone_that_delivers_nothing_is_reported_once() {
+    let mut rig = Rig::with(speech_config(true), []);
+    rig.audio.dead.store(true, SeqCst);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    let silent = |e: &Event| matches!(e, Event::Problem { message, .. } if message.contains("No sound"));
+    let microphone = rig.audio.microphone.lock().unwrap().clone().unwrap();
+    let mut complaints = 0;
+    for second in 0..80 {
+        // Silence is a sound too.
+        if second < 20 {
+            microphone.send(vec![0; 640]).await.unwrap();
+        }
+        sleep(Duration::from_secs(1)).await;
+        complaints += std::iter::from_fn(|| rig.events.try_recv().ok()).filter(silent).count();
+        assert_eq!(complaints, usize::from(second >= 24), "after {second} s");
+    }
+    microphone.send(vec![0; 640]).await.unwrap();
+    rig.until("a complaint about the next silence", |e| silent(e).then_some(())).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_microphone_can_be_switched_off_and_needs_a_model() {
     let mut rig = Rig::with(speech_config(false), []);
     rig.core.send(Command::Activate);

@@ -611,7 +611,7 @@ impl ChatStreamState {
                     Ok(v) => v,
                     Err(_) => {
                         self.finished = true;
-                        self.pending.push_back(Err(ModelError::Protocol("invalid JSON in tool call arguments".into())));
+                        self.pending.push_back(Err(crate::openai::unreadable_call()));
                         return;
                     }
                 }
