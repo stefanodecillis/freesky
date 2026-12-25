@@ -6,7 +6,7 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use freesky_api::{
     Event,
     audio::AudioIo,
-    model::{LiveEvent, LiveInput, LiveModel, LiveSetup, ToolCall, ToolResult, ToolSpec},
+    model::{LiveEvent, LiveInput, LiveModel, LiveSession, LiveSetup, ModelError, ToolCall, ToolResult, ToolSpec},
     platform::PlatformError,
     protocol::Speaker,
 };
@@ -14,7 +14,7 @@ use serde_json::json;
 use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
-    time::{Instant, MissedTickBehavior, interval, sleep_until, timeout},
+    time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout},
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
@@ -26,6 +26,12 @@ const PROGRESS_EVERY: Duration = Duration::from_secs(4);
 const PICTURE_LIMIT: Duration = Duration::from_millis(100);
 const LIVE_PICTURE_EDGE: u32 = 1024;
 const FASTEST_PICTURES: f32 = 0.5;
+const FIRST_BACKOFF: Duration = Duration::from_millis(500);
+const LONGEST_BACKOFF: Duration = Duration::from_secs(30);
+/// Failures in a row before the user hears about it.
+const TELL_AFTER: u32 = 3;
+/// A connection that held this long was a good one.
+const LASTING: Duration = Duration::from_secs(10);
 /// Sound waiting for a slow connection. Older sound than this is no conversation.
 const MAX_WAITING_AUDIO: usize = 100;
 
@@ -124,41 +130,102 @@ impl Task {
         self.shared.tell(Msg::Voice(self.id, heard));
     }
 
+    /// Holds the conversation for as long as the session lasts, over as many
+    /// connections as that takes. The agent's task does not notice.
     async fn live(
         &mut self,
         model: &dyn LiveModel,
         mut notes: mpsc::UnboundedReceiver<Note>,
         provider: &str,
     ) -> Result<(), Trouble> {
+        let mut sounds = self.microphone.open(&self.shared, model.input_rate());
+        let mut talk = Talk::default();
+        let mut failures = 0;
+        loop {
+            let connecting = self.connect(model, failures, talk.about.clone());
+            tokio::pin!(connecting);
+            let connected = loop {
+                tokio::select! {
+                    biased;
+                    connected = &mut connecting => break connected,
+                    Some(note) = notes.recv() => talk.note(note),
+                    Some(sound) = sounds.recv() => talk.hear(sound?),
+                }
+            };
+            let error = match connected {
+                Ok(session) => {
+                    let begun = Instant::now();
+                    self.talk(model, session, &mut talk, &mut notes, &mut sounds, provider).await?;
+                    talk.disconnected(&self.shared);
+                    if begun.elapsed() >= LASTING {
+                        failures = 0;
+                    }
+                    ModelError::Network("the conversation keeps breaking off".into())
+                }
+                Err(error) if error.is_transient() => error,
+                Err(error) => return Err(trouble(&error, provider)),
+            };
+            failures += 1;
+            if failures == TELL_AFTER {
+                self.shared.events.problem(trouble(&error, provider));
+            }
+        }
+    }
+
+    async fn connect(
+        &self,
+        model: &dyn LiveModel,
+        failures: u32,
+        about: Option<String>,
+    ) -> Result<LiveSession, ModelError> {
+        if failures > 0 {
+            sleep((FIRST_BACKOFF * 2u32.pow((failures - 1).min(10))).min(LONGEST_BACKOFF)).await;
+        }
         let config = self.shared.config();
+        let mut instructions = instructions(&config.general.custom_instructions);
+        if let Some(about) = about {
+            instructions.push_str(&format!(
+                "\n\nThe connection was lost for a moment, and you no longer have what was said before. The last task given \
+                 to the agent was: {about}. Do not start it again unless the user asks."
+            ));
+        }
         let setup = LiveSetup {
-            instructions: instructions(&config.general.custom_instructions),
+            instructions,
             tools: live_tools(),
             voice: config.voice.voice.clone(),
             speak: config.voice.speak_replies,
         };
-        let mut session = model.connect(setup, self.cancel.child_token()).await.map_err(|e| trouble(&e, provider))?;
-        let mut talk = Talk::default();
+        model.connect(setup, self.cancel.child_token()).await
+    }
+
+    /// Returns when the connection has closed. Errors before that are only reports.
+    async fn talk(
+        &self,
+        model: &dyn LiveModel,
+        mut session: LiveSession,
+        talk: &mut Talk,
+        notes: &mut mpsc::UnboundedReceiver<Note>,
+        sounds: &mut mpsc::Receiver<Sound>,
+        provider: &str,
+    ) -> Result<(), Trouble> {
         let sees = model.max_image_fps() > 0.0;
         let mut pictures = interval(Duration::from_secs_f32(1.0 / model.max_image_fps().clamp(0.01, FASTEST_PICTURES)));
         pictures.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut shown = Vec::new();
-        let mut sounds = self.microphone.open(&self.shared, model.input_rate());
         loop {
             let progress_at = talk.progress.as_ref().map(|_| talk.progress_at.unwrap_or_else(Instant::now));
             tokio::select! {
                 biased;
                 event = session.events.recv() => match event {
-                    Some(Ok(event)) => self.on_live_event(event, &mut talk, model.output_rate()).await,
-                    Some(Err(error)) => return Err(trouble(&error, provider)),
-                    None => return Err((format!("{provider} ended the conversation."), Some("Turn the microphone on again.".into()))),
+                    Some(Ok(event)) => self.on_live_event(event, talk, model.output_rate()).await,
+                    Some(Err(error)) => self.shared.events.problem(trouble(&error, provider)),
+                    None => return Ok(()),
                 },
                 Some(note) = notes.recv() => talk.note(note),
                 () = sleep_until(progress_at.unwrap_or_else(Instant::now)), if progress_at.is_some() => talk.send_progress(),
-                permit = session.input.reserve(), if !talk.waiting.is_empty() => match (permit, talk.waiting.pop_front()) {
-                    (Ok(permit), Some(input)) => permit.send(input),
-                    // The events say why it closed.
-                    _ => talk.waiting.clear(),
+                permit = session.input.reserve(), if !talk.waiting.is_empty() => match permit {
+                    Ok(permit) => permit.send(talk.waiting.pop_front().expect("something is waiting")),
+                    Err(_) => return Ok(()),
                 },
                 Some(sound) = sounds.recv() => talk.hear(sound?),
                 _ = pictures.tick(), if sees => {
@@ -179,57 +246,46 @@ impl Task {
     async fn on_live_event(&self, event: LiveEvent, talk: &mut Talk, rate: u32) {
         match event {
             LiveEvent::SpeechStarted => {
-                // Sound the provider had already sent must not start playing again.
-                talk.muted = true;
                 let heard_ms = self.shared.audio.stop_playback().await;
+                // Once it knows, the adapter drops what is left of the reply.
                 if std::mem::take(&mut talk.playing) {
                     talk.waiting.push_back(LiveInput::Interrupted { heard_ms });
                 }
             }
-            LiveEvent::SpeechStopped => talk.muted = false,
+            LiveEvent::SpeechStopped => {}
             LiveEvent::UserTranscript { text, done } => {
+                let (id, text) = said(&mut talk.user, &self.shared, text, done);
                 // Stopping cannot wait for the model to think about it.
                 if (done && means_stop(&text)) || (!done && means_stop_already(&text)) {
                     return self.shared.emergency_stop();
                 }
-                talk.muted &= !done;
-                self.say(&mut talk.user, Speaker::User, text, done);
+                self.shared.events.emit(Event::Message { id, speaker: Speaker::User, text, done });
             }
-            LiveEvent::AgentTranscript { text, done } => self.say(&mut talk.agent, Speaker::Agent, text, done),
+            LiveEvent::AgentTranscript { text, done } => {
+                let (id, text) = said(&mut talk.agent, &self.shared, text, done);
+                self.shared.events.emit(Event::Message { id, speaker: Speaker::Agent, text, done });
+            }
             LiveEvent::Audio(samples) => {
-                if !talk.muted {
-                    talk.playing = true;
-                    if let Err(error) = self.shared.audio.play(rate, samples).await
-                        && !std::mem::replace(&mut talk.silent, true)
-                    {
-                        self.shared.events.problem((format!("The reply cannot be played: {error}."), None));
-                    }
+                talk.playing = true;
+                if let Err(error) = self.shared.audio.play(rate, samples).await
+                    && !std::mem::replace(&mut talk.silent, true)
+                {
+                    self.shared.events.problem((format!("The reply cannot be played: {error}."), None));
                 }
             }
             LiveEvent::ToolCall(call) => {
                 let instruction = call.arguments.get("instruction").and_then(|i| i.as_str());
                 let instruction = instruction.filter(|i| !i.trim().is_empty()).map(String::from);
+                talk.calls.push(call.id.clone());
                 self.hear(Heard::Call { call, instruction });
             }
             LiveEvent::ToolCallsCancelled(ids) => {
+                talk.calls.retain(|id| !ids.contains(id));
                 talk.task.take_if(|task| ids.contains(&task.id));
             }
-            LiveEvent::TurnDone => {
-                talk.muted = false;
-                if let Some((id, text)) = talk.agent.take() {
-                    self.shared.events.emit(Event::Message { id, speaker: Speaker::Agent, text, done: true });
-                }
-            }
+            LiveEvent::TurnDone => close(&mut talk.agent, Speaker::Agent, &self.shared),
             LiveEvent::Usage(_) => {}
         }
-    }
-
-    fn say(&self, open: &mut Option<(u64, String)>, speaker: Speaker, text: String, done: bool) {
-        let (id, _) = open.take().unwrap_or_else(|| (self.shared.next_id(), String::new()));
-        if !done {
-            *open = Some((id, text.clone()));
-        }
-        self.shared.events.emit(Event::Message { id, speaker, text, done });
     }
 
     async fn transcribe(&mut self, mut notes: mpsc::UnboundedReceiver<Note>) -> Result<(), Trouble> {
@@ -274,17 +330,40 @@ impl Task {
     }
 }
 
+/// A message the shell has seen part of.
+type Open = Option<(u64, String)>;
+
+/// Pieces add up until the complete text replaces them.
+fn said(open: &mut Open, shared: &Shared, text: String, done: bool) -> (u64, String) {
+    let (id, before) = open.take().unwrap_or_else(|| (shared.next_id(), String::new()));
+    if done {
+        return (id, text);
+    }
+    let so_far = (id, before + &text);
+    *open = Some(so_far.clone());
+    so_far
+}
+
+fn close(open: &mut Open, speaker: Speaker, shared: &Shared) {
+    if let Some((id, text)) = open.take() {
+        shared.events.emit(Event::Message { id, speaker, text, done: true });
+    }
+}
+
 #[derive(Default)]
 struct Talk {
-    user: Option<(u64, String)>,
-    agent: Option<(u64, String)>,
+    user: Open,
+    agent: Open,
     waiting: VecDeque<LiveInput>,
-    muted: bool,
     playing: bool,
     /// Playback failed and the user knows.
     silent: bool,
+    /// Calls of this connection that have not been answered yet.
+    calls: Vec<String>,
     /// The call that notes about the running task answer.
     task: Option<ToolCall>,
+    /// The latest instruction, for a model that has lost its memory.
+    about: Option<String>,
     progress: Option<String>,
     progress_at: Option<Instant>,
 }
@@ -313,15 +392,29 @@ impl Talk {
                         .push_back(LiveInput::Text(format!("[A note from FreeSky, not from the user] {text}"))),
                 }
             }
+            // Another connection does not know this call.
+            Note::Answer { call, .. } if !self.calls.contains(&call.id) => {}
             Note::Answer { call, result, begins } => {
+                self.calls.retain(|id| *id != call.id);
                 let is_error = result.is_err();
                 let (Ok(text) | Err(text)) = result;
                 self.answer(&call, text, is_error, is_error);
                 if begins {
+                    let instruction = call.arguments.get("instruction").and_then(|i| i.as_str());
+                    self.about = instruction.map(String::from).or(self.about.take());
                     (self.task, self.progress) = (Some(call), None);
                 }
             }
         }
+    }
+
+    /// What was said meanwhile still counts, answers to forgotten calls do not.
+    fn disconnected(&mut self, shared: &Shared) {
+        close(&mut self.user, Speaker::User, shared);
+        close(&mut self.agent, Speaker::Agent, shared);
+        self.waiting.retain(|input| matches!(input, LiveInput::Audio(_) | LiveInput::Text(_)));
+        self.calls.clear();
+        self.task = None;
     }
 
     fn send_progress(&mut self) {

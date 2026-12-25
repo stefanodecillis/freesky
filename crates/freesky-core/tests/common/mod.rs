@@ -271,6 +271,7 @@ impl SecretStore for Secrets {
 pub enum Say {
     Text(&'static str),
     Call(&'static str, Value),
+    State(Value),
     Pause(u64),
     Fail(ModelError),
     /// Never says anything again.
@@ -299,6 +300,8 @@ pub struct Models {
     pub transcripts: Mutex<VecDeque<&'static str>>,
     pub live: Mutex<Option<LiveEnds>>,
     pub setups: Mutex<Vec<LiveSetup>>,
+    /// How many of the next attempts to open a conversation fail.
+    pub unreachable: AtomicU32,
     calls: AtomicU64,
 }
 
@@ -342,6 +345,7 @@ impl VisionModel for Handle {
                         let id = models.calls.fetch_add(1, SeqCst).to_string();
                         Ok(ModelEvent::ToolCall(ToolCall { id, name: name.into(), arguments }))
                     }
+                    Some(Say::State(state)) => Ok(ModelEvent::ProviderState(state)),
                     Some(Say::Pause(ms)) => {
                         tokio::time::sleep(Duration::from_millis(ms)).await;
                         continue;
@@ -383,6 +387,11 @@ impl LiveModel for Handle {
     }
     async fn connect(&self, setup: LiveSetup, _: CancellationToken) -> Result<LiveSession, ModelError> {
         self.0.setups.lock().unwrap().push(setup);
+        let failing = self.0.unreachable.load(SeqCst);
+        if failing > 0 {
+            self.0.unreachable.store(failing - 1, SeqCst);
+            return Err(ModelError::Network("unreachable".into()));
+        }
         let (input, provider_input) = mpsc::channel(1000);
         let (provider_events, events) = mpsc::channel(1000);
         *self.0.live.lock().unwrap() = Some(LiveEnds { input: provider_input, events: provider_events });
