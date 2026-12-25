@@ -231,6 +231,8 @@ struct AdaptiveSegmentedControl<Option: Hashable>: View {
     let options: [(Option, String)]
     @Binding var selection: Option
     let accessibilityLabel: String
+    /// Each segment is as wide as its label needs, instead of all of them being equal.
+    var fitsLabels = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -253,12 +255,18 @@ struct AdaptiveSegmentedControl<Option: Hashable>: View {
                 Button {
                     selection = pair.0
                 } label: {
+                    // Always takes the room of the selected label, so that a choice moves nothing.
                     Text(pair.1)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(labelColor)
+                        .font(.system(size: 12, weight: .semibold))
+                        .hidden()
+                        .overlay {
+                            Text(pair.1)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(labelColor)
+                        }
                         .lineLimit(1)
                         .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: 22)
+                        .frame(maxWidth: fitsLabels ? nil : .infinity, minHeight: 22)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(isSelected ? selectedFill : Color.clear)
@@ -287,6 +295,8 @@ struct AdaptiveStepper: View {
     let range: ClosedRange<Int>
     let step: Int
     let accessibilityLabel: String
+    /// Each segment is as wide as its label needs, instead of all of them being equal.
+    var fitsLabels = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast

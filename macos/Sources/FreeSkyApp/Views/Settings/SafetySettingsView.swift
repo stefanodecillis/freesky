@@ -146,9 +146,10 @@ struct SafetySettingsView: View {
                     (Decision.deny, Strings.Settings.Safety.deny),
                 ],
                 selection: selection,
-                accessibilityLabel: title
+                accessibilityLabel: title,
+                fitsLabels: true
             )
-            .frame(width: 252)
+            .fixedSize()
         }
     }
 }

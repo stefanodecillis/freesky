@@ -598,12 +598,12 @@ final class AppViewModelTests: XCTestCase {
 
     func testConfirmationMessageSplitsHeadlineAndDetails() {
         let threeLines = ConfirmationMessageParts.parse(
-            "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent's reason: \"Remove old exports.\""
+            "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent says: Remove old exports."
         )
         XCTAssertEqual(threeLines.headline, "Click button \"Delete\" in Finder")
         XCTAssertEqual(
             threeLines.details,
-            ["This deletes files or data.", "The agent's reason: \"Remove old exports.\""]
+            ["This deletes files or data.", "The agent says: Remove old exports."]
         )
 
         let twoLines = ConfirmationMessageParts.parse(

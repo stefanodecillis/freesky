@@ -60,10 +60,10 @@ final class ScreenshotRenderTests: XCTestCase {
                 scheme: scheme
             )
 
-            // 2. Confirmation card (multi-line core format: what / why it matters / agent's reason)
+            // 2. Confirmation card (multi-line core format: what / why it matters / what the agent says)
             let confirmation = PendingConfirmation(
                 id: 1,
-                message: "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent's reason: \"Remove the 14 old export files as asked.\"",
+                message: "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent says: Remove the 14 old export files as asked.",
                 risk: .delete,
                 presentedAt: 0
             )
