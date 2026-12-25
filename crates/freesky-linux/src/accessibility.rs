@@ -62,6 +62,8 @@ struct Tree {
     /// Role and parent of controls. Neither changes while a control exists, and whatever
     /// is answered in the end is asked again.
     links: Arc<Mutex<HashMap<ObjectRefOwned, Link>>>,
+    /// What GNOME Shell keeps its windows in.
+    window_group: Arc<Mutex<Option<ObjectRefOwned>>>,
     urgent: Arc<AtomicUsize>,
 }
 
@@ -187,6 +189,13 @@ impl Accessibility {
         timeout(LOOK_UP, tree.active()).await.ok()?
     }
 
+    /// Where GNOME Shell has drawn its windows, from the bottom to the top. Menus are
+    /// among them, and shadows are included. Empty if it does not say.
+    pub async fn stage(&self) -> Vec<Rect> {
+        let Some(tree) = self.tree().await else { return Vec::new() };
+        timeout(LOOK_UP, tree.stage()).await.ok().flatten().unwrap_or_default()
+    }
+
     /// Whether any of these processes has a window that is not hidden.
     pub async fn is_showing(&self, pids: &HashSet<u32>) -> bool {
         let look = async {
@@ -277,6 +286,7 @@ impl Tree {
             pids: Arc::default(),
             toolkits: Arc::default(),
             links: Arc::default(),
+            window_group: Arc::default(),
             urgent,
         };
         tokio::spawn(tree.clone().keep_ready());
@@ -352,6 +362,59 @@ impl Tree {
     async fn children(&self, node: &ObjectRefOwned) -> Vec<ObjectRefOwned> {
         let ask = async { node.as_accessible_proxy(&self.bus).await.ok()?.get_children().await.ok() };
         ask.await.unwrap_or_default().into_iter().filter(is_real).collect()
+    }
+
+    async fn stage(&self) -> Option<Vec<Rect>> {
+        let known = self.window_group.lock().unwrap().clone();
+        let group = match known {
+            Some(group) => group,
+            None => {
+                let group = self.find_window_group().await?;
+                self.window_group.lock().unwrap().insert(group).clone()
+            }
+        };
+        let children = self.children(&group).await;
+        let windows = join_all(children.iter().map(async |node| {
+            let proxy = node.as_accessible_proxy(&self.bus).await.ok()?;
+            let (name, area) = tokio::join!(proxy.name(), self.extents_on_screen(node));
+            // The other thing in there is the background.
+            name.ok()?.ends_with("window").then_some(area?)
+        }));
+        let windows: Vec<_> = windows.await.into_iter().flatten().collect();
+        if windows.is_empty() {
+            *self.window_group.lock().unwrap() = None;
+        }
+        Some(windows)
+    }
+
+    async fn find_window_group(&self) -> Option<ObjectRefOwned> {
+        for app in self.apps().await {
+            if app.as_accessible_proxy(&self.bus).await.ok()?.name().await.ok()? != "gnome-shell" {
+                continue;
+            }
+            let mut level = vec![app];
+            for _ in 0..4 {
+                level = self.all_children(&level).await;
+                for node in &level {
+                    if node
+                        .as_accessible_proxy(&self.bus)
+                        .await
+                        .ok()?
+                        .name()
+                        .await
+                        .is_ok_and(|name| name == "Window group")
+                    {
+                        return Some(node.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    async fn extents_on_screen(&self, node: &ObjectRefOwned) -> Option<Rect> {
+        let (x, y, w, h) = self.component(node).await?.get_extents(CoordType::Screen).await.ok()?;
+        (w > 0 && h > 0).then(|| Rect::new(x.into(), y.into(), w.into(), h.into()))
     }
 
     async fn states(&self, node: &ObjectRefOwned) -> Option<StateSet> {
@@ -947,6 +1010,32 @@ fn is_actionable(role: &str) -> bool {
     !matches!(role, "label" | "image" | "heading" | "document" | "window" | "dialog" | "group")
 }
 
+/// Finds a window by its size among what GNOME Shell has drawn. Gives its place in the
+/// stack and where its content starts. `None` if several could be it, or if it has a
+/// shadow that is not known exactly: a few pixels decide which menu entry is meant.
+pub fn find_on_stage(size: (f64, f64), stage: &[Rect]) -> Option<(usize, Point)> {
+    /// Left, top, right and bottom. The light comes from above, so they differ.
+    const SHADOWS: [[f64; 4]; 3] = [
+        // Maximised, tiled, fullscreen, or without decorations.
+        [0.0, 0.0, 0.0, 0.0],
+        // GTK 4 on its own.
+        [14.0, 12.0, 14.0, 17.0],
+        // GTK 4 with libadwaita.
+        [61.0, 55.0, 61.0, 67.0],
+    ];
+    let close = |a: f64, b: f64| (a - b).abs() <= 1.0;
+    let content = |drawn: &Rect| {
+        let fits = |[left, top, right, bottom]: &&[f64; 4]| {
+            close(drawn.w, size.0 + left + right) && close(drawn.h, size.1 + top + bottom)
+        };
+        SHADOWS.iter().find(fits).map(|[left, top, ..]| Point::new(drawn.x + left, drawn.y + top))
+    };
+    let mut found = stage.iter().enumerate().rev().filter_map(|(index, drawn)| Some((index, content(drawn)?)));
+    let first = found.next()?;
+    // Of two alike, the one with the keyboard is on top of everything.
+    (found.next().is_none() || first.0 + 1 == stage.len()).then_some(first)
+}
+
 /// Where a window has to be when nobody says: one that is as large as a display fills
 /// it, and one that only leaves out a panel is maximised below it.
 pub fn inferred_origin(size: (f64, f64), displays: &[Rect]) -> Option<Point> {
@@ -1015,6 +1104,22 @@ mod tests {
         assert_eq!(inferred_origin((640.0, 800.0), &[display]), None);
         assert_eq!(inferred_origin((1280.0, 500.0), &[display]), None);
         assert_eq!(inferred_origin((1280.0, 800.0), &[display, display]), None);
+    }
+
+    #[test]
+    fn a_window_is_found_on_the_stage_by_its_size() {
+        // As measured on GNOME 48, with a menu open on top.
+        let editor = Rect::new(229.0, 101.0, 822.0, 642.0);
+        let calculator = Rect::new(399.0, 53.0, 482.0, 738.0);
+        let menu = Rect::new(603.0, 127.0, 309.0, 457.0);
+        let stage = [editor, calculator, menu];
+        assert_eq!(find_on_stage((360.0, 616.0), &stage), Some((1, Point::new(460.0, 108.0))));
+        assert_eq!(find_on_stage((700.0, 520.0), &stage), Some((0, Point::new(290.0, 156.0))));
+        let plain = [Rect::new(246.0, 94.0, 788.0, 649.0)];
+        assert_eq!(find_on_stage((760.0, 620.0), &plain), Some((0, Point::new(260.0, 106.0))));
+        assert_eq!(find_on_stage((740.0, 600.0), &plain), None, "an unknown shadow");
+        assert_eq!(find_on_stage((360.0, 616.0), &[calculator, calculator, menu]), None, "two alike");
+        assert_eq!(find_on_stage((360.0, 616.0), &[calculator, editor, calculator]).unwrap().0, 2);
     }
 
     #[test]

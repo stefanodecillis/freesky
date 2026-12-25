@@ -30,11 +30,11 @@ def used(name):
 seen = []
 
 
-def ready_once(places, row):
+def ready_once(places, row, width):
     """Says so when nothing has moved since the last time. Returns whether to look again."""
     seen.append(places)
     # Opened at its own size first, by most desktops.
-    done = len(seen) > 4 and seen[-1] == seen[-4] and max(x for x, _ in places.values()) > 1000
+    done = len(seen) > 4 and seen[-1] == seen[-4] and width > 1000
     if done:
         write("ready", places=places, row=row)
     return not done
@@ -97,7 +97,7 @@ def gtk4(app):
         for name, widget in openers.items():
             _, area = widget.compute_bounds(window)
             places[name] = [area.get_x() + area.get_width() / 2, area.get_y() + area.get_height() / 2]
-        return ready_once(places, area.get_y() + area.get_height() + 2)
+        return ready_once(places, area.get_y() + area.get_height() + 2, window.get_width())
 
     GLib.timeout_add(300, ready)
 
@@ -128,7 +128,7 @@ def gtk3(app):
         for name, widget in openers.items():
             area = widget.get_allocation()
             places[name] = [area.x + area.width / 2, area.y + area.height / 2]
-        return ready_once(places, area.y + area.height + 2)
+        return ready_once(places, area.y + area.height + 2, window.get_allocated_width())
 
     GLib.timeout_add(300, ready)
 

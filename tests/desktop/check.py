@@ -428,25 +428,21 @@ def make_room():
 
 
 def check_window(probe, target):
-    """the active window is known, with its position only where that is known"""
+    """the active window is known, and where it is"""
     make_room()
     small = Target("--app-id", "org.freesky.Small", "--title", "Small one", "--windowed", "500x400")
     try:
         window = until("the window", lambda: (w := probe("active")) and w["title"] == "Small one" and w, 5,
                        lambda: probe("active"))
         note(window)
-        if DESKTOP == "gnome":
-            assert window["bounds"] is None, window
-            assert all(e["bounds"] is None for e in probe("elements 50"))
-            assert probe("at 640 400") is None
-        else:
+        if DESKTOP != "gnome":
             assert window["app_id"] == "org.freesky.Small"
-            # GTK draws nothing around an undecorated window, so its content fills the bounds.
-            bounds = window["bounds"]
-            small.origin = [bounds["x"] + (bounds["w"] - small.size[0]) / 2, bounds["y"] + bounds["h"] - small.size[1]]
-            found = until("the button", lambda: probe(f"at {small.place('button')}"))
-            assert found["name"] == "Press me", found
-            check_click(probe, small)
+        # GTK draws nothing around an undecorated window, so its content fills the bounds.
+        bounds = window["bounds"]
+        small.origin = [bounds["x"] + (bounds["w"] - small.size[0]) / 2, bounds["y"] + bounds["h"] - small.size[1]]
+        found = until("the button", lambda: probe(f"at {small.place('button')}"))
+        assert found["name"] == "Press me", found
+        check_click(probe, small)
     finally:
         small.close()
         time.sleep(0.3)
@@ -778,7 +774,9 @@ def check_names(probe, _):
     program = Program("../tasks/form.py")
     try:
         time.sleep(1)
-        controls = [e for e in probe("elements 50") if e["role"] in ("button", "check_box", "text_field")]
+        # Some desktops have the application draw its own title bar.
+        controls = [e for e in probe("elements 50")
+                    if e["role"] in ("button", "check_box", "text_field") and e["name"] != "Close"]
         assert len(controls) == 6, controls
         middle = lambda e: (e["bounds"]["x"] + e["bounds"]["w"] / 2, e["bounds"]["y"] + e["bounds"]["h"] / 2)  # noqa: E731
         city = next(e for e in controls if e["name"] == "City")

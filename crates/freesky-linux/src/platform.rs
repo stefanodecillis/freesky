@@ -54,6 +54,13 @@ pub struct LinuxPlatform {
     desktop: Option<Desktop>,
 }
 
+struct OnStage {
+    /// Where the content of the window starts.
+    origin: Point,
+    /// What is drawn on top of it.
+    above: Vec<Rect>,
+}
+
 enum Backend {
     Wlroots { input: Box<VirtualInput>, capture: Mutex<Option<Capture>> },
     Portal(Portal),
@@ -168,10 +175,25 @@ impl LinuxPlatform {
             let front = self.accessibility.window(window).await?;
             return Some((front, Some(Point::new(window.content.x, window.content.y))));
         }
-        let front = self.accessibility.active_window().await?;
-        let displays: Vec<_> = self.wayland.outputs().iter().map(|output| output.bounds).collect();
-        let origin = accessibility::inferred_origin(front.size, &displays);
-        Some((front, origin))
+        let (front, stage) = self.front_on_stage().await?;
+        Some((front, stage.map(|stage| stage.origin)))
+    }
+
+    /// The active window where only the applications and GNOME Shell say anything.
+    async fn front_on_stage(&self) -> Option<(Front, Option<OnStage>)> {
+        let (front, stage) = tokio::join!(self.accessibility.active_window(), self.accessibility.stage());
+        let front = front?;
+        let found = accessibility::find_on_stage(front.size, &stage).map(|(index, origin)| {
+            // Another window or an open menu.
+            OnStage { origin, above: stage[index + 1..].to_vec() }
+        });
+        let on_stage = found.or_else(|| {
+            // If the shell keeps quiet, there may still be only one possibility.
+            let displays: Vec<_> = self.wayland.outputs().iter().map(|output| output.bounds).collect();
+            let origin = accessibility::inferred_origin(front.size, &displays).filter(|_| stage.is_empty())?;
+            Some(OnStage { origin, above: Vec::new() })
+        });
+        Some((front, on_stage))
     }
 
     async fn primary(&self) -> Option<String> {
@@ -418,9 +440,11 @@ impl Platform for LinuxPlatform {
                     (self.accessibility.window(window).await?, origin, covered)
                 }
                 None => {
-                    let (front, origin) = self.front().await?;
-                    let (origin, (w, h)) = (origin?, front.size);
-                    Rect::new(origin.x, origin.y, w, h).contains(at).then_some((front, origin, false))?
+                    let (front, on_stage) = self.front_on_stage().await?;
+                    let (OnStage { origin, above }, (w, h)) = (on_stage?, front.size);
+                    let covered = above.iter().any(|area| area.contains(at));
+                    Rect::new(origin.x, origin.y, w, h).contains(at).then_some(())?;
+                    (front, origin, covered)
                 }
             };
             let found = self.accessibility.at(&front, origin, at, covered).await;
