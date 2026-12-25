@@ -77,12 +77,14 @@ Two models share the work, because none is good at both:
 - The **agent** sees the screen and acts. Quick models do well: Claude Haiku or Sonnet,
   GPT-6.1 Terra, Gemini Flash-Lite.
 - The **voice** model, optional, holds the conversation: `gpt-realtime` or Gemini Live.
-  Without one, FreeSky can transcribe your speech and pass it on as text.
+  Without one, or when its limit is used up, FreeSky can have your speech written down by a
+  transcription model (OpenAI or Gemini) and pass it on as text.
 
 ## What leaves your computer
 
 While a session is open, pictures of your screen go to the provider of the agent model,
-and with voice on, your speech goes to the provider of the voice model. With a local
+and with voice on, your speech goes to the provider of the voice model, or of the
+transcription model where that stands in. With a local
 model, nothing leaves. FreeSky has no server and no telemetry. Pictures, sound and
 conversations are kept in memory only. Outside a session nothing is captured, and a red
 sign is visible whenever something is.

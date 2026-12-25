@@ -48,7 +48,7 @@ static PRESETS: &[Preset] = &[
         key_url: "https://aistudio.google.com/apikey",
         suggested_models: &["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon"],
         live_models: &["gemini-live-1", "gemini-4-live"],
-        transcription_models: &[],
+        transcription_models: &["gemini-3.5-flash-lite"],
     },
     Preset {
         id: "openrouter",

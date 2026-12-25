@@ -183,7 +183,7 @@ fn presets_and_surface_validation() {
     assert!(matches!(live(&anth, &m, Some("k".into())), Err(ModelError::BadRequest(_))));
     assert!(matches!(live(&chat, &m, Some("k".into())), Err(ModelError::BadRequest(_))));
     assert!(matches!(transcriber(&anth, &m, Some("k".into())), Err(ModelError::BadRequest(_))));
-    assert!(matches!(transcriber(&gem, &m, Some("k".into())), Err(ModelError::BadRequest(_))));
+    assert!(transcriber(&gem, &m, Some("k".into())).is_ok());
 
     // Coordinate space guesses and overrides across adapters.
     let v_gem = vision(&gem, &make_model("gemini-3.5-flash-lite"), Some("k".into()), ModelSpeed::Default).unwrap();
@@ -1106,6 +1106,40 @@ async fn list_models_supports_all_four_styles_and_pagination() {
         .await;
     let p_gm = make_provider(ApiStyle::Gemini, format!("{}/gem", server.uri()));
     assert_eq!(list_models(&p_gm, Some("k3".into())).await.unwrap(), vec!["gemini-3.5-flash-lite", "gemini-4-neon"]);
+}
+
+#[tokio::test]
+async fn a_gemini_model_writes_down_speech() {
+    let server = MockServer::start().await;
+    let sent = Arc::new(Mutex::new(Value::Null));
+    let (keep, answers) = (sent.clone(), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+    Mock::given(method("POST"))
+        .and(path("/v1beta/models/gemini-3.5-flash-lite:generateContent"))
+        .and(header("x-goog-api-key", "g-key"))
+        .respond_with(move |req: &wiremock::Request| {
+            *keep.try_lock().unwrap() = serde_json::from_slice(&req.body).unwrap();
+            let words =
+                json!([{ "thought": true, "text": "hm" }, { "text": " apri il browser\n", "thoughtSignature": "s" }]);
+            let parts = [words, json!([{ "text": "-" }]), json!([])];
+            let n = answers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!({ "candidates": [{ "content": { "parts": parts[n] } }] }))
+        })
+        .mount(&server)
+        .await;
+    let provider = make_provider(ApiStyle::Gemini, format!("{}/v1beta", server.uri()));
+    let listener = transcriber(&provider, &make_model("gemini-3.5-flash-lite"), Some("g-key".into())).unwrap();
+    let mut heard = Vec::new();
+    for _ in 0..3 {
+        heard.push(listener.transcribe(24_000, vec![0, 500, -500, 1000], CancellationToken::new()).await.unwrap());
+    }
+    assert_eq!(heard, ["apri il browser", "", ""], "no thoughts, and noise is nothing");
+    let sound = sent.lock().await["contents"][0]["parts"][0]["inlineData"].clone();
+    assert_eq!(sound["mimeType"], "audio/wav");
+    assert!(sound["data"].as_str().unwrap().starts_with("UklGR"), "a WAV file");
+    assert_eq!(listener.transcribe(16_000, vec![], CancellationToken::new()).await.unwrap(), "");
+    let stopped = CancellationToken::new();
+    stopped.cancel();
+    assert!(matches!(listener.transcribe(16_000, vec![1], stopped).await, Err(ModelError::Cancelled)));
 }
 
 #[tokio::test]

@@ -121,6 +121,8 @@ const ASK_FOR_NAME: usize = 3;
 struct Shared {
     platform: Arc<dyn Platform>,
     audio: Arc<dyn AudioIo>,
+    /// The voice model that is not asked again before then, because its limit is used up.
+    voice_rests: Mutex<Option<(ModelRef, Instant)>>,
     secrets: Arc<dyn SecretStore>,
     models: Arc<dyn ModelFactory>,
     gate: Arc<Gate>,
@@ -149,6 +151,7 @@ impl Shared {
             executor: Arc::new(Executor::new(parts.platform.clone(), gate.clone(), events.clone())),
             platform: parts.platform,
             audio: parts.audio,
+            voice_rests: Mutex::default(),
             secrets: parts.secrets,
             models: parts.models,
             gate,

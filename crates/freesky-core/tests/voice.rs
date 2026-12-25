@@ -285,6 +285,70 @@ async fn a_conversation_that_cannot_be_restored_is_reported_once() {
     assert_eq!(attempts(&rig), before, "nobody calls after the session");
 }
 
+fn both() -> Config {
+    Config { transcriber: speech_config(false).transcriber, ..speech_config(true) }
+}
+
+fn instruction(wanted: &'static str) -> impl FnMut(&Event) -> Option<()> {
+    move |e| matches!(e, Event::Message { speaker: Speaker::User, text, .. } if text == wanted).then_some(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transcriber_stands_in_while_the_voice_model_is_used_up() {
+    let mut rig = Rig::with(both(), [vec![Say::Hang]]);
+    rig.models.used_up_secs.store(3600, SeqCst);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "close it"]);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    // The refusal comes in the middle of this sentence, and none of it is lost.
+    speak(&rig).await;
+    let (message, hint) = rig
+        .until("a word about it", |e| match e {
+            Event::Problem { message, hint } => Some((message.clone(), hint.clone().unwrap())),
+            _ => None,
+        })
+        .await;
+    assert!(message.contains("usage limit has been reached"), "{message}");
+    assert!(hint.contains("in 1 hour") && hint.contains("mock writes down what you say"), "{hint}");
+    rig.until("the instruction", instruction("open the mail")).await;
+    rig.state(SessionState::Executing).await;
+
+    // The next session does not ask again and says nothing about it.
+    rig.core.send(Command::Stop);
+    rig.state(SessionState::Idle).await;
+    rig.seen.clear();
+    let asked = rig.models.setups.lock().unwrap().len();
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    speak(&rig).await;
+    rig.until("the instruction", instruction("close it")).await;
+    assert_eq!(rig.models.setups.lock().unwrap().len(), asked);
+    assert!(!rig.seen.iter().any(|e| matches!(e, Event::Problem { .. })), "{:?}", rig.seen);
+
+    // When the time is over, the voice model has its turn again.
+    rig.core.send(Command::Stop);
+    rig.state(SessionState::Idle).await;
+    rig.models.used_up_secs.store(0, SeqCst);
+    sleep(Duration::from_secs(3600)).await;
+    rig.core.send(Command::Activate);
+    rig.eventually("a conversation", |r| r.models.live.lock().unwrap().is_some()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_limit_reached_in_the_middle_of_a_conversation_does_not_end_it() {
+    let rig = Rig::with(both(), [vec![Say::Hang]]);
+    rig.models.transcripts.lock().unwrap().push_back("open the mail");
+    rig.core.send(Command::Activate);
+    rig.eventually("a conversation", |r| r.models.live.lock().unwrap().is_some()).await;
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    let ends = rig.models.live.lock().unwrap().take().unwrap();
+    let mut rig = rig;
+    ends.events.send(Err(ModelError::NoCredit("quota".into()))).await.unwrap();
+    assert!(rig.problem().await.contains("no credit"));
+    speak(&rig).await;
+    rig.until("the instruction", instruction("open the mail")).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn without_a_live_model_speech_becomes_an_instruction() {
     let mut rig = Rig::with(speech_config(false), [vec![Say::Hang]]);

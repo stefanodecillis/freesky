@@ -109,7 +109,7 @@ public enum Strings {
             public static let voiceRole = "Voice (live)"
             public static let voiceRoleHint = "Optional real-time speech conversation model."
             public static let transcriptionRole = "Transcription"
-            public static let transcriptionRoleHint = "Optional speech-to-text model when no voice model is set."
+            public static let transcriptionRoleHint = "Writes down what you say when there is no voice model, or when its limit is used up."
             public static let noneOption = "None"
             public static let providerLabel = "Provider"
             public static let modelLabel = "Model"

@@ -582,6 +582,8 @@ impl Session {
 
     fn set_key(&self, provider: String, key: Option<String>) {
         let shared = self.shared.clone();
+        // Another account may have something left.
+        *shared.voice_rests.lock().unwrap() = None;
         tokio::spawn(async move {
             let result = match key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
                 Some(key) => shared.secrets.set(&provider, key).await,

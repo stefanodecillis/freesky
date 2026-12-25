@@ -60,7 +60,9 @@ async fn random_interruptions(seed: u64) {
         rig.state(SessionState::Executing).await;
         if how != 4 {
             rig.eventually("the agent acts", |r| !r.desktop.inputs.lock().unwrap().is_empty()).await;
-            tokio::time::sleep(Duration::from_micros(dice.roll(6000))).await;
+            // Mostly in the thick of it, and now and then while it waits for the screen to settle.
+            let within = if dice.roll(3) == 0 { 900_000 } else { 6_000 };
+            tokio::time::sleep(Duration::from_micros(dice.roll(within))).await;
         }
 
         let (core, desktop) = (rig.core.clone(), rig.desktop.clone());
@@ -115,6 +117,7 @@ async fn random_interruptions(seed: u64) {
         rig.seen.clear();
         rig.desktop.forbidden.store(false, SeqCst);
     }
+    eprintln!("seed {seed}: {acted} inputs");
     assert!(acted > ROUNDS * 10, "too little happened to prove anything: {acted}");
 }
 

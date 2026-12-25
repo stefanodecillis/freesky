@@ -18,9 +18,11 @@ use tokio::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::{Shared, safety::fold, session::Msg, store::Trouble, trouble, used_up};
+use crate::{Shared, in_words, safety::fold, session::Msg, store::Trouble, trouble, used_up};
 
 const TRANSCRIBE_RATE: u32 = 16_000;
+/// How long a voice model without credit is left alone, if a transcriber can stand in for it.
+const NO_CREDIT_REST: Duration = Duration::from_secs(600);
 const LEVEL_EVERY: Duration = Duration::from_millis(80);
 const PROGRESS_EVERY: Duration = Duration::from_secs(4);
 const FIRST_BACKOFF: Duration = Duration::from_millis(500);
@@ -115,16 +117,35 @@ impl Task {
         shared.tell(Msg::Voice(self.id, Heard::Ended(result.err())));
     }
 
-    async fn converse(&mut self, notes: mpsc::UnboundedReceiver<Note>) -> Result<(), Trouble> {
+    async fn converse(&mut self, mut notes: mpsc::UnboundedReceiver<Note>) -> Result<(), Trouble> {
         let config = self.shared.config();
-        if let Some(model) = &config.live {
-            let provider = self.shared.provider(model, "for the conversation")?;
-            let key = self.shared.key(&provider).await?;
-            let failed = |e| trouble(&e, &provider.id);
-            let live = self.shared.models.live(&provider, model, key.as_deref()).map_err(failed)?;
-            return self.live(live.as_ref(), notes, &provider.id).await;
+        let Some(model) = &config.live else { return self.transcribe(notes, None).await };
+        let resting = self.shared.voice_rests.lock().unwrap().clone();
+        if config.transcriber.is_some() && resting.is_some_and(|(of, until)| of == *model && Instant::now() < until) {
+            return self.transcribe(notes, None).await;
         }
-        self.transcribe(notes).await
+        let provider = self.shared.provider(model, "for the conversation")?;
+        let key = self.shared.key(&provider).await?;
+        let failed = |e| trouble(&e, &provider.id);
+        let live = self.shared.models.live(&provider, model, key.as_deref()).map_err(failed)?;
+        let (error, sounds) = match self.live(live.as_ref(), &mut notes, &provider.id).await {
+            Ok(()) => return Ok(()),
+            Err(Broken::Microphone(trouble)) => return Err(trouble),
+            Err(Broken::Model(error, sounds)) => (error, sounds),
+        };
+        let Some(stand_in) = &config.transcriber else { return Err(trouble(&error, &provider.id)) };
+        let wait = used_up(&error);
+        let rest = wait.or(matches!(error, ModelError::NoCredit(_)).then_some(NO_CREDIT_REST));
+        *self.shared.voice_rests.lock().unwrap() = rest.map(|rest| (model.clone(), Instant::now() + rest));
+        let (message, hint) = trouble(&error, &provider.id);
+        let until = match wait {
+            Some(wait) => format!("It can be used again in {}. Until then,", in_words(wait)),
+            None => format!("{} Until then,", hint.unwrap_or_default()),
+        };
+        let hint =
+            format!("{until} {} writes down what you say, and the answers appear here as text.", stand_in.provider);
+        self.shared.events.problem((message, Some(hint.trim_start().into())));
+        self.transcribe(notes, Some(sounds)).await
     }
 
     fn hear(&self, heard: Heard) {
@@ -136,9 +157,9 @@ impl Task {
     async fn live(
         &mut self,
         model: &dyn LiveModel,
-        mut notes: mpsc::UnboundedReceiver<Note>,
+        notes: &mut mpsc::UnboundedReceiver<Note>,
         provider: &str,
-    ) -> Result<(), Trouble> {
+    ) -> Result<(), Broken> {
         let mut sounds = self.microphone.open(&self.shared, model.input_rate());
         let mut talk = Talk::default();
         let mut failures = 0;
@@ -155,19 +176,27 @@ impl Task {
                     Some(sound) = sounds.recv() => talk.hear(sound?, model.input_rate()),
                 }
             };
+            let gone = |error, talk: Talk, receiver| {
+                let sound = |input| if let LiveInput::Audio(chunk) = input { Some(chunk) } else { None };
+                let waiting = talk.waiting.into_iter().filter_map(sound).collect();
+                Err(Broken::Model(error, Sounds { receiver, rate: model.input_rate(), waiting }))
+            };
             let error = match connected {
                 Ok(session) => {
                     trusted = true;
                     let begun = Instant::now();
-                    self.talk(model, session, &mut talk, &mut notes, &mut sounds, provider).await?;
+                    let refused = self.talk(model, session, &mut talk, notes, &mut sounds, provider).await?;
                     talk.disconnected(&self.shared);
+                    if let Some(error) = refused {
+                        return gone(error, talk, sounds);
+                    }
                     if begun.elapsed() >= LASTING {
                         failures = 0;
                     }
                     ModelError::Network("the conversation keeps breaking off".into())
                 }
                 Err(error) if error.is_transient() && used_up(&error).is_none() => error,
-                Err(error) => return Err(trouble(&error, provider)),
+                Err(error) => return gone(error, talk, sounds),
             };
             failures += 1;
             if failures == if trusted { TELL_AFTER } else { 1 } {
@@ -203,7 +232,8 @@ impl Task {
         timeout(OPEN_LIMIT, model.connect(setup, self.cancel.child_token())).await.unwrap_or_else(|_| Err(late()))
     }
 
-    /// Returns when the connection has closed. Errors before that are only reports.
+    /// Returns when the connection has closed, or with the error of a provider that will not go
+    /// on. Other errors before that are only reports.
     async fn talk(
         &self,
         model: &dyn LiveModel,
@@ -212,21 +242,24 @@ impl Task {
         notes: &mut mpsc::UnboundedReceiver<Note>,
         sounds: &mut mpsc::Receiver<Sound>,
         provider: &str,
-    ) -> Result<(), Trouble> {
+    ) -> Result<Option<ModelError>, Trouble> {
         loop {
             let progress_at = talk.progress.as_ref().map(|_| talk.progress_at.unwrap_or_else(Instant::now));
             tokio::select! {
                 biased;
                 event = session.events.recv() => match event {
                     Some(Ok(event)) => self.on_live_event(event, talk, model.output_rate()).await,
+                    Some(Err(error)) if used_up(&error).is_some() || matches!(error, ModelError::NoCredit(_)) => {
+                        return Ok(Some(error));
+                    }
                     Some(Err(error)) => self.shared.events.problem(trouble(&error, provider)),
-                    None => return Ok(()),
+                    None => return Ok(None),
                 },
                 Some(note) = notes.recv() => talk.note(note),
                 () = sleep_until(progress_at.unwrap_or_else(Instant::now)), if progress_at.is_some() => talk.send_progress(),
                 permit = session.input.reserve(), if !talk.waiting.is_empty() => match permit {
                     Ok(permit) => permit.send(talk.waiting.pop_front().expect("something is waiting")),
-                    Err(_) => return Ok(()),
+                    Err(_) => return Ok(None),
                 },
                 Some(sound) = sounds.recv() => talk.hear(sound?, model.input_rate()),
             }
@@ -278,23 +311,35 @@ impl Task {
         }
     }
 
-    async fn transcribe(&mut self, mut notes: mpsc::UnboundedReceiver<Note>) -> Result<(), Trouble> {
+    /// `sounds`: the microphone of a voice model that is gone, with what was said meanwhile.
+    async fn transcribe(
+        &mut self,
+        mut notes: mpsc::UnboundedReceiver<Note>,
+        sounds: Option<Sounds>,
+    ) -> Result<(), Trouble> {
         let config = self.shared.config();
         let Some(model) = &config.transcriber else { return Ok(()) };
         let provider = self.shared.provider(model, "for speech")?;
         let key = self.shared.key(&provider).await?;
         let transcriber =
             self.shared.models.transcriber(&provider, model, key.as_deref()).map_err(|e| trouble(&e, &provider.id))?;
-        let mut sounds = self.microphone.open(&self.shared, TRANSCRIBE_RATE);
+        let Sounds { mut receiver, rate, waiting } = sounds.unwrap_or_else(|| Sounds {
+            receiver: self.microphone.open(&self.shared, TRANSCRIBE_RATE),
+            rate: TRANSCRIBE_RATE,
+            waiting: vec![],
+        });
         let (utterances, mut spoken) = mpsc::unbounded_channel();
         // Beside the microphone, so that nothing said during a request is lost.
         let listen = async {
-            let mut detector = SpeechDetector::new(TRANSCRIBE_RATE);
+            let mut detector = SpeechDetector::new(rate);
+            for speech in waiting.iter().filter_map(|sound| detector.feed(sound)) {
+                let _ = utterances.send(speech);
+            }
             loop {
                 tokio::select! {
                     // This side has no voice of its own.
                     Some(_) = notes.recv() => {}
-                    Some(sound) = sounds.recv() => {
+                    Some(sound) = receiver.recv() => {
                         let sound = sound?;
                         let speech = if sound.is_empty() { detector.finish() } else { detector.feed(&sound) };
                         if let Some(speech) = speech {
@@ -307,7 +352,7 @@ impl Task {
         };
         let understand = async {
             while let Some(speech) = spoken.recv().await {
-                match transcriber.transcribe(TRANSCRIBE_RATE, speech, self.cancel.child_token()).await {
+                match transcriber.transcribe(rate, speech, self.cancel.child_token()).await {
                     Ok(text) if means_stop(&text) => self.shared.emergency_stop(),
                     Ok(text) if text.trim().is_empty() => {}
                     Ok(text) => self.shared.tell(Msg::Voice(self.id, Heard::Speech(text.trim().into()))),
@@ -320,6 +365,25 @@ impl Task {
             () = understand => Ok(()),
         }
     }
+}
+
+/// Why a voice model no longer listens.
+enum Broken {
+    Microphone(Trouble),
+    Model(ModelError, Sounds),
+}
+
+impl From<Trouble> for Broken {
+    fn from(trouble: Trouble) -> Self {
+        Self::Microphone(trouble)
+    }
+}
+
+/// A microphone that is on, and what has not been listened to yet.
+struct Sounds {
+    receiver: mpsc::Receiver<Sound>,
+    rate: u32,
+    waiting: Vec<Vec<i16>>,
 }
 
 /// A message the shell has seen part of.
@@ -548,7 +612,8 @@ struct SpeechDetector {
 }
 
 impl SpeechDetector {
-    const LEAST_LEVEL: f32 = 0.008;
+    /// Microphones with echo cancellation are quiet: a voice across the room has 0.006 on a Mac.
+    const LEAST_LEVEL: f32 = 0.005;
     const LOUDEST_NOISE: f32 = 0.05;
 
     fn new(rate: u32) -> Self {

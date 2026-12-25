@@ -61,9 +61,9 @@ pub fn transcriber(
         ApiStyle::Openai | ApiStyle::OpenaiChat => {
             Ok(Arc::new(transcriber::OpenaiTranscriber::new(provider, model, key)?))
         }
-        ApiStyle::Anthropic | ApiStyle::Gemini => Err(ModelError::BadRequest(format!(
-            "audio transcription is only supported for OpenAI-compatible providers, not {:?}",
-            provider.style
-        ))),
+        ApiStyle::Gemini => Ok(Arc::new(transcriber::GeminiTranscriber::new(provider, model, key)?)),
+        ApiStyle::Anthropic => {
+            Err(ModelError::BadRequest("Anthropic's models cannot listen. Choose OpenAI or Gemini for speech.".into()))
+        }
     }
 }

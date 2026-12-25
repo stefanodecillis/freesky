@@ -36,7 +36,9 @@ Speech models cannot point, and vision models cannot listen. So:
 - The **agent** model looks at the screen and acts.
 - The optional **live** model holds the conversation. Its only tools start, correct,
   pause and stop the agent's task, and it is told what the agent is doing.
-- Without a live model, speech is transcribed and goes to the agent as text.
+- Without a live model, speech is transcribed and goes to the agent as text. The same happens
+  when the live model's limit is used up and a transcriber is set, with the sentence that was
+  just being said.
 
 No provider accepts more than about one picture a second, not even for "live
 video". FreeSky therefore watches the screen itself at up to 30 frames a second,

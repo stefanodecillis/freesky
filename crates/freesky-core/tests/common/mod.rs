@@ -362,6 +362,8 @@ pub struct Models {
     pub unreachable: AtomicU32,
     /// The server takes the connection and then says nothing.
     pub deaf: AtomicBool,
+    /// The limit of the voice model is used up for so many seconds, which it says after one.
+    pub used_up_secs: AtomicU64,
     calls: AtomicU64,
 }
 
@@ -449,6 +451,11 @@ impl LiveModel for Handle {
         self.0.setups.lock().unwrap().push(setup);
         if self.0.deaf.load(SeqCst) {
             std::future::pending::<()>().await;
+        }
+        let wait = self.0.used_up_secs.load(SeqCst);
+        if wait > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            return Err(ModelError::RateLimited { retry_after: Some(Duration::from_secs(wait)) });
         }
         let failing = self.0.unreachable.load(SeqCst);
         if failing > 0 {

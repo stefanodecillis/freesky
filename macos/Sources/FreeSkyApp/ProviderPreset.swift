@@ -104,7 +104,9 @@ public enum ProviderPreset: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .openAI:
             return ["gpt-4o-mini-transcribe", "whisper-1"]
-        case .anthropic, .gemini, .openRouter, .ollama, .lmStudio, .custom:
+        case .gemini:
+            return ["gemini-3.5-flash-lite"]
+        case .anthropic, .openRouter, .ollama, .lmStudio, .custom:
             return []
         }
     }
