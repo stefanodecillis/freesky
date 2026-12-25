@@ -153,7 +153,11 @@ public final class AppViewModel {
     public var lastTaskSummary: String?
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
-    public var agentCursor: Point?
+    public var agentCursor: Point? {
+        didSet {
+            if agentCursor != oldValue { onAgentCursor?(agentCursor) }
+        }
+    }
     public var pendingConfirmation: PendingConfirmation?
     public var confirmationInputUnlocked: Bool = false
     public var capturingScreen: Bool = false
@@ -194,6 +198,9 @@ public final class AppViewModel {
     public var onOpenPermissionSettings: ((Permission) -> Void)?
     public var onPollPermissions: (() async -> Void)?
     public var onQuit: (() -> Void)?
+    public var onAgentCursor: ((Point?) -> Void)?
+    /// The task ended, however it ended.
+    public var onTaskOver: (() -> Void)?
 
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
@@ -351,6 +358,7 @@ public final class AppViewModel {
                 stopCountdown()
             } else if newState == .listening {
                 currentAction = nil
+                agentCursor = nil
                 stopCountdown()
             } else if newState == .humanControl {
                 if previous != .humanControl {
@@ -358,6 +366,9 @@ public final class AppViewModel {
                 }
             } else {
                 stopCountdown()
+            }
+            if newState == .idle || newState == .listening {
+                onTaskOver?()
             }
 
         case .message(let id, let speaker, let text, let done):

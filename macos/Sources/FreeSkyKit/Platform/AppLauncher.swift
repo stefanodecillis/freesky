@@ -56,7 +56,12 @@ public protocol AppLaunching: Sendable {
 
 /// Focuses an already-running app or launches it through NSWorkspace by name, localised name, or bundle ID.
 public final class SystemAppLauncher: AppLaunching, Sendable {
-    public init() {}
+    private let targets: AgentTargetStore
+
+    /// The opened application becomes the one the agent works in.
+    public init(targets: AgentTargetStore) {
+        self.targets = targets
+    }
 
     public func openApp(named name: String) async throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,7 +69,7 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
             throw PlatformError.failed(message: "Application name was empty.")
         }
 
-        let focusedRunning = await MainActor.run { () -> Bool in
+        let runningURL = await MainActor.run { () -> URL? in
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }
             let candidates = running.map { app in
                 AppCandidate(
@@ -78,16 +83,15 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
                       ($0.bundleIdentifier ?? "") == matched.bundleID
                           && ($0.localizedName ?? "") == matched.localizedName
                   }) else {
-                return false
+                return nil
             }
             target.unhide()
-            return target.activate(options: [])
-        }
-        if focusedRunning {
-            return
+            return target.bundleURL
         }
 
-        guard let appURL = resolveInstalledAppURL(named: trimmed) else {
+        // Also for an application that runs: macOS does not let one application bring another
+        // forward by itself, but it does follow a request to open it.
+        guard let appURL = runningURL ?? resolveInstalledAppURL(named: trimmed) else {
             throw PlatformError.failed(
                 message: "Could not find an application named \"\(trimmed)\". Check the name and try again."
             )
@@ -96,7 +100,8 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         do {
-            _ = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+            let app = try await NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+            targets.set(AgentTarget(pid: app.processIdentifier))
         } catch {
             throw PlatformError.failed(
                 message: "Could not open \"\(trimmed)\": \(error.localizedDescription)"

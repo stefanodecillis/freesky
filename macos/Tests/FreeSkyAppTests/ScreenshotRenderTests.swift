@@ -170,9 +170,11 @@ final class ScreenshotRenderTests: XCTestCase {
 
             OverlayView(
                 displayBounds: displayBounds,
-                items: items,
-                agentCursor: Point(x: 500, y: 238)
+                items: items
             )
+
+            AgentCursorView(model: AgentCursorModel())
+                .offset(x: 500 - AgentCursorView.tip.x, y: 238 - AgentCursorView.tip.y)
         }
         .frame(width: 920, height: 540)
 

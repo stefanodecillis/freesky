@@ -30,22 +30,18 @@ public enum OverlayNoteGeometry {
 public struct OverlayView: View {
     let displayBounds: Rect
     let items: [OverlayItem]
-    let agentCursor: Point?
     let onDismissNote: (UInt64) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         displayBounds: Rect,
         items: [OverlayItem],
-        agentCursor: Point?,
         onDismissNote: @escaping (UInt64) -> Void = { _ in }
     ) {
         self.displayBounds = displayBounds
         self.items = items
-        self.agentCursor = agentCursor
         self.onDismissNote = onDismissNote
     }
 
@@ -65,14 +61,6 @@ public struct OverlayView: View {
                 case .note(let at, let text):
                     noteView(id: item.id, at: at, text: text, displaySize: displaySize, palette: palette)
                 }
-            }
-
-            if let cursor = agentCursor, displayBounds.contains(cursor) {
-                let local = CoordinateSpaceConverter.globalToDisplayLocal(point: cursor, displayBounds: displayBounds)
-                AgentPointerView(palette: palette)
-                    .offset(x: local.x - 1, y: local.y - 1)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: cursor)
-                    .accessibilityHidden(true)
             }
         }
         .frame(width: displaySize.width, height: displaySize.height, alignment: .topLeading)
@@ -223,47 +211,6 @@ private struct ArrowHeadShape: Shape {
         path.move(to: tip)
         path.addLine(to: left)
         path.addLine(to: right)
-        path.closeSubpath()
-        return path
-    }
-}
-
-private struct AgentPointerView: View {
-    let palette: SurfacePalette
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 2) {
-            PointerArrowShape()
-                .fill(Color.accentColor)
-                .overlay(
-                    PointerArrowShape()
-                        .stroke(Color.white, lineWidth: 1.8)
-                )
-                .frame(width: 18, height: 22)
-                .shadow(color: Color.black.opacity(0.35), radius: 3, y: 1)
-
-            Text(Strings.Overlay.agentCursorBadge)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.white)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.accentColor))
-                .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1)
-                .offset(y: 12)
-        }
-        .fixedSize()
-    }
-}
-
-private struct PointerArrowShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + 1, y: rect.minY + 1))
-        path.addLine(to: CGPoint(x: rect.minX + 1, y: rect.maxY - 3))
-        path.addLine(to: CGPoint(x: rect.minX + 6, y: rect.maxY - 8))
-        path.addLine(to: CGPoint(x: rect.maxX - 2, y: rect.maxY - 9))
         path.closeSubpath()
         return path
     }

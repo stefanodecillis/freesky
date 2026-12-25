@@ -9,6 +9,12 @@ public protocol InputPostingBackend: Sendable {
     func postScroll(dx: Double, dy: Double) -> Bool
     func postKey(keyCode: UInt16, down: Bool, isModifier: Bool, modifiers: CGEventFlags) -> Bool
     func postUnicodeText(_ text: String) -> Bool
+    /// Before a release that is not the end of a click: what is held is let go without effect.
+    func cancelPress()
+}
+
+extension InputPostingBackend {
+    public func cancelPress() {}
 }
 
 /// Posts atomic `InputEvent`s synchronously on the calling thread and tracks held buttons/keys
@@ -24,14 +30,21 @@ public final class InputController: @unchecked Sendable {
 
     private let backend: any InputPostingBackend
     private let layout: any KeyboardLayoutProviding
+    private let onPress: (@Sendable (Point) -> Void)?
     private let lock = NSLock()
     private var heldButtons: [MouseButton] = []
     private var heldKeys: [HeldKey] = []
     private var lastPointerLocation: Point = .zero
 
-    public init(backend: any InputPostingBackend, layout: any KeyboardLayoutProviding) {
+    /// `onPress` hears of every button that goes down, to show it.
+    public init(
+        backend: any InputPostingBackend,
+        layout: any KeyboardLayoutProviding,
+        onPress: (@Sendable (Point) -> Void)? = nil
+    ) {
         self.backend = backend
         self.layout = layout
+        self.onPress = onPress
     }
 
     public func perform(_ event: InputEvent) -> InputDispatchStatus {
@@ -70,6 +83,7 @@ public final class InputController: @unchecked Sendable {
                         if !heldButtons.contains(button) {
                             heldButtons.append(button)
                         }
+                        onPress?(at)
                     } else {
                         heldButtons.removeAll { $0 == button }
                     }
@@ -117,6 +131,7 @@ public final class InputController: @unchecked Sendable {
 
     public func releaseAll() {
         lock.withLock {
+            backend.cancelPress()
             let releasePoint = lastPointerLocation
             let buttonsToRelease = heldButtons.reversed()
             heldButtons.removeAll()
@@ -160,7 +175,8 @@ public final class InputController: @unchecked Sendable {
     }
 }
 
-/// Real CoreGraphics `CGEvent` poster. Compiled here; never invoked by unit tests.
+/// Moves the one pointer the owner uses too. Only for a macOS without the functions that
+/// `AgentInputBackend` needs. Compiled here; never invoked by unit tests.
 public final class SystemInputBackend: InputPostingBackend, @unchecked Sendable {
     /// Positive `dy` in FreeSky moves content up (reads further down), which is negative wheel lines in Quartz.
     public static let linesPerWheelNotch: Double = 3.0

@@ -45,6 +45,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var takeoverCoordinator: TakeoverCoordinator?
     private var hotKeyController: HotKeyController?
     private var permissionCoordinator: PermissionCoordinator?
+    private var keyWindowObservers: [NSObjectProtocol] = []
     private var isShuttingDown = false
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -63,15 +64,38 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.captureObserver = envObserver
 
         let overlayWindowRegistry = IgnoredWindowRegistry()
-        let input = InputController(backend: SystemInputBackend(), layout: layoutProvider)
+        let targets = AgentTargetStore()
+        let frontmost = FrontmostTracker()
+        // The agent has a pointer and a keyboard of its own where macOS offers what that needs.
+        // Else it shares the owner's, and then everything the owner does counts as taking over.
+        let ownInput = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
+            .map { AgentInputBackend(system: $0, targets: targets) }
+        let surroundings = SystemTakeoverSurroundings(targets: targets, frontmost: frontmost)
+        observeKeyWindow { surroundings.ownWindowHasKeyboard = $0 }
+
+        final class WeakOverlayBox: @unchecked Sendable {
+            @MainActor weak var overlay: OverlayWindowController?
+        }
+        let overlayBox = WeakOverlayBox()
+        let input = InputController(
+            backend: ownInput ?? SystemInputBackend(),
+            layout: layoutProvider,
+            onPress: { point in
+                Task { @MainActor in overlayBox.overlay?.showPress(at: point) }
+            }
+        )
         let dispatcher = HostDispatcher(
             capture: capture,
             input: input,
-            accessibility: SystemAccessibilityBackend(ignoredWindowRegistry: overlayWindowRegistry),
+            accessibility: SystemAccessibilityBackend(
+                ignoredWindowRegistry: overlayWindowRegistry,
+                targets: targets,
+                frontmost: frontmost
+            ),
             audio: SystemAudioBackend(),
             permissions: permissions,
             secrets: KeychainSecretStore(),
-            appLauncher: SystemAppLauncher()
+            appLauncher: SystemAppLauncher(targets: targets)
         )
 
         let activeCore = makeCore(dispatcher: dispatcher)
@@ -96,7 +120,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let vmBox = WeakViewModelBox()
         let coordinator = TakeoverCoordinator(
-            monitor: SystemTakeoverMonitor(),
+            monitor: SystemTakeoverMonitor(surroundings: ownInput == nil ? nil : surroundings),
             onActivity: { activity in
                 activeCore.reportHumanActivity(activity)
                 Task { @MainActor in
@@ -132,6 +156,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.panelController = panel
         self.confirmationController = confirmation
         self.overlayController = overlay
+        overlayBox.overlay = overlay
         self.statusBarController = statusBar
         self.settingsController = settings
         self.firstRunController = firstRun
@@ -165,6 +190,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 vm.apply(.permission(permission: permission, status: status))
             }
         }
+        vm.onAgentCursor = { [weak overlay] point in overlay?.moveCursor(to: point) }
+        vm.onTaskOver = {
+            if let ownInput {
+                ownInput.finish()
+            } else {
+                targets.clear()
+            }
+        }
         vm.onQuit = {
             NSApp.terminate(nil)
         }
@@ -191,6 +224,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
+        keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
         hotKeyController?.unregisterAll()
         takeoverCoordinator?.stop()
         captureObserver?.stop()
@@ -198,6 +232,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         layoutProvider.stopObserving()
         viewModel?.stopListeningToCore()
         core?.shutdown()
+    }
+
+    /// Says whether the owner types to one of FreeSky's own windows.
+    private func observeKeyWindow(_ report: @escaping @Sendable (Bool) -> Void) {
+        let center = NotificationCenter.default
+        keyWindowObservers = [(NSWindow.didBecomeKeyNotification, true), (NSWindow.didResignKeyNotification, false)]
+            .map { name, hasKeyboard in
+                center.addObserver(forName: name, object: nil, queue: .main) { _ in report(hasKeyboard) }
+            }
     }
 
     private func makeCore(dispatcher: HostDispatcher) -> any FreeSkyCore {
@@ -255,7 +298,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.capturingScreen
             _ = vm.capturingMicrophone
             _ = vm.overlays
-            _ = vm.agentCursor
             _ = vm.pendingConfirmation
             _ = vm.confirmationInputUnlocked
             _ = vm.config.control.keepFocus

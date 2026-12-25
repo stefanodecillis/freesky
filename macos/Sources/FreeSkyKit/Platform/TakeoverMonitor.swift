@@ -2,9 +2,16 @@ import Carbon
 import CoreGraphics
 import Foundation
 
+public enum PointerUse: Equatable, Sendable {
+    case moved
+    case pressed
+    case dragged
+    case scrolled
+}
+
 public struct TapEvent: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
-        case pointer
+        case pointer(PointerUse)
         case keyboard(keyCode: UInt16, isKeyDown: Bool, isAutoRepeat: Bool)
         case modifierChanged
         case tapDisabled
@@ -13,13 +20,34 @@ public struct TapEvent: Equatable, Sendable {
 
     public let kind: Kind
     public let eventSourceUserData: Int64
+    /// The process that made the event; 0 for the hardware.
+    public let sourcePID: Int32
+    public let location: Point
     public let timestamp: TimeInterval
 
-    public init(kind: Kind, eventSourceUserData: Int64 = 0, timestamp: TimeInterval) {
+    public init(
+        kind: Kind,
+        eventSourceUserData: Int64 = 0,
+        sourcePID: Int32 = 0,
+        location: Point = .zero,
+        timestamp: TimeInterval
+    ) {
         self.kind = kind
         self.eventSourceUserData = eventSourceUserData
+        self.sourcePID = sourcePID
+        self.location = location
         self.timestamp = timestamp
     }
+}
+
+/// What the owner is doing it to. Asked only when an event could count.
+public protocol TakeoverSurroundings: Sendable {
+    /// The application the agent works in, if it has one yet.
+    var targetPID: Int32? { get }
+    var frontmostPID: Int32? { get }
+    /// The owner types to FreeSky itself, whatever application is in front.
+    var ownWindowHasKeyboard: Bool { get }
+    func pidUnderPointer(at point: Point) -> Int32?
 }
 
 public enum TakeoverDecision: Equatable, Sendable {
@@ -29,22 +57,37 @@ public enum TakeoverDecision: Equatable, Sendable {
 }
 
 /// Pure, clock-injectable takeover and double-Escape detector.
+///
+/// The agent has a pointer and a keyboard of its own, so the owner only takes over by reaching into
+/// the application it works in: moving the mouse never counts, a click, drag or scroll counts there,
+/// and a key counts while that application is in front. Escape twice stops, whatever is in front.
+/// Without surroundings the pointer is shared, and then everything the owner does counts.
 public struct TakeoverDetector: Sendable {
     public static let escapeKeyCode: UInt16 = UInt16(kVK_Escape)
     public static let doubleEscapeWindow: TimeInterval = 1.0
 
     public let ownEventTag: Int64
+    public let ownPID: Int32
+    private let surroundings: (any TakeoverSurroundings)?
     private var lastEscapeTimestamp: TimeInterval?
+    /// A drag belongs to where it began.
+    private var pressCounted = false
 
-    public init(ownEventTag: Int64 = InputController.injectedEventTag) {
+    public init(
+        ownEventTag: Int64 = InputController.injectedEventTag,
+        ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        surroundings: (any TakeoverSurroundings)? = nil
+    ) {
         self.ownEventTag = ownEventTag
+        self.ownPID = ownPID
+        self.surroundings = surroundings
     }
 
     public mutating func process(_ event: TapEvent) -> TakeoverDecision {
         if event.kind == .tapDisabled {
             return .reenableTap
         }
-        if event.eventSourceUserData == ownEventTag {
+        if event.eventSourceUserData == ownEventTag || event.sourcePID == ownPID {
             return .ignore
         }
 
@@ -52,13 +95,13 @@ public struct TakeoverDetector: Sendable {
         case .tapDisabled:
             return .reenableTap
 
-        case .pointer:
+        case .pointer(let use):
             // Preserve a pending first Escape so a panicked mouse twitch does not cancel double-Escape.
-            return .activity(.pointer)
+            return pointerCounts(use, at: event.location) ? .activity(.pointer) : .ignore
 
         case .modifierChanged:
             lastEscapeTimestamp = nil
-            return .activity(.keyboard)
+            return keyboardDecision()
 
         case .keyboard(let keyCode, let isKeyDown, let isAutoRepeat):
             guard isKeyDown else {
@@ -75,14 +118,43 @@ public struct TakeoverDetector: Sendable {
                     return .activity(.emergencyStop)
                 }
                 lastEscapeTimestamp = event.timestamp
-                return .activity(.keyboard)
+                return keyboardDecision()
             }
             lastEscapeTimestamp = nil
-            return .activity(.keyboard)
+            return keyboardDecision()
 
         case .other:
             return .ignore
         }
+    }
+
+    private mutating func pointerCounts(_ use: PointerUse, at location: Point) -> Bool {
+        guard let surroundings else { return true }
+        switch use {
+        case .moved:
+            return false
+        case .dragged:
+            return pressCounted
+        case .pressed:
+            pressCounted = isInTarget(location, surroundings)
+            return pressCounted
+        case .scrolled:
+            return isInTarget(location, surroundings)
+        }
+    }
+
+    private func isInTarget(_ location: Point, _ surroundings: any TakeoverSurroundings) -> Bool {
+        guard let target = surroundings.targetPID else { return false }
+        return surroundings.pidUnderPointer(at: location) == target
+    }
+
+    private func keyboardDecision() -> TakeoverDecision {
+        guard let surroundings else { return .activity(.keyboard) }
+        guard let target = surroundings.targetPID, !surroundings.ownWindowHasKeyboard,
+              surroundings.frontmostPID == target else {
+            return .ignore
+        }
+        return .activity(.keyboard)
     }
 
     public mutating func reset() {
@@ -163,21 +235,24 @@ public final class TakeoverCoordinator: TakeoverControlling, @unchecked Sendable
 /// from the tap thread on double Escape and re-enables itself if macOS disables it.
 public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendable {
     private final class TapState: @unchecked Sendable {
-        var detector = TakeoverDetector()
+        var detector: TakeoverDetector
         var tapPort: CFMachPort?
         var lastPointerReport: TimeInterval = -1
         let onActivity: @Sendable (HumanActivity) -> Void
         let onEmergencyStop: @Sendable () -> Void
 
         init(
+            detector: TakeoverDetector,
             onActivity: @escaping @Sendable (HumanActivity) -> Void,
             onEmergencyStop: @escaping @Sendable () -> Void
         ) {
+            self.detector = detector
             self.onActivity = onActivity
             self.onEmergencyStop = onEmergencyStop
         }
     }
 
+    private let surroundings: (any TakeoverSurroundings)?
     private let lock = NSLock()
     private var thread: Thread?
     private var runLoop: CFRunLoop?
@@ -185,7 +260,9 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
     private var runLoopSource: CFRunLoopSource?
     private var retainedState: Unmanaged<TapState>?
 
-    public init() {}
+    public init(surroundings: (any TakeoverSurroundings)? = nil) {
+        self.surroundings = surroundings
+    }
 
     deinit {
         stop()
@@ -209,7 +286,11 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
                 ready.signal()
                 return
             }
-            let state = TapState(onActivity: onActivity, onEmergencyStop: onEmergencyStop)
+            let state = TapState(
+                detector: TakeoverDetector(surroundings: self.surroundings),
+                onActivity: onActivity,
+                onEmergencyStop: onEmergencyStop
+            )
             let retained = Unmanaged.passRetained(state)
 
             let eventTypes: [CGEventType] = [
@@ -309,9 +390,14 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             kind = .tapDisabled
-        case .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-             .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel:
-            kind = .pointer
+        case .mouseMoved:
+            kind = .pointer(.moved)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            kind = .pointer(.pressed)
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            kind = .pointer(.dragged)
+        case .scrollWheel:
+            kind = .pointer(.scrolled)
         case .keyDown:
             let keyCode = UInt16(cgEvent.getIntegerValueField(.keyboardEventKeycode))
             let isAutoRepeat = cgEvent.getIntegerValueField(.keyboardEventAutorepeat) != 0
@@ -322,9 +408,18 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
             kind = .other
         }
 
-        let userData = cgEvent.getIntegerValueField(.eventSourceUserData)
+        // A hand on the trackpad scrolls 120 times a second, and once is enough to notice it.
+        if type == .scrollWheel, now - state.lastPointerReport < 0.05 {
+            return Unmanaged.passUnretained(cgEvent)
+        }
         let decision = state.detector.process(
-            TapEvent(kind: kind, eventSourceUserData: userData, timestamp: now)
+            TapEvent(
+                kind: kind,
+                eventSourceUserData: cgEvent.getIntegerValueField(.eventSourceUserData),
+                sourcePID: Int32(truncatingIfNeeded: cgEvent.getIntegerValueField(.eventSourceUnixProcessID)),
+                location: Point(x: cgEvent.location.x, y: cgEvent.location.y),
+                timestamp: now
+            )
         )
 
         switch decision {

@@ -578,19 +578,57 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
         kAXDescriptionAttribute,
     ]
 
+    /// The application that gets the keys.
+    private let keyboardPID: @Sendable () -> Int32?
+
+    init(keyboardPID: @escaping @Sendable () -> Int32?) {
+        self.keyboardPID = keyboardPID
+    }
+
     func hitTest(at point: Point, timeout: TimeInterval) -> AXElementRef? {
+        let start = ProcessInfo.processInfo.systemUptime
         let systemWide = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
         var hit: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit)
         guard status == .success, let hit else { return nil }
-        return AXElementRef(element: hit)
+        return AXElementRef(element: control(in: hit, at: point, until: start + timeout * 0.7))
+    }
+
+    /// Of an open or save panel only the panel itself is found, so look for the control in it.
+    private func control(in hit: AXUIElement, at point: Point, until deadline: TimeInterval) -> AXUIElement {
+        var element = hit
+        var depth = 0
+        while depth < 16 {
+            var role: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+            guard depth > 0 || role as? String == kAXSheetRole else { return hit }
+            let children = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute)
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  let child = children.last(where: { bounds(of: $0)?.contains(point) == true }) else {
+                return element
+            }
+            element = child
+            depth += 1
+        }
+        return element
+    }
+
+    private func bounds(of element: AXUIElement) -> Rect? {
+        let names = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+              let values = raw as? [AnyObject], values.count == 2 else {
+            return nil
+        }
+        return extractBounds(positionValue: values[0], sizeValue: values[1])
     }
 
     func focusedNode(timeout: TimeInterval) -> AXElementRef? {
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
-        guard let focused = copyElementAttribute(systemWide, attribute: kAXFocusedUIElementAttribute) else {
+        guard let pid = keyboardPID() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, Float(timeout))
+        guard let focused = copyElementAttribute(app, attribute: kAXFocusedUIElementAttribute) else {
             return nil
         }
         return AXElementRef(element: focused)
@@ -739,6 +777,9 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
 }
 
 /// Real macOS Accessibility (AXUIElement) implementation. Compiled here; never invoked in unit tests.
+///
+/// The active window and the focused element are those of the application the agent works in, because
+/// the core decides from them whether it may type there. The owner may have another one in front.
 public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked Sendable {
     /// Kept safely below `LOOKUP_TIMEOUT` (50 ms) in `crates/freesky-ffi/src/host.rs`.
     public static let fastLookupBudgetSeconds: TimeInterval = AccessibilityLookup.defaultBudget
@@ -746,26 +787,34 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
     private static let maxTreeTraversalWallTime: TimeInterval = 2.5
     private static let maxTreeDepth = 16
 
-    private let reader = SystemAXNodeReader()
+    private let reader: SystemAXNodeReader
     private let ignoredWindowRegistry: IgnoredWindowRegistry
+    private let targets: AgentTargetStore
+    private let frontmost: FrontmostTracker
 
-    public init(ignoredWindowRegistry: IgnoredWindowRegistry = IgnoredWindowRegistry()) {
+    public init(
+        ignoredWindowRegistry: IgnoredWindowRegistry,
+        targets: AgentTargetStore,
+        frontmost: FrontmostTracker
+    ) {
         self.ignoredWindowRegistry = ignoredWindowRegistry
+        self.targets = targets
+        self.frontmost = frontmost
+        reader = SystemAXNodeReader { targets.current?.pid ?? frontmost.frontmostPID }
+    }
+
+    private func keyboardApp() -> (pid: pid_t, bundleID: String, name: String)? {
+        guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
+        targets.noteJudged(pid: pid)
+        let app = NSRunningApplication(processIdentifier: pid)
+        return (pid, app?.bundleIdentifier ?? "", app?.localizedName ?? "")
     }
 
     public func activeWindow() async -> WindowInfo? {
         guard AXIsProcessTrusted() else { return nil }
         let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
 
-        let frontApp = await MainActor.run { () -> (pid: pid_t, bundleID: String, name: String)? in
-            guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-            return (
-                pid: app.processIdentifier,
-                bundleID: app.bundleIdentifier ?? "",
-                name: app.localizedName ?? ""
-            )
-        }
-        guard let frontApp else { return nil }
+        guard let frontApp = keyboardApp() else { return nil }
 
         let remaining1 = deadline - ProcessInfo.processInfo.systemUptime
         guard remaining1 >= AccessibilityLookup.minCallTimeout else {
@@ -856,10 +905,9 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
 
     public func elements(limit: Int) async -> [Element] {
         guard limit > 0, AXIsProcessTrusted() else { return [] }
-        let frontPID = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier }
-        guard let frontPID else { return [] }
+        guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return [] }
 
-        let appElement = AXUIElementCreateApplication(frontPID)
+        let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, Float(Self.treeTraversalElementTimeoutSeconds))
         guard let root = reader.copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
             ?? reader.copyElementAttribute(appElement, attribute: kAXMainWindowAttribute) else {

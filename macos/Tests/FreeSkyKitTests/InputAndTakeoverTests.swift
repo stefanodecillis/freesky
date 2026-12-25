@@ -171,7 +171,7 @@ final class InputAndTakeoverTests: XCTestCase {
 
         // Own events are always ignored, even double Escape.
         XCTAssertEqual(
-            detector.process(TapEvent(kind: .pointer, eventSourceUserData: InputController.injectedEventTag, timestamp: 1.0)),
+            detector.process(TapEvent(kind: .pointer(.moved), eventSourceUserData: InputController.injectedEventTag, timestamp: 1.0)),
             .ignore
         )
         XCTAssertEqual(
@@ -210,7 +210,7 @@ final class InputAndTakeoverTests: XCTestCase {
             .ignore
         )
         // A mouse twitch between the two Escapes does not break double Escape.
-        XCTAssertEqual(detector.process(TapEvent(kind: .pointer, timestamp: 2.4)), .activity(.pointer))
+        XCTAssertEqual(detector.process(TapEvent(kind: .pointer(.moved), timestamp: 2.4)), .activity(.pointer))
         // Second Escape within 1.0 s triggers emergencyStop.
         XCTAssertEqual(
             detector.process(TapEvent(

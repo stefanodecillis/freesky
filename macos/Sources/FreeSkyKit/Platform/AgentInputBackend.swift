@@ -1,0 +1,269 @@
+import CoreGraphics
+import Foundation
+
+/// The window a click at some point would reach.
+public struct HitWindow: Equatable, Sendable {
+    public let windowID: UInt32
+    public let pid: Int32
+    public let layer: Int
+    /// Top left corner in global coordinates.
+    public let origin: Point
+    /// The content is drawn by a system service (open and save panels) and takes no posted clicks.
+    public let isHosted: Bool
+
+    public init(windowID: UInt32, pid: Int32, layer: Int = 0, origin: Point = .zero, isHosted: Bool = false) {
+        self.windowID = windowID
+        self.pid = pid
+        self.layer = layer
+        self.origin = origin
+        self.isHosted = isHosted
+    }
+
+    public static let popUpMenuLayer = 101
+    var isMenu: Bool { layer == Self.popUpMenuLayer }
+}
+
+public enum MousePhase: Equatable, Sendable {
+    case moved
+    case dragged
+    case down
+    case up
+}
+
+/// What the owner's pointer is borrowed for.
+public enum BorrowedAction: Equatable, Sendable {
+    case click(MouseButton, clickCount: UInt8, modifiers: CGEventFlags)
+    case scroll(dx: Double, dy: Double)
+}
+
+/// Everything the agent's input needs from macOS.
+public protocol AgentInputSystem: Sendable {
+    var isPermitted: Bool { get }
+    var ownPID: Int32 { get }
+    func hitWindow(at point: Point) -> HitWindow?
+    func frontmostPID() -> Int32?
+    /// Permission and password prompts of macOS. Only a person may answer them.
+    func isSystemPrompt(pid: Int32) -> Bool
+    /// Makes the application behave as if it was active with this window in front, while the
+    /// owner's application stays where it is. Does nothing if that is already so.
+    func prepare(pid: Int32, windowID: UInt32?)
+    /// Ends what `prepare` began, unless the application really is in front.
+    func letGo(of target: AgentTarget)
+    /// The process that takes the keys: the application, or the service behind its open panel.
+    func keyboardPID(for pid: Int32) -> Int32
+
+    func sendMouse(
+        _ phase: MousePhase, button: MouseButton, to window: HitWindow, at point: Point,
+        clickCount: UInt8, modifiers: CGEventFlags
+    ) -> Bool
+    func sendScroll(dx: Double, dy: Double, to window: HitWindow, at point: Point) -> Bool
+    func sendKey(keyCode: UInt16, down: Bool, isModifier: Bool, modifiers: CGEventFlags, to pid: Int32) -> Bool
+    func sendText(_ text: String, to pid: Int32) -> Bool
+
+    /// Presses the control at the point through Accessibility.
+    func press(at point: Point, button: MouseButton) -> Bool
+    func ownerHoldsButton() -> Bool
+    /// Uses the real pointer for a few milliseconds and puts it back.
+    func borrowPointer(at point: Point, for action: BorrowedAction) -> Bool
+}
+
+public enum DeliveryRoute: Equatable, Sendable {
+    /// Events go straight to the window.
+    case posted
+    /// The control is pressed through Accessibility, else with the borrowed pointer.
+    case pressed
+
+    /// The Dock (20), the menu bar (24) and what lies around them take no posted events.
+    static let chromeLayers = 20...25
+
+    public static func choose(for window: HitWindow) -> DeliveryRoute {
+        window.isHosted || chromeLayers.contains(window.layer) ? .pressed : .posted
+    }
+}
+
+/// Gives the agent a pointer and a keyboard of its own. The owner's pointer stays where it is, and
+/// their keys go where they always go: events are sent to the process of the target window only.
+public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
+    /// Windows need to hear about a passing pointer, but not 125 times a second.
+    static let hoverInterval: TimeInterval = 0.03
+    /// A press that moved further than this was meant as a drag.
+    static let pressSlack: Double = 6
+
+    private struct Press {
+        let button: MouseButton
+        let window: HitWindow
+        let route: DeliveryRoute
+        let at: Point
+        var dragged = false
+    }
+
+    private let system: any AgentInputSystem
+    private let targets: AgentTargetStore
+    private let clock: @Sendable () -> TimeInterval
+    private let lock = NSLock()
+    private var pointer: Point = .zero
+    private var lastHover: TimeInterval = -1
+    private var press: Press?
+    /// Who got the key down also gets the key up, whatever the target is by then.
+    private var keyReceivers: [UInt16: Int32] = [:]
+
+    public init(
+        system: any AgentInputSystem,
+        targets: AgentTargetStore,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.system = system
+        self.targets = targets
+        self.clock = clock
+    }
+
+    public var isPermitted: Bool { system.isPermitted }
+
+    public func postPointerMove(to point: Point, dragging: MouseButton?, modifiers: CGEventFlags) -> Bool {
+        lock.withLock {
+            pointer = point
+            if let button = dragging {
+                guard press != nil else { return false }
+                if let start = press?.at, hypot(point.x - start.x, point.y - start.y) > Self.pressSlack {
+                    press?.dragged = true
+                }
+                guard let press, press.route == .posted else { return true }
+                return system.sendMouse(
+                    .dragged, button: button, to: press.window, at: point, clickCount: 1, modifiers: modifiers
+                )
+            }
+            hover(at: point, modifiers: modifiers)
+            return true
+        }
+    }
+
+    public func postMouseButton(
+        button: MouseButton, down: Bool, at point: Point, clickCount: UInt8, modifiers: CGEventFlags
+    ) -> Bool {
+        lock.withLock {
+            pointer = point
+            return down
+                ? pressDown(button, at: point, clickCount: clickCount, modifiers: modifiers)
+                : pressUp(button, at: point, clickCount: clickCount, modifiers: modifiers)
+        }
+    }
+
+    private func pressDown(_ button: MouseButton, at point: Point, clickCount: UInt8, modifiers: CGEventFlags) -> Bool {
+        guard let window = system.hitWindow(at: point), mayTouch(window) else { return false }
+        let route = DeliveryRoute.choose(for: window)
+        if window.layer == 20 {
+            // The Dock brings another application forward, and that is where the work goes on.
+            targets.clear()
+        } else if window.isMenu {
+            // A menu belongs to the window it was opened from.
+            targets.set(AgentTarget(pid: window.pid, windowID: targets.current?.windowID))
+        } else {
+            targets.set(AgentTarget(pid: window.pid, windowID: window.windowID))
+        }
+        press = Press(button: button, window: window, route: route, at: point)
+        guard route == .posted else { return true }
+
+        // Not for a menu, which would close, nor between the two clicks of a double click.
+        if !window.isMenu, window.layer >= 0, clickCount <= 1 {
+            system.prepare(pid: window.pid, windowID: window.windowID)
+        }
+        _ = system.sendMouse(.moved, button: button, to: window, at: point, clickCount: 0, modifiers: modifiers)
+        let sent = system.sendMouse(
+            .down, button: button, to: window, at: point, clickCount: clickCount, modifiers: modifiers
+        )
+        if !sent { press = nil }
+        return sent
+    }
+
+    private func pressUp(_ button: MouseButton, at point: Point, clickCount: UInt8, modifiers: CGEventFlags) -> Bool {
+        guard let press else { return false }
+        self.press = nil
+        if press.route == .posted {
+            return system.sendMouse(
+                .up, button: button, to: press.window, at: point, clickCount: clickCount, modifiers: modifiers
+            )
+        }
+        guard !press.dragged else { return false }
+        if clickCount <= 1, modifiers.isEmpty, system.press(at: press.at, button: button) {
+            return true
+        }
+        guard !system.ownerHoldsButton() else { return false }
+        return system.borrowPointer(
+            at: press.at, for: .click(button, clickCount: clickCount, modifiers: modifiers)
+        )
+    }
+
+    public func postScroll(dx: Double, dy: Double) -> Bool {
+        lock.withLock {
+            guard let window = system.hitWindow(at: pointer), mayTouch(window) else { return false }
+            if targets.current == nil, window.layer < 20 {
+                targets.set(AgentTarget(pid: window.pid, windowID: window.windowID))
+            }
+            if DeliveryRoute.choose(for: window) == .posted {
+                return system.sendScroll(dx: dx, dy: dy, to: window, at: pointer)
+            }
+            guard !system.ownerHoldsButton() else { return false }
+            return system.borrowPointer(at: pointer, for: .scroll(dx: dx, dy: dy))
+        }
+    }
+
+    public func postKey(keyCode: UInt16, down: Bool, isModifier: Bool, modifiers: CGEventFlags) -> Bool {
+        lock.withLock {
+            let receiver: Int32
+            if !down, let held = keyReceivers.removeValue(forKey: keyCode) {
+                receiver = held
+            } else {
+                guard let pid = keyboardReceiver() else { return false }
+                receiver = pid
+            }
+            if down { keyReceivers[keyCode] = receiver }
+            return system.sendKey(
+                keyCode: keyCode, down: down, isModifier: isModifier, modifiers: modifiers, to: receiver
+            )
+        }
+    }
+
+    public func postUnicodeText(_ text: String) -> Bool {
+        lock.withLock {
+            guard let receiver = keyboardReceiver() else { return false }
+            return system.sendText(text, to: receiver)
+        }
+    }
+
+    /// A press that only happens at the release must not happen because the agent was stopped.
+    public func cancelPress() {
+        lock.withLock {
+            if press?.route == .pressed { press = nil }
+        }
+    }
+
+    /// The task is over: the next one starts from what is in front then.
+    public func finish() {
+        guard let old = targets.clear() else { return }
+        system.letGo(of: old)
+    }
+
+    private func keyboardReceiver() -> Int32? {
+        guard let target = targets.adoptForKeyboard(frontmost: system.frontmostPID()),
+              target.pid != system.ownPID, !system.isSystemPrompt(pid: target.pid) else {
+            return nil
+        }
+        system.prepare(pid: target.pid, windowID: nil)
+        return system.keyboardPID(for: target.pid)
+    }
+
+    private func mayTouch(_ window: HitWindow) -> Bool {
+        window.pid != system.ownPID && !system.isSystemPrompt(pid: window.pid)
+    }
+
+    private func hover(at point: Point, modifiers: CGEventFlags) {
+        let now = clock()
+        guard now - lastHover >= Self.hoverInterval else { return }
+        lastHover = now
+        guard let window = system.hitWindow(at: point), mayTouch(window),
+              DeliveryRoute.choose(for: window) == .posted else {
+            return
+        }
+        _ = system.sendMouse(.moved, button: .left, to: window, at: point, clickCount: 0, modifiers: modifiers)
+    }
+}

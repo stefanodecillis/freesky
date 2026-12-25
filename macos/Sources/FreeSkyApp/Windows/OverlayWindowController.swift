@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Maintains one transparent click-through overlay window per connected display,
 /// plus tiny non-activating hit-target panels exclusively over each note's close button.
+/// The agent's cursor has a small window of its own, because it moves 125 times a second.
 @MainActor
 public final class OverlayWindowController {
     private let viewModel: AppViewModel
@@ -11,6 +12,8 @@ public final class OverlayWindowController {
     private var displayWindows: [DisplayId: (window: NSWindow, bounds: Rect)] = [:]
     private var noteCloseButtons: [UInt64: NSPanel] = [:]
     private var screenObserver: NSObjectProtocol?
+    private let cursorModel = AgentCursorModel()
+    private var cursorWindow: NSWindow?
 
     public init(viewModel: AppViewModel, ignoredWindowRegistry: IgnoredWindowRegistry? = nil) {
         self.viewModel = viewModel
@@ -28,6 +31,7 @@ public final class OverlayWindowController {
 
     public func stop() {
         hideAll()
+        moveCursor(to: nil)
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
             self.screenObserver = nil
@@ -35,8 +39,7 @@ public final class OverlayWindowController {
     }
 
     public func sync() {
-        let hasVisualContent = !viewModel.overlays.isEmpty || viewModel.agentCursor != nil
-        guard hasVisualContent else {
+        guard !viewModel.overlays.isEmpty else {
             hideAll()
             return
         }
@@ -55,7 +58,6 @@ public final class OverlayWindowController {
             let overlayView = OverlayView(
                 displayBounds: bounds,
                 items: viewModel.overlays,
-                agentCursor: viewModel.agentCursor,
                 onDismissNote: { [weak self] noteId in
                     self?.viewModel.dismissOverlay(id: noteId)
                 }
@@ -107,15 +109,58 @@ public final class OverlayWindowController {
             panel.orderOut(nil)
         }
         noteCloseButtons.removeAll()
-        ignoredWindowRegistry?.set([])
+        publishIgnoredOverlayWindowIDs()
+    }
+
+    /// Shows the agent's cursor with its tip at the point, or hides it.
+    public func moveCursor(to point: Point?) {
+        guard let point else {
+            guard let cursorWindow, cursorWindow.isVisible else { return }
+            cursorWindow.orderOut(nil)
+            publishIgnoredOverlayWindowIDs()
+            return
+        }
+        let window = cursorWindow ?? makeCursorWindow()
+        cursorWindow = window
+        let size = AgentCursorView.size
+        window.setFrameOrigin(NSPoint(
+            x: point.x - AgentCursorView.tip.x,
+            y: OwnWindowTracker.primaryDisplayHeight() - point.y + AgentCursorView.tip.y - size.height
+        ))
+        if !window.isVisible {
+            window.orderFrontRegardless()
+            publishIgnoredOverlayWindowIDs()
+        }
+    }
+
+    /// A short ring around the tip where the agent presses.
+    public func showPress(at point: Point) {
+        moveCursor(to: point)
+        cursorModel.press()
+    }
+
+    private func makeCursorWindow() -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: AgentCursorView.size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        // Above the menus it works in.
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.animationBehavior = .none
+        window.contentView = NSHostingView(rootView: AgentCursorView(model: cursorModel))
+        return window
     }
 
     private func publishIgnoredOverlayWindowIDs() {
-        let ids = Set(
-            displayWindows.values
-                .filter { $0.window.isVisible && $0.window.windowNumber > 0 }
-                .map { UInt32($0.window.windowNumber) }
-        )
+        let windows = displayWindows.values.map(\.window) + [cursorWindow].compactMap { $0 }
+        let ids = Set(windows.filter { $0.isVisible && $0.windowNumber > 0 }.map { UInt32($0.windowNumber) })
         ignoredWindowRegistry?.set(ids)
     }
 

@@ -640,7 +640,8 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         config.width = max(1, Int((display.bounds.w * display.scale).rounded()))
         config.height = max(1, Int((display.bounds.h * display.scale).rounded()))
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, options.maxFps)))
-        config.showsCursor = true
+        // The owner's pointer says nothing about where the agent is, if the agent has its own.
+        config.showsCursor = WindowServer.shared == nil
         config.queueDepth = 2
 
         let queue = DispatchQueue(label: "io.github.freesky.capture.\(display.id)", qos: .userInitiated)
