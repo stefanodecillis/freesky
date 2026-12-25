@@ -64,6 +64,8 @@ struct Tree {
     links: Arc<Mutex<HashMap<ObjectRefOwned, Link>>>,
     /// What GNOME Shell keeps its windows in.
     window_group: Arc<Mutex<Option<ObjectRefOwned>>>,
+    /// And which of the things in there are windows.
+    on_stage: Arc<Mutex<HashMap<ObjectRefOwned, bool>>>,
     searching: Arc<Mutex<HashSet<ObjectRefOwned>>>,
     urgent: Arc<AtomicUsize>,
 }
@@ -288,6 +290,7 @@ impl Tree {
             toolkits: Arc::default(),
             links: Arc::default(),
             window_group: Arc::default(),
+            on_stage: Arc::default(),
             searching: Arc::default(),
             urgent,
         };
@@ -377,15 +380,25 @@ impl Tree {
         };
         let children = self.children(&group).await;
         let windows = join_all(children.iter().map(async |node| {
-            let proxy = node.as_accessible_proxy(&self.bus).await.ok()?;
-            let (name, area) = tokio::join!(proxy.name(), self.extents_on_screen(node));
-            // The other thing in there is the background.
-            name.ok()?.ends_with("window").then_some(area?)
+            let known = self.on_stage.lock().unwrap().get(node).copied();
+            let is_window = async {
+                if let Some(known) = known {
+                    return Some(known);
+                }
+                // The other thing in there is the background.
+                let name = node.as_accessible_proxy(&self.bus).await.ok()?.name().await.ok()?;
+                let is_window = name.ends_with("window");
+                self.on_stage.lock().unwrap().insert(node.clone(), is_window);
+                Some(is_window)
+            };
+            let (is_window, area) = tokio::join!(is_window, self.extents_on_screen(node));
+            area.filter(|_| is_window == Some(true))
         }));
         let windows: Vec<_> = windows.await.into_iter().flatten().collect();
         if windows.is_empty() {
             *self.window_group.lock().unwrap() = None;
         }
+        self.on_stage.lock().unwrap().retain(|node, _| children.contains(node));
         Some(windows)
     }
 
@@ -426,11 +439,12 @@ impl Tree {
     async fn active(&self) -> Option<Front> {
         // Usually it is still the same one, and then nobody else has to be asked.
         let last = self.active.lock().unwrap().clone();
-        if let Some(last) = last
-            && self.states(&last.node).await.is_some_and(|states| states.contains(State::Active))
-            && let Some(front) = self.front(last.node, &last.app_name, last.pid).await
-        {
-            return Some(front);
+        if let Some(last) = last {
+            let front = self.front(last.node.clone(), &last.app_name, last.pid);
+            let (states, front) = tokio::join!(self.states(&last.node), front);
+            if front.is_some() && states.is_some_and(|states| states.contains(State::Active)) {
+                return front;
+            }
         }
         let is_active = async |app: ObjectRefOwned| {
             for window in self.children(&app).await {

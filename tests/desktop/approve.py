@@ -138,17 +138,22 @@ def kde_stop():
 
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 
-    def call(path, interface, method, args):
-        return bus.call_sync(icons[-1], path, interface, method, args, None, 0, 3000, None).unpack()
+    def call(icon, path, interface, method, args):
+        return bus.call_sync(icon, path, interface, method, args, None, 0, 3000, None).unpack()
 
-    menu = call("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get",
-                GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")))[0]
-    interface = "com.canonical.dbusmenu"
-    _, (_, _, entries) = call(menu, interface, "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
-    named = [(entry[0], entry[1].get("label", "")) for entry in entries]
-    print("      ", named)
-    chosen = next(number for number, label in named if label)
-    call(menu, interface, "Event", GLib.Variant("(isvu)", (chosen, "clicked", GLib.Variant("s", ""), 0)))
+    # Sessions that are over leave their icons in the list.
+    for icon in reversed(icons):
+        try:
+            menu = call(icon, "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get",
+                        GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")))[0]
+        except GLib.Error:
+            continue
+        interface = "com.canonical.dbusmenu"
+        _, (_, _, entries) = call(icon, menu, interface, "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
+        chosen = next(entry[0] for entry in entries if entry[1].get("label"))
+        call(icon, menu, interface, "Event", GLib.Variant("(isvu)", (chosen, "clicked", GLib.Variant("s", ""), 0)))
+        return
+    raise AssertionError("no session has an icon")
 
 
 def _dialog():

@@ -170,6 +170,14 @@ impl Wayland {
         self.confirmed(true).await
     }
 
+    /// Everything the compositor notices from now on is ours, until it has answered a
+    /// question asked after the end. For input that goes another way than this
+    /// connection, to a compositor that handles both in turn.
+    pub fn injecting(self: &Arc<Self>) -> Injecting {
+        self.shared.unconfirmed.fetch_add(1, Ordering::SeqCst);
+        Injecting(self.clone())
+    }
+
     async fn confirmed(&self, injection: bool) -> Result<()> {
         let (sender, receiver) = oneshot::channel();
         self.conn.display().sync(&self.qh, Sync { injection, done: Mutex::new(Some(sender)) });
@@ -190,6 +198,17 @@ impl Wayland {
         token.commit();
         self.conn.flush().ok()?;
         tokio::time::timeout(std::time::Duration::from_millis(200), receiver).await.ok()?.ok()
+    }
+}
+
+pub struct Injecting(Arc<Wayland>);
+
+impl Drop for Injecting {
+    fn drop(&mut self) {
+        let Wayland { conn, qh, .. } = &*self.0;
+        // The answer to this ends it. Nobody has to wait for that.
+        conn.display().sync(qh, Sync { injection: true, done: Mutex::new(None) });
+        let _ = conn.flush();
     }
 }
 

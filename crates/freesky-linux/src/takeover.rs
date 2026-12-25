@@ -20,7 +20,7 @@ use crate::keys::KEY_ESC;
 /// How far a reported pointer may be from where we put it. Scaling rounds positions.
 const TOLERANCE: f64 = 2.5;
 /// Positions arrive late, so older targets of ours stay acceptable this long.
-const MEMORY: Duration = Duration::from_secs(1);
+const MEMORY: Duration = Duration::from_secs(3);
 /// One stray signal is not a person: some programs simulate activity to keep the
 /// screen on. Two within this time are.
 const CONFIRM: Duration = Duration::from_millis(500);
@@ -67,15 +67,23 @@ impl CursorJudge {
 #[derive(Default)]
 pub struct IdleJudge {
     ours_until: Option<Instant>,
+    /// We did something, and no sign of it has been seen yet.
+    owed: bool,
     first: Option<Instant>,
 }
 
 impl IdleJudge {
     pub fn injected(&mut self, now: Instant) {
         self.ours_until = Some(now + SETTLE);
+        self.owed = true;
     }
 
     pub fn active(&mut self, now: Instant) -> bool {
+        // However late it comes on a busy machine, the first sign is still ours, and so
+        // is what comes right after it.
+        if std::mem::take(&mut self.owed) {
+            self.ours_until = self.ours_until.max(Some(now + SETTLE));
+        }
         if self.ours_until.is_some_and(|until| now <= until) {
             self.first = None;
             return false;
@@ -225,7 +233,7 @@ mod tests {
         // Our old targets do not excuse a person who comes back later.
         judge.moved(Point::new(300.0, 300.0), start + MS * 5);
         assert!(!judge.seen(Point::new(300.0, 300.0), start + MS * 6));
-        assert!(judge.seen(Point::new(100.0, 100.0), start + MS * 3000));
+        assert!(judge.seen(Point::new(100.0, 100.0), start + MS * 5000));
     }
 
     #[test]
@@ -248,6 +256,17 @@ mod tests {
         judge.injected(start + MS * 2200);
         assert!(!judge.active(start + MS * 2210));
         assert!(!judge.active(start + MS * 2500), "the count starts again after ours");
+    }
+
+    #[test]
+    fn our_own_activity_is_ours_however_late_it_shows() {
+        let (mut judge, start) = (IdleJudge::default(), Instant::now());
+        judge.injected(start);
+        for ms in [900, 950, 1000, 1100] {
+            assert!(!judge.active(start + MS * ms), "{ms}");
+        }
+        assert!(!judge.active(start + MS * 1500));
+        assert!(judge.active(start + MS * 1600), "and after that it is a person again");
     }
 
     #[test]

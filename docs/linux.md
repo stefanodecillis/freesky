@@ -56,8 +56,9 @@ choice and we do not ask for it. Otherwise:
   timeout of one millisecond, and handles one connection strictly in order. Activity reported
   while none of our own requests is unconfirmed is somebody else's. This is exact. The position
   of the pointer is not used: Hyprland moves it by itself when it focuses a window.
-- Plasma: the pointer position that comes with every picture, compared with where we put
-  it, and the same idle notices for the keyboard.
+- Plasma: the same notices. KWin deals with libei and Wayland in turn, so a question over
+  Wayland after each injection ends what is ours. Also the pointer position that comes
+  with every picture, compared with where we put it.
 - GNOME: the idle time Mutter counts. It cannot separate the user from us within 250 ms
   of our own input, so a takeover is noticed when the agent next pauses for that long.
 

@@ -695,7 +695,7 @@ def check_still(probe, target):
         if wrong:
             late.append((step, clicks, info["seq"], info["age_ms"], wrong))
     note(f"{len(late)} of {rounds} were behind. Between two drawings of one change the application paused "
-         f"up to {max(pauses):.0f} ms")
+         f"up to {max(pauses, default=0):.0f} ms")
     assert not late, late
 
 
