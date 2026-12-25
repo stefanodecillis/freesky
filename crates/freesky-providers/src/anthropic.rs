@@ -505,9 +505,7 @@ impl AnthropicStreamState {
                                 Ok(v) => v,
                                 Err(_) => {
                                     self.finished = true;
-                                    self.pending.push_back(Err(ModelError::Protocol(
-                                        "invalid JSON in Anthropic tool_use input".into(),
-                                    )));
+                                    self.pending.push_back(Err(crate::openai::unreadable_call()));
                                     return;
                                 }
                             }

@@ -662,7 +662,7 @@ impl SessionRunner {
             "response.function_call_arguments.done" => {
                 let cid =
                     val.get("call_id").or_else(|| val.get("item_id")).and_then(Value::as_str).unwrap_or("").to_string();
-                let pending = self.pending_calls.remove(&cid);
+                let pending = self.pending_calls.get(&cid);
                 let id = pending.as_ref().map(|p| p.call_id.clone()).filter(|s| !s.is_empty()).unwrap_or(cid);
                 if !id.is_empty() && !self.emitted_calls.contains(&id) {
                     let name = val
@@ -676,17 +676,17 @@ impl SessionRunner {
                         .and_then(Value::as_str)
                         .or_else(|| pending.as_ref().map(|p| p.args_buf.as_str()))
                         .unwrap_or("{}");
-                    let arguments = parse_call_args(raw_args)?;
-                    self.emitted_calls.insert(id.clone());
-                    self.open_calls.insert(id.clone());
-                    self.emit(LiveEvent::ToolCall(ToolCall { id, name, arguments })).await;
+                    // A call that was cut short ends here as well. Only the finished item says which it is.
+                    if let Some(arguments) = parse_call_args(raw_args) {
+                        self.emit_call(ToolCall { id, name, arguments }).await;
+                    }
                 }
             }
             "response.output_item.done" => {
                 if let Some(item) = val.get("item")
                     && item.get("type").and_then(Value::as_str) == Some("function_call")
                 {
-                    self.maybe_emit_call_from_item(item).await?;
+                    self.maybe_emit_call_from_item(ws, item).await?;
                 }
             }
             "response.done" => {
@@ -696,7 +696,7 @@ impl SessionRunner {
                     if let Some(outputs) = resp.get("output").and_then(Value::as_array) {
                         for item in outputs {
                             if item.get("type").and_then(Value::as_str) == Some("function_call") {
-                                self.maybe_emit_call_from_item(item).await?;
+                                self.maybe_emit_call_from_item(ws, item).await?;
                             }
                         }
                     }
@@ -742,7 +742,14 @@ impl SessionRunner {
         Ok(ServerAction::Continue)
     }
 
-    async fn maybe_emit_call_from_item(&mut self, item: &Value) -> Result<(), ModelError> {
+    async fn emit_call(&mut self, call: ToolCall) {
+        self.pending_calls.remove(&call.id);
+        self.emitted_calls.insert(call.id.clone());
+        self.open_calls.insert(call.id.clone());
+        self.emit(LiveEvent::ToolCall(call)).await;
+    }
+
+    async fn maybe_emit_call_from_item(&mut self, ws: &mut WsStream, item: &Value) -> Result<(), ModelError> {
         let id = item.get("call_id").or_else(|| item.get("id")).and_then(Value::as_str).unwrap_or("").to_string();
         if id.is_empty() || self.emitted_calls.contains(&id) {
             return Ok(());
@@ -752,11 +759,20 @@ impl SessionRunner {
             return Ok(());
         }
         let raw_args = item.get("arguments").and_then(Value::as_str).unwrap_or("{}");
-        let arguments = parse_call_args(raw_args)?;
+        if let Some(arguments) = parse_call_args(raw_args) {
+            self.emit_call(ToolCall { id, name, arguments }).await;
+            return Ok(());
+        }
         self.emitted_calls.insert(id.clone());
-        self.open_calls.insert(id.clone());
-        self.emit(LiveEvent::ToolCall(ToolCall { id, name, arguments })).await;
-        Ok(())
+        // The user spoke while it was being written. The model makes the call again with its next reply.
+        if item.get("status").and_then(Value::as_str) == Some("incomplete") || self.cancel_sent {
+            return Ok(());
+        }
+        let output = "Error: the arguments were not valid JSON, so nothing has happened. Make the call again.";
+        let item = json!({ "type": "function_call_output", "call_id": id, "output": output });
+        let msg = json!({ "type": "conversation.item.create", "item": item });
+        send_json(ws, &msg, &self.model, self.key.as_deref()).await?;
+        self.request_response(ws).await
     }
 }
 
@@ -807,13 +823,12 @@ fn parse_realtime_error(frame: &Value, model: &str, key: Option<&str>) -> ModelE
     map_stream_error_payload(code, msg, model, key)
 }
 
-fn parse_call_args(raw: &str) -> Result<Value, ModelError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(json!({}));
+/// `None` if they are not JSON.
+fn parse_call_args(raw: &str) -> Option<Value> {
+    match raw.trim() {
+        "" => Some(json!({})),
+        raw => serde_json::from_str(raw).ok(),
     }
-    serde_json::from_str(trimmed)
-        .map_err(|_| ModelError::Protocol("invalid JSON in Realtime tool call arguments".into()))
 }
 
 fn parse_realtime_usage(u: &Value) -> Option<Usage> {

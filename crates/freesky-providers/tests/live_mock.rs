@@ -45,6 +45,73 @@ async fn recv_client_json(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net
     serde_json::from_str(msg.to_text().expect("expected text")).unwrap()
 }
 
+/// The server cuts a reply short when the user speaks, in the middle of a call if need be.
+#[tokio::test]
+async fn openai_realtime_survives_calls_that_were_cut_short_or_are_no_json() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        let call = |id: &str, status: &str, arguments: &str| {
+            json!({"id": format!("item_{id}"), "type": "function_call", "status": status, "call_id": id, "name": "instruct",
+                   "arguments": arguments})
+        };
+        // How the server reports a call: its beginning, its arguments, the item, the whole reply.
+        let reply = |id: &str, status: &str, arguments: &str| {
+            let item = call(id, status, arguments);
+            let whole = if status == "completed" { "completed" } else { "cancelled" };
+            [
+                json!({"type": "response.created", "response": {"id": format!("resp_{id}")}}),
+                json!({"type": "response.output_item.added", "item": call(id, "in_progress", "")}),
+                json!({"type": "response.function_call_arguments.delta", "call_id": id, "delta": arguments}),
+                json!({"type": "response.function_call_arguments.done", "call_id": id, "arguments": arguments}),
+                json!({"type": "response.output_item.done", "item": item}),
+                json!({"type": "response.done", "response": {"id": format!("resp_{id}"), "status": whole, "output": [item]}}),
+            ]
+        };
+        ws.send(Message::text(json!({"type": "session.created"}).to_string())).await.unwrap();
+        recv_client_json(&mut ws).await;
+        ws.send(Message::text(json!({"type": "session.updated"}).to_string())).await.unwrap();
+        let script = [
+            reply("cut", "incomplete", "{\"task\": \"open the calc"),
+            reply("wrong", "completed", "{\"task\": open}"),
+            reply("good", "completed", "{\"task\": \"open the calculator\"}"),
+        ];
+        for event in script.concat() {
+            ws.send(Message::text(event.to_string())).await.unwrap();
+        }
+        let answer = recv_client_json(&mut ws).await;
+        assert_eq!(
+            (&answer["item"]["type"], &answer["item"]["call_id"]),
+            (&json!("function_call_output"), &json!("wrong"))
+        );
+        assert!(answer["item"]["output"].as_str().unwrap().contains("not valid JSON"));
+        assert_eq!(recv_client_json(&mut ws).await["type"], "response.create");
+    });
+
+    let provider = Provider {
+        id: "p".into(),
+        style: ApiStyle::Openai,
+        base_url: format!("http://{addr}/v1"),
+        key_env: None,
+        keyless: false,
+    };
+    let model = ModelRef { provider: "p".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
+    let adapter = live(&provider, &model, Some("sk-test".into())).unwrap();
+    let mut session = adapter.connect(live_setup(true), CancellationToken::new()).await.unwrap();
+    let mut calls = Vec::new();
+    for _ in 0..4 {
+        match session.events.recv().await.unwrap().expect("a call that cannot be read is no reason to hang up") {
+            LiveEvent::ToolCall(call) => calls.push((call.id, call.arguments)),
+            LiveEvent::TurnDone => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(calls, [("good".to_string(), json!({"task": "open the calculator"}))]);
+    server.await.unwrap();
+}
+
 #[tokio::test]
 async fn openai_realtime_full_protocol_queueing_silent_tool_and_interruption() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

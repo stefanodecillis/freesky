@@ -645,6 +645,11 @@ fn sanitize_reasoning_item(item: &Value) -> Value {
     cloned
 }
 
+/// Models write their calls themselves and now and then get one wrong. Another try helps.
+pub(crate) fn unreadable_call() -> ModelError {
+    ModelError::Server("a command from the model was not valid JSON".into())
+}
+
 fn parse_arguments(explicit: Option<&Value>, buffered: &str) -> Result<Value, ModelError> {
     if let Some(val) = explicit {
         if val.is_object() {
@@ -655,15 +660,14 @@ fn parse_arguments(explicit: Option<&Value>, buffered: &str) -> Result<Value, Mo
             if trimmed.is_empty() {
                 return Ok(json!({}));
             }
-            return serde_json::from_str(trimmed)
-                .map_err(|_| ModelError::Protocol("invalid JSON in tool call arguments".into()));
+            return serde_json::from_str(trimmed).map_err(|_| unreadable_call());
         }
     }
     let trimmed = buffered.trim();
     if trimmed.is_empty() {
         return Ok(json!({}));
     }
-    serde_json::from_str(trimmed).map_err(|_| ModelError::Protocol("invalid JSON in tool call arguments".into()))
+    serde_json::from_str(trimmed).map_err(|_| unreadable_call())
 }
 
 fn parse_responses_usage(u: &Value) -> Option<Usage> {
