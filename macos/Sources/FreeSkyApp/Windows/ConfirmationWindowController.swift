@@ -80,9 +80,10 @@ public final class ConfirmationWindowController {
             backing: .buffered,
             defer: false
         )
-        created.level = .screenSaver
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         created.isFloatingPanel = true
+        // After the line above, which puts it back to an ordinary floating window.
+        created.level = .screenSaver
         created.hidesOnDeactivate = false
         created.isOpaque = false
         created.backgroundColor = .clear

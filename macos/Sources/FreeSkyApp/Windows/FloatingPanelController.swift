@@ -78,9 +78,10 @@ public final class FloatingPanelController {
             backing: .buffered,
             defer: false
         )
-        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isFloatingPanel = true
+        // After the line above, which puts it back to an ordinary floating window.
+        panel.level = .statusBar
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.isOpaque = false
