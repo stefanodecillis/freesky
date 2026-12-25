@@ -90,14 +90,17 @@ async fn random_interruptions(seed: u64) {
                 rig.desktop.forbidden.store(true, SeqCst);
             }
         }
-        rig.eventually("everything is released", |r| r.desktop.held.lock().unwrap().is_empty()).await;
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        let count = rig.desktop.inputs().len();
-        tokio::time::sleep(Duration::from_millis(15)).await;
+        let begun = rig.desktop.started.load(SeqCst);
+        // A call that had begun may still take its time, and is let go of afterwards.
+        rig.eventually("everything is released", |r| {
+            r.desktop.inputs.lock().unwrap().len() == begun as usize && r.desktop.held.lock().unwrap().is_empty()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(rig.desktop.offences.load(SeqCst), 0, "seed {seed}, round {round}, way {how}");
-        assert_eq!(rig.desktop.inputs().len(), count, "seed {seed}, round {round}, way {how}");
+        assert_eq!(rig.desktop.started.load(SeqCst), begun, "seed {seed}, round {round}, way {how}");
         assert_eq!(*rig.desktop.held.lock().unwrap(), [""; 0], "seed {seed}, round {round}, way {how}");
-        acted += count;
+        acted += begun as usize;
 
         rig.core.emergency_stop();
         if how > 2 {
@@ -105,6 +108,7 @@ async fn random_interruptions(seed: u64) {
         }
         rig.eventually("capture ends", |r| !r.desktop.capturing.load(SeqCst)).await;
         rig.desktop.inputs.lock().unwrap().clear();
+        rig.desktop.started.store(0, SeqCst);
         while let Ok(event) = rig.events.try_recv() {
             rig.seen.push(event);
         }

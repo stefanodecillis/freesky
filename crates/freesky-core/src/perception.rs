@@ -389,7 +389,7 @@ fn changed_tiles(a: &Frame, b: &Frame) -> Option<Vec<usize>> {
             // The fourth byte is undefined.
             *tile = *tile
                 || (tile_a != tile_b
-                    && tile_a.chunks_exact(4).zip(tile_b.chunks_exact(4)).any(|(p, q)| p[..3] != q[..3]));
+                    && tile_a.as_chunks::<4>().0.iter().zip(tile_b.as_chunks::<4>().0).any(|(p, q)| p[..3] != q[..3]));
         }
     }
     Some(changed.iter().enumerate().filter_map(|(i, c)| c.then_some(i)).collect())

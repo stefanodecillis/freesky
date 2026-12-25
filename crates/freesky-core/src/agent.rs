@@ -280,8 +280,11 @@ impl Run {
 
     async fn show(&self, screens: &[Screen], after: bool) -> Vec<Part> {
         let window = timeout(Duration::from_millis(150), self.shared.platform.active_window()).await.ok().flatten();
-        let window =
-            window.map_or(String::new(), |w| format!(" Active window: {:?} of {:?}.", w.title, safety::app(&w)));
+        // Even the title of an excluded application stays here.
+        let excluded = &self.shared.config().privacy.excluded_apps;
+        let window = window
+            .filter(|w| !safety::is_excluded(w, excluded))
+            .map_or(String::new(), |w| format!(" Active window: {:?} of {:?}.", w.title, safety::app(&w)));
         let when = if after { "after your last reply" } else { "now" };
         let mut parts = vec![Part::Text(format!("[The screen {when}.{window}]"))];
         for (n, screen) in screens.iter().enumerate() {
@@ -568,7 +571,7 @@ impl Run {
             Decision::Confirm => {}
         }
         let focused = now.focused.as_ref().and_then(named);
-        let what = question(action, &now, target.as_deref(), focused.as_deref());
+        let what = question(action, risk, &now, target.as_deref(), focused.as_deref());
         // Only something that can be told apart may be asked about just once.
         let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
         let known = if typing { focused.is_some() } else { target.is_some() };
@@ -576,11 +579,12 @@ impl Run {
         if key.as_ref().is_some_and(|key| self.use_grant(key, risk)) {
             return Ok(target);
         }
-        let message = if own.unknown_target && risk < Risk::Communicate {
-            format!("{what}\nFreeSky cannot read what is there.")
-        } else {
-            format!("{what}\n{}", consequence(risk))
-        };
+        let blind = own.unknown_target && risk < Risk::Communicate;
+        let note = if blind { "FreeSky cannot read what is there." } else { consequence(risk) };
+        let mut message = format!("{what}\n{note}");
+        if let Some(why) = why {
+            message.push_str(&format!("\nThe agent's reason: \"{}\"", shortened(why, 200)));
+        }
         self.confirm(message, risk, halt).await?;
         // The screen went on living while the user was deciding.
         let after = self.shared.situation(points.0, points.1).await;
@@ -686,15 +690,13 @@ fn title(now: &Situation) -> Option<String> {
     Some(title.chars().filter(|c| !c.is_ascii_digit()).collect())
 }
 
-fn question(action: &Action, now: &Situation, target: Option<&str>, focused: Option<&str>) -> String {
+fn question(action: &Action, risk: Risk, now: &Situation, target: Option<&str>, focused: Option<&str>) -> String {
     let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", safety::app(w)));
     let target = target.unwrap_or("something without a name");
     let into = |word: &str| focused.map_or(String::new(), |field| format!(" {word} {field}"));
     let what = match action {
         // The secret itself does not belong in a dialog.
-        Action::Type { .. } if now.focused.as_ref().is_some_and(|e| e.role == "password_field") => {
-            "type a password".into()
-        }
+        Action::Type { .. } if risk == Risk::Credential => format!("type a secret{}", into("into")),
         Action::Type { text } => format!("type \"{}\"{}", shortened(text, 400), into("into")),
         Action::Keypress { keys } => format!("press {}{}", keys.join("+"), into("on")),
         Action::Click { .. } => format!("click {target}"),

@@ -37,7 +37,8 @@ pub(crate) struct Executor {
     /// Held for one whole action, so that a release can never land inside the next one.
     hands: tokio::sync::Mutex<Hands>,
     /// What was typed since the last Enter, so a command split over several calls is judged whole.
-    line: Mutex<String>,
+    /// It belongs to the application it was typed into.
+    line: Mutex<(Option<String>, String)>,
 }
 
 #[derive(Default)]
@@ -147,12 +148,17 @@ impl Executor {
         self.own_windows.read().unwrap().iter().any(same)
     }
 
-    pub fn typed_line(&self) -> String {
-        self.line.lock().unwrap().clone()
+    /// Starts afresh if another application has the keyboard now.
+    pub fn typed_line(&self, app_id: Option<&str>) -> String {
+        let mut line = self.line.lock().unwrap();
+        if line.0.as_deref() != app_id {
+            *line = (app_id.map(String::from), String::new());
+        }
+        line.1.clone()
     }
 
     pub fn forget_typed(&self) {
-        self.line.lock().unwrap().clear();
+        *self.line.lock().unwrap() = Default::default();
     }
 
     /// Lets go of everything, after any event still being delivered.
@@ -353,7 +359,7 @@ impl Executor {
     }
 
     fn remember_typed(&self, action: &Action) {
-        let mut line = self.line.lock().unwrap();
+        let line = &mut self.line.lock().unwrap().1;
         match action {
             Action::Type { text } => {
                 line.push_str(text);

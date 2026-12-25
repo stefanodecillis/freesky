@@ -27,6 +27,8 @@ use tokio_util::sync::CancellationToken;
 pub struct Desktop {
     pub capabilities: Mutex<Capabilities>,
     pub displays: Mutex<Vec<DisplayInfo>>,
+    /// Calls that have begun, and those that are complete.
+    pub started: AtomicU32,
     pub inputs: Mutex<Vec<InputEvent>>,
     pub held: Mutex<Vec<String>>,
     pub releases: AtomicU32,
@@ -60,6 +62,7 @@ impl Desktop {
                 overlays: true,
             }),
             displays: Mutex::new(vec![display(1, 0.0)]),
+            started: AtomicU32::new(0),
             inputs: Mutex::default(),
             held: Mutex::default(),
             releases: AtomicU32::new(0),
@@ -171,6 +174,7 @@ impl Platform for Desktop {
         *self.frames.lock().unwrap() = None;
     }
     async fn input(&self, event: InputEvent) -> Result<(), PlatformError> {
+        self.started.fetch_add(1, SeqCst);
         if self.forbidden.load(SeqCst) {
             self.offences.fetch_add(1, SeqCst);
         }

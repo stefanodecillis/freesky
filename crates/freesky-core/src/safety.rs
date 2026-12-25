@@ -294,6 +294,7 @@ fn keypress(keys: &[String], now: &Situation) -> Risk {
             }
             "d" if with("mod") && with("shift") && window_is(now, "mail") => Risk::Communicate,
             "v" if with("mod") => Risk::Edit.max(entering_secret(now)),
+            "insert" if with("shift") => Risk::Edit.max(entering_secret(now)),
             key if key.chars().count() == 1 && !with("mod") => Risk::Edit.max(entering_secret(now)),
             "backspace" | "delete" => Risk::Edit,
             _ => Risk::Navigate,
@@ -671,6 +672,7 @@ mod tests {
         };
         assert_eq!(typing("x", &field("password_field", "")), Risk::Credential);
         assert_eq!(keys(&["mod", "v"], &field("password_field", "")), Risk::Credential);
+        assert_eq!(keys(&["shift", "insert"], &field("password_field", "")), Risk::Credential);
         assert_eq!(typing("x", &field("text_field", "Mot de passe")), Risk::Credential);
         assert_eq!(typing("x", &field("text_field", "Search passwords")), Risk::Edit);
         assert_eq!(typing("x", &field("text_field", "Shipping address")), Risk::Edit);

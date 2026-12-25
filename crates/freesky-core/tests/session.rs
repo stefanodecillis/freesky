@@ -167,7 +167,9 @@ async fn an_approved_step_is_carried_out() {
     rig.desktop.under_pointer("button", "Send");
     rig.begin("send it");
     let (id, message) = rig.confirmation().await;
-    assert!(message.contains("button \"Send\"") && message.contains("org.example.Editor"), "{message}");
+    for part in ["button \"Send\"", "org.example.Editor", "The agent's reason: \"Send the mail\""] {
+        assert!(message.contains(part), "{message}");
+    }
     rig.state(SessionState::AwaitingConfirmation).await;
     // The way to the button is not a takeover, however long it takes.
     for _ in 0..5 {
@@ -321,6 +323,30 @@ async fn an_excluded_app_is_not_typed_into_even_if_it_can_be_blanked() {
     rig.begin("go");
     rig.finished().await;
     assert!(rig.desktop.inputs().is_empty() && rig.desktop.opened.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_title_of_an_excluded_app_is_not_sent() {
+    let mut rig = Rig::new([vec![Say::Pause(1), click(1, 1)], vec![finish()]]);
+    let mut vault = window("com.bitwarden.desktop");
+    vault.title = "My bank".into();
+    *rig.desktop.window.lock().unwrap() = Some(vault);
+    rig.begin("go");
+    rig.finished().await;
+    assert!(!rig.told().contains("My bank") && !rig.told().contains("bitwarden\\\" of"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_command_is_recognised_whatever_was_typed_elsewhere() {
+    // In two pieces, after something harmless in another application.
+    let mut rig =
+        Rig::new([vec![type_text("notes")], vec![type_text("sud")], vec![type_text("o reboot")], vec![finish()]]);
+    rig.begin("go");
+    rig.eventually("the notes", |r| r.desktop.typed() == "notes").await;
+    *rig.desktop.window.lock().unwrap() = Some(window("org.kde.konsole"));
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "notessud");
+    assert!(rig.told().contains("as an administrator"));
 }
 
 #[tokio::test(start_paused = true)]

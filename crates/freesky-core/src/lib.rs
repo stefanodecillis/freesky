@@ -229,7 +229,8 @@ impl Shared {
             soon(self.platform.focused_element()),
             soon(self.platform.active_window()),
         );
-        Situation { target, drop_target, focused, window, typed: self.executor.typed_line() }
+        let typed = self.executor.typed_line(window.as_ref().map(|w| w.app_id.as_str()));
+        Situation { target, drop_target, focused, window, typed }
     }
 
     fn draw(&self, shape: OverlayShape) {

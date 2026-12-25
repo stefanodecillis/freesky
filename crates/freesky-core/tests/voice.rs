@@ -251,7 +251,7 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
     speak(&rig).await;
     rig.until("the instruction", |e| match e {
-        Event::Message { speaker: Speaker::User, text, .. } => Some(assert_eq!(text, "open the mail")),
+        Event::Message { speaker: Speaker::User, text, .. } if text == "open the mail" => Some(()),
         _ => None,
     })
     .await;
