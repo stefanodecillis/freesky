@@ -11,7 +11,9 @@ on your own machine.
 
 - **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
   what it was about to do and carries on from there.
-- **Take over by touching the mouse.** It lets go at once and continues when you stop.
+- **Take over by touching the mouse.** It lets go at once and continues when you stop. On
+  macOS it has a pointer of its own: you can work in one application while it works in
+  another, and you take over by clicking or typing where it works.
 - **It asks before it matters.** Sending, buying and deleting for good need your yes. Passwords,
   security settings and administrator commands are off by default.
 - **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them.
@@ -25,11 +27,11 @@ on your own machine.
 
 | | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
 |---|---|---|---|---|
-| See, click, type, scroll, drag | yes | yes | yes | built, not yet tried live |
+| See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
 | Highlights, arrows and notes on screen | yes | yes | notes in the panel | built, not yet tried live |
-| Pauses when you use the mouse | at once | at once | within about 0.3 s | built, not yet tried live |
-| Escape twice stops everything | with access to `/dev/input` | same | same | built, not yet tried live |
-| Stop shortcut | bind `freesky stop` | yes | yes | built, not yet tried live |
+| Pauses when you use the mouse | at once | at once | within about 0.3 s | at once, where it works |
+| Escape twice stops everything | with access to `/dev/input` | same | same | yes |
+| Stop shortcut | bind `freesky stop` | yes | yes | yes |
 | Excluded applications | blanked | blanked | capture pauses | left out |
 
 X11 is not supported.

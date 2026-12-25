@@ -1,12 +1,14 @@
 # First live test on macOS
 
-Everything below has been built and unit-tested, but FreeSky has never run on a real
-Mac desktop. Go in this order: the first steps check that you can always stop it.
+Typed tasks in TextEdit, Calculator, Finder and Chrome have been run on one real Mac. This
+list is for your own Mac and your own hands. Go in this order: the first steps check that
+you can always stop it.
 About 30 minutes. Close anything private first, and keep a scratch note open to use.
 
 Build it, if it is not there yet: `./macos/build-app.sh`. The result is
-`macos/.build/FreeSky.app`. Each build is signed anew, so after a rebuild macOS may ask
-for the permissions again: remove FreeSky from the lists in System Settings, then add it.
+`macos/.build/FreeSky.app`. Without a certificate each build is signed anew, so after a
+rebuild macOS may ask for the permissions again: remove FreeSky from the lists in System
+Settings, then add it. With `CODESIGN_IDENTITY="Your certificate"` the permissions stay.
 
 ## 1. Start and set up
 
@@ -24,10 +26,11 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 
 | Do | Expect |
 |---|---|
-| Move the mouse while it types | It stops at once: "You have control, resuming in 3 s". Your mouse never lags. |
+| Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer, named "FreeSky". Your pointer stays yours, and what you type stays in your application. |
+| Click into the window it is typing in | It stops at once: "You have control, resuming in 3 s", and below it "You used the mouse where FreeSky is working" |
 | Let go for three seconds | It continues |
 | Press Escape twice within a second | It ends. "Ready", and the red icon goes away. |
-| Ask it to drag something, and press Escape twice during the drag | The mouse button is not left held down |
+| Ask it to drag a file, and press Escape twice during the drag | The file is still where it was, and no mouse button is left held down |
 
 **If any of these fails, stop here** and tell me what you saw. Quit FreeSky from the menu bar.
 

@@ -2,7 +2,7 @@
 
 FreeSky is a desktop agent you can talk to while it works. It sees the screen,
 moves the pointer, types, draws on top of other applications, and stops the
-moment you touch the machine.
+moment you take over.
 
 ## Parts
 
@@ -68,6 +68,31 @@ generation is dropped. Held buttons and keys are then released.
 This is the property that matters most, and it is tested as one: **after the gate
 closes, no input event reaches the desktop**, whatever the model or the queue
 were doing.
+
+## A pointer of its own, on macOS
+
+On macOS the agent does not borrow your pointer. Its clicks, drags, scrolling and keys are
+sent to one window of one application, and the overlay draws its pointer. You can go on
+working in another application meanwhile.
+
+- **One answer to "where".** The window server's own hit test decides which window lies
+  under a point. The same answer is used to judge an action, to deliver it, and to tell
+  whether you touched the application the agent works in. If the window changed between
+  judging and clicking, nothing is clicked.
+- **Keys go to an application that was looked at.** The window and the focused control must
+  both have been judged for the same process. If that is not known, nothing is typed.
+- **Taking over** means clicking, dragging or scrolling in that application, or typing while
+  it is in front. Moving the pointer is not taking over. A place that cannot be told counts
+  as yours. Escape twice always stops.
+- **What does not take posted clicks** (the menu bar, the Dock, the open and save panels) is
+  pressed through Accessibility.
+- **Dragging files** is the exception: macOS lets the real pointer lead such a drag. While
+  one runs, your pointer is held back for that moment, and a drag that is broken off goes
+  back to where it began before it lets go.
+
+This uses window server functions that Apple does not document. They are looked up when
+FreeSky starts. If one is missing, the agent shares your pointer as on Linux, and then
+moving it is taking over again.
 
 ## Safety is ours, not the model's
 
