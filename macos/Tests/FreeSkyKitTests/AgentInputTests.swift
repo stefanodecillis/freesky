@@ -371,9 +371,10 @@ final class AgentInputTests: XCTestCase {
     }
 
     func testADragStaysWithTheWindowItBeganIn() {
-        let (backend, _) = make()
+        let (backend, targets) = make()
         system.window = HitWindow(windowID: 7, pid: 70)
         let to = Point(x: 400, y: 300)
+        targets.note((8, 80), under: to)
         XCTAssertTrue(backend.postMouseButton(button: .left, down: true, at: at, clickCount: 1, modifiers: []))
         system.window = HitWindow(windowID: 8, pid: 80)
         XCTAssertTrue(backend.postPointerMove(to: to, dragging: .left, modifiers: []))
@@ -418,6 +419,19 @@ final class AgentInputTests: XCTestCase {
         XCTAssertFalse(backend.postPointerMove(to: at, dragging: .left, modifiers: []))
         XCTAssertFalse(backend.postMouseButton(button: .left, down: false, at: at, clickCount: 1, modifiers: []))
         XCTAssertEqual(system.calls, takenBack)
+    }
+
+    func testNothingIsDroppedOnWhatWasNotJudged() {
+        let to = Point(x: 250, y: 100)
+        for now in [HitWindow(windowID: 9, pid: 80), HitWindow(windowID: 9, pid: 90), nil] {
+            system.prompts = [90]
+            let backend = beginDrag(files: true)
+            system.calls = []
+            system.onWindow = nil
+            system.window = now
+            XCTAssertFalse(backend.postMouseButton(button: .left, down: false, at: to, clickCount: 1, modifiers: []))
+            XCTAssertEqual(system.calls, takenBack)
+        }
     }
 
     func testStoppingTakesTheDragBack() {

@@ -800,6 +800,8 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         self.ignoredWindowRegistry = ignoredWindowRegistry
         self.targets = targets
         self.frontmost = frontmost
+        // The first question to the window server takes long.
+        _ = MacAgentInputSystem.owner(at: .zero, ignoring: [])
         reader = SystemAXNodeReader {
             guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
             targets.noteFocus(of: pid)
@@ -845,6 +847,8 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
     }
 
     public func windowAt(_ point: Point) async -> WindowInfo? {
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
+        targets.note(nil, under: point)
         guard let rawList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
@@ -884,10 +888,12 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         if WindowServer.shared != nil {
             // The same answer that a click at this point will get.
             let hit = MacAgentInputSystem.owner(at: point, ignoring: ignoredWindowRegistry.snapshot())
-            targets.note(hit, under: point)
             guard let hit else { return nil }
             let app = NSRunningApplication(processIdentifier: hit.pid)
             let window = candidates.first { $0.windowID == hit.windowID }
+            // The core does not wait longer, and what it did not hear it did not judge.
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            targets.note(hit, under: point)
             return WindowInfo(
                 appId: app?.bundleIdentifier ?? "",
                 appName: app?.localizedName ?? window?.ownerName ?? "",

@@ -178,13 +178,17 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         lock.withLock {
             guard let press, press.route == .posted, press.dragged else { return }
             self.press = nil
-            for phase in [MousePhase.dragged, .up] {
-                _ = system.sendMouse(
-                    phase, button: press.button, to: press.window, at: press.at, clickCount: 1, modifiers: []
-                )
-            }
-            if press.holdingSince != nil { system.releaseMouse() }
+            takeBack(press)
         }
+    }
+
+    private func takeBack(_ press: Press) {
+        for phase in [MousePhase.dragged, .up] {
+            _ = system.sendMouse(
+                phase, button: press.button, to: press.window, at: press.at, clickCount: 1, modifiers: []
+            )
+        }
+        if press.holdingSince != nil { system.releaseMouse() }
     }
 
     public func postMouseButton(
@@ -233,6 +237,14 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         guard let press else { return false }
         self.press = nil
         if press.route == .posted {
+            // What takes the drop was judged as well, and it must still be there.
+            if press.dragged {
+                guard let target = system.hitWindow(at: point), mayTouch(target),
+                      targets.isJudged(target, under: point) else {
+                    takeBack(press)
+                    return false
+                }
+            }
             defer { if press.holdingSince != nil { system.releaseMouse() } }
             return system.sendMouse(
                 .up, button: button, to: press.window, at: point, clickCount: clickCount, modifiers: modifiers
