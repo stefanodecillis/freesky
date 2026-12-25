@@ -2,8 +2,8 @@ import AppKit
 import FreeSkyKit
 import SwiftUI
 
-/// The options of the panel. A menu of AppKit's own: SwiftUI builds its `Menu` anew whenever the
-/// view around it changes, and that closes it under the user's pointer.
+/// The options of the panel. A menu of AppKit's own, because SwiftUI's `Menu` leaves no say in
+/// where it opens, see `MenuAnchor`.
 @MainActor
 enum PanelMenu {
     private final class Action: NSObject {
@@ -49,15 +49,23 @@ enum PanelMenu {
     }
 }
 
-/// Knows where the button is on the screen, so that the menu opens below it.
+/// Knows where the button is on the screen, so that the menu opens below it, with both right edges
+/// in line. A menu that starts at the left edge of the button has to be pushed back at the edge of
+/// the screen. With another screen beyond that edge, macOS then moves it out of sight.
 @MainActor
 final class MenuAnchor {
     weak var view: NSView?
 
+    static func origin(below button: NSRect, isFlipped: Bool, menuWidth: CGFloat) -> NSPoint {
+        // The menu begins some points above the place it is given.
+        let gap: CGFloat = 8
+        return NSPoint(x: button.maxX - menuWidth, y: isFlipped ? button.maxY + gap : button.minY - gap)
+    }
+
     func open(_ menu: NSMenu) {
         guard let view else { return }
-        let below = NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : view.bounds.minY - 4)
-        menu.popUp(positioning: nil, at: below, in: view)
+        let origin = Self.origin(below: view.bounds, isFlipped: view.isFlipped, menuWidth: menu.size.width)
+        menu.popUp(positioning: nil, at: origin, in: view)
     }
 }
 

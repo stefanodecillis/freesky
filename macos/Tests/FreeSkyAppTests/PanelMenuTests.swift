@@ -28,7 +28,16 @@ final class PanelMenuTests: XCTestCase {
         XCTAssertEqual(opened, 1)
     }
 
-    /// It changes many times a second. A panel that is drawn again each time closes what is open in it.
+    /// Else it reaches over the edge of the screen, where macOS loses it if another screen follows.
+    func testMenuEndsWhereTheButtonEnds() {
+        let button = NSRect(x: 0, y: 0, width: 24, height: 24)
+        let flipped = MenuAnchor.origin(below: button, isFlipped: true, menuWidth: 128)
+        XCTAssertEqual(flipped.x + 128, button.maxX)
+        XCTAssertGreaterThan(flipped.y, button.maxY)
+        XCTAssertLessThan(MenuAnchor.origin(below: button, isFlipped: false, menuWidth: 128).y, button.minY)
+    }
+
+    /// It changes many times a second, and nothing else has to be drawn again for it.
     func testTheMicrophoneLevelDoesNotRedrawThePanel() {
         let vm = AppViewModel(core: DemoCore())
         vm.apply(.state(state: .listening))
