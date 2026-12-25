@@ -53,6 +53,11 @@ impl Shortcuts {
         let portal = GlobalShortcuts::with_connection(bus).await.map_err(|_| missing())?;
         let refused = |error: ashpd::Error| match error {
             ashpd::Error::Response(ResponseError::Cancelled) => failed("the shortcuts were not accepted"),
+            // It gives no reason, and this is the usual one.
+            ashpd::Error::Response(ResponseError::Other) => failed(
+                "the desktop refused the shortcuts. It probably uses one of them already. \
+                     Choose others, here and in its own settings for FreeSky",
+            ),
             other => failed(format!("the desktop did not register the shortcuts: {other}")),
         };
         let session = portal.create_session(Default::default()).await.map_err(refused)?;
@@ -61,9 +66,21 @@ impl Shortcuts {
             NewShortcut::new("stop", "Stop FreeSky").preferred_trigger(stop.as_str()),
         ];
         let bound = portal.bind_shortcuts(&session, &wanted, None, Default::default()).await;
-        let bound = bound.and_then(|request| request.response()).map_err(refused)?;
+        let bound = match bound.and_then(|request| request.response()) {
+            Ok(bound) => bound.shortcuts().to_vec(),
+            // GNOME 48 forgets to say that it worked, so ask what it has registered.
+            Err(ashpd::Error::Response(ResponseError::Other)) => {
+                let listed = portal.list_shortcuts(&session, Default::default()).await;
+                let listed = listed.and_then(|request| request.response()).map_err(refused)?.shortcuts().to_vec();
+                if listed.is_empty() {
+                    return Err(failed("the desktop did not register the shortcuts and gave no reason"));
+                }
+                listed
+            }
+            Err(error) => return Err(refused(error)),
+        };
         let described = |id| {
-            let found = bound.shortcuts().iter().find(|shortcut| shortcut.id() == id);
+            let found = bound.iter().find(|shortcut| shortcut.id() == id);
             found.map(|shortcut| shortcut.trigger_description().to_owned()).unwrap_or_default()
         };
         let (open, stop) = (described("open"), described("stop"));

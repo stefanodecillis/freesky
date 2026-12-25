@@ -10,6 +10,8 @@ import time
 
 def kde():
     """Plasma has a permission store for programs its user trusts beforehand."""
+    if not icons:
+        kde_tray()
     for app in ("", "org.freesky.Probe"):
         subprocess.run(
             ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
@@ -60,6 +62,29 @@ class Mutter:
 TAB, SPACE = 0xFF09, 0x20
 
 
+def gnome_shortcuts():
+    """Presses Add in the dialog that offers new shortcuts."""
+    threading.Thread(target=_add_shortcuts, daemon=True).start()
+
+
+def _add_shortcuts():
+    program = "shortcuts-provider"
+    end = time.monotonic() + 15
+    while not any(name == "Add" for _, name, *_ in _controls(program)):
+        if time.monotonic() > end:
+            return
+        time.sleep(0.1)
+    hands = Mutter()
+    time.sleep(0.5)
+    for _ in range(20):
+        hands.key(TAB)
+        time.sleep(0.06)
+        if any(name == "Add" and "focused" in states for _, name, states, _ in _controls(program)):
+            hands.key(SPACE)
+            break
+    hands.stop()
+
+
 def gnome_stop():
     """Clicks the sign in the top bar that says the screen is shared."""
     from gi.repository import Atspi
@@ -73,16 +98,62 @@ def gnome_stop():
     hands.stop()
 
 
-def kde_stop():
-    """Chooses the only entry in the menu of the portal's tray icon."""
-    def busctl(*args):
-        return subprocess.run(["busctl", "--user", *args], capture_output=True, text=True).stdout
+TRAY = """<node><interface name="org.kde.StatusNotifierWatcher">
+<method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+<method name="RegisterStatusNotifierHost"><arg type="s" direction="in"/></method>
+<property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+<property name="ProtocolVersion" type="i" access="read"/>
+<property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+</interface></node>"""
+icons = []
 
-    names = [line.split()[0] for line in busctl("list", "--no-legend").splitlines()]
-    icon = next(name for name in names if name.startswith("org.kde.StatusNotifierItem"))
-    print("      ", icon, busctl("tree", "--list", icon).split())
-    menu = ("/MenuBar", "com.canonical.dbusmenu")
-    print("      ", busctl("call", icon, *menu, "GetLayout", "iias", "0", "--", "-1", "0")[:600])
+
+def kde_tray():
+    """A place for tray icons, which Plasma's panel would be. The portal's has the way out."""
+    from gi.repository import Gio, GLib
+
+    def call(_, sender, path, interface, method, args, invocation):
+        if method == "RegisterStatusNotifierItem":
+            # Newer ones give the name of a connection made for it, older ones a path.
+            name = args.unpack()[0]
+            icons.append(sender if name.startswith("/") else name)
+        invocation.return_value(None)
+
+    def read(_, sender, path, interface, name):
+        values = {"IsStatusNotifierHostRegistered": ("b", True), "ProtocolVersion": ("i", 0),
+                  "RegisteredStatusNotifierItems": ("as", [])}
+        return GLib.Variant(*values[name])
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    node = Gio.DBusNodeInfo.new_for_xml(TRAY).interfaces[0]
+    bus.register_object("/StatusNotifierWatcher", node, call, read, None)
+    Gio.bus_own_name_on_connection(bus, "org.kde.StatusNotifierWatcher", Gio.BusNameOwnerFlags.NONE, None, None)
+    threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+    time.sleep(0.3)
+
+
+def kde_stop():
+    """Chooses the entry that ends the session in the menu of the portal's tray icon."""
+    from gi.repository import Gio, GLib
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def call(icon, path, interface, method, args):
+        return bus.call_sync(icon, path, interface, method, args, None, 0, 3000, None).unpack()
+
+    # Sessions that are over leave their icons in the list.
+    for icon in reversed(icons):
+        try:
+            menu = call(icon, "/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get",
+                        GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Menu")))[0]
+        except GLib.Error:
+            continue
+        interface = "com.canonical.dbusmenu"
+        _, (_, _, entries) = call(icon, menu, interface, "GetLayout", GLib.Variant("(iias)", (0, -1, [])))
+        chosen = next(entry[0] for entry in entries if entry[1].get("label"))
+        call(icon, menu, interface, "Event", GLib.Variant("(isvu)", (chosen, "clicked", GLib.Variant("s", ""), 0)))
+        return
+    raise AssertionError("no session has an icon")
 
 
 def _dialog():

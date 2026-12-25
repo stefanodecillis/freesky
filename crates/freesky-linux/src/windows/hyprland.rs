@@ -54,8 +54,22 @@ impl Windows for Hyprland {
     }
 
     async fn focus(&self, id: &str) -> Result<()> {
-        let answer = self.ask(&format!("dispatch focuswindow address:{id}")).context("Hyprland did not answer")?;
-        if answer.trim() == "ok" { Ok(()) } else { Err(failed("Hyprland would not focus that window")) }
+        // It becomes part of a command, so it has to be the number it claims to be.
+        if !id.strip_prefix("0x").is_some_and(|digits| digits.chars().all(|ch| ch.is_ascii_hexdigit())) {
+            return Err(failed("Hyprland gave a window a strange name"));
+        }
+        // The first is for versions that are configured in Lua, the second for older ones.
+        // Each refuses the other's.
+        let commands = [
+            format!("dispatch hl.dsp.focus({{ window = \"address:{id}\" }})"),
+            format!("dispatch focuswindow address:{id}"),
+        ];
+        for command in commands {
+            if self.ask(&command).context("Hyprland did not answer")?.trim() == "ok" {
+                return Ok(());
+            }
+        }
+        Err(failed("Hyprland would not focus that window"))
     }
 
     fn cursor(&self) -> Option<Point> {
@@ -93,6 +107,7 @@ fn windows(clients: &Value, monitors: &Value) -> Vec<Window> {
                 outer: Rect::new(x, y, w, h),
                 focused: recent == 0,
                 visible: client["hidden"] != true && pinned_or_shown,
+                popup: false,
             };
             (layer, window)
         })

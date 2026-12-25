@@ -40,7 +40,7 @@ use crate::{
     keys::{self, KEY_LEFTCTRL, KEY_LEFTSHIFT, Stroke, UserLayout},
     layout::{self, Output},
     takeover::Takeover,
-    wayland::Wayland,
+    wayland::{Injecting, Wayland},
     wlroots::input::button_code,
 };
 
@@ -58,6 +58,19 @@ pub struct Session {
     typing: Mutex<Typing>,
     closed: tokio::sync::watch::Receiver<bool>,
     _watcher: Watcher,
+}
+
+struct Ours {
+    exact: Option<Injecting>,
+    takeover: Arc<Takeover>,
+}
+
+impl Drop for Ours {
+    fn drop(&mut self) {
+        if self.exact.is_none() {
+            self.takeover.injected();
+        }
+    }
 }
 
 /// Ends with the session it watches.
@@ -222,10 +235,19 @@ impl Session {
 
     pub async fn perform(&self, event: InputEvent) -> Result<()> {
         let mut typing = self.typing.lock().await;
-        self.takeover.injected();
-        let done = self.send(&mut typing, event).await;
-        self.takeover.injected();
-        done
+        let _ours = self.ours();
+        self.send(&mut typing, event).await
+    }
+
+    /// Whatever the desktop notices until this is dropped is not the user.
+    fn ours(&self) -> Ours {
+        // KWin deals with libei and Wayland in turn, so it can tell exactly. GNOME only
+        // has a clock.
+        let exact = self.wayland.notices_activity.then(|| self.wayland.injecting());
+        if exact.is_none() {
+            self.takeover.injected();
+        }
+        Ours { exact, takeover: self.takeover.clone() }
     }
 
     async fn send(&self, typing: &mut Typing, event: InputEvent) -> Result<()> {
@@ -329,14 +351,13 @@ impl Session {
     pub async fn release_all(&self) {
         let mut typing = self.typing.lock().await;
         let (codes, buttons) = typing.held.take();
-        self.takeover.injected();
+        let _ours = self.ours();
         let keys = codes.into_iter().map(|code| Do::Key { code, down: false });
         let steps: Vec<_> = keys.chain(buttons.into_iter().map(|code| Do::Button { code, down: false })).collect();
         if !steps.is_empty() {
             // Only fails when the session is over, and then nothing is held either.
             let _ = self.eis.perform(&steps).await;
         }
-        self.takeover.injected();
     }
 }
 

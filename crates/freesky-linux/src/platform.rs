@@ -54,6 +54,13 @@ pub struct LinuxPlatform {
     desktop: Option<Desktop>,
 }
 
+struct OnStage {
+    /// Where the content of the window starts.
+    origin: Point,
+    /// What is drawn on top of it.
+    above: Vec<Rect>,
+}
+
 enum Backend {
     Wlroots { input: Box<VirtualInput>, capture: Mutex<Option<Capture>> },
     Portal(Portal),
@@ -168,10 +175,25 @@ impl LinuxPlatform {
             let front = self.accessibility.window(window).await?;
             return Some((front, Some(Point::new(window.content.x, window.content.y))));
         }
-        let front = self.accessibility.active_window().await?;
-        let displays: Vec<_> = self.wayland.outputs().iter().map(|output| output.bounds).collect();
-        let origin = accessibility::inferred_origin(front.size, &displays);
-        Some((front, origin))
+        let (front, stage) = self.front_on_stage().await?;
+        Some((front, stage.map(|stage| stage.origin)))
+    }
+
+    /// The active window where only the applications and GNOME Shell say anything.
+    async fn front_on_stage(&self) -> Option<(Front, Option<OnStage>)> {
+        let (front, stage) = tokio::join!(self.accessibility.active_window(), self.accessibility.stage());
+        let front = front?;
+        let found = accessibility::find_on_stage(front.size, &stage).map(|(index, origin)| {
+            // Another window or an open menu.
+            OnStage { origin, above: stage[index + 1..].to_vec() }
+        });
+        let on_stage = found.or_else(|| {
+            // If the shell keeps quiet, there may still be only one possibility.
+            let displays: Vec<_> = self.wayland.outputs().iter().map(|output| output.bounds).collect();
+            let origin = accessibility::inferred_origin(front.size, &displays).filter(|_| stage.is_empty())?;
+            Some(OnStage { origin, above: Vec::new() })
+        });
+        Some((front, on_stage))
     }
 
     async fn primary(&self) -> Option<String> {
@@ -256,7 +278,6 @@ struct View {
     windows: Option<Arc<dyn Windows>>,
     excluded: Vec<String>,
     apps: Arc<Vec<App>>,
-    takeover: Arc<Takeover>,
     guard: Option<Arc<Guard>>,
 }
 
@@ -276,9 +297,8 @@ impl Scene for View {
     }
 
     fn cursor(&self) -> Option<Point> {
-        let at = self.windows.as_ref()?.cursor()?;
-        self.takeover.cursor_seen(at);
-        Some(at)
+        // Not a sign of the user: Hyprland moves the pointer to a window that it focuses.
+        self.windows.as_ref()?.cursor()
     }
 }
 
@@ -321,6 +341,9 @@ impl Platform for LinuxPlatform {
     }
 
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>> {
+        // So that the first answers before a click come as quickly as the later ones.
+        let accessibility = self.accessibility.clone();
+        tokio::spawn(async move { accessibility.warm().await });
         let apps = self.apps();
         let blind = self.windows.is_none() && !options.excluded_apps.is_empty();
         let guard =
@@ -330,7 +353,6 @@ impl Platform for LinuxPlatform {
             windows: self.windows.clone(),
             excluded: options.excluded_apps,
             apps,
-            takeover: self.takeover.clone(),
             guard,
         };
         match &self.backend {
@@ -412,27 +434,35 @@ impl Platform for LinuxPlatform {
     }
 
     async fn element_at(&self, at: Point) -> Option<Element> {
+        let _urgent = self.accessibility.hurry();
         // The whole answer has to come in time, not just the last step of it.
         let look = async {
-            let (front, origin) = match self.list_windows() {
+            let (front, origin, covered) = match self.list_windows() {
                 Some(windows) => {
-                    let window = windows::at(&windows, at)?;
+                    let (window, covered) = windows::at(&windows, at)?;
                     let origin = Point::new(window.content.x, window.content.y);
-                    (self.accessibility.window(window).await?, origin)
+                    (self.accessibility.window(window).await?, origin, covered)
                 }
                 None => {
-                    let (front, origin) = self.front().await?;
-                    let (origin, (w, h)) = (origin?, front.size);
-                    Rect::new(origin.x, origin.y, w, h).contains(at).then_some((front, origin))?
+                    let (front, on_stage) = self.front_on_stage().await?;
+                    let (OnStage { origin, above }, (w, h)) = (on_stage?, front.size);
+                    let covered = above.iter().any(|area| area.contains(at));
+                    Rect::new(origin.x, origin.y, w, h).contains(at).then_some(())?;
+                    (front, origin, covered)
                 }
             };
-            self.accessibility.at(&front, origin, at).await
+            let found = self.accessibility.at(&front, origin, at, covered).await;
+            if found.is_none() {
+                self.accessibility.forget(&front).await;
+            }
+            found
         };
         tokio::time::timeout(Duration::from_millis(48), look).await.ok()?
     }
 
     async fn focused_element(&self) -> Option<Element> {
-        self.accessibility.focused(&[self.front().await?]).await
+        let (front, origin) = self.front().await?;
+        self.accessibility.focused(&front, origin).await
     }
 
     async fn elements(&self, limit: usize) -> Vec<Element> {

@@ -9,7 +9,9 @@ size=${FREESKY_TEST_SIZE:-1280x800}
 export width=${size%x*} height=${size#*x}
 exec dbus-run-session -- bash -c '
   exec 3>&1 4>&2 >/tmp/session.log 2>&1
-  pipewire & wireplumber &
+  pipewire &
+  for _ in $(seq 100); do [[ -S $XDG_RUNTIME_DIR/pipewire-0 ]] && break; sleep 0.05; done
+  wireplumber &
   kwin_wayland --virtual --width "$width" --height "$height" --output-count "${FREESKY_TEST_OUTPUTS:-1}" --no-lockscreen --socket wayland-0 >/tmp/shell.log 2>&1 &
   export WAYLAND_DISPLAY=wayland-0
   for _ in $(seq 100); do [[ -S $XDG_RUNTIME_DIR/wayland-0 ]] && break; sleep 0.1; done

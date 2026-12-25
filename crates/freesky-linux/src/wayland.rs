@@ -101,12 +101,13 @@ impl Wayland {
         }
         let notifier: Option<ExtIdleNotifierV1> = watch_activity.then(|| globals.bind(&qh, 1..=2, ()).ok()).flatten();
         if let Some(notifier) = &notifier {
-            // Zero makes it report every single event. Version 2 keeps working while a
-            // video holds the screen on.
+            // With the shortest timeout there is, every single event is reported. Zero
+            // would do on Sway and Plasma, but Hyprland then says nothing. Version 2
+            // keeps working while a video holds the screen on.
             if notifier.version() >= 2 {
-                notifier.get_input_idle_notification(0, &seat, &qh, ());
+                notifier.get_input_idle_notification(1, &seat, &qh, ());
             } else {
-                notifier.get_idle_notification(0, &seat, &qh, ());
+                notifier.get_idle_notification(1, &seat, &qh, ());
             }
         }
         // The first round delivers the objects, the second what they had to say.
@@ -169,6 +170,14 @@ impl Wayland {
         self.confirmed(true).await
     }
 
+    /// Everything the compositor notices from now on is ours, until it has answered a
+    /// question asked after the end. For input that goes another way than this
+    /// connection, to a compositor that handles both in turn.
+    pub fn injecting(self: &Arc<Self>) -> Injecting {
+        self.shared.unconfirmed.fetch_add(1, Ordering::SeqCst);
+        Injecting(self.clone())
+    }
+
     async fn confirmed(&self, injection: bool) -> Result<()> {
         let (sender, receiver) = oneshot::channel();
         self.conn.display().sync(&self.qh, Sync { injection, done: Mutex::new(Some(sender)) });
@@ -189,6 +198,17 @@ impl Wayland {
         token.commit();
         self.conn.flush().ok()?;
         tokio::time::timeout(std::time::Duration::from_millis(200), receiver).await.ok()?.ok()
+    }
+}
+
+pub struct Injecting(Arc<Wayland>);
+
+impl Drop for Injecting {
+    fn drop(&mut self) {
+        let Wayland { conn, qh, .. } = &*self.0;
+        // The answer to this ends it. Nobody has to wait for that.
+        conn.display().sync(qh, Sync { injection: true, done: Mutex::new(None) });
+        let _ = conn.flush();
     }
 }
 

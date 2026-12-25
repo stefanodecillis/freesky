@@ -11,6 +11,7 @@ mod guard;
 mod held;
 mod keys;
 mod layout;
+mod news;
 mod platform;
 mod portal;
 mod scene;

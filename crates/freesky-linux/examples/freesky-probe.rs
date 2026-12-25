@@ -8,7 +8,7 @@
 //! that was asked for with `frame`.
 
 const COMMANDS: &str = "\
-  info | displays | active | focused | elements [N] | at X Y
+  info | displays | active | focused | elements [N] | at X Y | situation X Y
   capture [FPS [EXCLUDED_APP...]] | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
@@ -138,6 +138,16 @@ mod linux {
                 "focused" => return Ok(json!(platform.focused_element().await)),
                 "elements" => return Ok(json!(platform.elements(number(0).unwrap_or(50.0) as usize).await)),
                 "at" => return Ok(json!(platform.element_at(point(0)?).await)),
+                // What the core asks before every action, all at once.
+                "situation" => {
+                    let at = point(0)?;
+                    let start = Instant::now();
+                    let timed = async { (platform.element_at(at).await, start.elapsed()) };
+                    let ((target, took), focused, _) =
+                        tokio::join!(timed, platform.focused_element(), platform.active_window());
+                    let took = took.as_secs_f64() * 1000.0;
+                    return Ok(json!({"target": target, "target_ms": took, "focused": focused}));
+                }
                 "open" => platform.open_app(rest).await.map_err(text)?,
                 "wait" => sleep(Duration::from_millis(number(0)? as u64)).await,
                 "release" => platform.release_all().await,

@@ -44,6 +44,7 @@ struct Reported {
     content: [f64; 4],
     focused: bool,
     visible: bool,
+    popup: bool,
 }
 
 struct Inbox {
@@ -69,6 +70,7 @@ impl Inbox {
             outer: rect(window.outer),
             focused: window.focused,
             visible: window.visible,
+            popup: window.popup,
         });
         let mut state = self.state.lock().unwrap();
         state.windows = Some(windows.collect());

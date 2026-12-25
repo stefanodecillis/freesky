@@ -22,6 +22,8 @@ pub struct Window {
     pub outer: Rect,
     pub focused: bool,
     pub visible: bool,
+    /// A menu or the like, which belongs to a window below it.
+    pub popup: bool,
 }
 
 /// Answers at once, from memory or a local socket.
@@ -39,8 +41,14 @@ pub fn focused(windows: &[Window]) -> Option<&Window> {
     windows.iter().rev().find(|window| window.focused)
 }
 
-pub fn at(windows: &[Window], point: Point) -> Option<&Window> {
-    windows.iter().rev().find(|window| window.visible && window.outer.contains(point))
+/// The window at a place, and whether one of its popups is on top of it there.
+pub fn at(windows: &[Window], point: Point) -> Option<(&Window, bool)> {
+    let top = windows.iter().rposition(|window| window.visible && window.outer.contains(point))?;
+    if !windows[top].popup {
+        return Some((&windows[top], false));
+    }
+    let owner = |window: &&Window| !window.popup && window.visible && window.pid == windows[top].pid;
+    windows[..top].iter().rev().find(owner).map(|window| (window, true))
 }
 
 /// Where the excluded applications are.
@@ -65,15 +73,27 @@ mod tests {
             outer: area,
             focused: false,
             visible,
+            popup: false,
         }
     }
 
     #[test]
     fn the_topmost_visible_window_is_the_one_under_the_pointer() {
         let windows = [window("below", 0.0, true), window("above", 50.0, true), window("hidden", 0.0, false)];
-        assert_eq!(at(&windows, Point::new(60.0, 5.0)).unwrap().app_id, "above");
-        assert_eq!(at(&windows, Point::new(10.0, 5.0)).unwrap().app_id, "below");
-        assert_eq!(at(&windows, Point::new(500.0, 5.0)), None);
+        let name = |x| at(&windows, Point::new(x, 5.0)).map(|(window, popup)| (window.app_id.as_str(), popup));
+        assert_eq!(name(60.0), Some(("above", false)));
+        assert_eq!(name(10.0), Some(("below", false)));
+        assert_eq!(name(500.0), None);
+    }
+
+    #[test]
+    fn a_popup_leads_to_the_window_it_belongs_to() {
+        let of = |window: Window, pid| Window { pid: Some(pid), ..window };
+        let menu = Window { popup: true, ..of(window("", 80.0, true), 7) };
+        let windows = [of(window("editor", 0.0, true), 7), of(window("other", 0.0, true), 8), menu.clone()];
+        let found = at(&windows, Point::new(90.0, 5.0)).unwrap();
+        assert_eq!((found.0.app_id.as_str(), found.1), ("editor", true));
+        assert_eq!(at(&[menu], Point::new(90.0, 5.0)), None, "nobody to ask about it");
     }
 
     #[test]

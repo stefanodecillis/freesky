@@ -115,11 +115,11 @@ impl Reader {
         let thread = std::thread::Builder::new().name("freesky-capture".into()).spawn(move || {
             let shared = Shared { scene: Box::new(scene), sink, pool: RefCell::default(), takeover };
             if let Err(error) = run(fd, casts, Rc::new(shared), stopped, max_fps, &ready) {
-                let _ = ready.send(Err(error));
+                let _ = ready.send(Err(error.to_string()));
             }
         });
         let reader = Self { stop, thread: Some(thread.context("could not start a thread")?) };
-        started.recv().context("the capture thread ended early")?.context("could not read the screen from PipeWire")?;
+        started.recv().context("the capture thread ended early")?.context("could not record the screen")?;
         Ok(reader)
     }
 }
@@ -139,7 +139,7 @@ fn run(
     shared: Rc<Shared>,
     stopped: pw::channel::Receiver<()>,
     max_fps: u32,
-    ready: &std::sync::mpsc::Sender<std::result::Result<(), pw::Error>>,
+    ready: &std::sync::mpsc::Sender<std::result::Result<(), String>>,
 ) -> std::result::Result<(), pw::Error> {
     pw::init();
     let main_loop = pw::main_loop::MainLoopRc::new(None)?;
@@ -166,6 +166,8 @@ fn run(
         .register();
 
     let mut streams = Vec::new();
+    // Streams that have yet to run for the first time.
+    let waiting = Rc::new(Cell::new(casts.len()));
     for cast in casts {
         let stream = StreamRc::new(
             core.clone(),
@@ -190,9 +192,16 @@ fn run(
         let listener = stream
             .add_local_listener_with_user_data(reading)
             .state_changed({
-                let quit = quit.clone();
+                let (quit, waiting, ready) = (quit.clone(), waiting.clone(), ready.clone());
+                let mut first = Some(());
                 move |_, reading, old, new| {
                     if new == StreamState::Streaming {
+                        if first.take().is_some() {
+                            waiting.set(waiting.get() - 1);
+                            if waiting.get() == 0 {
+                                let _ = ready.send(Ok(()));
+                            }
+                        }
                         reading.last = None;
                         reading.owed.borrow_mut().missing(Instant::now());
                     }
@@ -225,11 +234,15 @@ fn run(
         )?;
         streams.push((stream, listener, owed));
     }
-    let _ = ready.send(Ok(()));
 
     // Restarting a stream makes the compositor send a whole picture again.
     let restart: Vec<_> = streams.iter().map(|(stream, _, owed)| (stream.clone(), owed.clone())).collect();
+    let (started, ready) = (Instant::now(), ready.clone());
     let timer = main_loop.loop_().add_timer(move |_| {
+        if waiting.get() > 0 && started.elapsed() > Duration::from_secs(5) {
+            let _ = ready.send(Err("PipeWire did not connect it. Is WirePlumber running?".into()));
+            return quit();
+        }
         if shared.sink.is_closed() {
             return quit();
         }

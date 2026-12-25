@@ -9,6 +9,7 @@ Run it through one of the session scripts, for example:
 import array
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -16,8 +17,9 @@ import sys
 import tempfile
 import time
 import traceback
+from collections import Counter
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 import approve
 
@@ -25,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
 DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
 TMP = tempfile.mkdtemp(prefix="freesky-check-")
+load = []
 TEXT = "Perché 100€? 你好 🙂"
 
 
@@ -90,10 +93,12 @@ class Target:
 
     def __init__(self, *args, python=sys.executable):
         Target.count += 1
+        self.wire = os.path.join(TMP, f"target-{Target.count}.wire")
         self.path = os.path.join(TMP, f"target-{Target.count}.log")
         open(self.path, "w").close()
         self.process = subprocess.Popen(
-            [python, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
+            [python, os.path.join(HERE, "target.py"), self.path, *args], stderr=open(self.wire, "w"),
+            env={**os.environ, "WAYLAND_DEBUG": "client"},
         )
         ready = until("the target window", lambda: self.events("ready"), 20)[-1]
         self.origin = ready["origin"]
@@ -111,6 +116,27 @@ class Target:
     def place(self, name, dx=0, dy=0):
         x, y = self.events("ready")[-1]["places"][name]
         return f"{self.origin[0] + x + dx} {self.origin[1] + y + dy}"
+
+    def commits(self):
+        """When the window drew something, in milliseconds on the program's own clock."""
+        with open(self.wire, errors="replace") as wire:
+            found = [re.match(r"\[ *([0-9.]+)\].*wl_surface.*\.commit\(", line) for line in wire]
+        return [float(match[1]) for match in found if match]
+
+    def settle(self, seconds=0.7):
+        """Waits until the window has been idle and has drawn nothing for a while. Asks nobody, because asking
+        the compositor for a picture may be what makes it draw."""
+        def busy():
+            with open(self.path + ".beat") as beat:
+                return time.monotonic() - float(beat.read() or 0) > 0.25
+
+        end, count, since = time.monotonic() + 20, len(self.commits()), time.monotonic()
+        while time.monotonic() - since < seconds:
+            assert time.monotonic() < end, "the window never stopped drawing"
+            time.sleep(0.05)
+            now = len(self.commits())
+            if now != count or busy():
+                count, since = now, time.monotonic()
 
     def text(self):
         events = self.events("text")
@@ -395,32 +421,28 @@ def check_focus(probe, target):
     assert len(probe("elements 2")) == 2
 
 
-def make_room():
+def make_room(change="disable"):
     """Sway keeps new windows behind one that is fullscreen."""
     if DESKTOP == "sway":
-        subprocess.run(["swaymsg", '[app_id="org.freesky.Target"] fullscreen disable'], stdout=subprocess.DEVNULL)
+        subprocess.run(["swaymsg", f'[app_id="org.freesky.Target"] fullscreen {change}'], stdout=subprocess.DEVNULL)
 
 
 def check_window(probe, target):
-    """the active window is known, with its position only where that is known"""
+    """the active window is known, and where it is"""
     make_room()
     small = Target("--app-id", "org.freesky.Small", "--title", "Small one", "--windowed", "500x400")
     try:
         window = until("the window", lambda: (w := probe("active")) and w["title"] == "Small one" and w, 5,
                        lambda: probe("active"))
         note(window)
-        if DESKTOP == "gnome":
-            assert window["bounds"] is None, window
-            assert all(e["bounds"] is None for e in probe("elements 50"))
-            assert probe("at 640 400") is None
-        else:
+        if DESKTOP != "gnome":
             assert window["app_id"] == "org.freesky.Small"
-            # GTK draws nothing around an undecorated window, so its content fills the bounds.
-            bounds = window["bounds"]
-            small.origin = [bounds["x"] + (bounds["w"] - small.size[0]) / 2, bounds["y"] + bounds["h"] - small.size[1]]
-            found = until("the button", lambda: probe(f"at {small.place('button')}"))
-            assert found["name"] == "Press me", found
-            check_click(probe, small)
+        # GTK draws nothing around an undecorated window, so its content fills the bounds.
+        bounds = window["bounds"]
+        small.origin = [bounds["x"] + (bounds["w"] - small.size[0]) / 2, bounds["y"] + bounds["h"] - small.size[1]]
+        found = until("the button", lambda: probe(f"at {small.place('button')}"))
+        assert found["name"] == "Press me", found
+        check_click(probe, small)
     finally:
         small.close()
         time.sleep(0.3)
@@ -618,19 +640,175 @@ def check_keyring(probe, _):
 
 def check_shortcuts(probe, _):
     """global shortcuts are heard, or refused where there are none"""
-    answer = probe.ask("shortcuts super+shift+space ctrl+alt+escape")
+    keys = ("super shift space", "ctrl alt escape")
+    if DESKTOP == "gnome":
+        # GNOME uses both of those itself.
+        keys = ("super alt space", "super alt escape")
+        approve.gnome_shortcuts()
+    answer = probe.ask("shortcuts " + " ".join(key.replace(" ", "+") for key in keys))
     note(answer)
     if DESKTOP == "sway":
         assert "freesky toggle" in answer["error"], answer
         return
     assert answer["ok"], answer
-    probe("press super shift space")
+    probe(f"press {keys[0]}")
     assert probe("pressed") == "Open"
-    probe("press ctrl alt escape")
+    probe(f"press {keys[1]}")
     assert probe("pressed") == "Stop"
 
 
+def still_picture(probe):
+    """What is really on the screen, from somebody else. Only wlroots lets anyone look."""
+    path = os.path.join(TMP, "grim.ppm")
+    subprocess.run(["grim", "-t", "ppm", path], check=True)
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
+def check_still(probe, target):
+    """the last picture shows the last change, once everything is still"""
+    rounds, late, pauses = int(os.environ.get("FREESKY_TEST_ROUNDS", 20)), [], []
+    display = probe("displays")[0]
+    x, y = map(float, target.place("lamp").split())
+    for step in range(rounds):
+        mark, drawn = target.mark(), len(target.commits())
+        # Opening the list and closing it, too, but not with a key: GTK then shows the
+        # focus and hides it three seconds later, in the middle of the next round.
+        clicks = (1, 2, 0, 0)[step % 4]
+        for _ in range(clicks):
+            probe(f"click {target.place('tick')}")
+            time.sleep(0.01 + 0.012 * (step % 5))
+        if clicks:
+            until("the click", lambda: len(target.events("ticked", since=mark)) == clicks, 20)
+        else:
+            probe(f"click {target.place('choice')}")
+        time.sleep(0.3)
+        target.settle()
+        image, info = probe.picture(display["id"])
+        times = target.commits()[drawn:]
+        pauses += [after - before for before, after in zip(times, times[1:])]
+        on = (target.events("ticked") or [{"on": False}])[-1]["on"]
+        lamp = image.getpixel((int(x * image.width / display["bounds"]["w"]), int(y * image.height / display["bounds"]["h"])))
+        wrong = not near(lamp, (255, 255, 0) if on else (64, 0, 64))
+        if DESKTOP == "sway":
+            wrong = wrong or ImageChops.difference(image, still_picture(probe)).getbbox()
+        if wrong:
+            late.append((step, clicks, info["seq"], info["age_ms"], wrong))
+    note(f"{len(late)} of {rounds} were behind. Between two drawings of one change the application paused "
+         f"up to {max(pauses, default=0):.0f} ms")
+    assert not late, late
+
+
+class Program:
+    """A test program that is not the usual target."""
+
+    def __init__(self, script, *args):
+        self.log = os.path.join(TMP, f"program-{time.monotonic_ns()}.log")
+        open(self.log, "w").close()
+        self.process = subprocess.Popen([sys.executable, os.path.join(HERE, script), self.log, *args],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.ready = until("the program", lambda: [e for e in self.events() if e["event"] == "ready"], 25)[-1]
+
+    def events(self):
+        with open(self.log) as log:
+            return [json.loads(line) for line in log if line.endswith("\n")]
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+        time.sleep(0.4)
+
+
+def name_at(probe, x, y):
+    found = probe(f"situation {x} {y}")["target"]
+    return found and (found["name"] or f"({found['role']})")
+
+
+def check_popups(probe, _):
+    """what is open on top is found, and never what is behind it"""
+    gtk3 = os.path.exists("/usr/lib/x86_64-linux-gnu/girepository-1.0/Gtk-3.0.typelib")
+    cases = [("4", kind) for kind in ("dropdown", "popover", "inside", "menu", "entry")]
+    cases += [("3", kind) for kind in ("dropdown", "menu", "entry")] if gtk3 else []
+    expected = {"dropdown": {"Free", "Team", "Business"}, "popover": {"Copy link", "Mark as read"},
+                "inside": {"Rename"}, "menu": {"First", "Second", "More"}, "entry": {"Insert Emoji"}}
+    problems = []
+    for version, kind in cases:
+        program = Program("popups.py", *(["--gtk3"] if version == "3" else []))
+        try:
+            # The pointer changes what it is over, so it is there before the first picture.
+            x, y = program.ready["places"][kind]
+            probe(f"move {x} {y}")
+            time.sleep(0.8)
+            closed, _ = probe.picture()
+            probe(f"click {x} {y} {'right' if kind == 'entry' else 'left'}")
+            time.sleep(1.2)
+            opened, _ = probe.picture()
+            # Below the row of openers: a pressed button changes as well.
+            row = int(program.ready["row"]) + 8
+            box = ImageChops.difference(closed, opened).crop((0, row, *opened.size)).getbbox()
+            assert box, f"GTK {version} {kind}: nothing opened"
+            left, top, right, bottom = box[0] + 14, box[1] + row + 14, box[2] - 14, box[3] + row - 14
+            inside = [name_at(probe, left + (right - left) * i / 5, top + (bottom - top) * j / 9)
+                      for i in range(6) for j in range(10)]
+            outside = [name_at(probe, x, y) for x in (30, 400, 800, 1250) for y in (300, 520, 760)
+                       if not (left - 30 < x < right + 30 and top - 30 < y < bottom + 30)]
+            wrong = [name for name in inside if name and name.startswith("Delete ")]
+            note(f"GTK {version} {kind}: inside {sorted({str(n) for n in inside})}, "
+                 f"beside it {sum(n is None for n in outside)} of {len(outside)} unknown")
+            if wrong:
+                problems.append(f"GTK {version} {kind}: {len(wrong)} of {len(inside)} were behind it, {set(wrong)}")
+            if version == "4" and not expected[kind] <= set(inside):
+                problems.append(f"GTK {version} {kind}: {expected[kind] - set(inside)} not found")
+            # One may miss the deadline on a busy machine. None may be something else.
+            known = [name for name in outside if name]
+            if version == "4" and (len(known) < len(outside) - 1 or not all(n.startswith("Delete ") for n in known)):
+                problems.append(f"GTK {version} {kind}: beside it {outside}")
+        finally:
+            program.close()
+    assert not problems, "; ".join(problems)
+
+
+def check_names(probe, _):
+    """every control has its name, asked as the core asks, before and after typing"""
+    rounds = int(os.environ.get("FREESKY_TEST_ROUNDS", 12))
+    program = Program("../tasks/form.py")
+    try:
+        time.sleep(1)
+        # Some desktops have the application draw its own title bar.
+        controls = [e for e in probe("elements 50")
+                    if e["role"] in ("button", "check_box", "text_field") and e["name"] != "Close"]
+        assert len(controls) == 6, controls
+        middle = lambda e: (e["bounds"]["x"] + e["bounds"]["w"] / 2, e["bounds"]["y"] + e["bounds"]["h"] / 2)  # noqa: E731
+        city = next(e for e in controls if e["name"] == "City")
+        unknown, wrong, times = Counter(), [], []
+        for phase in ("before typing", "right after typing", "three seconds later"):
+            if phase == "right after typing":
+                probe("click {} {}".format(*middle(city)))
+                probe("type Roma")
+            elif phase == "three seconds later":
+                time.sleep(3)
+            for _ in range(rounds):
+                for control in controls:
+                    answer = probe("situation {} {}".format(*middle(control)))
+                    times.append(answer["target_ms"])
+                    if not answer["target"]:
+                        unknown[phase, control["name"]] += 1
+                    elif answer["target"]["name"] != control["name"]:
+                        wrong.append((control["name"], answer["target"]))
+        times.sort()
+        note(f"{sum(unknown.values())} of {len(times)} unknown, median {times[len(times) // 2]:.1f} ms, "
+             f"p95 {times[int(len(times) * 0.95)]:.1f} ms, slowest {times[-1]:.1f} ms")
+        assert not wrong, wrong
+        # The deadline stays, so a starved machine may miss it now and then.
+        assert sum(unknown.values()) <= (0.06 if load else 0.01) * len(times), unknown
+    finally:
+        program.close()
+
+
 SUITES |= {
+    "popups": [check_popups],
+    "names": [check_names],
+    "still": [check_still],
     "audio": [check_no_sound, check_speaker, check_microphone],
     "services": [check_keyring, check_shortcuts],
     "access": [check_elements, check_focus, check_window],
@@ -644,17 +822,30 @@ def note(text):
     print(f"       {text}", flush=True)
 
 
+def install():
+    """Portals only know applications that have a .desktop file and exist."""
+    folder = os.path.expanduser("~/.local/share/applications")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "org.freesky.Probe.desktop"), "w") as entry:
+        entry.write(f"[Desktop Entry]\nType=Application\nName=FreeSky probe\nExec={os.path.abspath(PROBE)}\n")
+    time.sleep(0.5)
+
+
 def main():
     failures = 0
+    install()
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
     if not {"audio"} >= set(sys.argv[1:]):
         agree()
         probe("capture 30")
-    target = Target() if not {"displays", "audio", "services"} >= set(sys.argv[1:]) else None
+    target = Target() if not {"displays", "audio", "services", "popups", "names"} >= set(sys.argv[1:]) else None
     time.sleep(0.5)
+    busy = [sys.executable, "-c", "while True: pass"]
+    load.extend(subprocess.Popen(busy) for _ in range(int(os.environ.get("FREESKY_TEST_LOAD", 0))))
     for name in sys.argv[1:]:
         for check in SUITES[name]:
+            make_room("enable")
             try:
                 check(probe, target)
                 print(f"  ok   {name}: {check.__doc__}", flush=True)
@@ -665,6 +856,8 @@ def main():
                 if probe.process.poll() is not None:
                     break
                 probe.ask("release")
+    for busy in load:
+        busy.kill()
     if target:
         target.close()
     probe.close()

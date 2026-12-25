@@ -45,6 +45,7 @@ def activate(app):
     css.load_from_string(
         f"window {{ background: #{args.color}; }}"
         ".swatch { background: #ff0000; } .pad { background: #00aa44; } .roll { background: #ffaa00; }"
+        ".on { background: #ffff00; } .off { background: #400040; }"
     )
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 900)
     window = Gtk.ApplicationWindow(application=app, title=args.title)
@@ -67,6 +68,17 @@ def activate(app):
     pad = put(Gtk.Box(), 20, 280, 300, 100, "pad")
     roll = put(Gtk.Box(), 340, 280, 80, 100, "roll")
     # GTK marks a label's own text insensitive to nothing; a greyed-out button is clearer.
+    tick = put(Gtk.CheckButton(label="Tick me"), 440, 20, 160, 40)
+    lamp = put(Gtk.Box(), 660, 20, 60, 40, "off")
+
+    def ticked(button):
+        on = button.get_active()
+        lamp.set_css_classes(["on" if on else "off"])
+        write("ticked", on=on)
+
+    tick.connect("toggled", ticked)
+    choice = put(Gtk.DropDown.new_from_strings(["Free", "Team", "Business", "Enterprise"]), 440, 80, 200, 40)
+    choice.connect("notify::selected", lambda c, _: write("chosen", index=c.get_selected()))
     dead = put(Gtk.Button(label="Unavailable"), 200, 100, 160, 40)
     dead.set_sensitive(False)
 
@@ -118,7 +130,8 @@ def activate(app):
     window.present()
     entry.grab_focus()
 
-    widgets = dict(swatch=swatch, button=button, entry=entry, secret=secret, pad=pad, roll=roll, dead=dead)
+    widgets = dict(swatch=swatch, button=button, entry=entry, secret=secret, pad=pad, roll=roll, dead=dead,
+                   tick=tick, choice=choice, lamp=lamp)
     last = {}
 
     def report():
@@ -138,6 +151,17 @@ def activate(app):
         return True
 
     GLib.timeout_add(150, report)
+
+    # Stops while the program is busy, also while it is busy drawing.
+    beat = open(args.log + ".beat", "w")
+
+    def alive():
+        beat.seek(0)
+        beat.write(f"{time.monotonic():20.6f}")
+        beat.flush()
+        return True
+
+    GLib.timeout_add(40, alive)
 
 
 app = Gtk.Application(application_id=args.app_id)
