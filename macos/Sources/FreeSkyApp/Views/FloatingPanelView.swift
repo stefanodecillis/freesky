@@ -10,8 +10,8 @@ public struct FloatingPanelView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+    @State private var menuAnchor = MenuAnchor()
 
     public init(
         viewModel: AppViewModel,
@@ -99,7 +99,7 @@ public struct FloatingPanelView: View {
             .padding(.top, 2)
 
             if viewModel.capturingMicrophone {
-                micLevelBars(level: viewModel.microphoneLevel, palette: palette)
+                MicrophoneLevelBars(viewModel: viewModel)
                     .padding(.top, 3)
                     .accessibilityHidden(true)
             }
@@ -198,30 +198,13 @@ public struct FloatingPanelView: View {
             icon
                 .accessibilityLabel(Strings.Panel.menu)
         } else {
-            Menu {
-                if viewModel.sessionState == .executing {
-                    Button(Strings.Panel.pause) { viewModel.pauseTask() }
-                } else if viewModel.sessionState == .humanControl {
-                    Button(Strings.Panel.resume) { viewModel.resumeTask() }
-                }
-
-                if viewModel.panelCorner == .topRight {
-                    Button(Strings.Panel.moveToTopLeft) { viewModel.setCorner(.topLeft) }
-                } else {
-                    Button(Strings.Panel.moveToTopRight) { viewModel.setCorner(.topRight) }
-                }
-
-                Divider()
-                Button(Strings.Panel.openSettings) { viewModel.onShowSettings?() }
-                Button(Strings.Panel.openFirstRun) { viewModel.onShowFirstRun?() }
-                Divider()
-                Button(Strings.Panel.quit) { viewModel.onQuit?() }
+            Button {
+                menuAnchor.open(PanelMenu.make(for: viewModel))
             } label: {
                 icon
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .buttonStyle(.plain)
+            .background(MenuAnchorView(anchor: menuAnchor))
             .help(Strings.Panel.menu)
             .accessibilityLabel(Strings.Panel.menu)
         }
@@ -246,21 +229,6 @@ public struct FloatingPanelView: View {
             .fill(dotColor)
             .frame(width: 8, height: 8)
             .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func micLevelBars(level: Float, palette: SurfacePalette) -> some View {
-        let clamped = CGFloat(max(0.08, min(1.0, level)))
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { index in
-                let scale: CGFloat = index == 1 ? 1.0 : 0.65
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: 2.5, height: max(4, 13 * clamped * scale))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level)
-            }
-        }
-        .frame(height: 14)
     }
 
     // MARK: - Activity (Not a chat window: dimmed latest request, plain latest reply, Earlier disclosure)
