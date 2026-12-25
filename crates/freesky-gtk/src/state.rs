@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use freesky_api::{
-    Action, Config, Event, Point, Rect, Risk, SessionState,
+    Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ActionOutcome, OverlayItem, OverlayShape, Speaker},
 };
@@ -29,15 +29,6 @@ pub enum ActionBanner {
     OnHold { text: String, show_resume: bool },
     /// Completed with a notable outcome (failed, refused, or stopped).
     Outcome { text: String, is_error: bool },
-}
-
-/// Compact activity split for the floating bar so it stays a command bar rather
-/// than a chat log.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActivityView {
-    pub latest_request: Option<String>,
-    pub latest_reply: Option<String>,
-    pub earlier: Vec<PanelMessage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,28 +57,71 @@ pub struct PendingConfirmation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CanvasKind {
-    /// What the user wanted to know. Stays until they close it or ask for something else.
+    /// What the user wanted to know.
     Answer,
-    /// The agent waits for a word from the user.
+    /// What the agent wants to know.
     Question,
-    /// How it went. Goes away by itself.
-    Note,
 }
 
-/// What is written on the desktop.
+/// Written on the desktop until the user closes it or goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Canvas {
-    /// Tells it from the same words said again.
+    /// Tells it from the same words written again.
     pub id: u64,
     pub kind: CanvasKind,
     pub text: String,
 }
 
-impl Canvas {
+/// A word from the agent while it works, for the label below the bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub at_ms: u64,
+    pub text: String,
+}
+
+impl Said {
     /// As long as it takes to notice and read it.
-    pub fn lasts_ms(&self) -> Option<u64> {
-        (self.kind == CanvasKind::Note).then(|| (3000 + 60 * self.text.chars().count() as u64).clamp(5000, 14_000))
+    fn is_over(&self, now_ms: u64) -> bool {
+        self.at_ms + (2500 + 55 * self.text.chars().count() as u64).clamp(4000, 12_000) <= now_ms
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarMode {
+    Idle,
+    /// The microphone is on.
+    Listening,
+    Working,
+    /// The user has the desktop, and the task waits.
+    Paused,
+    /// The task waits for a yes or no.
+    Asking,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptionKind {
+    Problem,
+    /// What the agent says, or what it could not do.
+    Said,
+    /// What the user has asked for, as it was understood.
+    Request,
+    Hold,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caption {
+    pub kind: CaptionKind,
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+/// All there is to see of the bar: one line, and at times a small label below it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarView {
+    pub mode: BarMode,
+    /// Stands in the text field while it is empty.
+    pub hint: String,
+    pub caption: Option<Caption>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +157,8 @@ pub struct StateEffects {
     pub overlays_changed: bool,
     pub cursor_changed: bool,
     pub capture_changed: bool,
+    /// The task has ended while the bar was closed, and nothing is left to do.
+    pub session_over: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -138,6 +174,9 @@ pub struct ViewState {
     pub current_action: Option<RunningAction>,
     pub last_task_summary: Option<String>,
     pub canvas: Option<Canvas>,
+    /// To show it again after it was closed.
+    pub last_answer: Option<String>,
+    pub said: Option<Said>,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
     pub confirmation: Option<PendingConfirmation>,
@@ -182,6 +221,8 @@ impl ViewState {
             current_action: None,
             last_task_summary: None,
             canvas: None,
+            last_answer: None,
+            said: None,
             overlays: Vec::new(),
             agent_cursor: None,
             confirmation: None,
@@ -216,11 +257,13 @@ impl ViewState {
 
         match event {
             Event::State { state } => {
+                effects.session_over = self.is_task_active() && state == SessionState::Listening && !self.panel_visible;
                 self.session = state;
                 if state == SessionState::Executing {
                     // About something earlier. What is still wrong will be said again.
                     self.problem = None;
                     self.canvas = None;
+                    self.said = None;
                 }
                 match state {
                     SessionState::HumanControl => {
@@ -242,6 +285,10 @@ impl ViewState {
                 }
             }
             Event::Message { id, speaker, text, done } => {
+                match speaker {
+                    Speaker::User => self.said = None,
+                    Speaker::Agent => self.say(&text, now_ms),
+                }
                 if let Some(existing) = self.messages.iter_mut().find(|m| m.id == id) {
                     existing.text = text;
                     existing.done = done;
@@ -298,11 +345,20 @@ impl ViewState {
             Event::MicrophoneLevel { level } => {
                 self.mic_level = level.clamp(0.0, 1.0);
             }
-            Event::Question { text } => self.write(CanvasKind::Question, text, now_ms),
-            Event::TaskFinished { summary, answer, .. } => {
-                let (kind, text) =
-                    answer.map_or((CanvasKind::Note, summary.clone()), |answer| (CanvasKind::Answer, answer));
-                self.write(kind, text, now_ms);
+            Event::Question { text } => {
+                // It came as a message, too.
+                self.said = None;
+                self.canvas = Some(Canvas { id: now_ms, kind: CanvasKind::Question, text });
+            }
+            Event::TaskFinished { summary, note, answer, .. } => {
+                match answer.filter(|answer| !answer.trim().is_empty()) {
+                    Some(text) => {
+                        self.said = None;
+                        self.last_answer = Some(text.clone());
+                        self.canvas = Some(Canvas { id: now_ms, kind: CanvasKind::Answer, text });
+                    }
+                    None => self.say(&note.unwrap_or_default(), now_ms),
+                }
                 self.last_task_summary = Some(summary);
                 self.agent_cursor = None;
                 effects.cursor_changed = true;
@@ -349,42 +405,50 @@ impl ViewState {
         false
     }
 
-    /// Single status line shown in the floating bar header.
-    pub fn status_line(&self) -> String {
-        match self.session {
-            SessionState::Idle => strings::STATUS_READY.to_string(),
-            SessionState::Listening if self.capturing_mic => strings::STATUS_LISTENING.to_string(),
-            SessionState::Listening => strings::STATUS_READY.to_string(),
-            SessionState::Executing => match &self.current_action {
-                Some(action) if action.outcome.is_none() => strings::status_working(&action.summary),
+    pub fn bar(&self) -> BarView {
+        let mode = match self.session {
+            SessionState::Listening if self.capturing_mic => BarMode::Listening,
+            SessionState::Idle | SessionState::Listening => BarMode::Idle,
+            SessionState::Executing => BarMode::Working,
+            SessionState::HumanControl => BarMode::Paused,
+            SessionState::AwaitingConfirmation => BarMode::Asking,
+        };
+        let hint = match mode {
+            BarMode::Idle => strings::HINT_IDLE.to_string(),
+            BarMode::Listening => strings::HINT_LISTENING.to_string(),
+            BarMode::Working => match &self.current_action {
+                Some(action) if action.outcome.is_none() => strings::working(&action.summary),
                 _ => strings::STATUS_WORKING.to_string(),
             },
-            SessionState::HumanControl => match self.human_control_remaining_secs {
+            BarMode::Paused => match self.human_control_remaining_secs {
                 Some(secs) if secs > 0 => strings::status_human_control_resuming(secs),
                 _ => strings::STATUS_HUMAN_CONTROL.to_string(),
             },
-            SessionState::AwaitingConfirmation => strings::STATUS_AWAITING_CONFIRMATION.to_string(),
-        }
+            BarMode::Asking => strings::STATUS_AWAITING_CONFIRMATION.to_string(),
+        };
+        BarView { mode, hint, caption: self.caption(mode) }
     }
 
-    /// Splits stored messages into the latest request (one dimmed line), the
-    /// latest reply (plain text), and earlier turns behind the "Earlier" toggle.
-    pub fn activity_view(&self) -> ActivityView {
-        let latest_user_idx = self.messages.iter().rposition(|m| m.speaker == Speaker::User);
-        let latest_agent_idx = match latest_user_idx {
-            Some(u) => self.messages.iter().rposition(|m| m.speaker == Speaker::Agent).filter(|&a| a > u),
-            None => self.messages.iter().rposition(|m| m.speaker == Speaker::Agent),
-        };
-        let latest_request = latest_user_idx.map(|i| self.messages[i].text.clone());
-        let latest_reply = latest_agent_idx.map(|i| self.messages[i].text.clone());
-        let earlier = self
-            .messages
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| Some(*idx) != latest_user_idx && Some(*idx) != latest_agent_idx)
-            .map(|(_, m)| m.clone())
-            .collect();
-        ActivityView { latest_request, latest_reply, earlier }
+    fn caption(&self, mode: BarMode) -> Option<Caption> {
+        let caption = |kind, text: &str| Some(Caption { kind, text: text.into(), detail: None });
+        if let Some(problem) = &self.problem {
+            let (text, detail) = (problem.message.clone(), problem.hint.clone());
+            return Some(Caption { kind: CaptionKind::Problem, text, detail });
+        }
+        // The question says it already.
+        if mode == BarMode::Asking {
+            return None;
+        }
+        match self.action_banner() {
+            Some(ActionBanner::OnHold { text, .. }) => return caption(CaptionKind::Hold, &text),
+            Some(ActionBanner::Outcome { text, is_error: true }) => return caption(CaptionKind::Problem, &text),
+            _ => {}
+        }
+        if let Some(said) = &self.said {
+            return caption(CaptionKind::Said, &said.text);
+        }
+        let request = || self.messages.iter().rev().find(|message| message.speaker == Speaker::User);
+        (mode == BarMode::Working).then(request).flatten().and_then(|m| caption(CaptionKind::Request, &m.text))
     }
 
     /// Secondary row shown below the latest reply only when something is on hold
@@ -437,11 +501,6 @@ impl ViewState {
     /// Whether screen or microphone capture is currently active.
     pub fn is_capturing(&self) -> bool {
         self.capturing_screen || self.capturing_mic
-    }
-
-    /// Inline capture badge lives inside the open panel so only one Stop button is on screen.
-    pub fn show_inline_capture_indicator(&self) -> bool {
-        self.is_capturing() && self.panel_visible
     }
 
     /// Separate floating capture pill appears only when the panel is minimised,
@@ -498,8 +557,13 @@ impl ViewState {
         self.problem = None;
     }
 
-    fn write(&mut self, kind: CanvasKind, text: String, now_ms: u64) {
-        self.canvas = (!text.trim().is_empty()).then_some(Canvas { id: now_ms, kind, text });
+    fn say(&mut self, text: &str, now_ms: u64) {
+        let text = text.trim();
+        self.said = (!text.is_empty()).then(|| Said { at_ms: now_ms, text: text.into() });
+    }
+
+    pub fn show_last_answer(&mut self, now_ms: u64) {
+        self.canvas = self.last_answer.clone().map(|text| Canvas { id: now_ms, kind: CanvasKind::Answer, text });
     }
 
     /// The canvas goes with the panel, and comes back with it.
@@ -507,15 +571,22 @@ impl ViewState {
         self.canvas.as_ref().filter(|_| self.panel_visible)
     }
 
-    /// `true` if something has been there long enough and is gone now.
-    pub fn expire_canvas(&mut self, now_ms: u64) -> bool {
-        self.canvas.take_if(|canvas| canvas.lasts_ms().is_some_and(|ms| canvas.id + ms <= now_ms)).is_some()
+    /// `true` if a word has been there long enough and is gone now.
+    pub fn expire_said(&mut self, now_ms: u64) -> bool {
+        self.said.take_if(|said| said.is_over(now_ms)).is_some()
     }
 
-    /// Whoever puts FreeSky away has read how it went.
-    pub fn panel_hidden(&mut self) {
+    /// Nobody expects something they have closed to go on listening. A task that runs may finish,
+    /// but it does so without the microphone, and the session ends with it.
+    pub fn panel_hidden(&mut self) -> Vec<Command> {
         self.panel_visible = false;
-        self.canvas.take_if(|canvas| canvas.kind == CanvasKind::Note);
+        // Whoever puts FreeSky away has read what it said.
+        self.said = None;
+        match self.session {
+            SessionState::Idle => vec![],
+            SessionState::Listening => vec![Command::Deactivate],
+            _ => vec![Command::SetMicrophone { on: false }],
+        }
     }
 
     /// Drawings go with the panel, the pointer of a working agent does not.
@@ -538,13 +609,6 @@ impl ViewState {
     }
 
     /// Whether onboarding should open on normal launch.
-    /// Whether the session should end when the panel is hidden. Nobody expects to be
-    /// recorded by something they closed, but a running task or an open microphone is
-    /// a reason to go on, and then the indicator shows it.
-    pub fn ends_when_hidden(&self) -> bool {
-        self.session == SessionState::Listening && !self.capturing_mic
-    }
-
     pub fn needs_onboarding(&self) -> bool {
         !self.demo_mode && !self.config.general.onboarded
     }
@@ -574,19 +638,9 @@ impl ViewState {
     }
 }
 
-/// Computes the exact logical desktop rectangle of a top-right anchored layer surface.
-pub fn top_right_layer_rect(monitor: Rect, margin_top: f64, margin_right: f64, width: f64, height: f64) -> Rect {
-    Rect::new(monitor.x + monitor.w - margin_right - width, monitor.y + margin_top, width, height)
-}
-
 /// Computes the exact logical desktop rectangle of a top-center anchored layer surface.
 pub fn top_center_layer_rect(monitor: Rect, margin_top: f64, width: f64, height: f64) -> Rect {
     Rect::new(monitor.x + (monitor.w - width) / 2.0, monitor.y + margin_top, width, height)
-}
-
-/// Computes the exact logical desktop rectangle of a centered window on a monitor.
-pub fn centered_rect(monitor: Rect, width: f64, height: f64) -> Rect {
-    Rect::new(monitor.x + (monitor.w - width) / 2.0, monitor.y + (monitor.h - height) / 2.0, width, height)
 }
 
 #[cfg(test)]
@@ -595,16 +649,17 @@ mod tests {
     use freesky_api::model::Usage;
 
     #[test]
-    fn status_line_tracks_session_states() {
+    fn the_bar_says_what_is_going_on() {
         let mut s = ViewState::new(true, false);
-        assert_eq!(s.status_line(), "Ready");
+        let shows = |s: &ViewState| (s.bar().mode, s.bar().hint);
+        assert_eq!(shows(&s), (BarMode::Idle, "Ask FreeSky".into()));
         assert!(s.escape_should_minimise());
 
         s.apply_event(Event::State { state: SessionState::Listening }, 100);
-        assert_eq!(s.status_line(), "Ready", "nobody is listening while the microphone is off");
+        assert_eq!(s.bar().mode, BarMode::Idle, "nobody is listening while the microphone is off");
         assert!(s.escape_should_minimise());
         s.apply_event(Event::Capturing { screen: true, microphone: true }, 110);
-        assert_eq!(s.status_line(), "Listening");
+        assert_eq!(shows(&s), (BarMode::Listening, "Talk or type".into()));
         s.apply_event(Event::Capturing { screen: true, microphone: false }, 120);
 
         s.apply_event(Event::State { state: SessionState::Executing }, 200);
@@ -616,16 +671,17 @@ mod tests {
             },
             210,
         );
-        assert_eq!(s.status_line(), "Working: opening Files");
+        assert_eq!(shows(&s), (BarMode::Working, "Opening Files".into()));
         assert!(s.is_task_active());
 
         s.apply_event(Event::State { state: SessionState::HumanControl }, 300);
-        assert_eq!(s.status_line(), "You have control, resuming in 3 s");
+        assert_eq!(shows(&s), (BarMode::Paused, "You have control for 3 s".into()));
         assert!(s.tick_human_control_second());
-        assert_eq!(s.status_line(), "You have control, resuming in 2 s");
+        assert_eq!(s.bar().hint, "You have control for 2 s");
 
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
-        assert_eq!(s.status_line(), "Waiting for your answer");
+        assert_eq!(shows(&s), (BarMode::Asking, "Waiting for your answer".into()));
+        assert_eq!(s.bar().caption, None, "the question itself is enough");
     }
 
     #[test]
@@ -658,8 +714,8 @@ mod tests {
             },
             20,
         );
-        // Running action is in the status line, never duplicated below it.
-        assert_eq!(s.status_line(), "Working: opening Files");
+        // The running action is in the bar, never a second time below it.
+        assert_eq!(s.bar().hint, "Opening Files");
         assert_eq!(s.action_banner(), None);
 
         // During confirmation, the row says On hold without a busy state.
@@ -689,22 +745,29 @@ mod tests {
     }
 
     #[test]
-    fn messages_replace_in_place_and_split_into_latest_and_earlier() {
+    fn the_label_below_shows_one_thing_and_the_most_important_first() {
         let mut s = ViewState::new(true, false);
-        s.apply_event(Event::Message { id: 1, speaker: Speaker::User, text: "first task".into(), done: true }, 10);
-        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "first reply".into(), done: true }, 20);
-        s.apply_event(Event::Message { id: 3, speaker: Speaker::User, text: "second task".into(), done: true }, 30);
-        s.apply_event(Event::Message { id: 4, speaker: Speaker::Agent, text: "working...".into(), done: false }, 40);
-        s.apply_event(Event::Message { id: 4, speaker: Speaker::Agent, text: "second reply".into(), done: true }, 50);
+        let caption = |s: &ViewState| s.bar().caption.map(|caption| (caption.kind, caption.text));
+        assert_eq!(caption(&s), None);
+        s.apply_event(Event::Message { id: 1, speaker: Speaker::User, text: "open it".into(), done: true }, 10);
+        assert_eq!(caption(&s), None);
+        s.apply_event(Event::State { state: SessionState::Executing }, 20);
+        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())), "as it was understood");
+        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "On".into(), done: false }, 30);
+        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "On it".into(), done: true }, 40);
+        assert_eq!(caption(&s), Some((CaptionKind::Said, "On it".into())));
+        assert!(!s.expire_said(4000) && s.expire_said(4040));
+        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())));
 
-        let view = s.activity_view();
-        assert_eq!(view.latest_request.as_deref(), Some("second task"));
-        assert_eq!(view.latest_reply.as_deref(), Some("second reply"));
-        assert_eq!(view.earlier.len(), 2);
-        assert_eq!(view.earlier[0].text, "first task");
-        assert_eq!(view.earlier[1].text, "first reply");
+        s.apply_event(Event::Problem { message: "No sound".into(), hint: None }, 6000);
+        assert_eq!(caption(&s), Some((CaptionKind::Problem, "No sound".into())));
+        s.dismiss_problem();
+        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())));
+    }
 
-        // Bounded total storage
+    #[test]
+    fn only_the_latest_messages_are_kept() {
+        let mut s = ViewState::new(true, false);
         for id in 5..=30 {
             s.apply_event(Event::Message { id, speaker: Speaker::Agent, text: format!("m{id}"), done: true }, id * 10);
         }
@@ -748,18 +811,15 @@ mod tests {
         let mut s = ViewState::new(true, false);
         s.panel_visible = true;
         assert!(!s.is_capturing());
-        assert!(!s.show_inline_capture_indicator());
         assert!(!s.show_floating_capture_pill());
 
         // While panel is open, indicator is inside the panel and the floating pill stays hidden.
         s.apply_event(Event::Capturing { screen: true, microphone: false }, 10);
-        assert!(s.show_inline_capture_indicator());
         assert!(!s.show_floating_capture_pill());
         assert_eq!(s.capture_indicator_label(), "Screen shared");
 
         // Minimising the panel brings up the floating pill so capture stays visible.
         s.panel_visible = false;
-        assert!(!s.show_inline_capture_indicator());
         assert!(s.show_floating_capture_pill());
 
         s.apply_event(Event::Capturing { screen: true, microphone: true }, 20);
@@ -789,9 +849,7 @@ mod tests {
     #[test]
     fn own_windows_deduplicates_and_geometry_helpers_are_exact() {
         let mon = Rect::new(0.0, 0.0, 1280.0, 800.0);
-        assert_eq!(top_right_layer_rect(mon, 16.0, 16.0, 420.0, 120.0), Rect::new(844.0, 16.0, 420.0, 120.0));
         assert_eq!(top_center_layer_rect(mon, 10.0, 200.0, 32.0), Rect::new(540.0, 10.0, 200.0, 32.0));
-        assert_eq!(centered_rect(mon, 400.0, 220.0), Rect::new(440.0, 290.0, 400.0, 220.0));
 
         let mut s = ViewState::new(true, false);
         let rects = vec![Rect::new(844.0, 16.0, 420.0, 120.0)];
@@ -800,34 +858,40 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_goes_with_the_panel_and_with_the_next_request() {
-        let finished = |answer: Option<&str>| Event::TaskFinished {
+    fn answers_and_questions_are_written_on_the_desktop_and_that_it_is_done_nowhere() {
+        let finished = |note: Option<&str>, answer: Option<&str>| Event::TaskFinished {
             summary: "Sent.".into(),
+            note: note.map(String::from),
             answer: answer.map(String::from),
             usage: Usage::default(),
         };
         let mut s = ViewState::new(true, false);
         s.panel_visible = true;
-        s.apply_event(finished(Some("- One")), 10);
-        let kind = |s: &ViewState| s.visible_canvas().map(|canvas| (canvas.kind, canvas.text.clone()));
-        assert_eq!(kind(&s), Some((CanvasKind::Answer, "- One".into())));
-        s.panel_hidden();
-        assert_eq!(kind(&s), None);
-        s.panel_visible = true;
-        assert!(kind(&s).is_some() && !s.expire_canvas(1_000_000), "an answer waits to be read");
-        s.apply_event(Event::State { state: SessionState::Executing }, 20);
-        assert_eq!(kind(&s), None);
+        let written = |s: &ViewState| s.visible_canvas().map(|canvas| (canvas.kind, canvas.text.clone()));
+        let answer = Some((CanvasKind::Answer, "- One".to_string()));
 
-        s.apply_event(Event::Question { text: "Which one?".into() }, 30);
-        assert_eq!(kind(&s), Some((CanvasKind::Question, "Which one?".into())));
+        s.apply_event(Event::Message { id: 1, speaker: Speaker::Agent, text: "Sent it.".into(), done: true }, 5);
+        s.apply_event(finished(None, Some(" ")), 10);
+        assert_eq!((written(&s), s.bar().caption), (None, None));
+        s.apply_event(finished(Some("The name is missing."), None), 10);
+        assert_eq!((written(&s), s.bar().caption.unwrap().text), (None, "The name is missing.".into()));
+        s.apply_event(finished(None, Some("- One")), 20);
+        assert_eq!((written(&s), s.bar().caption), (answer.clone(), None));
 
-        s.apply_event(finished(None), 1000);
-        assert_eq!(kind(&s), Some((CanvasKind::Note, "Sent.".into())));
-        assert!(!s.expire_canvas(5900) && s.expire_canvas(6000));
-        s.apply_event(finished(None), 7000);
+        // It goes with the bar and comes back with it.
         s.panel_hidden();
+        assert_eq!(written(&s), None);
         s.panel_visible = true;
-        assert_eq!(kind(&s), None, "how it went is old news by now");
+        assert_eq!(written(&s), answer);
+        s.apply_event(Event::State { state: SessionState::Executing }, 30);
+        assert_eq!(written(&s), None);
+
+        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "Which one?".into(), done: true }, 40);
+        s.apply_event(Event::Question { text: "Which one?".into() }, 40);
+        s.apply_event(Event::State { state: SessionState::Listening }, 40);
+        assert_eq!((written(&s), s.bar().caption), (Some((CanvasKind::Question, "Which one?".into())), None));
+        s.show_last_answer(50);
+        assert_eq!(written(&s), answer);
     }
 
     #[test]
@@ -835,8 +899,10 @@ mod tests {
         let mut s = ViewState::new(true, false);
         s.apply_event(Event::AgentCursor { at: Point::new(100.0, 200.0) }, 10);
         assert!(s.agent_cursor.is_some());
-        let effects =
-            s.apply_event(Event::TaskFinished { summary: "Done".into(), answer: None, usage: Usage::default() }, 20);
+        let effects = s.apply_event(
+            Event::TaskFinished { summary: "Done".into(), note: None, answer: None, usage: Usage::default() },
+            20,
+        );
         assert!(effects.cursor_changed);
         assert!(s.agent_cursor.is_none());
     }
@@ -868,18 +934,27 @@ mod tests {
     }
 
     #[test]
-    fn hiding_the_panel_ends_only_a_session_with_nothing_to_do() {
+    fn a_closed_bar_does_not_listen() {
+        let state = |s: &mut ViewState, state| s.apply_event(Event::State { state }, 10).session_over;
         let mut s = ViewState::new(true, false);
-        assert!(!s.ends_when_hidden());
-        s.apply_event(Event::State { state: SessionState::Listening }, 0);
-        assert!(s.ends_when_hidden());
-        s.apply_event(Event::Capturing { screen: true, microphone: true }, 1);
-        assert!(!s.ends_when_hidden(), "the user is talking to it");
-        s.apply_event(Event::Capturing { screen: true, microphone: false }, 2);
-        for state in [SessionState::Executing, SessionState::HumanControl, SessionState::AwaitingConfirmation] {
-            s.apply_event(Event::State { state }, 3);
-            assert!(!s.ends_when_hidden(), "{state:?}");
-        }
+        assert_eq!(s.panel_hidden(), []);
+
+        state(&mut s, SessionState::Listening);
+        s.apply_event(Event::Capturing { screen: true, microphone: true }, 10);
+        s.panel_visible = true;
+        assert_eq!(s.panel_hidden(), [Command::Deactivate], "even while the microphone is on");
+
+        // A task finishes, but nobody listens meanwhile, and nothing is left when it has.
+        s.panel_visible = true;
+        state(&mut s, SessionState::Executing);
+        assert_eq!(s.panel_hidden(), [Command::SetMicrophone { on: false }]);
+        assert!(!state(&mut s, SessionState::AwaitingConfirmation) && !state(&mut s, SessionState::Executing));
+        assert!(state(&mut s, SessionState::Listening));
+
+        // Unless the bar has been opened again.
+        state(&mut s, SessionState::Executing);
+        s.panel_visible = true;
+        assert!(!state(&mut s, SessionState::Listening));
     }
 
     #[test]

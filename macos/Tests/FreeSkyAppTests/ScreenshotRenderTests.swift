@@ -28,58 +28,46 @@ final class ScreenshotRenderTests: XCTestCase {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let suffix = scheme == .light ? "light" : "dark"
 
-            // 1. Floating panel states
-            try renderFloatingCard(
-                FloatingPanelView(viewModel: makeIdlePanelViewModel()),
-                name: "panel-idle-\(suffix).png",
-                scheme: scheme
-            )
-            try renderFloatingCard(
-                FloatingPanelView(viewModel: makeListeningPanelViewModel()),
-                name: "panel-listening-\(suffix).png",
-                scheme: scheme
-            )
-            try renderFloatingCard(
-                FloatingPanelView(viewModel: makeExecutingPanelViewModel()),
-                name: "panel-executing-\(suffix).png",
-                scheme: scheme
-            )
-            try renderFloatingCard(
-                FloatingPanelView(viewModel: makeHumanControlPanelViewModel()),
-                name: "panel-human-control-\(suffix).png",
-                scheme: scheme
-            )
-            try renderFloatingCard(
-                FloatingPanelView(viewModel: makeAwaitingConfirmationPanelViewModel()),
-                name: "panel-awaiting-confirmation-\(suffix).png",
-                scheme: scheme
-            )
-            try renderFloatingCard(
-                FloatingPanelView(viewModel: makeRefusedPanelViewModel()),
-                name: "panel-refused-\(suffix).png",
-                scheme: scheme
-            )
-
-            // 2. Confirmation card (multi-line core format: what / why it matters / what the agent says)
-            let confirmation = PendingConfirmation(
-                id: 1,
-                message: "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent says: Remove the 14 old export files as asked.",
-                risk: .delete,
-                presentedAt: 0
-            )
-            try renderFloatingCard(
-                ConfirmationCardView(
-                    confirmation: confirmation,
-                    isInteractive: true,
-                    onDontAllow: {},
-                    onAllowOnce: {}
-                ),
-                name: "confirmation-card-\(suffix).png",
-                scheme: scheme
-            )
-
-            // It looks the same in light and dark.
+            // The bar and the writing look the same in light and dark.
             if scheme == .light {
+                try renderBar(name: "bar-idle.png") { _ in }
+                try renderBar(name: "bar-typed.png") { $0.draftText = "Open the calendar" }
+                try renderBar(name: "bar-listening.png") {
+                    $0.apply(.state(state: .listening))
+                    $0.apply(.capturing(screen: true, microphone: true))
+                    $0.apply(.microphoneLevel(level: 0.5))
+                }
+                try renderBar(name: "bar-working.png") {
+                    $0.apply(.message(id: 1, speaker: .user, text: "Open Finder and sort the downloads by date", done: true))
+                    $0.apply(.state(state: .executing))
+                    $0.apply(.capturing(screen: true, microphone: false))
+                    $0.apply(.actionStarted(id: 10, action: .openApp(name: "Finder"), summary: "opening Finder"))
+                }
+                try renderBar(name: "bar-paused.png") {
+                    $0.apply(.state(state: .executing))
+                    $0.apply(.capturing(screen: true, microphone: false))
+                    $0.apply(.actionStarted(id: 11, action: .type(text: "INV-204"), summary: "typing in Numbers"))
+                    $0.noteLocalHumanActivity(.pointer)
+                    $0.apply(.state(state: .humanControl))
+                }
+                try renderBar(name: "bar-problem.png") {
+                    $0.apply(.problem(
+                        message: "openai: the usage limit has been reached.",
+                        hint: "It can be used again in 50 minutes. Until then, gemini writes down what you say."
+                    ))
+                }
+                try renderBar(
+                    name: "bar-asking.png",
+                    question: PendingConfirmation(
+                        id: 1,
+                        message: "FreeSky wants to click \"Delete\" in Finder.\nThis may delete something for good.\nThe agent says: Remove the 14 old export files",
+                        risk: .delete,
+                        presentedAt: 0
+                    )
+                ) {
+                    $0.apply(.state(state: .awaitingConfirmation))
+                    $0.apply(.capturing(screen: true, microphone: false))
+                }
                 try renderDesktopText(DesktopText(kind: .answer, text: """
                 Le notizie principali di oggi:
                 - **Neve al Nord**, diverse strade chiuse e treni in ritardo
@@ -141,6 +129,29 @@ final class ScreenshotRenderTests: XCTestCase {
             .padding(24)
             .background(backdropColor)
         try renderDirect(framed, name: name, scheme: scheme)
+    }
+
+    /// At the top of a white page, where it has to stand out most.
+    private func renderBar(
+        name: String, question: PendingConfirmation? = nil, _ prepare: (AppViewModel) -> Void
+    ) throws {
+        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
+        prepare(vm)
+        let picture = VStack(spacing: -8) {
+            FloatingPanelView(viewModel: vm)
+            if let question {
+                ConfirmationCardView(confirmation: question, isInteractive: true, onDontAllow: {}, onAllowOnce: {})
+            }
+        }
+        .padding(.bottom, 16)
+        .frame(width: 400)
+        .background(alignment: .top) {
+            Text(String(repeating: "Some black text on a white page. ", count: 12))
+                .font(.system(size: 15)).foregroundStyle(Color.black).padding(12)
+        }
+        .background(Color.white)
+        .clipped()
+        try renderDirect(picture, name: name, scheme: .light)
     }
 
     /// On a white page full of black text, which is the hardest thing to write over.
@@ -265,60 +276,6 @@ final class ScreenshotRenderTests: XCTestCase {
     }
 
     // MARK: - Fixtures
-
-    private func makeIdlePanelViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
-        vm.apply(.state(state: .idle))
-        return vm
-    }
-
-    private func makeListeningPanelViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
-        vm.apply(.state(state: .listening))
-        vm.apply(.capturing(screen: true, microphone: true))
-        vm.apply(.microphoneLevel(level: 0.65))
-        vm.draftText = "Export the Q4 budget table as PDF"
-        return vm
-    }
-
-    private func makeExecutingPanelViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
-        vm.apply(.message(id: 1, speaker: .user, text: "Check system update status", done: true))
-        vm.apply(.message(id: 2, speaker: .agent, text: "macOS is up to date.", done: true))
-        vm.apply(.message(id: 3, speaker: .user, text: "Open Finder and sort Downloads by date.", done: true))
-        vm.apply(.message(id: 4, speaker: .agent, text: "Switching to the Downloads folder and sorting by date modified.", done: true))
-        vm.apply(.state(state: .executing))
-        vm.apply(.capturing(screen: true, microphone: false))
-        vm.apply(.actionStarted(id: 10, action: .openApp(name: "Finder"), summary: "opening Finder"))
-        return vm
-    }
-
-    private func makeHumanControlPanelViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
-        vm.apply(.message(id: 1, speaker: .user, text: "Fill out the invoice number in Numbers.", done: true))
-        vm.apply(.actionStarted(id: 11, action: .type(text: "INV-204"), summary: "typing in Numbers"))
-        vm.noteLocalHumanActivity(.pointer)
-        vm.apply(.state(state: .humanControl))
-        vm.resumeCountdownSecs = 3
-        return vm
-    }
-
-    private func makeAwaitingConfirmationPanelViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
-        vm.apply(.message(id: 1, speaker: .user, text: "Send the summary email to Alex.", done: true))
-        vm.apply(.message(id: 2, speaker: .agent, text: "Draft is ready in Mail.", done: true))
-        vm.apply(.actionStarted(id: 12, action: .click(at: Point(x: 100, y: 100), count: 1), summary: "clicking Send"))
-        vm.apply(.state(state: .awaitingConfirmation))
-        return vm
-    }
-
-    private func makeRefusedPanelViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
-        vm.apply(.message(id: 1, speaker: .user, text: "Delete the 14 old export files in Finder.", done: true))
-        vm.apply(.actionFinished(id: 13, outcome: .refused(message: "You did not allow this step.")))
-        vm.apply(.state(state: .listening))
-        return vm
-    }
 
     private func makeSettingsViewModel(section: SettingsSection) -> AppViewModel {
         let config = Config(

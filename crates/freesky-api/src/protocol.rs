@@ -157,8 +157,11 @@ pub enum Event {
         text: String,
     },
     TaskFinished {
-        /// Worth a glance: shown large, and gone after a while.
         summary: String,
+        /// What the user has to know and cannot see: what could not be done, or what went
+        /// differently. That something is done they see for themselves, so it is not said.
+        #[serde(default)]
+        note: Option<String>,
         /// What the user wanted to know, for them to read at their leisure: shown large, and
         /// kept until they close it. `None` if there was nothing to tell.
         #[serde(default)]

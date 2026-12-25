@@ -23,11 +23,14 @@ private final class ConfirmationNSPanel: NSPanel {
 public final class ConfirmationWindowController {
     private let viewModel: AppViewModel
     private let tracker: OwnWindowTracker
+    /// The lower edge of the bar, from which the question hangs.
+    private let below: () -> CGPoint?
     private var panel: ConfirmationNSPanel?
 
-    public init(viewModel: AppViewModel, tracker: OwnWindowTracker) {
+    public init(viewModel: AppViewModel, tracker: OwnWindowTracker, below: @escaping () -> CGPoint? = { nil }) {
         self.viewModel = viewModel
         self.tracker = tracker
+        self.below = below
     }
 
     public func sync() {
@@ -51,7 +54,7 @@ public final class ConfirmationWindowController {
             if let hosting = panel.contentView as? NSHostingView<ConfirmationCardView> {
                 hosting.rootView = cardView
                 hosting.layoutSubtreeIfNeeded()
-                let height = max(180, hosting.fittingSize.height)
+                let height = hosting.fittingSize.height.rounded(.up)
                 var frame = panel.frame
                 let top = frame.maxY
                 frame.size = NSSize(width: ConfirmationCardView.width, height: height)
@@ -59,8 +62,7 @@ public final class ConfirmationWindowController {
                 panel.setFrame(frame, display: true)
             }
             if !panel.isVisible {
-                positionProminently(panel)
-                panel.orderFrontRegardless()
+                present(panel)
             }
             tracker.publishCurrentFrames()
             return
@@ -68,7 +70,7 @@ public final class ConfirmationWindowController {
 
         let hosting = NSHostingView(rootView: cardView)
         hosting.layoutSubtreeIfNeeded()
-        let initialHeight = max(180, hosting.fittingSize.height)
+        let initialHeight = hosting.fittingSize.height.rounded(.up)
 
         let created = ConfirmationNSPanel(
             contentRect: NSRect(x: 0, y: 0, width: ConfirmationCardView.width, height: initialHeight),
@@ -90,8 +92,7 @@ public final class ConfirmationWindowController {
 
         self.panel = created
         tracker.register(created)
-        positionProminently(created)
-        created.orderFrontRegardless()
+        present(created)
         tracker.publishCurrentFrames()
     }
 
@@ -101,11 +102,28 @@ public final class ConfirmationWindowController {
         tracker.publishCurrentFrames()
     }
 
-    private func positionProminently(_ panel: NSPanel) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let visible = screen.visibleFrame
-        let x = visible.midX - panel.frame.width / 2
-        let y = visible.maxY - panel.frame.height - 96
-        panel.setFrameOrigin(CGPoint(x: x, y: y))
+    /// Drops from the bar, which has turned to the same colour.
+    private func present(_ panel: NSPanel) {
+        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let edge = below() ?? CGPoint(x: visible.midX, y: visible.maxY - 60)
+        let place = CGPoint(
+            x: (edge.x - panel.frame.width / 2).rounded(), y: edge.y - 8 - panel.frame.height
+        )
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.setFrameOrigin(place)
+            panel.orderFrontRegardless()
+            return
+        }
+        panel.setFrameOrigin(CGPoint(x: place.x, y: place.y + 10))
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrameOrigin(place)
+        } completionHandler: { [weak self] in
+            Task { @MainActor in self?.tracker.publishCurrentFrames() }
+        }
     }
 }

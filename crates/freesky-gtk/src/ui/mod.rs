@@ -2,6 +2,7 @@
 
 pub mod canvas;
 pub mod confirmation;
+mod dots;
 pub mod indicator;
 mod keyboard;
 pub mod onboarding;

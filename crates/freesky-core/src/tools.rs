@@ -20,6 +20,8 @@ pub(crate) enum Step {
     Finish {
         summary: String,
         answer: Option<String>,
+        /// What the user has to know and cannot see.
+        note: Option<String>,
         /// What the model itself says is still to be done.
         left: Option<String>,
     },
@@ -182,13 +184,13 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
         tool(
             "finish",
             "End the task once the screen shows that it is done, or that it cannot be done.",
-            &["left", "answer", "summary"],
+            &["left", "answer", "note", "summary"],
             fields(&[
                 (
                     "left",
                     text(
                         "Compare the user's request with the screenshot, part by part. Name every part that is not done \
-                         yet. Leave empty if nothing is left",
+                         yet, or that you are not sure of. Leave empty if nothing is left",
                     ),
                 ),
                 (
@@ -199,10 +201,22 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
                          essential, or names the subject in a few words. Several things follow on lines of their own that \
                          begin with \"- \", the most important first, about ten words each and at most six, unless they \
                          want more. Put the words that matter in **bold**. Only what you have really seen, with its \
-                         source at the end if it is from a page. Leave empty if they only wanted something done",
+                         source at the end if it is from a page. Only for a question they have asked: leave empty if they \
+                         wanted something done, and never use it to report what you did",
                     ),
                 ),
-                ("summary", text("What was achieved, in one short sentence for the user. Do not repeat the answer")),
+                (
+                    "note",
+                    text(
+                        "What the user would not expect and cannot see: that something could not be done, went differently, \
+                         or needs their attention. One short sentence in their language. Leave empty if it went as they \
+                         asked: that it is done they see themselves",
+                    ),
+                ),
+                (
+                    "summary",
+                    text("What was achieved, in one short sentence. For your own memory, the user does not see it"),
+                ),
             ]),
             Kind::Other,
         ),
@@ -296,6 +310,7 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
                 summary: args.optional_text("summary").unwrap_or_default(),
                 left: args.optional_text("left").filter(something),
                 answer: args.optional_text("answer").filter(something),
+                note: args.optional_text("note").filter(something),
             });
         }
         other => return Err(format!("There is no tool called {other:?}.")),

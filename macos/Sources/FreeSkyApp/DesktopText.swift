@@ -1,14 +1,12 @@
 import Foundation
 
-/// What FreeSky has to say, written large on the desktop.
+/// An answer or a question, written large on the desktop until the owner closes it or goes on.
 public struct DesktopText: Equatable, Sendable {
     public enum Kind: Sendable {
-        /// What the owner wanted to know. Stays until they close it or ask for something else.
+        /// What the owner wanted to know.
         case answer
-        /// The agent waits for a word from the owner.
+        /// What the agent wants to know.
         case question
-        /// How it went. Goes away by itself.
-        case note
     }
 
     public let kind: Kind
@@ -17,11 +15,6 @@ public struct DesktopText: Equatable, Sendable {
     public init(kind: Kind, text: String) {
         self.kind = kind
         self.text = text
-    }
-
-    /// As long as it takes to notice and read it.
-    public var lasts: TimeInterval? {
-        kind == .note ? min(14, max(5, 3 + 0.06 * Double(text.count))) : nil
     }
 
     enum Block: Equatable {

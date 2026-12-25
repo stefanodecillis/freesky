@@ -1,4 +1,4 @@
-//! What FreeSky has to say, written large on the desktop itself: no window around it, only a
+//! Answers and questions, written large on the desktop itself: no window around it, only a
 //! dark haze that keeps the letters readable on whatever is behind them.
 
 use std::{cell::RefCell, rc::Rc};
@@ -142,7 +142,7 @@ impl CanvasView {
         self.sheet.append(&scroller);
         self.sheet.append(&self.actions(is_answer, &canvas.text));
 
-        // The panel stands at the right, and lines of more than some fifty letters are hard to follow.
+        // Lines of more than some fifty letters are hard to follow.
         let width = if is_answer { (screen.w * 0.56).min(1100.0) } else { (screen.w * 0.6).min(1000.0) };
         let room = screen.h * if is_answer { 0.74 } else { 0.4 };
         let mut wide = width;
@@ -162,7 +162,7 @@ impl CanvasView {
 
         if self.layer_shell {
             self.window.set_monitor(monitor.as_ref());
-            // An answer hangs at the left like on a wall, everything else runs below like a subtitle.
+            // An answer hangs at the left like on a wall, a question runs below like a subtitle.
             self.window.set_anchor(Edge::Left, is_answer);
             self.window.set_margin(Edge::Left, if is_answer { (screen.w * 0.05) as i32 - HAZE } else { 0 });
             self.window.set_anchor(Edge::Bottom, !is_answer);

@@ -17,7 +17,7 @@ Settings, then add it. With `CODESIGN_IDENTITY="Your certificate"` the permissio
 | Open `FreeSky.app` | A menu bar icon and the setup window. No Dock icon. |
 | Choose a provider and model, paste a key, click **Test** | "Connected" and a time |
 | **Grant** Screen Recording and Accessibility in System Settings | Both turn to "Granted" within a second, without a restart |
-| Finish | The panel at the top right says "Ready". The menu bar icon turns red. |
+| Finish | The bar at the top says "Ask FreeSky". The menu bar icon turns red. |
 
 ## 2. Can you stop it? Do this before anything else
 
@@ -68,8 +68,8 @@ Add Calculator under Settings, Privacy (**Choose application...**), hide Calcula
 
 | Do | Expect |
 |---|---|
-| Press Command+D in the panel (or click the microphone button), then speak a small task | The panel says "Listening"; it hears you and starts |
-| Hide the panel while speaking | It keeps listening, and the icon stays red |
+| Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type", its dots move with your voice; it hears you and starts |
+| Close the bar while the microphone is on | It stops listening, and the red icon goes away |
 | Talk over a spoken reply | It goes quiet at once and does not hear itself |
 
 ## 7. Quit and return

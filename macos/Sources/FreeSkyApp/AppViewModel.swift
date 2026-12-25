@@ -4,6 +4,7 @@ import Observation
 
 public enum TopCorner: String, Equatable, Hashable, Sendable {
     case topLeft
+    case topCentre
     case topRight
 }
 
@@ -156,7 +157,11 @@ public final class AppViewModel {
     public var visibleDesktopText: DesktopText? { isPanelVisible ? desktopText : nil }
     /// Drawings go with the panel too. The pointer of a working agent does not.
     public var visibleOverlays: [OverlayItem] { isPanelVisible ? overlays : [] }
-    private var desktopTextTask: Task<Void, Never>?
+    /// To show it again after it was closed.
+    public private(set) var lastAnswer: String?
+    /// A word from the agent, for the label below the bar.
+    public private(set) var said: String?
+    private var saidTask: Task<Void, Never>?
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
     public var agentCursor: Point? {
@@ -193,8 +198,7 @@ public final class AppViewModel {
     /// Preserved across minimising the panel and stopping tasks.
     public var draftText: String = ""
     public var isPanelVisible: Bool = false
-    public var isEarlierExpanded: Bool = false
-    public var panelCorner: TopCorner = .topRight
+    public var panelCorner: TopCorner = .topCentre
     public var resumeCountdownSecs: Int?
     public var selectedSettingsSection: SettingsSection = .models
 
@@ -285,73 +289,14 @@ public final class AppViewModel {
         sessionState == .executing
     }
 
-    public var statusLine: String {
-        switch sessionState {
-        case .idle:
-            return Strings.Status.ready
-        case .listening:
-            return capturingMicrophone ? Strings.Status.listening : Strings.Status.ready
-        case .executing:
-            if let action = currentAction, !action.summary.isEmpty {
-                return Strings.Status.workingOn(action.summary)
-            }
-            return Strings.Status.working
-        case .humanControl:
-            if let secs = resumeCountdownSecs, secs > 0 {
-                return Strings.Status.humanControlResuming(seconds: secs)
-            }
-            return Strings.Status.humanControl
-        case .awaitingConfirmation:
-            return Strings.Status.waitingForAnswer
-        }
-    }
-
     /// Why the agent waits while the owner has control.
     public var takeoverReasonLine: String? {
         guard sessionState == .humanControl else { return nil }
         switch takeoverReason {
-        case .pointer: return Strings.Status.tookOverWithPointer
-        case .keyboard: return Strings.Status.tookOverWithKeyboard
+        case .pointer: return Strings.Bar.tookOverWithPointer
+        case .keyboard: return Strings.Bar.tookOverWithKeyboard
         case .emergencyStop, nil: return nil
         }
-    }
-
-    /// Action text shown only when an action is on hold (never duplicated with "Working: ...").
-    public var heldActionLine: String? {
-        guard isOnHold, let action = currentAction, !action.summary.isEmpty else {
-            return nil
-        }
-        return Strings.Status.onHold(action.summary)
-    }
-
-    public var latestUserRequest: TranscriptItem? {
-        messages.last(where: { $0.speaker == .user })
-    }
-
-    public var latestAgentReply: TranscriptItem? {
-        guard let lastAgent = messages.last(where: { $0.speaker == .agent }) else {
-            return nil
-        }
-        if let lastUserIdx = messages.lastIndex(where: { $0.speaker == .user }),
-           let lastAgentIdx = messages.lastIndex(where: { $0.id == lastAgent.id }),
-           lastAgentIdx < lastUserIdx {
-            return nil
-        }
-        return lastAgent
-    }
-
-    public var earlierMessages: [TranscriptItem] {
-        var excluded = Set<UInt64>()
-        if let req = latestUserRequest { excluded.insert(req.id) }
-        if let reply = latestAgentReply { excluded.insert(reply.id) }
-        return messages.filter { !excluded.contains($0.id) }
-    }
-
-    public var visiblePanelMessages: [TranscriptItem] {
-        var result: [TranscriptItem] = []
-        if let req = latestUserRequest { result.append(req) }
-        if let reply = latestAgentReply { result.append(reply) }
-        return result
     }
 
     public var canPanelKeepFocus: Bool {
@@ -376,13 +321,18 @@ public final class AppViewModel {
         switch event {
         case .state(let newState):
             let previous = sessionState
+            let taskEnded = isTaskRunning && newState == .listening
             sessionState = newState
+            if taskEnded && !isPanelVisible {
+                _ = core.send(.deactivate)
+            }
             if newState != .humanControl {
                 takeoverReason = nil
                 pauseRequested = false
             }
             if newState == .executing {
-                write(nil)
+                desktopText = nil
+                say(nil)
             }
             if newState == .idle {
                 currentAction = nil
@@ -408,6 +358,7 @@ public final class AppViewModel {
             }
 
         case .message(let id, let speaker, let text, let done):
+            say(speaker == .agent ? text : nil)
             if let index = messages.firstIndex(where: { $0.id == id }) {
                 messages[index].text = text
                 messages[index].done = done
@@ -468,11 +419,19 @@ public final class AppViewModel {
             microphoneLevel = max(0, min(1, level))
 
         case .question(let text):
-            write(DesktopText(kind: .question, text: text))
+            // It came as a message, too.
+            say(nil)
+            desktopText = DesktopText(kind: .question, text: text)
 
-        case .taskFinished(let summary, let answer, let usage):
+        case .taskFinished(let summary, let note, let answer, let usage):
             lastTaskSummary = summary
-            write(answer.map { DesktopText(kind: .answer, text: $0) } ?? DesktopText(kind: .note, text: summary))
+            if let answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                say(nil)
+                lastAnswer = answer
+                desktopText = DesktopText(kind: .answer, text: answer)
+            } else {
+                say(note)
+            }
             lastUsage = usage
             currentAction = nil
 
@@ -550,11 +509,13 @@ public final class AppViewModel {
 
     public func minimisePanel() {
         isPanelVisible = false
-        if desktopText?.kind == .note {
-            // Whoever puts FreeSky away has read how it went.
-            write(nil)
-        }
-        if sessionState == .listening && !isTaskRunning && !capturingMicrophone {
+        // Whoever puts FreeSky away has read it.
+        say(nil)
+        // Nobody expects something they have closed to go on listening. A task that runs may
+        // finish, but it does so without the microphone, and the session ends with it.
+        if isTaskRunning {
+            _ = core.send(.setMicrophone(on: false))
+        } else if sessionState != .idle {
             _ = core.send(.deactivate)
         }
         onRequestPanelVisibility?(false)
@@ -644,18 +605,25 @@ public final class AppViewModel {
     }
 
     public func dismissDesktopText() {
-        write(nil)
+        desktopText = nil
     }
 
-    private func write(_ text: DesktopText?) {
-        desktopTextTask?.cancel()
-        desktopTextTask = nil
-        desktopText = text.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        guard let lasts = desktopText?.lasts else { return }
-        desktopTextTask = Task { [weak self] in
+    public func showLastAnswer() {
+        desktopText = lastAnswer.map { DesktopText(kind: .answer, text: $0) }
+    }
+
+    private func say(_ text: String?) {
+        saidTask?.cancel()
+        saidTask = nil
+        let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        said = text.isEmpty ? nil : text
+        guard !text.isEmpty else { return }
+        // As long as it takes to notice and read it.
+        let lasts = min(12, max(4, 2.5 + 0.055 * Double(text.count)))
+        saidTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(lasts))
             guard !Task.isCancelled else { return }
-            self?.desktopText = nil
+            self?.said = nil
         }
     }
 

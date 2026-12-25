@@ -9,15 +9,19 @@ use std::{
 
 use freesky_api::{Rect, Risk};
 use gtk4::{gdk, glib, prelude::*};
-use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     state::{CONFIRMATION_INPUT_GUARD_MS, PendingConfirmation},
     strings,
-    ui::{monitor_rect_for_window, window_size},
+    ui::{monitor_rect_for_window, panel::BAR_BOTTOM, window_size},
 };
 
-const CARD_WIDTH: i32 = 440;
+const CARD_WIDTH: i32 = 350;
+/// The room around the card for its shadow, as in the style sheet.
+const SHADOW: i32 = 22;
+/// Just below the bar.
+const MARGIN_TOP: i32 = BAR_BOTTOM + 6 - SHADOW;
 
 struct ActiveCard {
     id: u64,
@@ -62,12 +66,14 @@ impl ConfirmationCard {
             window.init_layer_shell();
             window.set_namespace(Some("freesky-confirmation"));
             window.set_layer(Layer::Overlay);
-            // Leaving all edges unanchored centers the card prominently on screen.
+            // It hangs from the bar, which has turned to the same colour.
+            window.set_anchor(Edge::Top, true);
+            window.set_margin(Edge::Top, MARGIN_TOP);
             window.set_keyboard_mode(KeyboardMode::Exclusive);
             window.set_exclusive_zone(0);
         }
 
-        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
         card.set_width_request(CARD_WIDTH);
         card.add_css_class("freesky-confirm-card");
 
@@ -273,7 +279,7 @@ impl ConfirmationCard {
         }
         let mon = monitor_rect_for_window(&self.window)?;
         let (w, h) = window_size(&self.window).unwrap_or((f64::from(CARD_WIDTH), 220.0));
-        Some(crate::state::centered_rect(mon, w, h))
+        Some(crate::state::top_center_layer_rect(mon, f64::from(MARGIN_TOP), w, h))
     }
 }
 

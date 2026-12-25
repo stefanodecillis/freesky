@@ -99,10 +99,8 @@ impl AppRuntime {
 
     fn hide_panel(&self) {
         self.panel.hide();
-        self.state.borrow_mut().panel_hidden();
-        if self.state.borrow().ends_when_hidden() {
-            self.backend.send(Command::Deactivate);
-        }
+        let commands = self.state.borrow_mut().panel_hidden();
+        commands.into_iter().for_each(|command| self.backend.send(command));
         self.render_all();
         self.report_own_windows();
     }
@@ -308,6 +306,14 @@ fn init_runtime(
                         }
                     })
                 },
+                on_show_answer: {
+                    let state = state.clone();
+                    let render = render.clone();
+                    Box::new(move || {
+                        state.borrow_mut().show_last_answer(started_at.elapsed().as_millis() as u64);
+                        render();
+                    })
+                },
                 on_open_settings: Box::new(move || {
                     if let Some(rt) = slot_settings.borrow().as_ref() {
                         rt.settings.present();
@@ -509,6 +515,9 @@ fn init_runtime(
             };
             let now_ms = rt.now_ms();
             let effects = rt.state.borrow_mut().apply_event(event, now_ms);
+            if effects.session_over {
+                rt.backend.send(Command::Deactivate);
+            }
             rt.render_all();
             if effects.config_changed {
                 rt.follow_autostart();
@@ -540,7 +549,7 @@ fn init_runtime(
         let now_ms = rt.now_ms();
         let changed = {
             let mut state = rt.state.borrow_mut();
-            state.tick_human_control_second() | state.expire_canvas(now_ms)
+            state.tick_human_control_second() | state.expire_said(now_ms)
         };
         if changed {
             rt.render_all();

@@ -5,23 +5,26 @@ import FreeSkyKit
 public enum Strings {
     public static let appName = "FreeSky"
 
-    public enum Status {
-        public static let ready = "Ready"
-        public static let listening = "Listening"
-        public static let working = "Working"
-        public static func workingOn(_ summary: String) -> String { "Working: \(summary)" }
-        public static let humanControl = "You have control"
-        public static func humanControlResuming(seconds: Int) -> String {
-            "You have control, resuming\u{00A0}in\u{00A0}\(seconds)\u{00A0}s"
+    public enum Bar {
+        public static let idle = "Ask FreeSky"
+        public static let listening = "Talk or type"
+        public static let asking = "Waiting for your answer"
+        /// "opening Files" becomes "Opening Files".
+        public static func working(_ summary: String) -> String {
+            guard let first = summary.first else { return "Working" }
+            return first.uppercased() + summary.dropFirst()
         }
+        public static func paused(seconds: Int?) -> String {
+            guard let seconds, seconds > 0 else { return "You have control" }
+            return "You have control for \(seconds) s"
+        }
+        public static func onHold(_ summary: String) -> String { "On hold: \(summary)" }
         public static let tookOverWithPointer = "You used the mouse where FreeSky is working"
         public static let tookOverWithKeyboard = "You typed where FreeSky is working"
-        public static let waitingForAnswer = "Waiting for your answer"
-        public static func onHold(_ summary: String) -> String { "On hold: \(summary)" }
     }
 
     public enum Panel {
-        public static let inputPlaceholder = "Ask FreeSky to do something..."
+        public static let inputLabel = "Instruction"
         public static let stop = "Stop"
         public static let resume = "Resume"
         public static let pause = "Pause"
@@ -30,17 +33,15 @@ public enum Strings {
         public static let menu = "Menu"
         public static let microphoneOn = "Turn microphone off"
         public static let microphoneOff = "Turn microphone on"
-        public static let earlier = "Earlier"
-        public static func earlierCount(_ count: Int) -> String { "Earlier (\(count))" }
-        public static let speakerUser = "Request"
-        public static let speakerAgent = "Reply"
-        public static let moveToTopLeft = "Move to top left"
-        public static let moveToTopRight = "Move to top right"
+        public static let showLastAnswer = "Show Last Answer"
+        public static let position = "Position"
+        public static let left = "Left"
+        public static let centre = "Centre"
+        public static let right = "Right"
         public static let openSettings = "Settings..."
         public static let openFirstRun = "Setup..."
         public static let quit = "Quit FreeSky"
         public static let dismissProblem = "Dismiss notice"
-        public static let dragHandleLabel = "Drag panel between top corners"
     }
 
     public enum Takeover {
@@ -58,7 +59,6 @@ public enum Strings {
         public static let title = "Confirm action"
         public static let dontAllow = "Don't Allow"
         public static let allowOnce = "Allow Once"
-        public static let waitingBriefMoment = "Review before responding"
 
         public static func explanationLine(_ risk: Risk) -> String {
             let label: String

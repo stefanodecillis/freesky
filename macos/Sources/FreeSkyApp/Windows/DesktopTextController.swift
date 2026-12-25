@@ -17,8 +17,7 @@ private final class DesktopTextPanel: NSPanel {
     }
 }
 
-/// Writes on the desktop: an answer beside FreeSky's panel, a question or a result below, like a
-/// subtitle. It takes the keyboard only when it is clicked, so it can appear while the owner types.
+/// Writes on the desktop: an answer at the side, a question below like a subtitle. It takes the keyboard only when it is clicked, so it can appear while the owner types.
 @MainActor
 public final class DesktopTextController {
     private let viewModel: AppViewModel
@@ -123,7 +122,7 @@ public final class DesktopTextController {
             )
         }
         let margin = visible.width * 0.05
-        let x = corner == .topRight ? visible.minX + margin - haze : visible.maxX - margin + haze - size.width
+        let x = corner == .topLeft ? visible.maxX - margin + haze - size.width : visible.minX + margin - haze
         return NSRect(
             x: x.rounded(), y: (visible.midY - size.height / 2).rounded(), width: size.width, height: size.height
         )

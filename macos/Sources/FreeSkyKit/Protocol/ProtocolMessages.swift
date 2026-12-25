@@ -286,7 +286,7 @@ public enum Event: Equatable, Hashable, Sendable {
     case capturing(screen: Bool, microphone: Bool)
     case microphoneLevel(level: Float)
     case question(text: String)
-    case taskFinished(summary: String, answer: String? = nil, usage: Usage)
+    case taskFinished(summary: String, note: String? = nil, answer: String? = nil, usage: Usage)
     case permission(permission: Permission, status: PermissionStatus)
     case capabilities(capabilities: Capabilities)
     case configChanged(config: Config)
@@ -306,6 +306,7 @@ extension Event: Codable {
         case done
         case action
         case summary
+        case note
         case answer
         case outcome
         case items
@@ -376,6 +377,7 @@ extension Event: Codable {
         case "task_finished":
             self = .taskFinished(
                 summary: try container.decode(String.self, forKey: .summary),
+                note: try container.decodeIfPresent(String.self, forKey: .note),
                 answer: try container.decodeIfPresent(String.self, forKey: .answer),
                 usage: try container.decode(Usage.self, forKey: .usage)
             )
@@ -461,9 +463,10 @@ extension Event: Codable {
         case .question(let text):
             try container.encode("question", forKey: .type)
             try container.encode(text, forKey: .text)
-        case .taskFinished(let summary, let answer, let usage):
+        case .taskFinished(let summary, let note, let answer, let usage):
             try container.encode("task_finished", forKey: .type)
             try container.encode(summary, forKey: .summary)
+            try container.encode(note, forKey: .note)
             try container.encode(answer, forKey: .answer)
             try container.encode(usage, forKey: .usage)
         case .permission(let permission, let status):

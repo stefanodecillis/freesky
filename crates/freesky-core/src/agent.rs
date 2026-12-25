@@ -82,6 +82,7 @@ pub(crate) enum Report {
 pub(crate) enum End {
     Finished {
         summary: String,
+        note: Option<String>,
         answer: Option<String>,
         usage: Usage,
     },
@@ -258,7 +259,7 @@ impl Run {
             let error = match reply.error {
                 None if answered && waiting => {
                     let answer = (text.chars().count() > LONG_REPLY).then(|| text.clone());
-                    return End::Finished { summary: text, answer, usage: history.usage };
+                    return End::Finished { summary: text.clone(), note: Some(text), answer, usage: history.usage };
                 }
                 None if answered => None,
                 None => Some(ModelError::Server("it gave an empty answer".into())),
@@ -505,9 +506,10 @@ impl Run {
                      and say why in the summary."
                 ));
             }
-            Step::Finish { summary, answer, .. } => {
+            Step::Finish { summary, answer, note, left } => {
                 let answer = answer.map(|answer| easy_to_read(&answer));
-                acted.end = Some(End::Finished { summary, answer, usage: Usage::default() });
+                let note = note.or_else(|| left.is_some().then(|| summary.clone()));
+                acted.end = Some(End::Finished { summary, note, answer, usage: Usage::default() });
                 return Ok("The task has ended.".into());
             }
         };

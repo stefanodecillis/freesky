@@ -151,7 +151,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.tracker = windowTracker
 
         let panel = FloatingPanelController(viewModel: vm, tracker: windowTracker)
-        let confirmation = ConfirmationWindowController(viewModel: vm, tracker: windowTracker)
+        let confirmation = ConfirmationWindowController(
+            viewModel: vm, tracker: windowTracker, below: { [weak panel] in panel?.pillBottom }
+        )
         let overlay = OverlayWindowController(viewModel: vm, ignoredWindowRegistry: overlayWindowRegistry)
         let statusBar = StatusBarController(viewModel: vm)
         let settings = SettingsWindowController(viewModel: vm, tracker: windowTracker)
@@ -313,7 +315,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.configRevision
             _ = vm.resumeCountdownSecs
             _ = vm.takeoverReason
-            _ = vm.isEarlierExpanded
+            _ = vm.said
+            _ = vm.draftText
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.isShuttingDown else { return }

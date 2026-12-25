@@ -159,6 +159,27 @@ const LONG: &str = "Here is everything I found on the page. The first story is a
 
 /// "Open that and do this": small models like to stop after the first half.
 #[tokio::test(start_paused = true)]
+async fn the_user_hears_what_they_cannot_see_and_not_that_it_is_done() {
+    for (left, note, wanted) in [
+        ("", "", None),
+        ("", "The name was empty.", Some("The name was empty.")),
+        ("the second page", "", Some("One page is read.")),
+    ] {
+        let end =
+            || Say::Call("finish", json!({"left": left, "answer": "", "note": note, "summary": "One page is read."}));
+        let mut rig = Rig::new([vec![end()], vec![end()]]);
+        rig.begin("read it");
+        let heard = rig
+            .until("the end", |e| match e {
+                Event::TaskFinished { note, .. } => Some(note.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!(heard.as_deref(), wanted);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_task_is_not_over_while_the_model_says_that_something_is_left() {
     let stop_at = |left: &'static str| Say::Call("finish", json!({"left": left, "summary": "It is open."}));
     let early = || vec![stop_at("write the letter")];

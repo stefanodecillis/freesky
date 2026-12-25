@@ -60,58 +60,67 @@ final class AppViewModelTests: XCTestCase {
         func shutdown() { continuation.finish() }
     }
 
-    func testViewStateUpdatedByEventsAndStatusLines() {
-        let core = RecordingCore()
-        let vm = AppViewModel(core: core)
-
-        // In state `listening`, show "Listening" only when the microphone is on; otherwise "Ready".
+    func testTheBarSaysWhatIsGoingOn() {
+        let vm = AppViewModel(core: RecordingCore())
+        func expect(_ mode: BarState.Mode, _ hint: String, _ action: BarState.Action, line: UInt = #line) {
+            XCTAssertEqual(vm.bar.mode, mode, line: line)
+            XCTAssertEqual(vm.bar.hint, hint, line: line)
+            XCTAssertEqual(vm.bar.action(hasText: false), action, line: line)
+            XCTAssertEqual(vm.bar.action(hasText: true), .send, line: line)
+        }
+        expect(.idle, "Ask FreeSky", .startMicrophone)
         vm.apply(.state(state: .listening))
-        XCTAssertEqual(vm.statusLine, "Ready")
-        XCTAssertFalse(vm.isTaskRunning)
-
+        expect(.idle, "Ask FreeSky", .startMicrophone)
         vm.apply(.capturing(screen: true, microphone: true))
-        XCTAssertEqual(vm.statusLine, "Listening")
-
+        expect(.listening, "Talk or type", .stopMicrophone)
         vm.apply(.capturing(screen: true, microphone: false))
-        XCTAssertEqual(vm.statusLine, "Ready")
 
         vm.apply(.state(state: .executing))
+        expect(.working, "Working", .stop)
         vm.apply(.actionStarted(id: 1, action: .openApp(name: "Finder"), summary: "opening Finder"))
-        XCTAssertEqual(vm.statusLine, "Working: opening Finder")
-        XCTAssertNil(vm.heldActionLine)
-        XCTAssertTrue(vm.isTaskRunning)
+        expect(.working, "Opening Finder", .stop)
+        XCTAssertNil(vm.bar.caption)
 
-        // When user takes over, status line never says "Working" and heldActionLine names what is on hold.
         vm.noteLocalHumanActivity(.pointer)
         vm.apply(.state(state: .humanControl))
-        XCTAssertEqual(vm.statusLine.replacingOccurrences(of: "\u{00A0}", with: " "), "You have control, resuming in 3 s")
-        XCTAssertFalse(vm.statusLine.contains("Working"))
-        XCTAssertEqual(vm.heldActionLine, "On hold: opening Finder")
-        XCTAssertTrue(vm.isTaskRunning)
+        expect(.paused, "You have control for 3 s", .resume)
+        XCTAssertEqual(vm.bar.caption?.text, "You used the mouse where FreeSky is working")
+        XCTAssertEqual(vm.bar.caption?.detail, "On hold: opening Finder")
 
-        // When confirmation is open, status line never says "Working".
         vm.apply(.state(state: .awaitingConfirmation))
-        XCTAssertEqual(vm.statusLine, "Waiting for your answer")
-        XCTAssertFalse(vm.statusLine.contains("Working"))
-        XCTAssertEqual(vm.heldActionLine, "On hold: opening Finder")
-        XCTAssertTrue(vm.isTaskRunning)
+        expect(.asking, "Waiting for your answer", .stop)
+        XCTAssertNil(vm.bar.caption, "The question itself is enough")
 
-        // Latest request, latest reply, and older messages behind Earlier.
-        vm.apply(.message(id: 1, speaker: .user, text: "First request", done: true))
-        vm.apply(.message(id: 2, speaker: .agent, text: "First reply", done: true))
-        vm.apply(.message(id: 3, speaker: .user, text: "Second request", done: true))
-        vm.apply(.message(id: 4, speaker: .agent, text: "Second reply", done: false))
-        vm.apply(.message(id: 4, speaker: .agent, text: "Second reply updated", done: true))
-
-        XCTAssertEqual(vm.latestUserRequest?.text, "Second request")
-        XCTAssertEqual(vm.latestAgentReply?.text, "Second reply updated")
-        XCTAssertEqual(vm.earlierMessages.map(\.text), ["First request", "First reply"])
-
-        // Agent cursor clears when returning to idle.
         vm.apply(.agentCursor(at: Point(x: 200, y: 150)))
         XCTAssertNotNil(vm.agentCursor)
         vm.apply(.state(state: .idle))
         XCTAssertNil(vm.agentCursor)
+    }
+
+    func testTheLabelBelowShowsOneThingAndTheMostImportantFirst() {
+        let vm = AppViewModel(core: RecordingCore())
+        func caption() -> [String] { [vm.bar.caption.map { "\($0.kind)" } ?? "-", vm.bar.caption?.text ?? ""] }
+        vm.apply(.message(id: 1, speaker: .user, text: "open it", done: true))
+        XCTAssertEqual(caption(), ["-", ""])
+        vm.apply(.state(state: .executing))
+        XCTAssertEqual(caption(), ["request", "open it"], "As it was understood")
+        vm.apply(.message(id: 2, speaker: .agent, text: "On", done: false))
+        vm.apply(.message(id: 2, speaker: .agent, text: "On it", done: true))
+        XCTAssertEqual(caption(), ["said", "On it"])
+        vm.apply(.problem(message: "No sound", hint: "Look at the cable."))
+        XCTAssertEqual(caption(), ["problem", "No sound"])
+        vm.dismissProblem()
+        XCTAssertEqual(caption(), ["said", "On it"])
+
+        // That it is done can be seen. That something is missing cannot.
+        vm.apply(.taskFinished(summary: "Opened it.", usage: Usage()))
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(caption(), ["-", ""])
+        vm.apply(.taskFinished(summary: "Looked for it.", note: "There is no such file.", usage: Usage()))
+        XCTAssertEqual(caption(), ["said", "There is no such file."])
+        vm.showPanel()
+        vm.minimisePanel()
+        XCTAssertEqual(caption(), ["-", ""])
     }
 
     func testDraftSurvivesMinimiseAndStopAndFocusHonoursKeepFocus() {
@@ -208,17 +217,16 @@ final class AppViewModelTests: XCTestCase {
     func testUITextHasNoExclamationMarksEmojiOrExtraConfirmationClaims() {
         let sampleStrings: [String] = [
             Strings.appName,
-            Strings.Status.ready,
-            Strings.Status.listening,
-            Strings.Status.working,
-            Strings.Status.workingOn("opening Finder"),
-            Strings.Status.humanControl,
-            Strings.Status.humanControlResuming(seconds: 3),
-            Strings.Status.tookOverWithPointer,
-            Strings.Status.tookOverWithKeyboard,
-            Strings.Status.waitingForAnswer,
-            Strings.Status.onHold("clicking Send"),
-            Strings.Panel.inputPlaceholder,
+            Strings.Bar.idle,
+            Strings.Bar.listening,
+            Strings.Bar.asking,
+            Strings.Bar.working("opening Finder"),
+            Strings.Bar.paused(seconds: nil),
+            Strings.Bar.paused(seconds: 3),
+            Strings.Bar.tookOverWithPointer,
+            Strings.Bar.tookOverWithKeyboard,
+            Strings.Bar.onHold("clicking Send"),
+            Strings.Panel.inputLabel,
             Strings.Panel.stop,
             Strings.Panel.resume,
             Strings.Panel.minimise,
@@ -361,25 +369,34 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(core.commands, [.activate, .instruct(text: "Create a new note")])
     }
 
-    func testMinimisePanelKeepsSessionAliveWhileMicrophoneIsOn() {
+    func testAClosedBarDoesNotListen() {
         let core = RecordingCore()
         let vm = AppViewModel(core: core)
-
-        // Listening with microphone ON: hiding panel must NOT deactivate the session.
+        vm.showPanel()
         vm.apply(.state(state: .listening))
         vm.apply(.capturing(screen: true, microphone: true))
-        vm.minimisePanel()
-        XCTAssertFalse(core.commands.contains(.deactivate), "Must not cut off user while microphone is active")
-
-        // Listening with microphone OFF and no task running: hiding panel deactivates.
-        vm.apply(.capturing(screen: true, microphone: false))
-        vm.minimisePanel()
-        XCTAssertEqual(core.commands, [.deactivate])
-
-        // Executing with microphone OFF: hiding panel must NOT deactivate.
         core.clearCommands()
+        vm.togglePanel()
+        XCTAssertEqual(core.commands, [.deactivate], "Even while the microphone is on")
+
+        // A task finishes, but nobody listens meanwhile, and nothing is left when it has.
+        vm.apply(.state(state: .idle))
+        vm.showPanel()
         vm.apply(.state(state: .executing))
+        core.clearCommands()
         vm.minimisePanel()
+        XCTAssertEqual(core.commands, [.setMicrophone(on: false)])
+        vm.apply(.state(state: .awaitingConfirmation))
+        vm.apply(.state(state: .executing))
+        XCTAssertEqual(core.commands.count, 1)
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(core.commands.last, .deactivate)
+
+        // Unless the bar has been opened again.
+        vm.apply(.state(state: .executing))
+        vm.showPanel()
+        core.clearCommands()
+        vm.apply(.state(state: .listening))
         XCTAssertTrue(core.commands.isEmpty)
     }
 
@@ -503,7 +520,7 @@ final class AppViewModelTests: XCTestCase {
         vm.pauseTask()
         vm.apply(.state(state: .humanControl))
         vm.noteLocalHumanActivity(.pointer)
-        XCTAssertEqual(vm.statusLine, "You have control")
+        XCTAssertEqual(vm.bar.hint, "You have control")
         XCTAssertNil(vm.takeoverReasonLine)
 
         // The same when the task could not go on, for example without a connection.
@@ -512,7 +529,7 @@ final class AppViewModelTests: XCTestCase {
         vm.apply(.state(state: .humanControl))
         clock.now += 10
         vm.noteLocalHumanActivity(.keyboard)
-        XCTAssertEqual(vm.statusLine, "You have control")
+        XCTAssertEqual(vm.bar.hint, "You have control")
         XCTAssertNil(vm.takeoverReasonLine)
     }
 
@@ -721,10 +738,9 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.desktopText)
 
         vm.apply(.taskFinished(summary: "Sent.", usage: Usage()))
-        XCTAssertEqual(vm.visibleDesktopText, DesktopText(kind: .note, text: "Sent."))
-        vm.minimisePanel()
-        vm.showPanel()
-        XCTAssertNil(vm.visibleDesktopText, "How it went is old news by now")
+        XCTAssertNil(vm.visibleDesktopText, "Only for what somebody wants to know")
+        vm.showLastAnswer()
+        XCTAssertEqual(vm.visibleDesktopText, answer)
     }
 
     func testDesktopTextKnowsTitlesPointsAndSources() {
@@ -736,8 +752,6 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(blocks("## News\n1.5 million"), [.title("News"), .text("1.5 million")])
         XCTAssertEqual(blocks("It is 12.\nReally."), [.text("It is 12."), .text("Really.")])
         XCTAssertEqual(blocks("-5 °C"), [.text("-5 °C")])
-        XCTAssertNil(DesktopText(kind: .answer, text: "x").lasts)
-        XCTAssertEqual(DesktopText(kind: .note, text: "x").lasts, 5)
     }
 
     func testDesktopTextDoesNotStretchItsWindow() {
@@ -760,8 +774,8 @@ final class AppViewModelTests: XCTestCase {
         let long = DesktopTextController.fitted(page, in: visible.size)
         XCTAssertNotNil(long.0.scrollHeight)
         XCTAssertLessThan(short.1.width, long.1.width)
-        for (content, size) in [(short.0.content, short.1), (page, long.1), (DesktopText(kind: .note, text: "Sent."), short.1)] {
-            for corner in [TopCorner.topLeft, .topRight] {
+        for (content, size) in [(short.0.content, short.1), (page, long.1), (DesktopText(kind: .question, text: "Which one?"), short.1)] {
+            for corner in [TopCorner.topLeft, .topCentre, .topRight] {
                 let frame = DesktopTextController.frame(size, for: content.kind, in: visible, besides: corner)
                 let text = frame.insetBy(dx: DesktopTextView.haze, dy: DesktopTextView.haze)
                 XCTAssertTrue(visible.contains(text), "\(text)")

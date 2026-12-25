@@ -47,7 +47,7 @@ echo "[INFO] GNOME target focus before FreeSky launch: ${LAST_FOCUS_BEFORE:-none
 "$BIN" --demo >/tmp/freesky-gnome.log 2>&1 &
 PIDS+=($!)
 $ATSPI wait-window --name "FreeSky command bar" --timeout 18
-$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 10
 sleep 0.3
 
 LAST_FOCUS_AFTER=$(grep "^FOCUS:" /tmp/gnome_target.log | tail -n1 || true)
@@ -55,7 +55,7 @@ echo "[INFO] GNOME target focus after FreeSky launch: ${LAST_FOCUS_AFTER:-none}"
 
 # On GNOME (no wlr-layer-shell): ask triggers one-time notice + inline note inside panel, NO overlay window.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "On GNOME, on-screen overlays are unavailable." --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "Reviewing recent items before organising." --timeout 10
 
@@ -77,7 +77,7 @@ echo "[PASS] GNOME: inline note dismissed inside panel"
 
 # Start a fresh task for optional headless GNOME screenshot via Mutter ScreenCast + PipeWire/GStreamer.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "Reviewing recent items before organising." --timeout 10
 timeout 12 python3 - <<'PY' || echo "[INFO] GNOME screenshot capture skipped/unavailable in headless Mutter"
 import os, sys
@@ -155,7 +155,7 @@ PY
 
 # Toggle hides panel + shows floating capture pill; second toggle restores panel.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Working:" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "electing quarterly report" --timeout 10
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 8
 $ATSPI wait-window --name "Capture status indicator" --timeout 8
@@ -166,7 +166,7 @@ echo "[PASS] GNOME: freesky toggle hides/restores panel and swaps floating captu
 
 # Stop reaches running instance.
 "$BIN" stop
-$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 8
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 8
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 8
 echo "[PASS] GNOME: freesky stop returned to Ready"
 

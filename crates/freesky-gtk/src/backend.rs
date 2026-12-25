@@ -137,7 +137,12 @@ pub fn create_backend(demo: bool, layer_shell_supported: bool) -> Box<dyn Backen
 }
 
 fn finished(answer: &str) -> Event {
-    Event::TaskFinished { summary: "Looked it up.".into(), answer: Some(answer.into()), usage: Usage::default() }
+    Event::TaskFinished {
+        summary: "Looked it up.".into(),
+        note: None,
+        answer: Some(answer.into()),
+        usage: Usage::default(),
+    }
 }
 
 fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
@@ -342,6 +347,7 @@ impl DemoState {
                 } else if lower.contains("tell ada") {
                     self.run_answer_script(|| Event::TaskFinished {
                         summary: strings::DEMO_SENT.into(),
+                        note: None,
                         answer: None,
                         usage: Usage::default(),
                     });
@@ -381,6 +387,7 @@ impl DemoState {
                     let _ = tx.send(Event::Overlays { items: Vec::new() });
                     let _ = tx.send(Event::TaskFinished {
                         summary: "Finished after resume.".into(),
+                        note: None,
                         answer: None,
                         usage: Usage::default(),
                     });
@@ -566,6 +573,7 @@ impl DemoState {
             let _ = tx.send(Event::Overlays { items: Vec::new() });
             let _ = tx.send(Event::TaskFinished {
                 summary: "Demo task finished.".into(),
+                note: None,
                 answer: None,
                 usage: Usage { input_tokens: 1420, cached_input_tokens: 600, output_tokens: 94 },
             });

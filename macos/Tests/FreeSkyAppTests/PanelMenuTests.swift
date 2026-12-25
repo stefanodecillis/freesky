@@ -13,7 +13,11 @@ final class PanelMenuTests: XCTestCase {
         let vm = AppViewModel(core: DemoCore())
         vm.apply(.state(state: .listening))
         let rest = ["-", Strings.Panel.openSettings, Strings.Panel.openFirstRun, "-", Strings.Panel.quit]
-        XCTAssertEqual(titles(PanelMenu.make(for: vm)), [Strings.Panel.moveToTopLeft] + rest)
+        XCTAssertEqual(titles(PanelMenu.make(for: vm)), [Strings.Panel.position] + rest)
+        let places = try XCTUnwrap(PanelMenu.make(for: vm).items.first?.submenu)
+        XCTAssertEqual(places.items.filter { $0.state == .on }.map(\.title), [Strings.Panel.centre])
+        vm.apply(.taskFinished(summary: "", answer: "42", usage: Usage()))
+        XCTAssertEqual(titles(PanelMenu.make(for: vm)).first, Strings.Panel.showLastAnswer)
         vm.apply(.state(state: .executing))
         XCTAssertEqual(titles(PanelMenu.make(for: vm)).first, Strings.Panel.pause)
         vm.apply(.state(state: .humanControl))

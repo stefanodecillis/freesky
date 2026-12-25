@@ -46,7 +46,7 @@ echo "[INFO] KDE target focus before FreeSky launch: ${LAST_FOCUS_BEFORE:-none}"
 "$BIN" --demo >/tmp/freesky-kde.log 2>&1 &
 PIDS+=($!)
 $ATSPI wait-window --name "FreeSky command bar" --timeout 18
-$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 10
 sleep 0.3
 
 LAST_FOCUS_AFTER=$(grep "^FOCUS:" /tmp/kde_target.log | tail -n1 || true)
@@ -61,7 +61,7 @@ fi
 # Verify ask -> layer-shell overlay + single running action + inline capture badge.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-window --name "FreeSky Overlay" --timeout 12
-$ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
 python3 - <<'PY'
 import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts"]).decode())
@@ -74,7 +74,7 @@ echo "[PASS] KDE: layer-shell overlay mapped, inline capture badge active, singl
 
 # Verify toggle hides panel and shows floating capture pill, then restores.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Working:" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "electing quarterly report" --timeout 10
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 8
 $ATSPI wait-window --name "Capture status indicator" --timeout 8
@@ -85,7 +85,7 @@ echo "[PASS] KDE: freesky toggle hides/restores panel and swaps floating capture
 
 # Verify stop reaches running instance and clears overlay + capture.
 "$BIN" stop
-$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 8
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 8
 $ATSPI wait-window --name "FreeSky Overlay" --gone --timeout 8
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 8
 echo "[PASS] KDE: freesky stop returned to Ready and cleared overlay"

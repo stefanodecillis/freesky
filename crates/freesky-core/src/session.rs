@@ -453,11 +453,11 @@ impl Session {
         let next = match end {
             // Whoever cancelled it has set the state.
             End::Cancelled => return,
-            End::Finished { summary, answer, usage } => {
+            End::Finished { summary, note, answer, usage } => {
                 let answer_too =
                     answer.as_ref().map_or(String::new(), |answer| format!(" The answer, on the screen: {answer}"));
                 self.tell_voice(Note::Result(format!("The task has ended: {summary}{answer_too}")));
-                self.shared.events.emit(Event::TaskFinished { summary, answer, usage });
+                self.shared.events.emit(Event::TaskFinished { summary, note, answer, usage });
                 SessionState::Listening
             }
             End::Asked(text) => {

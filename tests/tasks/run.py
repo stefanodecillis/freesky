@@ -76,7 +76,7 @@ TASKS = {
                   lambda log, run, out: None if "144" in out.read_text() else f"the file holds {out.read_text()!r}",
                   app="editor", limit=100),
     "calculate": Task("Use the open Calculator to work out 128 times 47 and tell me the result.",
-                      lambda log, run, out: None if any("6016" in str(e.get("finished", "")).replace(",", "")
+                      lambda log, run, out: None if any("6016" in str(e.get("answer", "")).replace(",", "")
                                                         .replace(".", "").replace("\u202f", "") for e in run)
                       else "6016 was not reported", app="calculator"),
 }

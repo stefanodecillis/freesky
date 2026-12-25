@@ -91,7 +91,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .microphoneLevel(level: 0.5),
             .taskFinished(summary: "Done", usage: Usage(inputTokens: 100, cachedInputTokens: 40, outputTokens: 20)),
             .question(text: "Which one?"),
-            .taskFinished(summary: "Done", answer: "- One\n- Two", usage: Usage()),
+            .taskFinished(summary: "Done", note: "One is missing", answer: "- One\n- Two", usage: Usage()),
             .permission(permission: .accessibility, status: .granted),
             .capabilities(capabilities: Capabilities(
                 desktop: "macOS 15.0",

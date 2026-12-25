@@ -1,410 +1,256 @@
 import FreeSkyKit
 import SwiftUI
 
-public struct FloatingPanelView: View {
-    public static let width: CGFloat = 420
+/// Whether the bar is out. The controller changes it with an animation when the window is there.
+@MainActor
+@Observable
+final class BarPresentation {
+    var isOpen: Bool
+
+    init(isOpen: Bool = true) {
+        self.isOpen = isOpen
+    }
+}
+
+/// The bar: one dark pill, with a small label below it when there is something to say.
+struct FloatingPanelView: View {
+    static let pillWidth: CGFloat = 300
+    static let pillHeight: CGFloat = 40
+    /// Around the pill, for its glow and for the small buttons at its corners.
+    static let margin: CGFloat = 14
+    static let width = pillWidth + 2 * margin
 
     @Bindable var viewModel: AppViewModel
-    let onDragHeaderChanged: ((CGSize) -> Void)?
-    let onDragHeaderEnded: (() -> Void)?
+    let presentation: BarPresentation
+    let onDragChanged: ((CGSize) -> Void)?
+    let onDragEnded: (() -> Void)?
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+    @State private var isHovered = false
     @State private var menuAnchor = MenuAnchor()
 
-    public init(
+    init(
         viewModel: AppViewModel,
-        onDragHeaderChanged: ((CGSize) -> Void)? = nil,
-        onDragHeaderEnded: (() -> Void)? = nil
+        presentation: BarPresentation = BarPresentation(),
+        onDragChanged: ((CGSize) -> Void)? = nil,
+        onDragEnded: (() -> Void)? = nil
     ) {
         self.viewModel = viewModel
-        self.onDragHeaderChanged = onDragHeaderChanged
-        self.onDragHeaderEnded = onDragHeaderEnded
+        self.presentation = presentation
+        self.onDragChanged = onDragChanged
+        self.onDragEnded = onDragEnded
     }
 
-    public var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
+    private var hasText: Bool {
+        !viewModel.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
-        VStack(alignment: .leading, spacing: 0) {
-            headerBar(palette: palette)
-
-            if let problem = viewModel.problem {
-                Divider().overlay(palette.separator)
-                problemRow(problem, palette: palette)
-            } else if let warning = viewModel.hotKeyWarning {
-                Divider().overlay(palette.separator)
-                problemRow(ProblemBanner(message: warning, hint: nil), palette: palette)
+    var body: some View {
+        let bar = viewModel.bar
+        let isOpen = presentation.isOpen
+        VStack(spacing: 7) {
+            pill(bar)
+                .overlay(alignment: .topLeading) { closeButton.offset(x: -7, y: -7) }
+                .overlay(alignment: .topTrailing) { menuButton.offset(x: 7, y: -7) }
+                // It opens out of a dot and closes into one.
+                .frame(width: isOpen ? Self.pillWidth : 56)
+                .opacity(isOpen ? 1 : 0)
+            if let caption = bar.caption, isOpen {
+                captionLabel(caption)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
             }
-
-            if hasActivityContent {
-                Divider().overlay(palette.separator)
-                activitySection(palette: palette)
-            }
-
-            Divider().overlay(palette.separator)
-            composerBar(palette: palette)
         }
-        .frame(width: Self.width)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(palette.panelSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 16, y: 6)
-    }
-
-    private var hasActivityContent: Bool {
-        viewModel.latestUserRequest != nil
-            || viewModel.latestAgentReply != nil
-            || viewModel.refusedNotice != nil
-            || !viewModel.earlierMessages.isEmpty
-    }
-
-    // MARK: - Header (Status line never truncates, one Stop button)
-
-    @ViewBuilder
-    private func headerBar(palette: SurfacePalette) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            statusIndicator(palette: palette)
-                .padding(.top, 5)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(viewModel.statusLine)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("panel-status-line")
-
-                if let reason = viewModel.takeoverReasonLine {
-                    Text(reason)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let heldLine = viewModel.heldActionLine {
-                    Text(heldLine)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 2)
-
-            if viewModel.capturingMicrophone {
-                MicrophoneLevelBars(viewModel: viewModel)
-                    .padding(.top, 3)
-                    .accessibilityHidden(true)
-            }
-
-            HStack(spacing: 6) {
-                if viewModel.sessionState == .humanControl {
-                    Button {
-                        viewModel.resumeTask()
-                    } label: {
-                        Text(Strings.Panel.resume)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(palette.primaryText)
-                            .padding(.horizontal, 9)
-                            .frame(height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(palette.subtleFill)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Strings.Panel.resume)
-                }
-
-                if viewModel.isTaskRunning {
-                    Button {
-                        viewModel.stopTask()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 9, weight: .bold))
-                            Text(Strings.Panel.stop)
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 9)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(palette.danger)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Strings.Panel.stop)
-                }
-
-                Button {
-                    viewModel.minimisePanel()
-                } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(palette.subtleFill)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(Strings.Panel.minimise)
-                .accessibilityLabel(Strings.Panel.minimise)
-
-                menuControl(palette: palette)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(Self.margin)
+        .frame(width: Self.width, alignment: .top)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 4)
-                .onChanged { value in
-                    onDragHeaderChanged?(value.translation)
-                }
-                .onEnded { _ in
-                    onDragHeaderEnded?()
-                }
-        )
+        .onHover { isHovered = $0 }
+        .animation(motion(.easeOut(duration: 0.18)), value: bar.caption)
+        .environment(\.colorScheme, .dark)
     }
 
-    @ViewBuilder
-    private func menuControl(palette: SurfacePalette) -> some View {
-        let icon = Image(systemName: "ellipsis")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(palette.secondaryText)
-            .frame(width: 24, height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(palette.subtleFill)
-            )
-
-        if isStaticPreviewRender {
-            icon
-                .accessibilityLabel(Strings.Panel.menu)
-        } else {
-            Button {
-                menuAnchor.open(PanelMenu.make(for: viewModel))
-            } label: {
-                icon
-            }
-            .buttonStyle(.plain)
-            .background(MenuAnchorView(anchor: menuAnchor))
-            .help(Strings.Panel.menu)
-            .accessibilityLabel(Strings.Panel.menu)
-        }
+    private func motion(_ animation: Animation) -> Animation? {
+        reduceMotion || isStaticPreviewRender ? nil : animation
     }
 
-    @ViewBuilder
-    private func statusIndicator(palette: SurfacePalette) -> some View {
-        let dotColor: Color = {
-            switch viewModel.sessionState {
-            case .idle:
-                return palette.secondaryText.opacity(0.6)
-            case .listening:
-                return palette.success
-            case .executing:
-                return Color.accentColor
-            case .humanControl, .awaitingConfirmation:
-                return palette.warning
+    // MARK: - Pill
+
+    private func pill(_ bar: BarState) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.pillHeight / 2, style: .continuous)
+        let isKey = activeState == .key
+        return HStack(spacing: 8) {
+            // Lit whenever the screen or the microphone is being recorded.
+            if viewModel.capturingScreen || viewModel.capturingMicrophone {
+                Circle()
+                    .fill(BarStyle.red)
+                    .frame(width: 7, height: 7)
+                    .help(recorded)
+                    .accessibilityLabel(recorded)
+                    .transition(.scale.combined(with: .opacity))
             }
-        }()
-
-        Circle()
-            .fill(dotColor)
-            .frame(width: 8, height: 8)
-            .accessibilityHidden(true)
-    }
-
-    // MARK: - Activity (Not a chat window: dimmed latest request, plain latest reply, Earlier disclosure)
-
-    @ViewBuilder
-    private func activitySection(palette: SurfacePalette) -> some View {
-        let earlier = viewModel.earlierMessages
-
-        VStack(alignment: .leading, spacing: 6) {
-            if !earlier.isEmpty {
-                Button {
-                    viewModel.isEarlierExpanded.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: viewModel.isEarlierExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(Strings.Panel.earlierCount(earlier.count))
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(palette.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Strings.Panel.earlierCount(earlier.count))
-
-                if viewModel.isEarlierExpanded {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(earlier.suffix(6)) { item in
-                            Text(item.text)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(item.speaker == .user ? palette.secondaryText : palette.primaryText.opacity(0.85))
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(.leading, 10)
-                    .padding(.vertical, 4)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(palette.separator)
-                            .frame(width: 2)
-                    }
-                }
-            }
-
-            if let request = viewModel.latestUserRequest {
-                Text(request.text)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let reply = viewModel.latestAgentReply {
-                Text(reply.text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let refused = viewModel.refusedNotice, !refused.isEmpty {
-                HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.secondaryText)
-                        .padding(.top, 2)
-                        .accessibilityHidden(true)
-                    Text(refused)
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(palette.subtleFill)
-                )
-                .accessibilityIdentifier("panel-refused-notice")
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-    }
-
-    @ViewBuilder
-    private func problemRow(_ banner: ProblemBanner, palette: SurfacePalette) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(palette.warning)
-                .padding(.top, 1)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(banner.message)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let hint = banner.hint, !hint.isEmpty {
-                    Text(hint)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
-                viewModel.dismissProblem()
-                viewModel.hotKeyWarning = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.secondaryText)
-                    .frame(width: 20, height: 20)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Strings.Panel.dismissProblem)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(palette.warning.opacity(colorScheme == .dark ? 0.14 : 0.10))
-    }
-
-    // MARK: - Composer
-
-    @ViewBuilder
-    private func composerBar(palette: SurfacePalette) -> some View {
-        let canSend = !viewModel.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-
-        HStack(alignment: .bottom, spacing: 8) {
             InstructionTextField(
                 text: $viewModel.draftText,
-                placeholder: Strings.Panel.inputPlaceholder,
+                hint: bar.hint,
+                isHintStrong: bar.mode != .idle && bar.mode != .listening,
                 isFocusAllowed: viewModel.canPanelKeepFocus,
                 onSend: { viewModel.submitDraft() },
                 onEscape: { viewModel.escape() },
                 onToggleVoice: { viewModel.toggleMicrophone() }
             )
-
-            Button {
-                viewModel.toggleMicrophone()
-            } label: {
-                Image(systemName: viewModel.capturingMicrophone ? "mic.fill" : "mic")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(viewModel.capturingMicrophone ? Color.white : palette.primaryText)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(viewModel.capturingMicrophone ? Color.accentColor : palette.subtleFill)
-                    )
+            if bar.mode == .listening || bar.mode == .working {
+                BarDots(viewModel: viewModel, mode: bar.mode).transition(.opacity)
             }
-            .buttonStyle(.plain)
-            .help(viewModel.capturingMicrophone ? Strings.Panel.microphoneOn : Strings.Panel.microphoneOff)
-            .accessibilityLabel(viewModel.capturingMicrophone ? Strings.Panel.microphoneOn : Strings.Panel.microphoneOff)
-
-            Button {
-                viewModel.submitDraft()
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(canSend ? Color.white : palette.secondaryText)
-                    .frame(width: 32, height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(canSend ? Color.accentColor : palette.subtleFill)
-                    )
+            if bar.mode == .paused {
+                roundButton("stop.fill", label: Strings.Panel.stop, isFilled: false) { viewModel.stopTask() }
+                    .transition(.scale.combined(with: .opacity))
             }
-            .buttonStyle(.plain)
-            .disabled(!canSend)
-            .help(Strings.Panel.send)
-            .accessibilityLabel(Strings.Panel.send)
+            mainButton(bar.action(hasText: hasText))
         }
-        .padding(10)
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
+        .frame(minHeight: Self.pillHeight)
+        .background(shape.fill(BarStyle.surface))
+        .overlay(shape.strokeBorder(BarStyle.border(bar.mode, isKey: isKey), lineWidth: 1.25))
+        .background(BarGlow(isOn: bar.mode == .listening))
+        .clipShape(shape.inset(by: -12))
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+        .contentShape(shape)
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { onDragChanged?($0.translation) }
+                .onEnded { _ in onDragEnded?() }
+        )
+        .animation(motion(.easeOut(duration: 0.22)), value: bar.mode)
+        .animation(motion(.easeOut(duration: 0.16)), value: hasText)
+    }
+
+    private var recorded: String {
+        switch (viewModel.capturingScreen, viewModel.capturingMicrophone) {
+        case (true, true): Strings.MenuBar.capturingBoth
+        case (false, true): Strings.MenuBar.capturingMic
+        default: Strings.MenuBar.capturingScreen
+        }
+    }
+
+    private func mainButton(_ action: BarState.Action) -> some View {
+        let (symbol, label): (String, String) = switch action {
+        case .startMicrophone: ("mic", Strings.Panel.microphoneOff)
+        case .stopMicrophone: ("stop.fill", Strings.Panel.microphoneOn)
+        case .send: ("arrow.up", Strings.Panel.send)
+        case .stop: ("stop.fill", Strings.Panel.stop)
+        case .resume: ("play.fill", Strings.Panel.resume)
+        }
+        return roundButton(symbol, label: label, isFilled: action != .startMicrophone) {
+            switch action {
+            case .startMicrophone, .stopMicrophone: viewModel.toggleMicrophone()
+            case .send: viewModel.submitDraft()
+            case .stop: viewModel.stopTask()
+            case .resume: viewModel.resumeTask()
+            }
+        }
+    }
+
+    private func roundButton(
+        _ symbol: String, label: String, isFilled: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: symbol == "stop.fill" ? 11 : 14, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isFilled ? BarStyle.ink : Color.white)
+                .frame(width: 29, height: 29)
+                .background(Circle().fill(Color.white.opacity(isFilled ? 1 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    // MARK: - Corners
+
+    private var showsCorners: Bool {
+        presentation.isOpen && (isHovered || (activeState == .key && !viewModel.isTaskRunning))
+    }
+
+    private var closeButton: some View {
+        Button { viewModel.minimisePanel() } label: { cornerLabel("xmark") }
+            .buttonStyle(.plain)
+            .help(Strings.Panel.minimise)
+            .accessibilityLabel(Strings.Panel.minimise)
+            .cornerVisibility(showsCorners, motion(.easeOut(duration: 0.16)))
+    }
+
+    private var menuButton: some View {
+        Button { menuAnchor.open(PanelMenu.make(for: viewModel)) } label: { cornerLabel("ellipsis") }
+            .buttonStyle(.plain)
+            .background(MenuAnchorView(anchor: menuAnchor))
+            .help(Strings.Panel.menu)
+            .accessibilityLabel(Strings.Panel.menu)
+            .cornerVisibility(showsCorners, motion(.easeOut(duration: 0.16)))
+    }
+
+    private func cornerLabel(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 8.5, weight: .bold))
+            .foregroundStyle(Color.white)
+            .frame(width: 19, height: 19)
+            .background(Circle().fill(Color(white: 0.27)))
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+            .contentShape(Circle())
+    }
+
+    // MARK: - Label
+
+    private func captionLabel(_ caption: BarState.Caption) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(caption.text)
+                    .font(.system(size: caption.kind == .request ? 11.5 : 12.5))
+                    .foregroundStyle(Color.white.opacity(caption.kind == .request ? 0.74 : 1))
+                    // One line is enough to see that it was understood.
+                    .lineLimit(caption.kind == .request ? 1 : 5)
+                if let detail = caption.detail {
+                    Text(detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .lineLimit(5)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if caption.canBeDismissed {
+                Button {
+                    viewModel.dismissProblem()
+                    viewModel.hotKeyWarning = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Strings.Panel.dismissProblem)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(BarStyle.surface))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(caption.kind == .problem ? BarStyle.red.opacity(0.9) : Color.white.opacity(0.14), lineWidth: 1)
+        )
+        .frame(maxWidth: Self.pillWidth - 20)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bar-caption")
+    }
+}
+
+private extension View {
+    /// Out of sight, but still there for VoiceOver.
+    func cornerVisibility(_ isShown: Bool, _ animation: Animation?) -> some View {
+        opacity(isShown ? 1 : 0).allowsHitTesting(isShown).animation(animation, value: isShown)
     }
 }

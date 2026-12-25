@@ -32,15 +32,16 @@ pub const CLI_ASK_MISSING_TEXT: &str = "Provide an instruction after ask, for ex
 pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for usage.";
 
 // Panel header & controls
-pub const STATUS_READY: &str = "Ready";
-pub const STATUS_LISTENING: &str = "Listening";
+pub const HINT_IDLE: &str = "Ask FreeSky";
+pub const HINT_LISTENING: &str = "Talk or type";
 pub const STATUS_WORKING: &str = "Working";
 pub const STATUS_HUMAN_CONTROL: &str = "You have control";
 pub const STATUS_AWAITING_CONFIRMATION: &str = "Waiting for your answer";
 
-pub fn status_working(summary: &str) -> String {
-    let trimmed = summary.trim();
-    if trimmed.is_empty() { STATUS_WORKING.to_string() } else { format!("Working: {trimmed}") }
+/// "opening Files" becomes "Opening Files".
+pub fn working(summary: &str) -> String {
+    let mut letters = summary.trim().chars();
+    letters.next().map_or(STATUS_WORKING.into(), |first| first.to_uppercase().chain(letters).collect())
 }
 
 pub fn action_on_hold(summary: &str) -> String {
@@ -51,14 +52,8 @@ pub fn action_on_hold(summary: &str) -> String {
 pub const ON_HOLD_PAUSED: &str = "Paused while you use the desktop";
 
 pub fn status_human_control_resuming(secs: u32) -> String {
-    format!("You have control, resuming in {secs} s")
+    format!("You have control for {secs} s")
 }
-
-pub fn btn_earlier(count: usize) -> String {
-    format!("Earlier ({count})")
-}
-
-pub const BTN_HIDE_EARLIER: &str = "Hide earlier";
 
 pub const BTN_STOP: &str = "Stop";
 pub const BTN_RESUME: &str = "Resume";
@@ -80,10 +75,10 @@ pub const A11Y_MENU: &str = "Open menu";
 pub const A11Y_CAPTURE_PILL: &str = "Capture status indicator";
 pub const A11Y_CAPTURE_STOP: &str = "Stop capture and active task";
 
-pub const INPUT_PLACEHOLDER: &str = "Ask FreeSky to do something";
 pub const SPEAKER_USER: &str = "You";
 pub const SPEAKER_AGENT: &str = "FreeSky";
 
+pub const MENU_LAST_ANSWER: &str = "Show last answer";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
 pub const MENU_QUIT: &str = "Quit";
@@ -417,14 +412,13 @@ mod tests {
             CLI_NOT_RUNNING,
             CLI_ASK_MISSING_TEXT,
             CLI_UNKNOWN_COMMAND,
-            STATUS_READY,
-            STATUS_LISTENING,
+            HINT_IDLE,
+            HINT_LISTENING,
             STATUS_WORKING,
             STATUS_HUMAN_CONTROL,
             STATUS_AWAITING_CONFIRMATION,
             BTN_STOP,
             BTN_RESUME,
-            INPUT_PLACEHOLDER,
             GNOME_OVERLAY_NOTICE,
             CAPTURING_SCREEN,
             CAPTURING_MIC,
@@ -447,7 +441,6 @@ mod tests {
             DESKTOP_UNAVAILABLE_HINT,
             SHORTCUTS_UNAVAILABLE_HINT,
             ON_HOLD_PAUSED,
-            BTN_HIDE_EARLIER,
             MODELS_GET_KEY,
             MODELS_REFRESH_LIST,
             MODELS_LISTING,

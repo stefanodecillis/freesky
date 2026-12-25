@@ -14,9 +14,11 @@ on your own machine.
 - **Take over by touching the mouse.** It lets go at once and continues when you stop. On
   macOS it has a pointer of its own: you can work in one application while it works in
   another, and you take over by clicking or typing where it works.
+- **One small bar.** It says what is going on, and its round button does what makes sense now:
+  listen, send, stop, go on. Close it and FreeSky stops listening.
 - **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
   readable on whatever is behind them. It goes with your next request, with Escape, or when you
-  put FreeSky away.
+  close the bar. That something is done it does not tell you: you see it.
 - **It asks before it matters.** What you have asked for yourself is sent without another question.
   It asks if it wants to send or agree to anything else, and always before it buys or deletes for
   good. Passwords, security settings and administrator commands are off by default.
@@ -34,7 +36,7 @@ on your own machine.
 | | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
 |---|---|---|---|---|
 | See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
-| Highlights, arrows, notes and answers on screen | yes | yes | notes in the panel | built, not yet tried live |
+| Highlights, arrows, notes and answers on screen | yes | yes | notes below the bar | built, not yet tried live |
 | Pauses when you use the mouse | at once | at once | within about 0.3 s | at once, where it works |
 | Escape twice stops everything | with access to `/dev/input` | same | same | yes |
 | Stop shortcut | bind `freesky stop` | yes | yes | yes |

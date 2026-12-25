@@ -20,287 +20,155 @@ window.freesky-canvas-window {
     box-shadow: none;
 }
 
-/* Main floating command bar (margin lets elevation shadow fade cleanly) */
-.freesky-panel-card {
-    margin: 16px;
-    background-color: var(--window-bg-color);
-    color: var(--window-fg-color);
-    border-radius: 14px;
-    border: 1px solid color-mix(in srgb, var(--window-fg-color) 16%, transparent);
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22), 0 1px 4px rgba(0, 0, 0, 0.12);
-}
-
-.freesky-panel-header {
-    padding: 8px 8px 6px 10px;
-}
-
-.freesky-status-label {
-    font-weight: 600;
-    font-size: 0.88rem;
-    color: var(--window-fg-color);
-}
-
-.freesky-status-idle {
-    color: color-mix(in srgb, var(--window-fg-color) 72%, transparent);
-}
-
-.freesky-status-dot {
-    min-width: 8px;
-    min-height: 8px;
-    border-radius: 999px;
-    background-color: color-mix(in srgb, var(--window-fg-color) 36%, transparent);
-}
-
-.freesky-status-dot.active {
-    background-color: var(--accent-bg-color);
-}
-
-.freesky-status-dot.warning {
-    background-color: var(--warning-color);
-}
-
-.freesky-status-dot.listening {
-    background-color: var(--error-color);
-}
-
-/* Inline capture badge shown inside the open panel so only one Stop button is on screen */
-.freesky-inline-capture {
-    padding: 2px 7px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--error-color) 65%, transparent);
-    background-color: color-mix(in srgb, var(--error-color) 12%, transparent);
-    color: var(--window-fg-color);
-}
-
-.freesky-inline-dot {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 999px;
-    background-color: var(--error-color);
-}
-
-/* Compact stop and resume controls */
-button.freesky-stop-btn {
-    padding: 2px 8px;
-    min-height: 26px;
-    border-radius: 999px;
-    font-weight: 600;
-    font-size: 0.84rem;
-}
-
-button.freesky-resume-btn {
-    padding: 2px 9px;
-    min-height: 24px;
-    border-radius: 999px;
-    font-weight: 600;
-    font-size: 0.82rem;
-}
-
-button.freesky-icon-btn {
-    min-width: 26px;
-    min-height: 26px;
-    padding: 3px;
-    border-radius: 8px;
-}
-
-button.freesky-chip {
-    padding: 2px 9px;
-    min-height: 22px;
-    border-radius: 999px;
-    font-size: 0.80rem;
-    font-weight: 500;
-}
-
-/* Compact activity area (latest request, latest reply, hold/outcome row, Earlier toggle) */
-.freesky-activity-box {
-    border-top: 1px solid color-mix(in srgb, var(--window-fg-color) 10%, transparent);
-    padding: 7px 12px 8px 12px;
-}
-
-.freesky-latest-request {
-    font-size: 0.82rem;
-    color: color-mix(in srgb, var(--window-fg-color) 62%, transparent);
-}
-
-.freesky-latest-reply {
-    font-size: 0.90rem;
-    color: var(--window-fg-color);
-}
-
-button.freesky-earlier-btn {
-    padding: 1px 6px;
-    min-height: 20px;
-    font-size: 0.78rem;
-    color: color-mix(in srgb, var(--window-fg-color) 68%, transparent);
-}
-
-.freesky-earlier-box {
-    padding: 6px 8px;
-    border-radius: 8px;
-    background-color: color-mix(in srgb, var(--window-fg-color) 5%, transparent);
-}
-
-.freesky-earlier-user {
-    font-size: 0.80rem;
-    color: color-mix(in srgb, var(--window-fg-color) 62%, transparent);
-}
-
-.freesky-earlier-agent {
-    font-size: 0.84rem;
-    color: var(--window-fg-color);
-}
-
-.freesky-hold-strip {
-    padding: 6px 9px;
-    border-radius: 8px;
-    background-color: color-mix(in srgb, var(--warning-color) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning-color) 36%, transparent);
-}
-
-.freesky-action-strip {
-    padding: 6px 9px;
-    border-radius: 8px;
-    background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
-    border: 1px solid color-mix(in srgb, var(--window-fg-color) 16%, transparent);
-}
-
-.freesky-action-strip.failed {
-    background-color: color-mix(in srgb, var(--error-color) 12%, transparent);
-    border-color: color-mix(in srgb, var(--error-color) 38%, transparent);
-}
-
-/* Problem and GNOME fallback notices */
-.freesky-notice-banner {
-    margin: 0 10px 6px 10px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background-color: color-mix(in srgb, var(--warning-color) 14%, transparent);
-    border: 1px solid color-mix(in srgb, var(--warning-color) 40%, transparent);
-}
-
-.freesky-problem-banner {
-    margin: 0 10px 6px 10px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background-color: color-mix(in srgb, var(--error-color) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--error-color) 38%, transparent);
-}
-
-.freesky-note-row {
-    margin: 0 10px 6px 10px;
-    padding: 6px 8px;
-    border-radius: 8px;
-    background-color: var(--card-bg-color);
-    border: 1px solid color-mix(in srgb, var(--window-fg-color) 14%, transparent);
-}
-
-/* Compact composer bar */
-.freesky-composer-wrap {
-    padding: 4px 10px 10px 10px;
-}
-
-.freesky-composer-frame {
-    background-color: var(--view-bg-color);
-    border: 1px solid color-mix(in srgb, var(--window-fg-color) 18%, transparent);
-    border-radius: 10px;
-    padding: 4px 5px 4px 10px;
-}
-
-.freesky-composer-frame:focus-within {
-    border-color: var(--accent-color);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 26%, transparent);
-}
-
-.freesky-input-view,
-.freesky-input-view text {
-    background-color: transparent;
-    color: var(--window-fg-color);
-    font-size: 0.94rem;
-}
-
-scrolledwindow.freesky-input-scroll,
-scrolledwindow.freesky-input-scroll > scrollbar.vertical,
-scrolledwindow.freesky-input-scroll > scrollbar.vertical slider {
-    min-height: 0;
-}
-
-.freesky-placeholder {
-    color: color-mix(in srgb, var(--window-fg-color) 52%, transparent);
-    font-size: 0.94rem;
-}
-
-togglebutton.freesky-mic-btn {
-    min-width: 30px;
+/* The bar: dark in both themes, because it lies on whatever the user is looking at. */
+.bar {
+    min-width: 278px;
     min-height: 30px;
-    padding: 4px;
-    border-radius: 8px;
+    padding: 4px 5px 4px 14px;
+    border-radius: 21px;
+    color: #ffffff;
+    background-color: rgba(28, 28, 32, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+    transition: min-width 230ms cubic-bezier(0.2, 0.9, 0.3, 1.1), opacity 180ms ease-out,
+        border-color 220ms ease-out, box-shadow 220ms ease-out;
+}
+.bar > * { transition: opacity 160ms ease-out 60ms; }
+/* It opens out of a dot and closes into one. */
+.closed .bar { min-width: 14px; opacity: 0; }
+.closed .bar > * { opacity: 0; transition-delay: 0ms; }
+.bar:focus-within { border-color: rgba(167, 139, 250, 0.75); }
+.bar.working { border-color: rgba(167, 139, 250, 0.55); }
+.bar.listening {
+    border-color: #a78bfa;
+    animation: bar-listens 1700ms ease-in-out infinite alternate;
+}
+.bar.paused, .bar.asking { border-color: #f0b040; }
+@keyframes bar-listens {
+    from { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 0 0 rgba(167, 139, 250, 0.30); }
+    to { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 8px 2px rgba(167, 139, 250, 0.45); }
 }
 
-togglebutton.freesky-mic-btn:checked {
-    background-color: var(--error-color);
-    color: var(--destructive-fg-color);
-}
+.bar-live { min-width: 7px; min-height: 7px; border-radius: 999px; background-color: #ff6159; }
+.bar-input, .bar-input text { background: transparent; color: #ffffff; caret-color: #c4a5ff; font-size: 14px; }
+scrolledwindow.bar-scroll,
+scrolledwindow.bar-scroll > scrollbar.vertical,
+scrolledwindow.bar-scroll > scrollbar.vertical slider { min-height: 0; background: transparent; }
+.bar-hint { font-size: 14px; color: rgba(255, 255, 255, 0.66); }
+.bar.working .bar-hint, .bar.paused .bar-hint, .bar.asking .bar-hint { color: #ffffff; }
+.bar-hint.new-a { animation: bar-hint-a 200ms ease-out; }
+.bar-hint.new-b { animation: bar-hint-b 200ms ease-out; }
+@keyframes bar-hint-a { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes bar-hint-b { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.bar-dots { color: #c4a5ff; }
 
-button.freesky-send-btn {
-    min-width: 30px;
-    min-height: 30px;
-    padding: 4px;
-    border-radius: 8px;
+button.bar-button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+    color: #ffffff;
+    background: transparent;
+    -gtk-icon-size: 15px;
+    transition: background-color 180ms ease-out, color 180ms ease-out;
 }
+button.bar-button:hover { background-color: rgba(255, 255, 255, 0.14); }
+button.bar-button.filled { background-color: #ffffff; color: #1c1c20; }
+button.bar-button.filled:hover { background-color: #e6e0fb; }
 
-progressbar.freesky-mic-meter trough {
-    min-height: 3px;
-    border-radius: 2px;
-    background-color: color-mix(in srgb, var(--window-fg-color) 14%, transparent);
+.bar-corner, .bar-corner > button {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    -gtk-icon-size: 10px;
 }
-
-progressbar.freesky-mic-meter progress {
-    min-height: 3px;
-    border-radius: 2px;
-    background-color: var(--error-color);
+button.bar-corner, .bar-corner > button {
+    color: #ffffff;
+    background: rgb(66, 66, 72);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: none;
 }
+button.bar-corner:hover, .bar-corner > button:hover { background: rgb(96, 96, 104); }
+.bar-corner { opacity: 0; transition: opacity 160ms ease-out 80ms; }
+.bar-top:hover .bar-corner, .bar-top:focus-within .bar-corner, .bar-corner:focus-within { opacity: 1; }
+.bar-top.closed .bar-corner { opacity: 0; }
 
-/* Floating capture indicator pill (shown only when panel is minimised and capture is active) */
+/* What there is to say, in a label below. */
+.bar-caption {
+    margin: 7px 24px 8px 24px;
+    padding: 5px 11px;
+    border-radius: 13px;
+    color: #ffffff;
+    background-color: rgba(28, 28, 32, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.bar-caption-text { font-size: 13px; }
+.bar-caption-detail { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.bar-caption.request .bar-caption-text { font-size: 12px; color: rgba(255, 255, 255, 0.74); }
+.bar-caption.problem { border-color: #ff7b72; }
+button.bar-caption-close {
+    min-width: 18px;
+    min-height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    color: #ffffff;
+    background: transparent;
+    box-shadow: none;
+    -gtk-icon-size: 10px;
+}
+button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
+
+/* While the bar is put away and something is still being recorded */
 .freesky-capture-pill {
     margin: 10px;
-    background-color: var(--window-bg-color);
-    color: var(--window-fg-color);
+    padding: 3px 4px 3px 12px;
     border-radius: 999px;
-    border: 1.5px solid var(--error-color);
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.20);
-    padding: 3px 6px 3px 12px;
+    color: #ffffff;
+    background-color: rgba(28, 28, 32, 0.96);
+    border: 1px solid #ff6159;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
-
-.freesky-live-dot {
-    min-width: 9px;
-    min-height: 9px;
-    border-radius: 999px;
-    background-color: var(--error-color);
-}
-
-.freesky-capture-label {
-    font-size: 0.85rem;
-    font-weight: 600;
-}
-
+.freesky-capture-pill button { color: #ffffff; background: transparent; }
+.freesky-live-dot { min-width: 7px; min-height: 7px; border-radius: 999px; background-color: #ff6159; }
+.freesky-capture-label { font-size: 13px; }
 button.freesky-capture-stop {
     padding: 2px 10px;
     min-height: 22px;
     border-radius: 999px;
-    font-size: 0.8rem;
+    font-size: 12px;
     font-weight: 600;
+    color: #1c1c20;
+    background: #ffffff;
 }
 
-/* Confirmation card (impossible to miss) */
+/* A question before something that matters: hangs from the bar */
 .freesky-confirm-card {
     margin: 22px;
-    background-color: var(--window-bg-color);
-    color: var(--window-fg-color);
-    border-radius: 16px;
-    border: 1.5px solid var(--warning-color);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.30), 0 2px 6px rgba(0, 0, 0, 0.16);
-    padding: 18px 20px;
+    padding: 14px 16px;
+    border-radius: 18px;
+    color: #ffffff;
+    background-color: rgba(28, 28, 32, 0.97);
+    border: 1.5px solid #f0b040;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.40);
+    animation: confirm-in 220ms cubic-bezier(0.2, 0.9, 0.3, 1.1);
 }
+@keyframes confirm-in { from { opacity: 0; transform: translateY(-10px) scale(0.96); } to { opacity: 1; transform: none; } }
+.freesky-confirm-card button {
+    min-height: 24px;
+    padding: 3px 14px;
+    border-radius: 999px;
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: none;
+    font-size: 13px;
+    font-weight: 600;
+}
+.freesky-confirm-card button:hover { background: rgba(255, 255, 255, 0.22); }
+.freesky-confirm-card button.suggested-action { color: #1c1c20; background: #ffffff; border-color: #ffffff; }
 
 /* Written on the desktop, on a haze that is drawn. */
 .freesky-canvas {
@@ -342,34 +210,11 @@ button.freesky-capture-stop {
 }
 .canvas-actions button:hover { background: rgba(255, 255, 255, 0.22); }
 
-.freesky-confirm-card.high-risk {
-    border-color: var(--error-color);
-}
-
-.freesky-risk-badge {
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.82rem;
-    font-weight: 700;
-    background-color: color-mix(in srgb, var(--warning-color) 18%, transparent);
-    color: var(--window-fg-color);
-    border: 1px solid color-mix(in srgb, var(--warning-color) 50%, transparent);
-}
-
-.freesky-risk-badge.high-risk {
-    background-color: color-mix(in srgb, var(--error-color) 18%, transparent);
-    border-color: color-mix(in srgb, var(--error-color) 55%, transparent);
-}
-
-.freesky-confirm-message {
-    font-size: 1.02rem;
-    font-weight: 600;
-}
-
-.freesky-confirm-sub {
-    font-size: 0.88rem;
-    color: color-mix(in srgb, var(--window-fg-color) 74%, transparent);
-}
+.freesky-confirm-card.high-risk { border-color: #ff6159; }
+.freesky-risk-badge { font-size: 12px; font-weight: 600; color: #f0b040; }
+.freesky-risk-badge.high-risk { color: #ff7b72; }
+.freesky-confirm-message { font-size: 15px; font-weight: 600; }
+.freesky-confirm-sub { font-size: 12.5px; color: rgba(255, 255, 255, 0.76); }
 
 /* Overlay note close button */
 button.freesky-overlay-close {
@@ -413,8 +258,9 @@ button.freesky-overlay-close:hover {
 }
 
 /* Clear visible focus outline on every interactive control */
-.freesky-panel-card button:focus-visible,
-.freesky-panel-card togglebutton:focus-visible,
+button.bar-button:focus-visible,
+button.bar-corner:focus-visible,
+.bar-corner > button:focus-visible,
 .freesky-confirm-card button:focus-visible,
 .canvas-actions button:focus-visible,
 .freesky-capture-pill button:focus-visible,

@@ -6,90 +6,52 @@ import SwiftUI
 /// - Shift+Return inserts a newline
 /// - Escape clears what is written on the desktop, then minimises when idle
 /// - Command+D toggles voice and typing
-public struct InstructionTextField: View {
+struct InstructionTextField: View {
     @Binding var text: String
-    let placeholder: String
+    /// Shown while there is no text: what one can do here, or what is going on.
+    let hint: String
+    let isHintStrong: Bool
     let isFocusAllowed: Bool
     let onSend: () -> Void
     let onEscape: () -> Void
     let onToggleVoice: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
-    public init(
-        text: Binding<String>,
-        placeholder: String,
-        isFocusAllowed: Bool,
-        onSend: @escaping () -> Void,
-        onEscape: @escaping () -> Void,
-        onToggleVoice: @escaping () -> Void
-    ) {
-        self._text = text
-        self.placeholder = placeholder
-        self.isFocusAllowed = isFocusAllowed
-        self.onSend = onSend
-        self.onEscape = onEscape
-        self.onToggleVoice = onToggleVoice
-    }
-
-    public var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
-        Group {
-            if isStaticPreviewRender {
-                staticPreviewBody(palette: palette)
-            } else {
-                ZStack(alignment: .topLeading) {
-                    if text.isEmpty {
-                        Text(placeholder)
-                            .font(.system(size: 13))
-                            .foregroundStyle(palette.secondaryText)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 7)
-                            .allowsHitTesting(false)
-                    }
-                    LiveInstructionTextView(
-                        text: $text,
-                        isFocusAllowed: isFocusAllowed,
-                        onSend: onSend,
-                        onEscape: onEscape,
-                        onToggleVoice: onToggleVoice
-                    )
-                    .frame(minHeight: 30, maxHeight: 82)
-                }
-            }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.inputSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Strings.Panel.inputPlaceholder)
-    }
-
-    @ViewBuilder
-    private func staticPreviewBody(palette: SurfacePalette) -> some View {
-        HStack(alignment: .top, spacing: 0) {
+    var body: some View {
+        ZStack(alignment: .leading) {
             if text.isEmpty {
-                Text(placeholder)
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.secondaryText)
-            } else {
-                Text(text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(hint)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.white.opacity(isHintStrong ? 1 : 0.62))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(hint)
+                    .allowsHitTesting(false)
+                    .id(hint)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
             }
-            Spacer(minLength: 0)
+            if isStaticPreviewRender {
+                Text(text).font(.system(size: 14)).foregroundStyle(Color.white).fixedSize(horizontal: false, vertical: true)
+            } else {
+                LiveInstructionTextView(
+                    text: $text,
+                    isFocusAllowed: isFocusAllowed,
+                    onSend: onSend,
+                    onEscape: onEscape,
+                    onToggleVoice: onToggleVoice
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 22, maxHeight: 90)
+            }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .frame(minHeight: 32, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .animation(reduceMotion || isStaticPreviewRender ? nil : .easeOut(duration: 0.2), value: hint)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Strings.Panel.inputLabel)
+        .accessibilityValue(text.isEmpty ? hint : text)
     }
 }
 
@@ -117,15 +79,17 @@ private struct LiveInstructionTextView: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = NSFont.systemFont(ofSize: 13)
-        textView.textColor = .labelColor
-        textView.insertionPointColor = .controlAccentColor
-        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.font = NSFont.systemFont(ofSize: 14)
+        textView.textColor = .white
+        textView.insertionPointColor = NSColor(BarStyle.lightViolet)
+        textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.setAccessibilityLabel(Strings.Panel.inputPlaceholder)
+        // The hint begins where the text will.
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.setAccessibilityLabel(Strings.Panel.inputLabel)
         textView.string = text
         applyCallbacks(to: textView, coordinator: context.coordinator)
 
@@ -143,6 +107,18 @@ private struct LiveInstructionTextView: NSViewRepresentable {
         if !isFocusAllowed, textView.window?.firstResponder === textView {
             textView.window?.makeFirstResponder(nil)
         }
+    }
+
+    /// As high as its text, up to the limit, and from there on it scrolls.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0,
+              let textView = nsView.documentView as? NSTextView,
+              let container = textView.textContainer, let layout = textView.layoutManager
+        else { return nil }
+        container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        let height = layout.usedRect(for: container).height + 2 * textView.textContainerInset.height
+        return CGSize(width: width, height: min(90, max(22, ceil(height))))
     }
 
     private func applyCallbacks(to textView: FreeSkyNSTextView, coordinator: Coordinator) {

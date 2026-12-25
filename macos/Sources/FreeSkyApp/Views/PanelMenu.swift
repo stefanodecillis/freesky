@@ -21,13 +21,15 @@ enum PanelMenu {
     static func make(for viewModel: AppViewModel) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ run: @escaping @MainActor () -> Void) {
+        @discardableResult
+        func add(_ title: String, to other: NSMenu? = nil, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
             let action = Action(run)
             let item = NSMenuItem(title: title, action: #selector(Action.choose), keyEquivalent: "")
             item.target = action
             // The target alone would not be kept.
             item.representedObject = action
-            menu.addItem(item)
+            (other ?? menu).addItem(item)
+            return item
         }
 
         if viewModel.sessionState == .executing {
@@ -35,11 +37,19 @@ enum PanelMenu {
         } else if viewModel.sessionState == .humanControl {
             add(Strings.Panel.resume) { viewModel.resumeTask() }
         }
-        if viewModel.panelCorner == .topRight {
-            add(Strings.Panel.moveToTopLeft) { viewModel.setCorner(.topLeft) }
-        } else {
-            add(Strings.Panel.moveToTopRight) { viewModel.setCorner(.topRight) }
+        if viewModel.lastAnswer != nil {
+            add(Strings.Panel.showLastAnswer) { viewModel.showLastAnswer() }
         }
+        let places = NSMenu()
+        for (title, corner) in [
+            (Strings.Panel.left, TopCorner.topLeft), (Strings.Panel.centre, .topCentre), (Strings.Panel.right, .topRight),
+        ] {
+            let item = add(title, to: places) { viewModel.setCorner(corner) }
+            item.state = viewModel.panelCorner == corner ? .on : .off
+        }
+        let position = NSMenuItem(title: Strings.Panel.position, action: nil, keyEquivalent: "")
+        position.submenu = places
+        menu.addItem(position)
         menu.addItem(.separator())
         add(Strings.Panel.openSettings) { viewModel.onShowSettings?() }
         add(Strings.Panel.openFirstRun) { viewModel.onShowFirstRun?() }
@@ -80,28 +90,5 @@ struct MenuAnchorView: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         anchor.view = view
-    }
-}
-
-/// A view of its own, because the level changes many times a second and nothing else should be
-/// drawn again for it.
-struct MicrophoneLevelBars: View {
-    let viewModel: AppViewModel
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let level = viewModel.microphoneLevel
-        let clamped = CGFloat(max(0.08, min(1.0, level)))
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { index in
-                let scale: CGFloat = index == 1 ? 1.0 : 0.65
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: 2.5, height: max(4, 13 * clamped * scale))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level)
-            }
-        }
-        .frame(height: 14)
     }
 }
