@@ -208,13 +208,44 @@ public protocol AXNodeReading: Sendable {
     associatedtype NodeID: Hashable & Sendable
 
     func hitTest(at point: Point, timeout: TimeInterval) -> NodeID?
-    /// True for the content of a page in Chrome and everything built on it. See `AccessibilityLookup.settledHit`.
+    /// True for the content of a page in Chrome and everything built on it, and for an application that
+    /// has only just been woken. See `AccessibilityLookup.settledHit`.
     func answersFromMemory(_ node: NodeID, timeout: TimeInterval) -> Bool
     func focusedNode(timeout: TimeInterval) -> NodeID?
     func readSnapshot(of node: NodeID, timeout: TimeInterval) -> AXNodeSnapshot<NodeID>?
     func readStaticTextValue(of node: NodeID, timeout: TimeInterval) -> String?
     func readLabelText(of node: NodeID, timeout: TimeInterval) -> String?
     func readLinkedLabelElements(of node: NodeID, timeout: TimeInterval) -> [NodeID]
+}
+
+/// Chrome, and what is built on it, offers the content of its pages only once something asks the way a
+/// screen reader does. Until then a page is one area without a name, and nothing in it can be judged.
+final class PageWaker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var awake: Set<Int32> = []
+    private let ask: @Sendable (Int32) -> Void
+
+    init(ask: @escaping @Sendable (Int32) -> Void = PageWaker.askLikeAScreenReader) {
+        self.ask = ask
+    }
+
+    /// True the first time for an application: what it says right now may still be from before.
+    @discardableResult
+    func wake(_ pid: Int32) -> Bool {
+        guard lock.withLock({ awake.insert(pid).inserted }) else { return false }
+        ask(pid)
+        return true
+    }
+
+    /// Chrome listens for the role of the application itself, Electron for an attribute of its own.
+    /// Other applications answer the first and refuse the second.
+    private static let askLikeAScreenReader: @Sendable (Int32) -> Void = { pid in
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.02)
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
 }
 
 /// Performs fast, single-deadline Accessibility lookups (default 45 ms inside the core's 50 ms cap),
@@ -613,6 +644,8 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
     /// The application that gets the keys.
     private let keyboardPID: @Sendable () -> Int32?
 
+    let waker = PageWaker()
+
     init(keyboardPID: @escaping @Sendable () -> Int32?) {
         self.keyboardPID = keyboardPID
     }
@@ -628,6 +661,8 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
     }
 
     func answersFromMemory(_ node: AXElementRef, timeout: TimeInterval) -> Bool {
+        var pid: pid_t = 0
+        if AXUIElementGetPid(node.element, &pid) == .success, waker.wake(pid) { return true }
         AXUIElementSetMessagingTimeout(node.element, Float(timeout))
         var id: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(node.element, "ChromeAXNodeId" as CFString, &id)
@@ -861,6 +896,8 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
 
         guard let frontApp = keyboardApp() else { return nil }
+        // Asked before every step, so a page has long been awake when it is clicked.
+        reader.waker.wake(frontApp.pid)
 
         let remaining1 = deadline - ProcessInfo.processInfo.systemUptime
         guard remaining1 >= AccessibilityLookup.minCallTimeout else {

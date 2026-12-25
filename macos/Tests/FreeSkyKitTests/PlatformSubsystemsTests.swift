@@ -1133,6 +1133,16 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertEqual(native.looks, 1)
     }
 
+    func testEveryApplicationIsWokenOnce() {
+        final class Asked: @unchecked Sendable { var pids: [Int32] = [] }
+        let asked = Asked()
+        let waker = PageWaker { asked.pids.append($0) }
+        XCTAssertTrue(waker.wake(7), "What it answers now may be from before")
+        XCTAssertFalse(waker.wake(7))
+        XCTAssertTrue(waker.wake(8))
+        XCTAssertEqual(asked.pids, [7, 8])
+    }
+
     func testAccessibilityLookupBatchedClimbingAndSingleDeadline() throws {
         final class FakeClock: @unchecked Sendable {
             private let lock = NSLock()
