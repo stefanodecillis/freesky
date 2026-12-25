@@ -295,7 +295,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 Provider(id: "ollama", style: .openaiChat, baseUrl: "http://localhost:11434/v1", keyless: true),
             ]
         )
-        let vm = AppViewModel(core: DemoCore(initialConfig: config, stepDelayNanoseconds: 0))
+        let vm = AppViewModel(core: DemoCore(initialConfig: config, stepDelayNanoseconds: 0), loginItem: FakeLoginItem())
         vm.apply(.configChanged(config: config))
         vm.apply(.keyStatus(provider: "anthropic", present: true))
         vm.apply(.keyStatus(provider: "openai", present: false))

@@ -137,13 +137,40 @@ struct ControlSettingsView: View {
 
                     Divider().overlay(palette.separator)
 
-                    Toggle(Strings.Settings.Control.launchAtLogin, isOn: Binding(
-                        get: { viewModel.config.general.launchAtLogin },
-                        set: { next in viewModel.updateConfig { $0.general.launchAtLogin = next } }
-                    ))
-                    .font(.system(size: 13, weight: .medium))
+                    launchAtLogin(palette: palette)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func launchAtLogin(palette: SurfacePalette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(Strings.Settings.Control.launchAtLogin, isOn: Binding(
+                get: { viewModel.loginItemStatus != .off },
+                set: { next in viewModel.setOpenAtLogin(next) }
+            ))
+            .font(.system(size: 13, weight: .medium))
+            .disabled(!viewModel.canOpenAtLogin)
+
+            if let note = launchAtLoginNote {
+                Text(note)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(Strings.Settings.Control.openLoginItems) { viewModel.openLoginItemSettings() }
+                    .controlSize(.small)
+            }
+        }
+        .onAppear { viewModel.refreshLoginItem() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            viewModel.refreshLoginItem()
+        }
+    }
+
+    private var launchAtLoginNote: String? {
+        if viewModel.loginItemFailed { return Strings.Settings.Control.launchAtLoginFailed }
+        if viewModel.loginItemStatus == .needsApproval { return Strings.Settings.Control.launchAtLoginNeedsApproval }
+        return nil
     }
 }

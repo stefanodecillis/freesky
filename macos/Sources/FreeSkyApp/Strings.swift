@@ -173,6 +173,11 @@ public enum Strings {
             public static let resumeHint = "Touching the mouse or keyboard pauses the agent immediately."
             public static let maxTurns = "Maximum steps per task"
             public static let launchAtLogin = "Open FreeSky at login"
+            public static let launchAtLoginNeedsApproval =
+                "macOS does not allow it yet. Switch FreeSky on in System Settings, General, Login Items."
+            public static let launchAtLoginFailed =
+                "macOS did not accept the change. You can add or remove FreeSky in System Settings, General, Login Items."
+            public static let openLoginItems = "Open Login Items..."
         }
 
         public enum Voice {

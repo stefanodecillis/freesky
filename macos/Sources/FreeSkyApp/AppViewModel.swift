@@ -179,6 +179,8 @@ public final class AppViewModel {
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
+    public private(set) var loginItemStatus: LoginItemStatus = .off
+    public private(set) var loginItemFailed: Bool = false
 
     /// Preserved across minimising the panel and stopping tasks.
     public var draftText: String = ""
@@ -204,6 +206,7 @@ public final class AppViewModel {
 
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
+    private let loginItem: (any LoginItemControlling)?
     private let isInputControlPermitted: @Sendable () -> Bool
     private let clock: @Sendable () -> TimeInterval
     private var hasReceivedInitialConfig = false
@@ -215,11 +218,13 @@ public final class AppViewModel {
     public init(
         core: any FreeSkyCore,
         takeover: (any TakeoverControlling)? = nil,
+        loginItem: (any LoginItemControlling)? = nil,
         isInputControlPermitted: @escaping @Sendable () -> Bool = { false },
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.core = core
         self.takeover = takeover
+        self.loginItem = loginItem
         self.isInputControlPermitted = isInputControlPermitted
         self.clock = clock
     }
@@ -616,6 +621,34 @@ public final class AppViewModel {
         mutate(&next)
         config = next
         _ = core.send(.setConfig(config: next))
+    }
+
+    /// False in the demo and outside an application bundle, where there is nothing to open at login.
+    public var canOpenAtLogin: Bool { loginItem != nil }
+
+    /// The owner can change it in System Settings too, so ask again whenever it is about to be seen.
+    public func refreshLoginItem() {
+        guard let loginItem else { return }
+        let status = loginItem.status
+        if status != loginItemStatus { loginItemFailed = false }
+        loginItemStatus = status
+    }
+
+    public func setOpenAtLogin(_ enabled: Bool) {
+        guard let loginItem else { return }
+        // Trying to switch on what the owner switched off in System Settings throws too, so what
+        // counts is not the error but what macOS says afterwards.
+        try? loginItem.setEnabled(enabled)
+        loginItemStatus = loginItem.status
+        loginItemFailed = enabled ? loginItemStatus == .off : loginItemStatus != .off
+        let opens = loginItemStatus == .on
+        if config.general.launchAtLogin != opens {
+            updateConfig { $0.general.launchAtLogin = opens }
+        }
+    }
+
+    public func openLoginItemSettings() {
+        loginItem?.openSystemSettings()
     }
 
     public func setKey(provider: String, key: String?) {

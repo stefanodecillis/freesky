@@ -3,6 +3,23 @@ import XCTest
 @testable import FreeSkyKit
 
 @MainActor
+final class FakeLoginItem: LoginItemControlling {
+    struct Refused: Error {}
+    var status: LoginItemStatus = .off
+    /// What macOS makes of being asked; nil refuses.
+    var answer: LoginItemStatus? = .on
+    private(set) var requests: [Bool] = []
+
+    func setEnabled(_ enabled: Bool) throws {
+        requests.append(enabled)
+        guard let answer else { throw Refused() }
+        status = enabled ? answer : .off
+    }
+
+    func openSystemSettings() {}
+}
+
+@MainActor
 final class AppViewModelTests: XCTestCase {
     private final class RecordingCore: FreeSkyCore, @unchecked Sendable {
         let events: AsyncStream<Event>
@@ -208,6 +225,8 @@ final class AppViewModelTests: XCTestCase {
             Strings.Settings.savesImmediately,
             Strings.Settings.lockedWhileWorking,
             Strings.Settings.Control.keepFocusHint,
+            Strings.Settings.Control.launchAtLoginNeedsApproval,
+            Strings.Settings.Control.launchAtLoginFailed,
             Strings.Settings.Privacy.localOnlyNote,
             Strings.Settings.Shortcuts.doubleEscapeNote,
             Strings.FirstRun.modelSubtitle,
@@ -439,6 +458,55 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.areProtectedSettingsLocked)
         vm.apply(.state(state: .idle))
         XCTAssertFalse(vm.areProtectedSettingsLocked)
+    }
+
+    func testOpenAtLoginShowsWhatMacOSSaysAndNotWhatTheFileSays() {
+        let core = RecordingCore()
+        let login = FakeLoginItem()
+        let vm = AppViewModel(core: core, loginItem: login)
+
+        // A setting left over from before never switches anything on by itself.
+        var old = Config()
+        old.general.launchAtLogin = true
+        vm.apply(.configChanged(config: old))
+        vm.refreshLoginItem()
+        XCTAssertEqual(vm.loginItemStatus, .off)
+        XCTAssertEqual(login.requests, [])
+
+        vm.setOpenAtLogin(true)
+        XCTAssertEqual(login.requests, [true])
+        XCTAssertEqual(vm.loginItemStatus, .on)
+        XCTAssertFalse(vm.loginItemFailed)
+        XCTAssertTrue(vm.config.general.launchAtLogin)
+
+        // Switched off in System Settings meanwhile.
+        login.status = .needsApproval
+        vm.refreshLoginItem()
+        XCTAssertEqual(vm.loginItemStatus, .needsApproval)
+
+        vm.setOpenAtLogin(false)
+        XCTAssertEqual(vm.loginItemStatus, .off)
+        XCTAssertFalse(vm.loginItemFailed)
+        XCTAssertFalse(vm.config.general.launchAtLogin)
+    }
+
+    func testOpenAtLoginThatMacOSRefusesStaysOffAndSaysSo() {
+        let login = FakeLoginItem()
+        let vm = AppViewModel(core: RecordingCore(), loginItem: login)
+
+        login.answer = nil
+        vm.setOpenAtLogin(true)
+        XCTAssertEqual(vm.loginItemStatus, .off)
+        XCTAssertTrue(vm.loginItemFailed)
+        XCTAssertFalse(vm.config.general.launchAtLogin)
+
+        // It throws as well when the owner has to allow it first, but then the note says what to do.
+        login.status = .needsApproval
+        vm.setOpenAtLogin(true)
+        XCTAssertEqual(vm.loginItemStatus, .needsApproval)
+        XCTAssertFalse(vm.loginItemFailed)
+
+        XCTAssertFalse(AppViewModel(core: RecordingCore()).canOpenAtLogin)
     }
 
     func testActionRefusedMessageShownVerbatimAndClearedOnNextStep() {

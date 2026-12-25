@@ -138,6 +138,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let vm = AppViewModel(
             core: activeCore,
             takeover: coordinator,
+            loginItem: CommandLine.arguments.contains("--demo") ? nil : SystemLoginItem(),
             isInputControlPermitted: checkInputGranted
         )
         vmBox.vm = vm
