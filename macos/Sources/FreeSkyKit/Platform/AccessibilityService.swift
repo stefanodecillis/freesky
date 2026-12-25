@@ -50,8 +50,10 @@ public enum AccessibilityRoleMapper {
             return "list"
         case "AXTable", "AXOutline":
             return "table"
-        case "AXRow", "AXCell":
-            return "item"
+        case "AXRow":
+            return "row"
+        case "AXCell":
+            return "cell"
         case "AXWindow":
             return "window"
         case "AXSheet", "AXDialog":
@@ -71,11 +73,36 @@ public enum AccessibilityRoleMapper {
         }
     }
 
-    public static func isActionableRole(_ neutralRole: String) -> Bool {
+    /// Interactive controls that can be pressed or activated when the pointer lands on an inner
+    /// text or image node inside them.
+    public static func isPressableRole(_ neutralRole: String) -> Bool {
         switch neutralRole {
-        case "button", "text_field", "text_area", "password_field", "search_field",
-             "link", "menu_item", "checkbox", "radio_button", "switch", "slider",
-             "combo_box", "tab", "disclosure", "item":
+        case "button", "link", "menu_item", "checkbox", "radio_button", "switch",
+             "tab", "row", "cell", "list_item", "tree_item", "disclosure", "combo_box":
+            return true
+        default:
+            return false
+        }
+    }
+
+    public static func isActionableRole(_ neutralRole: String) -> Bool {
+        if isPressableRole(neutralRole) {
+            return true
+        }
+        switch neutralRole {
+        case "text_field", "text_area", "password_field", "search_field", "slider":
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Container boundaries that ancestor climbing must not cross.
+    public static func isClimbBoundary(_ neutralRole: String) -> Bool {
+        switch neutralRole {
+        case "window", "dialog", "application", "scroll_area", "web_area",
+             "toolbar", "menu", "menu_bar", "sheet", "popover", "split_group",
+             "table", "list", "outline":
             return true
         default:
             return false
@@ -131,6 +158,265 @@ public enum AccessibilityNameResolver {
     }
 }
 
+/// Snapshot of a single Accessibility node fetched in one batched IPC call.
+public struct AXNodeSnapshot<NodeID: Hashable & Sendable>: Equatable, Sendable {
+    public let id: NodeID
+    public let role: String?
+    public let subrole: String?
+    public let title: String?
+    public let description: String?
+    public let placeholder: String?
+    public let help: String?
+    public let bounds: Rect?
+    public let focused: Bool
+    public let enabled: Bool
+    public let parentID: NodeID?
+    public let titleElementID: NodeID?
+
+    public init(
+        id: NodeID,
+        role: String? = nil,
+        subrole: String? = nil,
+        title: String? = nil,
+        description: String? = nil,
+        placeholder: String? = nil,
+        help: String? = nil,
+        bounds: Rect? = nil,
+        focused: Bool = false,
+        enabled: Bool = true,
+        parentID: NodeID? = nil,
+        titleElementID: NodeID? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.subrole = subrole
+        self.title = title
+        self.description = description
+        self.placeholder = placeholder
+        self.help = help
+        self.bounds = bounds
+        self.focused = focused
+        self.enabled = enabled
+        self.parentID = parentID
+        self.titleElementID = titleElementID
+    }
+}
+
+/// Abstract Accessibility node reader so batched attribute reads, ancestor climbing, and single-deadline
+/// budgeting can be tested deterministically without invoking macOS Accessibility APIs.
+public protocol AXNodeReading: Sendable {
+    associatedtype NodeID: Hashable & Sendable
+
+    func hitTest(at point: Point, timeout: TimeInterval) -> NodeID?
+    func focusedNode(timeout: TimeInterval) -> NodeID?
+    func readSnapshot(of node: NodeID, timeout: TimeInterval) -> AXNodeSnapshot<NodeID>?
+    func readStaticTextValue(of node: NodeID, timeout: TimeInterval) -> String?
+    func readLabelText(of node: NodeID, timeout: TimeInterval) -> String?
+    func readLinkedLabelElements(of node: NodeID, timeout: TimeInterval) -> [NodeID]
+}
+
+/// Performs fast, single-deadline Accessibility lookups (default 45 ms inside the core's 50 ms cap),
+/// fetching attributes in a single batch per node and climbing from inner text/images to the nearest
+/// pressable control.
+public enum AccessibilityLookup {
+    public static let defaultBudget: TimeInterval = 0.045
+    public static let minCallTimeout: TimeInterval = 0.003
+    public static let maxClimbDepth = 8
+
+    public static func elementAt<R: AXNodeReading>(
+        _ point: Point,
+        reader: R,
+        budget: TimeInterval = defaultBudget,
+        clock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) -> Element? {
+        let deadline = clock() + budget
+        guard let hitTimeout = remainingBudget(until: deadline, clock: clock),
+              let hitID = reader.hitTest(at: point, timeout: hitTimeout) else {
+            return nil
+        }
+        guard let snapTimeout = remainingBudget(until: deadline, clock: clock),
+              let hitSnap = reader.readSnapshot(of: hitID, timeout: snapTimeout) else {
+            return nil
+        }
+
+        let hitElement = buildElement(
+            from: hitSnap,
+            reader: reader,
+            deadline: deadline,
+            clock: clock,
+            fallbackName: nil
+        )
+        var bestElement = hitElement
+        var innerText: String? = hitElement.name.isEmpty ? nil : hitElement.name
+
+        // Already an interactive control or a container boundary: no climbing needed.
+        if AccessibilityRoleMapper.isActionableRole(hitElement.role)
+            || AccessibilityRoleMapper.isClimbBoundary(hitElement.role) {
+            return bestElement
+        }
+
+        // Climb from inner text/image/group up to the nearest pressable ancestor within the
+        // remaining lookup deadline. If the deadline expires mid-climb, return the best answer so far.
+        var visited: Set<R.NodeID> = [hitID]
+        var nextParent = hitSnap.parentID
+        var steps = 0
+
+        while let parentID = nextParent, steps < maxClimbDepth {
+            guard !visited.contains(parentID) else { break }
+            visited.insert(parentID)
+            steps += 1
+
+            guard let parentTimeout = remainingBudget(until: deadline, clock: clock),
+                  let parentSnap = reader.readSnapshot(of: parentID, timeout: parentTimeout) else {
+                break
+            }
+
+            let parentRole = AccessibilityRoleMapper.map(role: parentSnap.role, subrole: parentSnap.subrole)
+            if AccessibilityRoleMapper.isClimbBoundary(parentRole) {
+                break
+            }
+
+            if AccessibilityRoleMapper.isPressableRole(parentRole)
+                || AccessibilityRoleMapper.isActionableRole(parentRole) {
+                let ancestor = buildElement(
+                    from: parentSnap,
+                    reader: reader,
+                    deadline: deadline,
+                    clock: clock,
+                    fallbackName: innerText,
+                    fallbackBounds: bestElement.bounds
+                )
+                bestElement = ancestor
+                break
+            }
+
+            // Capture any non-empty label on an intermediate wrapper if the leaf had no text.
+            if innerText == nil {
+                let wrapperName = AccessibilityNameResolver.resolve(
+                    title: parentSnap.title,
+                    description: parentSnap.description,
+                    linkedLabel: nil,
+                    placeholder: parentSnap.placeholder,
+                    help: parentSnap.help
+                )
+                if !wrapperName.isEmpty {
+                    innerText = wrapperName
+                }
+            }
+
+            nextParent = parentSnap.parentID
+        }
+
+        return bestElement
+    }
+
+    public static func focusedElement<R: AXNodeReading>(
+        reader: R,
+        budget: TimeInterval = defaultBudget,
+        clock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) -> Element? {
+        let deadline = clock() + budget
+        guard let focusTimeout = remainingBudget(until: deadline, clock: clock),
+              let focusedID = reader.focusedNode(timeout: focusTimeout),
+              let snapTimeout = remainingBudget(until: deadline, clock: clock),
+              let snap = reader.readSnapshot(of: focusedID, timeout: snapTimeout) else {
+            return nil
+        }
+        return buildElement(from: snap, reader: reader, deadline: deadline, clock: clock, fallbackName: nil)
+    }
+
+    static func buildElement<R: AXNodeReading>(
+        from snap: AXNodeSnapshot<R.NodeID>,
+        reader: R,
+        deadline: TimeInterval,
+        clock: @Sendable () -> TimeInterval,
+        fallbackName: String?,
+        fallbackBounds: Rect? = nil
+    ) -> Element {
+        let neutralRole = AccessibilityRoleMapper.map(role: snap.role, subrole: snap.subrole)
+        let isPassword = neutralRole == "password_field"
+
+        // First try attributes already fetched in the single batched IPC call.
+        var resolvedName = AccessibilityNameResolver.resolve(
+            title: snap.title,
+            description: snap.description,
+            linkedLabel: nil,
+            placeholder: snap.placeholder,
+            help: snap.help,
+            staticValue: nil,
+            isPasswordField: isPassword
+        )
+
+        // For static text nodes whose text lives in AXValue (never on password fields), fetch it
+        // only when needed and while budget remains.
+        if resolvedName.isEmpty && !isPassword && neutralRole == "text" {
+            if let timeout = remainingBudget(until: deadline, clock: clock),
+               let staticValue = reader.readStaticTextValue(of: snap.id, timeout: timeout) {
+                resolvedName = AccessibilityNameResolver.resolve(
+                    title: nil,
+                    description: nil,
+                    linkedLabel: nil,
+                    staticValue: staticValue,
+                    isPasswordField: false
+                )
+            }
+        }
+
+        // If still unnamed, check the linked title UI element (already fetched in the batch).
+        if resolvedName.isEmpty, let titleEl = snap.titleElementID {
+            if let timeout = remainingBudget(until: deadline, clock: clock),
+               let label = reader.readLabelText(of: titleEl, timeout: timeout) {
+                resolvedName = AccessibilityNameResolver.resolve(
+                    title: nil,
+                    description: nil,
+                    linkedLabel: label,
+                    isPasswordField: isPassword
+                )
+            }
+        }
+
+        // Fall back to inner text from the clicked child when the pressable control itself has none.
+        if resolvedName.isEmpty, let fallback = fallbackName?.trimmingCharacters(in: .whitespacesAndNewlines), !fallback.isEmpty {
+            resolvedName = fallback
+        }
+
+        // Last resort: AXLinkedUIElements on actionable controls only, if still empty and budget remains.
+        if resolvedName.isEmpty,
+           AccessibilityRoleMapper.isActionableRole(neutralRole),
+           let listTimeout = remainingBudget(until: deadline, clock: clock) {
+            for linkedID in reader.readLinkedLabelElements(of: snap.id, timeout: listTimeout) {
+                guard let labelTimeout = remainingBudget(until: deadline, clock: clock) else { break }
+                if let label = reader.readLabelText(of: linkedID, timeout: labelTimeout) {
+                    let candidate = AccessibilityNameResolver.resolve(
+                        title: nil,
+                        description: nil,
+                        linkedLabel: label,
+                        isPasswordField: isPassword
+                    )
+                    if !candidate.isEmpty {
+                        resolvedName = candidate
+                        break
+                    }
+                }
+            }
+        }
+
+        return Element(
+            role: neutralRole,
+            name: resolvedName,
+            bounds: snap.bounds ?? fallbackBounds,
+            focused: snap.focused,
+            enabled: snap.enabled
+        )
+    }
+
+    private static func remainingBudget(until deadline: TimeInterval, clock: @Sendable () -> TimeInterval) -> TimeInterval? {
+        let remaining = deadline - clock()
+        guard remaining >= minCallTimeout else { return nil }
+        return remaining
+    }
+}
+
 public protocol AccessibilityBackend: Sendable {
     func activeWindow() async -> WindowInfo?
     func elementAt(_ point: Point) async -> Element?
@@ -138,18 +424,219 @@ public protocol AccessibilityBackend: Sendable {
     func elements(limit: Int) async -> [Element]
 }
 
+/// Hashable, Sendable wrapper around `AXUIElement` using CoreFoundation identity.
+private struct AXElementRef: Hashable, @unchecked Sendable {
+    let element: AXUIElement
+
+    static func == (lhs: AXElementRef, rhs: AXElementRef) -> Bool {
+        CFEqual(lhs.element, rhs.element)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(CFHash(element))
+    }
+}
+
+/// Real macOS `AXNodeReading` adapter using `AXUIElementCopyMultipleAttributeValues` so all
+/// standard attributes are retrieved in a single IPC call per node. Compiled here; never invoked in unit tests.
+private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
+    private static let snapshotAttributeNames: [String] = [
+        kAXRoleAttribute,
+        kAXSubroleAttribute,
+        kAXTitleAttribute,
+        kAXDescriptionAttribute,
+        "AXPlaceholderValue",
+        kAXHelpAttribute,
+        kAXPositionAttribute,
+        kAXSizeAttribute,
+        kAXFocusedAttribute,
+        kAXEnabledAttribute,
+        kAXParentAttribute,
+        kAXTitleUIElementAttribute,
+    ]
+
+    private static let labelAttributeNames: [String] = [
+        kAXValueAttribute,
+        kAXTitleAttribute,
+        kAXDescriptionAttribute,
+    ]
+
+    func hitTest(at point: Point, timeout: TimeInterval) -> AXElementRef? {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
+        var hit: AXUIElement?
+        let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit)
+        guard status == .success, let hit else { return nil }
+        return AXElementRef(element: hit)
+    }
+
+    func focusedNode(timeout: TimeInterval) -> AXElementRef? {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
+        guard let focused = copyElementAttribute(systemWide, attribute: kAXFocusedUIElementAttribute) else {
+            return nil
+        }
+        return AXElementRef(element: focused)
+    }
+
+    func readSnapshot(of node: AXElementRef, timeout: TimeInterval) -> AXNodeSnapshot<AXElementRef>? {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        let names = Self.snapshotAttributeNames as CFArray
+        var rawValues: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            node.element,
+            names,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &rawValues
+        )
+        guard status == .success, let values = rawValues as? [AnyObject], values.count == Self.snapshotAttributeNames.count else {
+            return nil
+        }
+
+        let role = values[0] as? String
+        let subrole = values[1] as? String
+        let title = values[2] as? String
+        let description = values[3] as? String
+        let placeholder = values[4] as? String
+        let help = values[5] as? String
+        let bounds = extractBounds(positionValue: values[6], sizeValue: values[7])
+        let focused = (values[8] as? NSNumber)?.boolValue ?? false
+        let enabled = (values[9] as? NSNumber)?.boolValue ?? true
+        let parent = extractElement(values[10]).map(AXElementRef.init)
+        let titleElement = extractElement(values[11]).map(AXElementRef.init)
+
+        return AXNodeSnapshot(
+            id: node,
+            role: role,
+            subrole: subrole,
+            title: title,
+            description: description,
+            placeholder: placeholder,
+            help: help,
+            bounds: bounds,
+            focused: focused,
+            enabled: enabled,
+            parentID: parent,
+            titleElementID: titleElement
+        )
+    }
+
+    func readStaticTextValue(of node: AXElementRef, timeout: TimeInterval) -> String? {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node.element, kAXValueAttribute as CFString, &value) == .success else {
+            return nil
+        }
+        return value as? String
+    }
+
+    func readLabelText(of node: AXElementRef, timeout: TimeInterval) -> String? {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        let names = Self.labelAttributeNames as CFArray
+        var rawValues: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            node.element,
+            names,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &rawValues
+        )
+        guard status == .success, let values = rawValues as? [AnyObject] else { return nil }
+        for item in values {
+            if let text = item as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text
+            }
+        }
+        return nil
+    }
+
+    func readLinkedLabelElements(of node: AXElementRef, timeout: TimeInterval) -> [AXElementRef] {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node.element, kAXLinkedUIElementsAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement] else {
+            return []
+        }
+        return array.map(AXElementRef.init)
+    }
+
+    func copyElementAttribute(_ ax: AXUIElement, attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, attribute as CFString, &value) == .success,
+              let cfValue = value else {
+            return nil
+        }
+        return extractElement(cfValue)
+    }
+
+    func copyElementArrayAttribute(_ ax: AXUIElement, attribute: String) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, attribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement] else {
+            return []
+        }
+        return array
+    }
+
+    func copyWindowTitleAndBounds(_ window: AXUIElement, timeout: TimeInterval) -> (title: String, bounds: Rect?) {
+        AXUIElementSetMessagingTimeout(window, Float(timeout))
+        let names = [kAXTitleAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        var rawValues: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            window,
+            names,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &rawValues
+        )
+        guard status == .success, let values = rawValues as? [AnyObject], values.count == 3 else {
+            return ("", nil)
+        }
+        let title = values[0] as? String ?? ""
+        let bounds = extractBounds(positionValue: values[1], sizeValue: values[2])
+        return (title, bounds)
+    }
+
+    private func extractElement(_ value: CFTypeRef) -> AXUIElement? {
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private func extractBounds(positionValue: AnyObject, sizeValue: AnyObject) -> Rect? {
+        guard CFGetTypeID(positionValue) == AXValueGetTypeID(),
+              CFGetTypeID(sizeValue) == AXValueGetTypeID() else {
+            return nil
+        }
+        let posAX = positionValue as! AXValue
+        let sizeAX = sizeValue as! AXValue
+        guard AXValueGetType(posAX) == .cgPoint,
+              AXValueGetType(sizeAX) == .cgSize else {
+            return nil
+        }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(posAX, .cgPoint, &point),
+              AXValueGetValue(sizeAX, .cgSize, &size) else {
+            return nil
+        }
+        return Rect(x: Double(point.x), y: Double(point.y), w: Double(size.width), h: Double(size.height))
+    }
+}
+
 /// Real macOS Accessibility (AXUIElement) implementation. Compiled here; never invoked in unit tests.
 public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked Sendable {
     /// Kept safely below `LOOKUP_TIMEOUT` (50 ms) in `crates/freesky-ffi/src/host.rs`.
-    public static let fastLookupTimeoutSeconds: Float = 0.035
-    private static let treeTraversalElementTimeoutSeconds: Float = 0.05
+    public static let fastLookupBudgetSeconds: TimeInterval = AccessibilityLookup.defaultBudget
+    private static let treeTraversalElementTimeoutSeconds: TimeInterval = 0.045
     private static let maxTreeTraversalWallTime: TimeInterval = 2.5
     private static let maxTreeDepth = 16
+
+    private let reader = SystemAXNodeReader()
 
     public init() {}
 
     public func activeWindow() async -> WindowInfo? {
         guard AXIsProcessTrusted() else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
+
         let frontApp = await MainActor.run { () -> (pid: pid_t, bundleID: String, name: String)? in
             guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
             return (
@@ -160,43 +647,38 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         }
         guard let frontApp else { return nil }
 
+        let remaining1 = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining1 >= AccessibilityLookup.minCallTimeout else {
+            return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: "", bounds: nil)
+        }
+
         let appElement = AXUIElementCreateApplication(frontApp.pid)
-        AXUIElementSetMessagingTimeout(appElement, Self.fastLookupTimeoutSeconds)
+        AXUIElementSetMessagingTimeout(appElement, Float(remaining1))
 
         let windowElement: AXUIElement? =
-            copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
-            ?? copyElementAttribute(appElement, attribute: kAXMainWindowAttribute)
+            reader.copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
+            ?? reader.copyElementAttribute(appElement, attribute: kAXMainWindowAttribute)
 
         guard let windowElement else {
             return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: "", bounds: nil)
         }
-        AXUIElementSetMessagingTimeout(windowElement, Self.fastLookupTimeoutSeconds)
-        let title = copyStringAttribute(windowElement, attribute: kAXTitleAttribute) ?? ""
-        let bounds = copyBounds(windowElement)
+
+        let remaining2 = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining2 >= AccessibilityLookup.minCallTimeout else {
+            return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: "", bounds: nil)
+        }
+        let (title, bounds) = reader.copyWindowTitleAndBounds(windowElement, timeout: remaining2)
         return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: title, bounds: bounds)
     }
 
     public func elementAt(_ point: Point) async -> Element? {
         guard AXIsProcessTrusted() else { return nil }
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, Self.fastLookupTimeoutSeconds)
-
-        var hit: AXUIElement?
-        let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit)
-        guard status == .success, let hit else { return nil }
-        AXUIElementSetMessagingTimeout(hit, Self.fastLookupTimeoutSeconds)
-        return buildElement(hit, timeout: Self.fastLookupTimeoutSeconds)
+        return AccessibilityLookup.elementAt(point, reader: reader, budget: Self.fastLookupBudgetSeconds)
     }
 
     public func focusedElement() async -> Element? {
         guard AXIsProcessTrusted() else { return nil }
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, Self.fastLookupTimeoutSeconds)
-        guard let focused = copyElementAttribute(systemWide, attribute: kAXFocusedUIElementAttribute) else {
-            return nil
-        }
-        AXUIElementSetMessagingTimeout(focused, Self.fastLookupTimeoutSeconds)
-        return buildElement(focused, timeout: Self.fastLookupTimeoutSeconds)
+        return AccessibilityLookup.focusedElement(reader: reader, budget: Self.fastLookupBudgetSeconds)
     }
 
     public func elements(limit: Int) async -> [Element] {
@@ -205,9 +687,9 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         guard let frontPID else { return [] }
 
         let appElement = AXUIElementCreateApplication(frontPID)
-        AXUIElementSetMessagingTimeout(appElement, Self.treeTraversalElementTimeoutSeconds)
-        guard let root = copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
-            ?? copyElementAttribute(appElement, attribute: kAXMainWindowAttribute) else {
+        AXUIElementSetMessagingTimeout(appElement, Float(Self.treeTraversalElementTimeoutSeconds))
+        guard let root = reader.copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
+            ?? reader.copyElementAttribute(appElement, attribute: kAXMainWindowAttribute) else {
             return []
         }
 
@@ -217,14 +699,24 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         var head = 0
 
         while head < queue.count, collected.count < limit {
-            if ProcessInfo.processInfo.systemUptime >= deadline {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now >= deadline {
                 break
             }
             let (current, depth) = queue[head]
             head += 1
-            AXUIElementSetMessagingTimeout(current, Self.treeTraversalElementTimeoutSeconds)
+            let stepTimeout = min(Self.treeTraversalElementTimeoutSeconds, max(0.005, deadline - now))
 
-            if depth > 0, let mapped = buildElement(current, timeout: Self.treeTraversalElementTimeoutSeconds) {
+            if depth > 0,
+               let snap = reader.readSnapshot(of: AXElementRef(element: current), timeout: stepTimeout) {
+                let nodeDeadline = min(deadline, ProcessInfo.processInfo.systemUptime + stepTimeout)
+                let mapped = AccessibilityLookup.buildElement(
+                    from: snap,
+                    reader: reader,
+                    deadline: nodeDeadline,
+                    clock: { ProcessInfo.processInfo.systemUptime },
+                    fallbackName: nil
+                )
                 let isVisible = mapped.bounds.map { $0.w > 0 && $0.h > 0 } ?? false
                 if isVisible && AccessibilityRoleMapper.isActionableRole(mapped.role) {
                     collected.append(mapped)
@@ -235,132 +727,12 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
             }
 
             guard depth < Self.maxTreeDepth else { continue }
-            for child in copyElementArrayAttribute(current, attribute: kAXChildrenAttribute) {
+            AXUIElementSetMessagingTimeout(current, Float(stepTimeout))
+            for child in reader.copyElementArrayAttribute(current, attribute: kAXChildrenAttribute) {
                 queue.append((child, depth + 1))
             }
         }
 
         return collected
-    }
-
-    private func buildElement(_ ax: AXUIElement, timeout: Float) -> Element? {
-        let rawRole = copyStringAttribute(ax, attribute: kAXRoleAttribute)
-        let rawSubrole = copyStringAttribute(ax, attribute: kAXSubroleAttribute)
-        let neutralRole = AccessibilityRoleMapper.map(role: rawRole, subrole: rawSubrole)
-        let isPassword = neutralRole == "password_field"
-
-        let title = copyStringAttribute(ax, attribute: kAXTitleAttribute)
-        let description = copyStringAttribute(ax, attribute: kAXDescriptionAttribute)
-        let linkedLabel = copyLinkedLabel(ax, timeout: timeout)
-        let placeholder = copyStringAttribute(ax, attribute: "AXPlaceholderValue")
-        let help = copyStringAttribute(ax, attribute: kAXHelpAttribute)
-
-        // Never inspect kAXValueAttribute on password fields so secrets are never read.
-        let staticValue: String? = (!isPassword && neutralRole == "text")
-            ? copyStringAttribute(ax, attribute: kAXValueAttribute)
-            : nil
-
-        let name = AccessibilityNameResolver.resolve(
-            title: title,
-            description: description,
-            linkedLabel: linkedLabel,
-            placeholder: placeholder,
-            help: help,
-            staticValue: staticValue,
-            isPasswordField: isPassword
-        )
-
-        let bounds = copyBounds(ax)
-        let focused = copyBoolAttribute(ax, attribute: kAXFocusedAttribute) ?? false
-        let enabled = copyBoolAttribute(ax, attribute: kAXEnabledAttribute) ?? true
-
-        return Element(
-            role: neutralRole,
-            name: name,
-            bounds: bounds,
-            focused: focused,
-            enabled: enabled
-        )
-    }
-
-    private func copyLinkedLabel(_ ax: AXUIElement, timeout: Float) -> String? {
-        if let labelElement = copyElementAttribute(ax, attribute: kAXTitleUIElementAttribute) {
-            AXUIElementSetMessagingTimeout(labelElement, timeout)
-            if let text = readableLabelText(from: labelElement) {
-                return text
-            }
-        }
-        for linked in copyElementArrayAttribute(ax, attribute: kAXLinkedUIElementsAttribute) {
-            AXUIElementSetMessagingTimeout(linked, timeout)
-            if let text = readableLabelText(from: linked) {
-                return text
-            }
-        }
-        return nil
-    }
-
-    private func readableLabelText(from element: AXUIElement) -> String? {
-        if let text = copyStringAttribute(element, attribute: kAXValueAttribute)
-            ?? copyStringAttribute(element, attribute: kAXTitleAttribute)
-            ?? copyStringAttribute(element, attribute: kAXDescriptionAttribute),
-           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return text
-        }
-        return nil
-    }
-
-    private func copyStringAttribute(_ ax: AXUIElement, attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as? String
-    }
-
-    private func copyBoolAttribute(_ ax: AXUIElement, attribute: String) -> Bool? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return (value as? NSNumber)?.boolValue
-    }
-
-    private func copyElementAttribute(_ ax: AXUIElement, attribute: String) -> AXUIElement? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, attribute as CFString, &value) == .success,
-              let cfValue = value,
-              CFGetTypeID(cfValue) == AXUIElementGetTypeID() else {
-            return nil
-        }
-        return (cfValue as! AXUIElement)
-    }
-
-    private func copyElementArrayAttribute(_ ax: AXUIElement, attribute: String) -> [AXUIElement] {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, attribute as CFString, &value) == .success,
-              let array = value as? [AXUIElement] else {
-            return []
-        }
-        return array
-    }
-
-    private func copyBounds(_ ax: AXUIElement) -> Rect? {
-        var posRef: CFTypeRef?
-        var sizeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, kAXPositionAttribute as CFString, &posRef) == .success,
-              AXUIElementCopyAttributeValue(ax, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posVal = posRef,
-              let sizeVal = sizeRef,
-              CFGetTypeID(posVal) == AXValueGetTypeID(),
-              CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
-            return nil
-        }
-        var point = CGPoint.zero
-        var size = CGSize.zero
-        guard AXValueGetValue(posVal as! AXValue, .cgPoint, &point),
-              AXValueGetValue(sizeVal as! AXValue, .cgSize, &size) else {
-            return nil
-        }
-        return Rect(x: Double(point.x), y: Double(point.y), w: Double(size.width), h: Double(size.height))
     }
 }

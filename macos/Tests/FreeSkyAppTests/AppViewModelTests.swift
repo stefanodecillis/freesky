@@ -47,9 +47,16 @@ final class AppViewModelTests: XCTestCase {
         let core = RecordingCore()
         let vm = AppViewModel(core: core)
 
+        // In state `listening`, show "Listening" only when the microphone is on; otherwise "Ready".
         vm.apply(.state(state: .listening))
-        XCTAssertEqual(vm.statusLine, "Listening")
+        XCTAssertEqual(vm.statusLine, "Ready")
         XCTAssertFalse(vm.isTaskRunning)
+
+        vm.apply(.capturing(screen: true, microphone: true))
+        XCTAssertEqual(vm.statusLine, "Listening")
+
+        vm.apply(.capturing(screen: true, microphone: false))
+        XCTAssertEqual(vm.statusLine, "Ready")
 
         vm.apply(.state(state: .executing))
         vm.apply(.actionStarted(id: 1, action: .openApp(name: "Finder"), summary: "opening Finder"))
@@ -488,5 +495,30 @@ final class AppViewModelTests: XCTestCase {
         let withBlankLines = ConfirmationMessageParts.parse("Headline\r\n\r\nDetail line\n")
         XCTAssertEqual(withBlankLines.headline, "Headline")
         XCTAssertEqual(withBlankLines.details, ["Detail line"])
+    }
+
+    func testMemoryClearedNoticeOnlyShownOnMemoryClearedEvent() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        XCTAssertFalse(vm.memoryResetNoticeVisible)
+
+        // Requesting reset sends reset_memory without prematurely claiming success.
+        vm.resetMemory()
+        XCTAssertEqual(core.commands, [.resetMemory])
+        XCTAssertFalse(vm.memoryResetNoticeVisible)
+
+        // A failure arrives as a problem; "Memory has been cleared." must stay hidden.
+        vm.apply(.problem(message: "The memory could not be deleted: permission denied.", hint: nil))
+        XCTAssertFalse(vm.memoryResetNoticeVisible)
+        XCTAssertNotNil(vm.problem)
+
+        // Only the memory_cleared event shows the cleared notice.
+        vm.apply(.memoryCleared)
+        XCTAssertTrue(vm.memoryResetNoticeVisible)
+
+        // Starting another reset hides the old notice until confirmed again.
+        vm.resetMemory()
+        XCTAssertFalse(vm.memoryResetNoticeVisible)
     }
 }

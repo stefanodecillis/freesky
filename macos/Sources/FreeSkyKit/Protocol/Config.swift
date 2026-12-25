@@ -105,7 +105,8 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
         self.actionSpeed = actionSpeed
         self.modelSpeed = modelSpeed
         self.keepFocus = keepFocus
-        self.resumeAfterSecs = resumeAfterSecs
+        // Both 0 and nil represent "never resume automatically".
+        self.resumeAfterSecs = (resumeAfterSecs == 0) ? nil : resumeAfterSecs
         self.maxTurns = maxTurns
     }
 
@@ -124,7 +125,8 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
         modelSpeed = try container.decodeIfPresent(ModelSpeed.self, forKey: .modelSpeed) ?? defaults.modelSpeed
         keepFocus = try container.decodeIfPresent(Bool.self, forKey: .keepFocus) ?? defaults.keepFocus
         if container.contains(.resumeAfterSecs) {
-            resumeAfterSecs = try container.decodeIfPresent(UInt32.self, forKey: .resumeAfterSecs)
+            let decoded = try container.decodeIfPresent(UInt32.self, forKey: .resumeAfterSecs)
+            resumeAfterSecs = (decoded == 0) ? nil : decoded
         } else {
             resumeAfterSecs = defaults.resumeAfterSecs
         }
@@ -136,7 +138,8 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
         try container.encode(actionSpeed, forKey: .actionSpeed)
         try container.encode(modelSpeed, forKey: .modelSpeed)
         try container.encode(keepFocus, forKey: .keepFocus)
-        try container.encode(resumeAfterSecs, forKey: .resumeAfterSecs)
+        // Write 0 rather than null because TOML cannot store null.
+        try container.encode(resumeAfterSecs ?? 0, forKey: .resumeAfterSecs)
         try container.encode(maxTurns, forKey: .maxTurns)
     }
 }

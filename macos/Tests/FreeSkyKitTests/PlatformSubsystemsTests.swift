@@ -424,6 +424,8 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXLink", subrole: nil), "link")
         XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXMenuItem", subrole: nil), "menu_item")
         XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXCheckBox", subrole: nil), "checkbox")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXRow", subrole: nil), "row")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXCell", subrole: nil), "cell")
         XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXWebArea", subrole: nil), "web_area")
 
         XCTAssertEqual(
@@ -796,5 +798,378 @@ final class PlatformSubsystemsTests: XCTestCase {
         let gotShutdownReply = FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.shutdownReceivedStopCaptureReply }
         XCTAssertTrue(gotShutdownReply, "stop_capture reply must reach freesky_reply during freesky_shutdown")
         XCTAssertFalse(core.send(.activate), "Handle must be cleared after freesky_shutdown returns")
+    }
+
+    func testNativeCoreSerializesCaptureAndAudioRequestsWhileLookupsStayConcurrent() async throws {
+        final class RoutingHarness: @unchecked Sendable {
+            static let shared = RoutingHarness()
+            let lock = NSLock()
+            var host: FreeSkyHost?
+            var repliedIDs: Set<UInt64> = []
+            var onLookupReplied: (@Sendable () -> Void)?
+            var onAllReplied: (@Sendable () -> Void)?
+
+            func reset() {
+                lock.withLock {
+                    host = nil
+                    repliedIDs.removeAll()
+                    onLookupReplied = nil
+                    onAllReplied = nil
+                }
+            }
+        }
+
+        actor SlowHostBridge: HostPlatformBridge {
+            var captureLog: [String] = []
+            var audioLog: [String] = []
+            var captureActive = false
+            var audioActive = false
+            var elementAtCalls = 0
+
+            private var captureEntered: CheckedContinuation<Void, Never>?
+            private var captureRelease: CheckedContinuation<Void, Never>?
+            private var captureWaiting = false
+
+            private var audioEntered: CheckedContinuation<Void, Never>?
+            private var audioRelease: CheckedContinuation<Void, Never>?
+            private var audioWaiting = false
+
+            func waitForStartsEntered() async {
+                if !captureWaiting {
+                    await withCheckedContinuation { captureEntered = $0 }
+                }
+                if !audioWaiting {
+                    await withCheckedContinuation { audioEntered = $0 }
+                }
+            }
+
+            func releaseStarts() {
+                captureRelease?.resume()
+                captureRelease = nil
+                audioRelease?.resume()
+                audioRelease = nil
+            }
+
+            func handleRequest(_ request: HostRequest) async -> HostReplyPayload {
+                switch request {
+                case .startCapture:
+                    captureLog.append("start_begin")
+                    await withCheckedContinuation { cont in
+                        captureWaiting = true
+                        captureRelease = cont
+                        captureEntered?.resume()
+                        captureEntered = nil
+                    }
+                    captureActive = true
+                    captureLog.append("start_end")
+                    return .okNull
+
+                case .stopCapture:
+                    captureLog.append("stop_begin")
+                    captureActive = false
+                    captureLog.append("stop_end")
+                    return .okNull
+
+                case .startInput:
+                    audioLog.append("start_begin")
+                    await withCheckedContinuation { cont in
+                        audioWaiting = true
+                        audioRelease = cont
+                        audioEntered?.resume()
+                        audioEntered = nil
+                    }
+                    audioActive = true
+                    audioLog.append("start_end")
+                    return .okNull
+
+                case .stopInput:
+                    audioLog.append("stop_begin")
+                    audioActive = false
+                    audioLog.append("stop_end")
+                    return .okNull
+
+                case .elementAt:
+                    elementAtCalls += 1
+                    return .okOptional(Element(role: "button", name: "Send"))
+
+                default:
+                    return .okNull
+                }
+            }
+
+            nonisolated func performInput(_ event: InputEvent) -> InputDispatchStatus { .ok }
+            nonisolated func releaseAll() {}
+            nonisolated func playAudio(rate: UInt32, samples: [Int16]) {}
+        }
+
+        RoutingHarness.shared.reset()
+        let lookupExpectation = expectation(description: "element_at replies while capture/audio starts are blocked")
+        let allExpectation = expectation(description: "all 5 requests replied")
+        RoutingHarness.shared.lock.withLock {
+            RoutingHarness.shared.onLookupReplied = { lookupExpectation.fulfill() }
+            RoutingHarness.shared.onAllReplied = { allExpectation.fulfill() }
+        }
+        let bridge = SlowHostBridge()
+
+        let interface = FreeSkyCInterface(
+            start: { _, _, host in
+                RoutingHarness.shared.lock.withLock { RoutingHarness.shared.host = host }
+                return OpaquePointer(bitPattern: 0x5678)
+            },
+            shutdown: { _ in },
+            send: { _, _ in true },
+            reply: { _, id, _ in
+                let callbacks: ((@Sendable () -> Void)?, (@Sendable () -> Void)?) = RoutingHarness.shared.lock.withLock {
+                    RoutingHarness.shared.repliedIDs.insert(id)
+                    let lookupCB = (id == 5) ? RoutingHarness.shared.onLookupReplied : nil
+                    if id == 5 { RoutingHarness.shared.onLookupReplied = nil }
+                    let allCB = (RoutingHarness.shared.repliedIDs.count == 5) ? RoutingHarness.shared.onAllReplied : nil
+                    if RoutingHarness.shared.repliedIDs.count == 5 { RoutingHarness.shared.onAllReplied = nil }
+                    return (lookupCB, allCB)
+                }
+                callbacks.0?()
+                callbacks.1?()
+            },
+            emergencyStop: { _ in },
+            pushFrame: { _, _, _, _, _, _, _, _, _, _ in },
+            pushAudio: { _, _, _ in },
+            humanActivity: { _, _ in }
+        )
+
+        let core = try NativeCore(
+            configDir: "/tmp/freesky-order-test",
+            capabilities: .currentMacOS(),
+            host: bridge,
+            interface: interface
+        )
+        defer { core.shutdown() }
+
+        let host = try XCTUnwrap(RoutingHarness.shared.lock.withLock { RoutingHarness.shared.host })
+        // Enqueue start + stop back-to-back on both capture and audio, plus a lookup.
+        #"{"type":"start_capture","options":{"max_fps":30,"excluded_apps":[]}}"#.withCString {
+            host.request(host.context, 1, $0)
+        }
+        #"{"type":"stop_capture"}"#.withCString {
+            host.request(host.context, 2, $0)
+        }
+        #"{"type":"start_input","rate":16000}"#.withCString {
+            host.request(host.context, 3, $0)
+        }
+        #"{"type":"stop_input"}"#.withCString {
+            host.request(host.context, 4, $0)
+        }
+        #"{"type":"element_at","at":{"x":10,"y":20}}"#.withCString {
+            host.request(host.context, 5, $0)
+        }
+
+        await bridge.waitForStartsEntered()
+
+        // element_at must finish immediately without waiting for slow capture/audio starts.
+        await fulfillment(of: [lookupExpectation], timeout: 1.0)
+
+        // Neither stop_capture nor stop_input may have run before its start_* finished.
+        let captureBeforeRelease = await bridge.captureLog
+        let audioBeforeRelease = await bridge.audioLog
+        XCTAssertEqual(captureBeforeRelease, ["start_begin"])
+        XCTAssertEqual(audioBeforeRelease, ["start_begin"])
+
+        // Release both slow starts and confirm stops execute strictly afterwards.
+        await bridge.releaseStarts()
+        await fulfillment(of: [allExpectation], timeout: 2.0)
+
+        let finalCaptureLog = await bridge.captureLog
+        let finalAudioLog = await bridge.audioLog
+        let finalCaptureActive = await bridge.captureActive
+        let finalAudioActive = await bridge.audioActive
+        XCTAssertEqual(finalCaptureLog, ["start_begin", "start_end", "stop_begin", "stop_end"])
+        XCTAssertEqual(finalAudioLog, ["start_begin", "start_end", "stop_begin", "stop_end"])
+        XCTAssertFalse(finalCaptureActive, "Capture must end stopped after start_capture -> stop_capture")
+        XCTAssertFalse(finalAudioActive, "Microphone must end stopped after start_input -> stop_input")
+    }
+
+    func testAccessibilityLookupBatchedClimbingAndSingleDeadline() throws {
+        final class FakeClock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: TimeInterval = 100.0
+            var now: TimeInterval { lock.withLock { value } }
+            func advance(by delta: TimeInterval) { lock.withLock { value += delta } }
+        }
+
+        final class FakeAXReader: AXNodeReading, @unchecked Sendable {
+            typealias NodeID = String
+            let lock = NSLock()
+            let clock: FakeClock
+            var hitTarget: String?
+            var snapshots: [String: AXNodeSnapshot<String>] = [:]
+            var staticTextValues: [String: String] = [:]
+            var labelTexts: [String: String] = [:]
+            var callCost: [String: TimeInterval] = [:]
+            var readSnapshotCalls: [(node: String, timeout: TimeInterval)] = []
+            var readStaticValueCalls: [String] = []
+
+            init(clock: FakeClock) {
+                self.clock = clock
+            }
+
+            func hitTest(at point: Point, timeout: TimeInterval) -> String? {
+                if let cost = lock.withLock({ callCost["hitTest"] }) {
+                    clock.advance(by: cost)
+                }
+                return lock.withLock { hitTarget }
+            }
+
+            func focusedNode(timeout: TimeInterval) -> String? { nil }
+
+            func readSnapshot(of node: String, timeout: TimeInterval) -> AXNodeSnapshot<String>? {
+                let (snap, cost) = lock.withLock { () -> (AXNodeSnapshot<String>?, TimeInterval?) in
+                    readSnapshotCalls.append((node, timeout))
+                    return (snapshots[node], callCost["snap:\(node)"])
+                }
+                if let cost { clock.advance(by: cost) }
+                return snap
+            }
+
+            func readStaticTextValue(of node: String, timeout: TimeInterval) -> String? {
+                let (val, cost) = lock.withLock { () -> (String?, TimeInterval?) in
+                    readStaticValueCalls.append(node)
+                    return (staticTextValues[node], callCost["val:\(node)"])
+                }
+                if let cost { clock.advance(by: cost) }
+                return val
+            }
+
+            func readLabelText(of node: String, timeout: TimeInterval) -> String? {
+                lock.withLock { labelTexts[node] }
+            }
+
+            func readLinkedLabelElements(of node: String, timeout: TimeInterval) -> [String] { [] }
+        }
+
+        // 1. Static text inside AXGroup inside unnamed AXButton climbs to button and inherits inner text.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            let buttonRect = Rect(x: 100, y: 200, w: 90, h: 32)
+            reader.hitTarget = "leafText"
+            reader.snapshots["leafText"] = AXNodeSnapshot(
+                id: "leafText",
+                role: "AXStaticText",
+                bounds: Rect(x: 112, y: 208, w: 66, h: 16),
+                parentID: "wrapperGroup"
+            )
+            reader.staticTextValues["leafText"] = "Delete"
+            reader.snapshots["wrapperGroup"] = AXNodeSnapshot(
+                id: "wrapperGroup",
+                role: "AXGroup",
+                parentID: "deleteButton"
+            )
+            reader.snapshots["deleteButton"] = AXNodeSnapshot(
+                id: "deleteButton",
+                role: "AXButton",
+                bounds: buttonRect,
+                parentID: "mainWindow"
+            )
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 120, y: 215), reader: reader, clock: { clock.now }))
+            XCTAssertEqual(found.role, "button")
+            XCTAssertEqual(found.name, "Delete")
+            XCTAssertEqual(found.bounds, buttonRect)
+            XCTAssertEqual(reader.readSnapshotCalls.map(\.node), ["leafText", "wrapperGroup", "deleteButton"])
+        }
+
+        // 2. Named button keeps its own richer name over inner static text.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            reader.hitTarget = "text"
+            reader.snapshots["text"] = AXNodeSnapshot(id: "text", role: "AXStaticText", title: "Delete", parentID: "btn")
+            reader.snapshots["btn"] = AXNodeSnapshot(id: "btn", role: "AXButton", title: "Delete 14 files", parentID: "win")
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 1, y: 1), reader: reader, clock: { clock.now }))
+            XCTAssertEqual(found.role, "button")
+            XCTAssertEqual(found.name, "Delete 14 files")
+        }
+
+        // 3. AXImage inside unnamed AXLink climbs to link and inherits description.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            reader.hitTarget = "icon"
+            reader.snapshots["icon"] = AXNodeSnapshot(id: "icon", role: "AXImage", description: "Open settings", parentID: "lnk")
+            reader.snapshots["lnk"] = AXNodeSnapshot(id: "lnk", role: "AXLink", parentID: "win")
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 1, y: 1), reader: reader, clock: { clock.now }))
+            XCTAssertEqual(found.role, "link")
+            XCTAssertEqual(found.name, "Open settings")
+        }
+
+        // 4. Plain static text inside AXGroup inside AXWindow stops at window boundary and returns the text.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            reader.hitTarget = "bodyText"
+            reader.snapshots["bodyText"] = AXNodeSnapshot(id: "bodyText", role: "AXStaticText", title: "Welcome", parentID: "grp")
+            reader.snapshots["grp"] = AXNodeSnapshot(id: "grp", role: "AXGroup", parentID: "win")
+            reader.snapshots["win"] = AXNodeSnapshot(id: "win", role: "AXWindow", title: "Notes")
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 1, y: 1), reader: reader, clock: { clock.now }))
+            XCTAssertEqual(found.role, "text")
+            XCTAssertEqual(found.name, "Welcome")
+        }
+
+        // 5. Single 45 ms deadline: stops climbing when budget is exhausted and returns best answer known so far.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            reader.hitTarget = "slowLeaf"
+            reader.callCost["hitTest"] = 0.020
+            reader.callCost["snap:slowLeaf"] = 0.020
+            reader.callCost["val:slowLeaf"] = 0.005
+            reader.snapshots["slowLeaf"] = AXNodeSnapshot(id: "slowLeaf", role: "AXStaticText", parentID: "parentBtn")
+            reader.staticTextValues["slowLeaf"] = "Send"
+            reader.snapshots["parentBtn"] = AXNodeSnapshot(id: "parentBtn", role: "AXButton", title: "Send Email")
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 1, y: 1), reader: reader, budget: 0.045, clock: { clock.now }))
+            XCTAssertEqual(found.role, "text")
+            XCTAssertEqual(found.name, "Send")
+            XCTAssertEqual(reader.readSnapshotCalls.map(\.node), ["slowLeaf"], "Must not start parent IPC after deadline expires")
+        }
+
+        // 6. Remaining deadline is passed down as the timeout for subsequent calls.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            reader.hitTarget = "leaf"
+            reader.callCost["hitTest"] = 0.010
+            reader.callCost["snap:leaf"] = 0.015
+            reader.snapshots["leaf"] = AXNodeSnapshot(id: "leaf", role: "AXStaticText", title: "Row 1", parentID: "row")
+            reader.snapshots["row"] = AXNodeSnapshot(id: "row", role: "AXRow")
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 1, y: 1), reader: reader, budget: 0.045, clock: { clock.now }))
+            XCTAssertEqual(found.role, "row")
+            XCTAssertEqual(found.name, "Row 1")
+            XCTAssertEqual(reader.readSnapshotCalls.count, 2)
+            XCTAssertEqual(reader.readSnapshotCalls[0].timeout, 0.035, accuracy: 0.001)
+            XCTAssertEqual(reader.readSnapshotCalls[1].timeout, 0.020, accuracy: 0.001)
+        }
+
+        // 7. Password field never queries AXValue.
+        do {
+            let clock = FakeClock()
+            let reader = FakeAXReader(clock: clock)
+            reader.hitTarget = "pw"
+            reader.snapshots["pw"] = AXNodeSnapshot(
+                id: "pw",
+                role: "AXTextField",
+                subrole: "AXSecureTextField",
+                titleElementID: "pwLabel"
+            )
+            reader.labelTexts["pwLabel"] = "Master Password"
+
+            let found = try XCTUnwrap(AccessibilityLookup.elementAt(Point(x: 1, y: 1), reader: reader, clock: { clock.now }))
+            XCTAssertEqual(found.role, "password_field")
+            XCTAssertEqual(found.name, "Master Password")
+            XCTAssertTrue(reader.readStaticValueCalls.isEmpty)
+        }
     }
 }
