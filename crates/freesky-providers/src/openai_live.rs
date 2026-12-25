@@ -215,7 +215,8 @@ fn build_session_update(setup: &LiveSetup, transcription_model: Option<&str>) ->
 
     let mut input_audio = serde_json::Map::new();
     input_audio.insert("format".into(), json!({ "type": "audio/pcm", "rate": SAMPLE_RATE }));
-    input_audio.insert("turn_detection".into(), json!({ "type": "semantic_vad" }));
+    // People stop to think while they say what they want done. A whole sentence still ends at once.
+    input_audio.insert("turn_detection".into(), json!({ "type": "semantic_vad", "eagerness": "low" }));
     if let Some(tm) = transcription_model {
         input_audio.insert("transcription".into(), json!({ "model": tm }));
     }

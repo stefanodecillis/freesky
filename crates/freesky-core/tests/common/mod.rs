@@ -356,6 +356,7 @@ pub struct Models {
     pub keys: Mutex<Vec<Option<String>>>,
     pub cancelled: Arc<AtomicU32>,
     pub transcripts: Mutex<VecDeque<&'static str>>,
+    pub transcribing_ms: AtomicU64,
     pub live: Mutex<Option<LiveEnds>>,
     pub setups: Mutex<Vec<LiveSetup>>,
     /// How many of the next attempts to open a conversation fail.
@@ -432,6 +433,7 @@ impl VisionModel for Handle {
 #[async_trait]
 impl Transcriber for Handle {
     async fn transcribe(&self, _: u32, _: Vec<i16>, _: CancellationToken) -> Result<String, ModelError> {
+        tokio::time::sleep(Duration::from_millis(self.0.transcribing_ms.load(SeqCst))).await;
         Ok(self.0.transcripts.lock().unwrap().pop_front().unwrap_or_default().into())
     }
 }

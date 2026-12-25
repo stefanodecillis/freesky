@@ -323,7 +323,10 @@ async fn openai_realtime_full_protocol_queueing_silent_tool_and_interruption() {
     assert_eq!(upd["session"]["type"], "realtime");
     assert_eq!(upd["session"]["output_modalities"], json!(["audio"]));
     assert_eq!(upd["session"]["audio"]["input"]["format"], json!({ "type": "audio/pcm", "rate": 24000 }));
-    assert_eq!(upd["session"]["audio"]["input"]["turn_detection"], json!({ "type": "semantic_vad" }));
+    assert_eq!(
+        upd["session"]["audio"]["input"]["turn_detection"],
+        json!({ "type": "semantic_vad", "eagerness": "low" })
+    );
     assert!(upd["session"]["audio"]["input"]["transcription"].is_object());
     assert_eq!(upd["session"]["audio"]["output"]["format"], json!({ "type": "audio/pcm", "rate": 24000 }));
     assert_eq!(upd["session"]["audio"]["output"]["voice"], json!("marin"));

@@ -7,6 +7,7 @@ desktop, never by what the model says about it.
 import argparse, json, os, pathlib, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).parent
+# Set it to nothing to try the transcriber alone.
 LIVE = os.environ.get("FREESKY_TEST_LIVE_MODEL", "gpt-realtime-2.1")
 STYLES = {"claude": ("anthropic", "v1"), "gemini": ("gemini", "v1beta"), "gpt": ("openai", "v1")}
 
@@ -63,7 +64,7 @@ TASKS = {
     "write": Task("Type this line into the open text editor and save the file: Perché 100€? 你好 🙂",
                   lambda log, run, out: None if out.exists() and out.read_text().strip() == "Perché 100€? 你好 🙂"
                   else f"the file holds {out.read_text()!r}" if out.exists() else "there is no file", app="editor"),
-    "spoken": Task("In the customer record window, please enter the city Oslo, and then press save.",
+    "spoken": Task("In the customer record window, please enter the city Oslo … and then press save.",
                    lambda log, run, out: saved(log, city="Oslo") or only(log, "save")
                    or (None if any(e.get("microphone") for e in run) else "the microphone was never on"), spoken=True),
     # Two things in one sentence, and a name as speech recognition writes it.
@@ -102,9 +103,6 @@ id = "voice"
 style = "openai"
 base_url = "{base}/v1"
 key_env = "FREESKY_TEST_KEY"
-[live]
-provider = "voice"
-model = "{live}"
 [[providers]]
 id = "ears"
 style = "gemini"
@@ -113,6 +111,10 @@ key_env = "FREESKY_TEST_KEY"
 [transcriber]
 provider = "ears"
 model = "gemini-3-flash"
+''' if live is not None else "") + (f'''
+[live]
+provider = "voice"
+model = "{live}"
 ''' if live else ""))
 
 
@@ -129,7 +131,9 @@ def sound(prompt, work):
     pactl("set-default-sink", "speaker")
     pactl("set-default-source", "mouth.monitor")
     speech = work / "speech.wav"
-    subprocess.run(["espeak-ng", "-v", "en-us", "-s", "145", "-w", str(speech), prompt], check=True)
+    # The speaker stops to think there.
+    prompt = f"<speak>{prompt.replace('…', '<break time="1600ms"/>')}</speak>"
+    subprocess.run(["espeak-ng", "-m", "-v", "en-us", "-s", "145", "-w", str(speech), prompt], check=True)
     return ["paplay", "--device=mouth", str(speech)]
 
 

@@ -1,7 +1,14 @@
 //! Speech in both directions: a live model that holds the conversation, or a
 //! transcriber that turns what was said into instructions.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::Duration,
+};
 
 use freesky_api::{
     Event,
@@ -33,8 +40,8 @@ const OPEN_LIMIT: Duration = Duration::from_secs(20);
 const TELL_AFTER: u32 = 3;
 /// A connection that held this long was a good one.
 const LASTING: Duration = Duration::from_secs(10);
-/// Seconds. The most patient turn detection we know waits four.
-const CLOSING_SILENCE: usize = 4;
+/// Seconds. The most patient turn detection we use waits eight.
+const CLOSING_SILENCE: usize = 9;
 /// Even a quiet room delivers samples all the time.
 const NO_SOUND: Duration = Duration::from_secs(5);
 /// Sound waiting for a slow connection. Older sound than this is no conversation.
@@ -329,6 +336,8 @@ impl Task {
             waiting: vec![],
         });
         let (utterances, mut spoken) = mpsc::unbounded_channel();
+        // Set while more is being said, which then becomes an utterance, too.
+        let talking = AtomicBool::new(false);
         // Beside the microphone, so that nothing said during a request is lost.
         let listen = async {
             let mut detector = SpeechDetector::new(rate);
@@ -345,18 +354,31 @@ impl Task {
                         if let Some(speech) = speech {
                             let _ = utterances.send(speech);
                         }
+                        talking.store(detector.is_speech(), SeqCst);
                     }
                     else => return Ok(()),
                 }
             }
         };
         let understand = async {
+            let mut said: Vec<String> = vec![];
             while let Some(speech) = spoken.recv().await {
                 match transcriber.transcribe(rate, speech, self.cancel.child_token()).await {
-                    Ok(text) if means_stop(&text) => self.shared.emergency_stop(),
+                    Ok(text) if means_stop(&text) => {
+                        said.clear();
+                        self.shared.emergency_stop();
+                    }
                     Ok(text) if text.trim().is_empty() => {}
-                    Ok(text) => self.shared.tell(Msg::Voice(self.id, Heard::Speech(text.trim().into()))),
-                    Err(error) => self.shared.events.problem(trouble(&error, &provider.id)),
+                    Ok(text) => said.push(text.trim().into()),
+                    // Half a request can mean something else than the whole.
+                    Err(error) => {
+                        said.clear();
+                        self.shared.events.problem(trouble(&error, &provider.id));
+                    }
+                }
+                // Whoever went on speaking in the meantime had not finished.
+                if !said.is_empty() && spoken.is_empty() && !talking.load(SeqCst) {
+                    self.shared.tell(Msg::Voice(self.id, Heard::Speech(std::mem::take(&mut said).join(" "))));
                 }
             }
         };
@@ -626,7 +648,7 @@ impl SpeechDetector {
     fn feed(&mut self, chunk: &[i16]) -> Option<Vec<i16>> {
         let ms = |ms: usize| self.rate * ms / 1000;
         // People stop to think in the middle of a sentence. "Open the browser ... and tell me the news" is one.
-        let (lead, pause, longest) = (ms(300), ms(1300), ms(60_000));
+        let (lead, pause, longest) = (ms(300), ms(2000), ms(60_000));
         let level = loudness(chunk);
         let loud = level > (self.noise * 3.0).max(Self::LEAST_LEVEL);
         if !loud {
@@ -655,10 +677,15 @@ impl SpeechDetector {
         self.finish()
     }
 
+    /// Someone is speaking, or was a moment ago. A knock on the table is not enough.
+    fn is_speech(&self) -> bool {
+        self.speaking && self.longest >= self.rate * 160 / 1000
+    }
+
     /// Whatever has been said so far is all there is.
     fn finish(&mut self) -> Option<Vec<i16>> {
         let speech = std::mem::take(&mut self.heard);
-        let enough = self.speaking && self.longest >= self.rate * 160 / 1000;
+        let enough = self.is_speech();
         (self.speaking, self.unbroken, self.longest, self.silent) = (false, 0, 0, 0);
         enough.then_some(speech)
     }
@@ -795,13 +822,13 @@ mod tests {
 
     #[test]
     fn speech_is_cut_out_of_silence_with_its_beginning() {
-        let found = utterances(&[(2000, 0.001), (1000, 0.2), (1000, 0.001), (500, 0.2), (2000, 0.001)]);
+        let found = utterances(&[(2000, 0.001), (1000, 0.2), (1700, 0.001), (500, 0.2), (2500, 0.001)]);
         assert_eq!(found.len(), 1, "a pause to think does not split a sentence");
-        assert!((3600..=4200).contains(&found[0]), "{found:?}");
-        assert_eq!(utterances(&[(1000, 0.2), (1500, 0.001), (1000, 0.2), (1500, 0.001)]).len(), 2);
-        assert_eq!(utterances(&[(1000, 0.001), (40, 0.5), (2000, 0.001)]), [0usize; 0], "a click is not speech");
+        assert!((5000..=5700).contains(&found[0]), "{found:?}");
+        assert_eq!(utterances(&[(1000, 0.2), (2200, 0.001), (1000, 0.2), (2200, 0.001)]).len(), 2);
+        assert_eq!(utterances(&[(1000, 0.001), (40, 0.5), (2500, 0.001)]), [0usize; 0], "a click is not speech");
         let typing = [(35, 0.3), (120, 0.001)].repeat(3);
-        assert_eq!(utterances(&[typing, vec![(2000, 0.001)]].concat()), [0usize; 0], "nor are a few keys");
+        assert_eq!(utterances(&[typing, vec![(2500, 0.001)]].concat()), [0usize; 0], "nor are a few keys");
         assert_eq!(utterances(&[(10_000, 0.004)]), [0usize; 0]);
     }
 }

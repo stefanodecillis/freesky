@@ -75,7 +75,7 @@ fn sound(ms: usize, level: f64) -> Vec<Vec<i16>> {
 
 async fn speak(rig: &Rig) {
     let microphone = rig.audio.microphone.lock().unwrap().clone().expect("the microphone is off");
-    for chunk in sound(300, 0.001).into_iter().chain(sound(800, 0.3)).chain(sound(1600, 0.001)) {
+    for chunk in sound(300, 0.001).into_iter().chain(sound(800, 0.3)).chain(sound(2400, 0.001)) {
         // A recognised stop turns it off in the middle of this.
         let _ = microphone.send(chunk).await;
         sleep(Duration::from_millis(40)).await;
@@ -370,6 +370,23 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     rig.state(SessionState::Idle).await;
     rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
     assert!(rig.requests() <= 1);
+}
+
+/// The first part is still being written down when the user goes on.
+#[tokio::test(start_paused = true)]
+async fn what_is_added_after_a_long_pause_belongs_to_the_same_request() {
+    let mut rig = Rig::with(speech_config(false), [vec![Say::Hang]]);
+    rig.models.transcripts.lock().unwrap().extend(["open the browser", "and tell me the news"]);
+    rig.models.transcribing_ms.store(1500, SeqCst);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    speak(&rig).await;
+    speak(&rig).await;
+    let said = |e: &Event| match e {
+        Event::Message { speaker: Speaker::User, text, .. } => Some(text.clone()),
+        _ => None,
+    };
+    assert_eq!(rig.until("the instruction", said).await, "open the browser and tell me the news");
 }
 
 /// Push, speak, push: the detector still waits for the silence after the sentence.
