@@ -9,6 +9,7 @@ Run it through one of the session scripts, for example:
 import array
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -17,7 +18,7 @@ import tempfile
 import time
 import traceback
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 import approve
 
@@ -90,10 +91,12 @@ class Target:
 
     def __init__(self, *args, python=sys.executable):
         Target.count += 1
+        self.wire = os.path.join(TMP, f"target-{Target.count}.wire")
         self.path = os.path.join(TMP, f"target-{Target.count}.log")
         open(self.path, "w").close()
         self.process = subprocess.Popen(
-            [python, os.path.join(HERE, "target.py"), self.path, *args], stderr=subprocess.DEVNULL
+            [python, os.path.join(HERE, "target.py"), self.path, *args], stderr=open(self.wire, "w"),
+            env={**os.environ, "WAYLAND_DEBUG": "client"},
         )
         ready = until("the target window", lambda: self.events("ready"), 20)[-1]
         self.origin = ready["origin"]
@@ -111,6 +114,27 @@ class Target:
     def place(self, name, dx=0, dy=0):
         x, y = self.events("ready")[-1]["places"][name]
         return f"{self.origin[0] + x + dx} {self.origin[1] + y + dy}"
+
+    def commits(self):
+        """When the window drew something, in milliseconds on the program's own clock."""
+        with open(self.wire, errors="replace") as wire:
+            found = [re.match(r"\[ *([0-9.]+)\].*wl_surface.*\.commit\(", line) for line in wire]
+        return [float(match[1]) for match in found if match]
+
+    def settle(self, seconds=0.7):
+        """Waits until the window has been idle and has drawn nothing for a while. Asks nobody, because asking
+        the compositor for a picture may be what makes it draw."""
+        def busy():
+            with open(self.path + ".beat") as beat:
+                return time.monotonic() - float(beat.read() or 0) > 0.25
+
+        end, count, since = time.monotonic() + 20, len(self.commits()), time.monotonic()
+        while time.monotonic() - since < seconds:
+            assert time.monotonic() < end, "the window never stopped drawing"
+            time.sleep(0.05)
+            now = len(self.commits())
+            if now != count or busy():
+                count, since = now, time.monotonic()
 
     def text(self):
         events = self.events("text")
@@ -635,7 +659,50 @@ def check_shortcuts(probe, _):
     assert probe("pressed") == "Stop"
 
 
+def still_picture(probe):
+    """What is really on the screen, from somebody else. Only wlroots lets anyone look."""
+    path = os.path.join(TMP, "grim.ppm")
+    subprocess.run(["grim", "-t", "ppm", path], check=True)
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
+def check_still(probe, target):
+    """the last picture shows the last change, once everything is still"""
+    rounds, late, pauses = int(os.environ.get("FREESKY_TEST_ROUNDS", 20)), [], []
+    display = probe("displays")[0]
+    x, y = map(float, target.place("lamp").split())
+    for step in range(rounds):
+        mark, drawn = target.mark(), len(target.commits())
+        # Opening the list and closing it, too, but not with a key: GTK then shows the
+        # focus and hides it three seconds later, in the middle of the next round.
+        clicks = (1, 2, 0, 0)[step % 4]
+        for _ in range(clicks):
+            probe(f"click {target.place('tick')}")
+            time.sleep(0.01 + 0.012 * (step % 5))
+        if clicks:
+            until("the click", lambda: len(target.events("ticked", since=mark)) == clicks, 20)
+        else:
+            probe(f"click {target.place('choice')}")
+        time.sleep(0.3)
+        target.settle()
+        image, info = probe.picture(display["id"])
+        times = target.commits()[drawn:]
+        pauses += [after - before for before, after in zip(times, times[1:])]
+        on = (target.events("ticked") or [{"on": False}])[-1]["on"]
+        lamp = image.getpixel((int(x * image.width / display["bounds"]["w"]), int(y * image.height / display["bounds"]["h"])))
+        wrong = not near(lamp, (255, 255, 0) if on else (64, 0, 64))
+        if DESKTOP == "sway":
+            wrong = wrong or ImageChops.difference(image, still_picture(probe)).getbbox()
+        if wrong:
+            late.append((step, clicks, info["seq"], info["age_ms"], wrong))
+    note(f"{len(late)} of {rounds} were behind. Between two drawings of one change the application paused "
+         f"up to {max(pauses):.0f} ms")
+    assert not late, late
+
+
 SUITES |= {
+    "still": [check_still],
     "audio": [check_no_sound, check_speaker, check_microphone],
     "services": [check_keyring, check_shortcuts],
     "access": [check_elements, check_focus, check_window],
@@ -668,6 +735,8 @@ def main():
         probe("capture 30")
     target = Target() if not {"displays", "audio", "services"} >= set(sys.argv[1:]) else None
     time.sleep(0.5)
+    busy = [sys.executable, "-c", "while True: pass"]
+    load = [subprocess.Popen(busy) for _ in range(int(os.environ.get("FREESKY_TEST_LOAD", 0)))]
     for name in sys.argv[1:]:
         for check in SUITES[name]:
             try:
@@ -680,6 +749,8 @@ def main():
                 if probe.process.poll() is not None:
                     break
                 probe.ask("release")
+    for busy in load:
+        busy.kill()
     if target:
         target.close()
     probe.close()
