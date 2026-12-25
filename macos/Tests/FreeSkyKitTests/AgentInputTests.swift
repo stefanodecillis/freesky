@@ -18,7 +18,6 @@ final class AgentInputTests: XCTestCase {
         var isPermitted = true
         let ownPID: Int32 = 1
         var window: HitWindow?
-        var front: Int32? = 50
         var prompts: Set<Int32> = []
         var panelServices: [Int32: Int32] = [:]
         var pressWorks = true
@@ -31,7 +30,6 @@ final class AgentInputTests: XCTestCase {
         }
 
         func hitWindow(at point: Point) -> HitWindow? { window }
-        func frontmostPID() -> Int32? { front }
         func isSystemPrompt(pid: Int32) -> Bool { prompts.contains(pid) }
         func prepare(pid: Int32, windowID: UInt32?) { calls.append(.prepare(pid, windowID)) }
         func letGo(of target: AgentTarget) { calls.append(.letGo(target.pid)) }
@@ -75,6 +73,7 @@ final class AgentInputTests: XCTestCase {
 
     private final class Clock: @unchecked Sendable {
         var now: TimeInterval = 100
+        var waited: TimeInterval = 0
     }
 
     private let system = FakeSystem()
@@ -83,8 +82,11 @@ final class AgentInputTests: XCTestCase {
 
     private func make(alive: @escaping @Sendable (Int32) -> Bool = { _ in true }) -> (AgentInputBackend, AgentTargetStore) {
         let clock = clock
-        let targets = AgentTargetStore(isAlive: alive, clock: { clock.now })
-        return (AgentInputBackend(system: system, targets: targets, clock: { clock.now }), targets)
+        let targets = AgentTargetStore(isAlive: alive)
+        let backend = AgentInputBackend(
+            system: system, targets: targets, clock: { clock.now }, pause: { clock.now += $0; clock.waited += $0 }
+        )
+        return (backend, targets)
     }
 
     private func click(_ backend: AgentInputBackend, count: UInt8 = 1, modifiers: CGEventFlags = []) -> Bool {
@@ -108,30 +110,43 @@ final class AgentInputTests: XCTestCase {
         ])
     }
 
-    func testWithoutATargetTheFirstKeyGoesToTheFrontmostApplicationAndStaysThere() {
+    private func judge(_ pid: Int32, _ targets: AgentTargetStore) {
+        targets.noteWindow(of: pid)
+        targets.noteFocus(of: pid)
+    }
+
+    func testWithoutATargetTheKeysGoToTheApplicationThatWasJudgedAndStayThere() {
         let (backend, targets) = make()
-
+        judge(50, targets)
         XCTAssertTrue(backend.postUnicodeText("a"))
-        system.front = 60
+        judge(60, targets)
         XCTAssertTrue(backend.postUnicodeText("b"))
-
         XCTAssertEqual(targets.current?.pid, 50)
         XCTAssertEqual(system.calls.filter { if case .text = $0 { true } else { false } }, [.text("a", 50), .text("b", 50)])
     }
 
-    func testTheFirstKeyGoesToTheApplicationThatWasJudgedNotToTheOneTheOwnerSwitchedTo() {
+    func testNoApplicationGetsKeysUnlessItsWindowAndFocusWereJudged() {
         let (backend, targets) = make()
-        targets.noteJudged(pid: 50)
-        system.front = 60
-        XCTAssertTrue(backend.postUnicodeText("a"))
-        XCTAssertEqual(targets.current?.pid, 50)
+        XCTAssertFalse(backend.postUnicodeText("a"))
+        targets.noteWindow(of: 50)
+        XCTAssertFalse(backend.postUnicodeText("a"))
+        targets.noteFocus(of: 60)
+        XCTAssertFalse(backend.postUnicodeText("a"))
+        XCTAssertEqual(system.calls, [])
     }
 
-    func testWhatWasJudgedLongAgoDoesNotCount() {
-        let (_, targets) = make()
-        targets.noteJudged(pid: 50)
-        clock.now += AgentTargetStore.judgedLifetime + 1
-        XCTAssertEqual(targets.adoptForKeyboard(frontmost: 60)?.pid, 60)
+    func testWhenTheApplicationQuitsTheRestOfTheTextGoesNowhere() {
+        final class Living: @unchecked Sendable { var pids: Set<Int32> = [50, 60] }
+        let living = Living()
+        let (backend, targets) = make(alive: { living.pids.contains($0) })
+        judge(50, targets)
+        XCTAssertTrue(backend.postUnicodeText("a"))
+        living.pids = [60]
+        // What watches for excluded applications asks for the window all the time, but judges nothing.
+        targets.noteWindow(of: 60)
+        XCTAssertFalse(backend.postUnicodeText("b"))
+        XCTAssertFalse(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
+        XCTAssertEqual(system.calls, [.prepare(50, nil), .text("a", 50)])
     }
 
     func testAnApplicationThatQuitIsNoTargetAnyMore() {
@@ -166,6 +181,25 @@ final class AgentInputTests: XCTestCase {
         XCTAssertEqual(system.calls, [.prepare(70, nil), .key(55, down: true, 70), .key(55, down: false, 70)])
     }
 
+    func testTextWaitsUntilWhatAShortcutOpenedIsThere() {
+        let (backend, targets) = make()
+        targets.set(AgentTarget(pid: 70))
+        XCTAssertTrue(backend.postUnicodeText("a"))
+        XCTAssertTrue(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
+        XCTAssertTrue(backend.postUnicodeText("b"))
+        XCTAssertEqual(clock.waited, 0)
+
+        XCTAssertTrue(backend.postKey(keyCode: 5, down: true, isModifier: false, modifiers: [.maskCommand, .maskShift]))
+        XCTAssertTrue(backend.postUnicodeText("/"))
+        XCTAssertTrue(backend.postUnicodeText("t"))
+        XCTAssertEqual(clock.waited, AgentInputBackend.settleTime, accuracy: 0.001)
+
+        system.panelServices[70] = 71
+        XCTAssertTrue(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
+        XCTAssertTrue(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
+        XCTAssertEqual(clock.waited, 2 * AgentInputBackend.settleTime, accuracy: 0.001)
+    }
+
     // MARK: What must never be touched
 
     func testPromptsOfMacOSAndFreeSkyItselfGetNothing() {
@@ -177,7 +211,7 @@ final class AgentInputTests: XCTestCase {
             XCTAssertTrue(backend.postPointerMove(to: at, dragging: nil, modifiers: []))
             XCTAssertFalse(backend.postScroll(dx: 0, dy: 3))
             targets.clear()
-            system.front = pid
+            judge(pid, targets)
             XCTAssertFalse(backend.postUnicodeText("a"))
             XCTAssertFalse(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
             targets.clear()
@@ -185,10 +219,21 @@ final class AgentInputTests: XCTestCase {
         XCTAssertEqual(system.calls, [])
     }
 
+    func testAPromptOfMacOSWithinAnApplicationGetsNothing() {
+        let (backend, targets) = make()
+        system.prompts = [90]
+        system.window = HitWindow(windowID: 7, pid: 70, hostPID: 90)
+        XCTAssertFalse(click(backend))
+        targets.set(AgentTarget(pid: 70))
+        system.panelServices[70] = 90
+        XCTAssertFalse(backend.postUnicodeText("a"))
+        XCTAssertFalse(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
+        XCTAssertEqual(system.calls, [])
+    }
+
     func testADialogInFrontGetsNoKeysWhileTheAgentWorksSomewhereElse() {
         let (backend, targets) = make()
         system.prompts = [90]
-        system.front = 90
         targets.set(AgentTarget(pid: 70))
         XCTAssertTrue(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
         XCTAssertEqual(system.calls, [.prepare(70, nil), .key(36, down: true, 70)])
@@ -200,7 +245,7 @@ final class AgentInputTests: XCTestCase {
         XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2)), .posted)
         XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: 101)), .posted)
         XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: -2_147_483_603)), .posted)
-        XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, isHosted: true)), .pressed)
+        XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, hostPID: 71)), .pressed)
         for layer in [20, 24, 25] {
             XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: layer)), .pressed)
         }
@@ -226,7 +271,7 @@ final class AgentInputTests: XCTestCase {
 
     func testThePanelIsPressedThroughAccessibilityOnceAtTheRelease() {
         let (backend, _) = make()
-        system.window = HitWindow(windowID: 7, pid: 70, isHosted: true)
+        system.window = HitWindow(windowID: 7, pid: 70, hostPID: 71)
         XCTAssertTrue(backend.postMouseButton(button: .left, down: true, at: at, clickCount: 1, modifiers: []))
         XCTAssertEqual(system.calls, [])
         XCTAssertTrue(backend.postMouseButton(button: .left, down: false, at: at, clickCount: 1, modifiers: []))
@@ -243,14 +288,14 @@ final class AgentInputTests: XCTestCase {
 
     func testAccessibilityHasNoDoubleClickSoThePointerIsBorrowed() {
         let (backend, _) = make()
-        system.window = HitWindow(windowID: 7, pid: 70, isHosted: true)
+        system.window = HitWindow(windowID: 7, pid: 70, hostPID: 71)
         XCTAssertTrue(click(backend, count: 2))
         XCTAssertEqual(system.calls, [.borrow(at, .click(.left, clickCount: 2, modifiers: []))])
     }
 
     func testThePointerIsNeverBorrowedWhileTheOwnerHoldsAButton() {
         let (backend, _) = make()
-        system.window = HitWindow(windowID: 7, pid: 70, isHosted: true)
+        system.window = HitWindow(windowID: 7, pid: 70, hostPID: 71)
         system.pressWorks = false
         system.holdsButton = true
         XCTAssertFalse(click(backend))
@@ -310,7 +355,7 @@ final class AgentInputTests: XCTestCase {
     }
 
     func testStoppingDoesNotPressWhatWasNotPressedYet() {
-        stop(whileOver: HitWindow(windowID: 7, pid: 70, isHosted: true), then: [])
+        stop(whileOver: HitWindow(windowID: 7, pid: 70, hostPID: 71), then: [])
     }
 
     func testEveryPressIsShown() {
@@ -363,6 +408,14 @@ final class TakeoverRuleTests: XCTestCase {
         for use in [PointerUse.pressed, .dragged, .scrolled] {
             XCTAssertEqual(detector.process(pointer(use)), .activity(.pointer))
         }
+    }
+
+    func testWhenItIsNotKnownWhereTheOwnerClickedItCounts() {
+        var detector = detector()
+        around.under = nil
+        XCTAssertEqual(detector.process(pointer(.pressed)), .activity(.pointer))
+        around.frontmostPID = nil
+        XCTAssertEqual(detector.process(key()), .activity(.keyboard))
     }
 
     func testADragCountsWhereItBegan() {

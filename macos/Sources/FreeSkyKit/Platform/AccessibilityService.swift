@@ -800,12 +800,16 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         self.ignoredWindowRegistry = ignoredWindowRegistry
         self.targets = targets
         self.frontmost = frontmost
-        reader = SystemAXNodeReader { targets.current?.pid ?? frontmost.frontmostPID }
+        reader = SystemAXNodeReader {
+            guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
+            targets.noteFocus(of: pid)
+            return pid
+        }
     }
 
     private func keyboardApp() -> (pid: pid_t, bundleID: String, name: String)? {
         guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
-        targets.noteJudged(pid: pid)
+        targets.noteWindow(of: pid)
         let app = NSRunningApplication(processIdentifier: pid)
         return (pid, app?.bundleIdentifier ?? "", app?.localizedName ?? "")
     }

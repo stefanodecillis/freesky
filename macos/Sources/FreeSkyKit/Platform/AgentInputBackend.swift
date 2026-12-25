@@ -8,15 +8,15 @@ public struct HitWindow: Equatable, Sendable {
     public let layer: Int
     /// Top left corner in global coordinates.
     public let origin: Point
-    /// The content is drawn by a system service (open and save panels) and takes no posted clicks.
-    public let isHosted: Bool
+    /// The system service that draws the content (open and save panels). It takes no posted clicks.
+    public let hostPID: Int32?
 
-    public init(windowID: UInt32, pid: Int32, layer: Int = 0, origin: Point = .zero, isHosted: Bool = false) {
+    public init(windowID: UInt32, pid: Int32, layer: Int = 0, origin: Point = .zero, hostPID: Int32? = nil) {
         self.windowID = windowID
         self.pid = pid
         self.layer = layer
         self.origin = origin
-        self.isHosted = isHosted
+        self.hostPID = hostPID
     }
 
     public static let popUpMenuLayer = 101
@@ -41,7 +41,6 @@ public protocol AgentInputSystem: Sendable {
     var isPermitted: Bool { get }
     var ownPID: Int32 { get }
     func hitWindow(at point: Point) -> HitWindow?
-    func frontmostPID() -> Int32?
     /// Permission and password prompts of macOS. Only a person may answer them.
     func isSystemPrompt(pid: Int32) -> Bool
     /// Makes the application behave as if it was active with this window in front, while the
@@ -77,7 +76,7 @@ public enum DeliveryRoute: Equatable, Sendable {
     static let chromeLayers = 20...25
 
     public static func choose(for window: HitWindow) -> DeliveryRoute {
-        window.isHosted || chromeLayers.contains(window.layer) ? .pressed : .posted
+        window.hostPID != nil || chromeLayers.contains(window.layer) ? .pressed : .posted
     }
 }
 
@@ -86,6 +85,8 @@ public enum DeliveryRoute: Equatable, Sendable {
 public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     /// Windows need to hear about a passing pointer, but not 125 times a second.
     static let hoverInterval: TimeInterval = 0.03
+    /// A shortcut may open a panel, and what follows is meant for that. Nobody types faster.
+    static let settleTime: TimeInterval = 0.3
     /// A press that moved further than this was meant as a drag.
     static let pressSlack: Double = 6
 
@@ -100,7 +101,9 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     private let system: any AgentInputSystem
     private let targets: AgentTargetStore
     private let clock: @Sendable () -> TimeInterval
+    private let pause: @Sendable (TimeInterval) -> Void
     private let lock = NSLock()
+    private var settledAt: TimeInterval = 0
     private var pointer: Point = .zero
     private var lastHover: TimeInterval = -1
     private var press: Press?
@@ -110,11 +113,13 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     public init(
         system: any AgentInputSystem,
         targets: AgentTargetStore,
-        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        pause: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     ) {
         self.system = system
         self.targets = targets
         self.clock = clock
+        self.pause = pause
     }
 
     public var isPermitted: Bool { system.isPermitted }
@@ -213,10 +218,15 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             if !down, let held = keyReceivers.removeValue(forKey: keyCode) {
                 receiver = held
             } else {
+                if down, !isModifier { settle() }
                 guard let pid = keyboardReceiver() else { return false }
                 receiver = pid
             }
             if down { keyReceivers[keyCode] = receiver }
+            let inPanel = receiver != targets.current?.pid
+            if down, !isModifier, inPanel || modifiers.contains(.maskCommand) {
+                settledAt = clock() + Self.settleTime
+            }
             return system.sendKey(
                 keyCode: keyCode, down: down, isModifier: isModifier, modifiers: modifiers, to: receiver
             )
@@ -225,6 +235,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
 
     public func postUnicodeText(_ text: String) -> Bool {
         lock.withLock {
+            settle()
             guard let receiver = keyboardReceiver() else { return false }
             return system.sendText(text, to: receiver)
         }
@@ -243,17 +254,26 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         system.letGo(of: old)
     }
 
+    private func settle() {
+        let left = settledAt - clock()
+        if left > 0 { pause(min(left, Self.settleTime)) }
+    }
+
     private func keyboardReceiver() -> Int32? {
-        guard let target = targets.adoptForKeyboard(frontmost: system.frontmostPID()),
-              target.pid != system.ownPID, !system.isSystemPrompt(pid: target.pid) else {
-            return nil
-        }
+        guard let target = targets.adoptForKeyboard(), mayReach(target.pid) else { return nil }
+        // Also what draws the panel: macOS can show its own prompts within an application.
+        let receiver = system.keyboardPID(for: target.pid)
+        guard mayReach(receiver) else { return nil }
         system.prepare(pid: target.pid, windowID: nil)
-        return system.keyboardPID(for: target.pid)
+        return receiver
+    }
+
+    private func mayReach(_ pid: Int32) -> Bool {
+        pid != system.ownPID && !system.isSystemPrompt(pid: pid)
     }
 
     private func mayTouch(_ window: HitWindow) -> Bool {
-        window.pid != system.ownPID && !system.isSystemPrompt(pid: window.pid)
+        mayReach(window.pid) && window.hostPID.map(mayReach) ?? true
     }
 
     private func hover(at point: Point, modifiers: CGEventFlags) {

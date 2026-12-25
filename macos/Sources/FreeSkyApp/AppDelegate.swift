@@ -70,7 +70,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Else it shares the owner's, and then everything the owner does counts as taking over.
         let ownInput = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
             .map { AgentInputBackend(system: $0, targets: targets) }
-        let surroundings = SystemTakeoverSurroundings(targets: targets, frontmost: frontmost)
+        let surroundings = SystemTakeoverSurroundings(
+            targets: targets, frontmost: frontmost, ignoredWindows: overlayWindowRegistry
+        )
         observeKeyWindow { surroundings.ownWindowHasKeyboard = $0 }
 
         final class WeakOverlayBox: @unchecked Sendable {

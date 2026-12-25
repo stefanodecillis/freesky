@@ -14,38 +14,34 @@ public struct AgentTarget: Equatable, Sendable {
 /// Shared between input, Accessibility, the app launcher and the takeover monitor, so that all of
 /// them mean the same application: the one that is judged is the one that gets the keys.
 public final class AgentTargetStore: @unchecked Sendable {
-    /// How long an application that was looked at counts as the one the next key is meant for.
-    public static let judgedLifetime: TimeInterval = 3.0
-
     private let lock = NSLock()
     private let isAlive: @Sendable (Int32) -> Bool
-    private let clock: @Sendable () -> TimeInterval
     private var target: AgentTarget?
-    private var judged: (pid: Int32, at: TimeInterval)?
+    private var judgedWindowOf: Int32?
+    private var judgedFocusOf: Int32?
 
-    public init(
-        isAlive: @escaping @Sendable (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM },
-        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    ) {
+    public init(isAlive: @escaping @Sendable (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }) {
         self.isAlive = isAlive
-        self.clock = clock
     }
 
     public var current: AgentTarget? {
-        lock.withLock {
-            guard let target else { return nil }
-            guard isAlive(target.pid) else {
-                self.target = nil
-                return nil
-            }
-            return target
+        lock.withLock { living() }
+    }
+
+    private func living() -> AgentTarget? {
+        guard let target else { return nil }
+        guard isAlive(target.pid) else {
+            self.target = nil
+            return nil
         }
+        return target
     }
 
     public func set(_ new: AgentTarget) {
         lock.withLock {
             target = new
-            judged = nil
+            judgedWindowOf = nil
+            judgedFocusOf = nil
         }
     }
 
@@ -53,32 +49,37 @@ public final class AgentTargetStore: @unchecked Sendable {
     @discardableResult
     public func clear() -> AgentTarget? {
         lock.withLock {
-            defer { target = nil; judged = nil }
+            defer {
+                target = nil
+                judgedWindowOf = nil
+                judgedFocusOf = nil
+            }
             return target
         }
     }
 
-    /// Without a target the frontmost application is described and judged. The key that follows
-    /// goes there, even if the owner switches to another application in between.
-    public func noteJudged(pid: Int32) {
-        lock.withLock {
-            if target == nil {
-                judged = (pid, clock())
-            }
-        }
+    /// The core was told about the active window of this application.
+    public func noteWindow(of pid: Int32) {
+        lock.withLock { judgedWindowOf = pid }
     }
 
-    /// The target for a key: the current one, else the application judged a moment ago, else the
-    /// frontmost one, which then becomes the target.
-    public func adoptForKeyboard(frontmost: @autoclosure () -> Int32?) -> AgentTarget? {
-        if let current { return current }
-        let recent: Int32? = lock.withLock {
-            guard let judged, clock() - judged.at <= Self.judgedLifetime, isAlive(judged.pid) else { return nil }
-            return judged.pid
+    /// The core was told about the focused element of this application. It asks for that only to
+    /// judge an action.
+    public func noteFocus(of pid: Int32) {
+        lock.withLock { judgedFocusOf = pid }
+    }
+
+    /// The target for a key. Without one, only the application whose window and focus the core just
+    /// judged may become it. When the target quits in the middle of a sentence there is none, so
+    /// the rest of the sentence goes nowhere instead of into what comes forward.
+    public func adoptForKeyboard() -> AgentTarget? {
+        lock.withLock {
+            if let target = living() { return target }
+            guard let pid = judgedFocusOf, pid == judgedWindowOf, isAlive(pid) else { return nil }
+            judgedWindowOf = nil
+            judgedFocusOf = nil
+            target = AgentTarget(pid: pid)
+            return target
         }
-        guard let pid = recent ?? frontmost() else { return nil }
-        let adopted = AgentTarget(pid: pid)
-        set(adopted)
-        return adopted
     }
 }

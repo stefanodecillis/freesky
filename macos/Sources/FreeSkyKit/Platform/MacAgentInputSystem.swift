@@ -143,7 +143,6 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
     private let lock = NSLock()
     private var receiver: (pid: Int32, keys: Int32, at: TimeInterval)?
     private var prepared: (pid: Int32, at: TimeInterval)?
-    private var prompts: [Int32: Bool] = [:]
     private var eventNumber: Int64 = 0
 
     /// `nil` when this macOS lacks what is needed.
@@ -158,34 +157,41 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 
     public var isPermitted: Bool { AXIsProcessTrusted() || CGPreflightPostEventAccess() }
     public var ownPID: Int32 { ProcessInfo.processInfo.processIdentifier }
-    public func frontmostPID() -> Int32? { frontmost.frontmostPID }
 
     // MARK: Windows
 
     public func hitWindow(at point: Point) -> HitWindow? {
         let place = CGPoint(x: point.x, y: point.y)
         guard let hit = server.window(at: place) else { return nil }
-        guard !ignoredWindows.snapshot().contains(hit.id) else { return windowBelowOverlays(at: place) }
+        let ignored = ignoredWindows.snapshot()
+        guard !ignored.contains(hit.id) else {
+            return Self.windowBelow(ignored, at: place).map { window in
+                HitWindow(
+                    windowID: window.id, pid: window.pid, layer: window.layer,
+                    origin: Point(x: window.bounds.minX, y: window.bounds.minY),
+                    hostPID: hostOfTwin(windowID: window.id, pid: window.pid)
+                )
+            }
+        }
         let listed = Self.list(.optionIncludingWindow, relativeTo: hit.id).first
         return HitWindow(
             windowID: hit.id,
             pid: hit.pid,
             layer: listed?.layer ?? 0,
             origin: Point(x: point.x - hit.inside.x, y: point.y - hit.inside.y),
-            isHosted: hostOfTwin(windowID: hit.id, pid: hit.pid) != nil
+            hostPID: hostOfTwin(windowID: hit.id, pid: hit.pid)
         )
     }
 
-    private func windowBelowOverlays(at place: CGPoint) -> HitWindow? {
-        let ignored = ignoredWindows.snapshot()
-        guard let window = Self.list(.optionOnScreenOnly).first(where: {
-            !ignored.contains($0.id) && $0.bounds.contains(place)
-        }) else { return nil }
-        return HitWindow(
-            windowID: window.id, pid: window.pid, layer: window.layer,
-            origin: Point(x: window.bounds.minX, y: window.bounds.minY),
-            isHosted: hostOfTwin(windowID: window.id, pid: window.pid) != nil
-        )
+    /// The owner of the window under a point, not counting FreeSky's click-through windows.
+    static func owner(at point: Point, ignoring ignored: Set<UInt32>) -> Int32? {
+        let place = CGPoint(x: point.x, y: point.y)
+        guard let hit = WindowServer.shared?.window(at: place) else { return nil }
+        return ignored.contains(hit.id) ? windowBelow(ignored, at: place)?.pid : hit.pid
+    }
+
+    private static func windowBelow(_ ignored: Set<UInt32>, at place: CGPoint) -> ListedWindow? {
+        list(.optionOnScreenOnly).first { !ignored.contains($0.id) && $0.bounds.contains(place) }
     }
 
     /// Open and save panels are drawn by a service. It has a hidden window of exactly the same
@@ -218,16 +224,14 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         "tccd", "LocalAuthenticationRemoteService",
     ]
 
+    /// What cannot be named might be one.
     public func isSystemPrompt(pid: Int32) -> Bool {
-        lock.withLock {
-            if let known = prompts[pid] { return known }
-            var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-            let length = proc_pidpath(pid, &path, UInt32(path.count))
-            let text = String(decoding: path.prefix(Int(max(0, length))).map(UInt8.init(bitPattern:)), as: UTF8.self)
-            let isPrompt = text.split(separator: "/").last.map { Self.promptNames.contains(String($0)) } ?? false
-            prompts[pid] = isPrompt
-            return isPrompt
-        }
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = Int(proc_pidpath(pid, &path, UInt32(path.count)))
+        guard length > 0 else { return true }
+        let text = String(decoding: path.prefix(length).map(UInt8.init(bitPattern:)), as: UTF8.self)
+        guard let name = text.split(separator: "/").last else { return true }
+        return Self.promptNames.contains(String(name))
     }
 
     // MARK: Focus
@@ -489,12 +493,14 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 public final class SystemTakeoverSurroundings: TakeoverSurroundings, @unchecked Sendable {
     private let targets: AgentTargetStore
     private let frontmost: FrontmostTracker
+    private let ignoredWindows: IgnoredWindowRegistry
     private let lock = NSLock()
     private var hasKeyboard = false
 
-    public init(targets: AgentTargetStore, frontmost: FrontmostTracker) {
+    public init(targets: AgentTargetStore, frontmost: FrontmostTracker, ignoredWindows: IgnoredWindowRegistry) {
         self.targets = targets
         self.frontmost = frontmost
+        self.ignoredWindows = ignoredWindows
     }
 
     public var targetPID: Int32? { targets.current?.pid }
@@ -505,6 +511,6 @@ public final class SystemTakeoverSurroundings: TakeoverSurroundings, @unchecked 
     }
 
     public func pidUnderPointer(at point: Point) -> Int32? {
-        WindowServer.shared?.window(at: CGPoint(x: point.x, y: point.y))?.pid
+        MacAgentInputSystem.owner(at: point, ignoring: ignoredWindows.snapshot())
     }
 }

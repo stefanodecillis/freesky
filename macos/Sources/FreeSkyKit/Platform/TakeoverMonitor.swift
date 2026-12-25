@@ -145,13 +145,15 @@ public struct TakeoverDetector: Sendable {
 
     private func isInTarget(_ location: Point, _ surroundings: any TakeoverSurroundings) -> Bool {
         guard let target = surroundings.targetPID else { return false }
-        return surroundings.pidUnderPointer(at: location) == target
+        // Better one pause too many than a hand that is not noticed.
+        guard let under = surroundings.pidUnderPointer(at: location) else { return true }
+        return under == target
     }
 
     private func keyboardDecision() -> TakeoverDecision {
         guard let surroundings else { return .activity(.keyboard) }
         guard let target = surroundings.targetPID, !surroundings.ownWindowHasKeyboard,
-              surroundings.frontmostPID == target else {
+              (surroundings.frontmostPID ?? target) == target else {
             return .ignore
         }
         return .activity(.keyboard)
