@@ -711,7 +711,8 @@ async fn a_question_waits_for_the_answer() {
     let ask = Say::Call("ask_user", json!({"question": "Which one?"}));
     let mut rig = Rig::new([vec![ask, click(1, 1)], vec![finish()]]);
     rig.begin("open the file");
-    rig.until("the question", |e| matches!(e, Event::Message { text, .. } if text == "Which one?").then_some(())).await;
+    rig.until("the message", |e| matches!(e, Event::Message { text, .. } if text == "Which one?").then_some(())).await;
+    rig.until("the question", |e| matches!(e, Event::Question { text } if text == "Which one?").then_some(())).await;
     rig.state(SessionState::Listening).await;
     rig.instruct("the second");
     rig.finished().await;

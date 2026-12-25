@@ -197,8 +197,8 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
                         "If the user wanted to know something: the answer, in their language. FreeSky writes it in large \
                          letters across their screen, so it has to be taken in at a glance. The first line says the \
                          essential, or names the subject in a few words. Several things follow on lines of their own that \
-                         begin with \"- \", the most important first, a short sentence each, at most eight unless they \
-                         want more, with the words that matter in **bold**. Only what you have really seen, with its \
+                         begin with \"- \", the most important first, about ten words each and at most six, unless they \
+                         want more. Put the words that matter in **bold**. Only what you have really seen, with its \
                          source at the end if it is from a page. Leave empty if they only wanted something done",
                     ),
                 ),

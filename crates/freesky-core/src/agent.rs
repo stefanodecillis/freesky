@@ -753,8 +753,8 @@ impl Run {
                 "\nFreeSky has not seen the whole command: part of it was pasted, recalled or filled in by the shell.",
             );
         }
-        if own.unknown_target && risk < Risk::Communicate {
-            message.push_str("\nFreeSky cannot read what is there.");
+        if own.unknown_target {
+            message.push_str("\nFreeSky cannot read the name of the button.");
         } else if !own.unseen_command || risk >= Risk::Communicate {
             message.push_str(&format!("\n{}", consequence(risk)));
         }
@@ -1041,7 +1041,7 @@ fn label(element: &Element) -> Option<String> {
 fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>) -> String {
     let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", readable(safety::app(w))));
     let named = |e: &Option<Element>| e.as_ref().and_then(label);
-    let target = named(&now.target).unwrap_or("something without a name".into());
+    let target = named(&now.target);
     let into = |word: &str| named(&now.focused).map_or(String::new(), |field| format!(" {word} {field}"));
     let quoted = |text: &str| format!("\"{}\"", shortened(&as_typed(text), 400));
     let line = now.line.text.trim();
@@ -1063,11 +1063,25 @@ fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>) -
             (None, None) => "send what is written there".into(),
         },
         Action::Keypress { keys } => format!("press {}{}", keys.join("+"), into("on")),
-        Action::Click { .. } => format!("click {target}"),
-        Action::Drag { .. } => format!("drag {target}"),
+        Action::Click { .. } => target.map_or_else(|| in_a_word(risk).into(), |target| format!("click {target}")),
+        Action::Drag { .. } => format!("drag {}", target.as_deref().unwrap_or("something")),
         other => summary(other, None),
     };
     format!("FreeSky wants to {what}{place}.")
+}
+
+/// What a click does, where the control does not say it.
+fn in_a_word(risk: Risk) -> &'static str {
+    match risk {
+        Risk::Observe | Risk::Navigate | Risk::Edit => "click something",
+        Risk::Communicate => "send something",
+        Risk::Agree => "agree to something",
+        Risk::Delete => "delete something",
+        Risk::Purchase => "buy something",
+        Risk::Credential => "use a password or another secret",
+        Risk::Security => "change a security setting",
+        Risk::Privileged => "do something as an administrator",
+    }
 }
 
 fn summary(action: &Action, why: Option<&str>) -> String {
