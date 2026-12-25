@@ -94,6 +94,7 @@ final class AgentInputTests: XCTestCase {
     private final class Clock: @unchecked Sendable {
         var now: TimeInterval = 100
         var waited: TimeInterval = 0
+        var onWait: (() -> Void)?
     }
 
     private let system = FakeSystem()
@@ -104,7 +105,7 @@ final class AgentInputTests: XCTestCase {
         let clock = clock
         let targets = AgentTargetStore(isAlive: alive)
         let backend = AgentInputBackend(
-            system: system, targets: targets, clock: { clock.now }, pause: { clock.now += $0; clock.waited += $0 }
+            system: system, targets: targets, clock: { clock.now }, pause: { clock.now += $0; clock.waited += $0; clock.onWait?() }
         )
         let at = at
         system.onWindow = { targets.note(($0.windowID, $0.pid), under: at) }
@@ -219,7 +220,21 @@ final class AgentInputTests: XCTestCase {
         system.panelServices[70] = 71
         XCTAssertTrue(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
         XCTAssertTrue(backend.postKey(keyCode: 36, down: true, isModifier: false, modifiers: []))
-        XCTAssertEqual(clock.waited, 2 * AgentInputBackend.settleTime, accuracy: 0.001)
+        XCTAssertEqual(
+            clock.waited, AgentInputBackend.settleTime + AgentInputBackend.panelSettleTime, accuracy: 0.001
+        )
+    }
+
+    func testStopEndsTheWaitAndNothingIsTypedAfterIt() {
+        let (backend, targets) = make()
+        targets.set(AgentTarget(pid: 70))
+        system.panelServices[70] = 71
+        XCTAssertTrue(backend.postKey(keyCode: 5, down: true, isModifier: false, modifiers: [.maskCommand]))
+        let sent = system.calls.count
+        clock.onWait = { [clock] in if clock.waited > 0.1 { backend.interruptWait() } }
+        XCTAssertFalse(backend.postUnicodeText("/"))
+        XCTAssertLessThan(clock.waited, 0.13)
+        XCTAssertEqual(system.calls.count, sent)
     }
 
     // MARK: What must never be touched
