@@ -308,7 +308,34 @@ impl Events {
     }
 }
 
+/// How long the provider wants us to stay away, if that is longer than anybody would wait for.
+fn used_up(error: &ModelError) -> Option<Duration> {
+    const WORTH_WAITING: Duration = Duration::from_secs(120);
+    match error {
+        ModelError::RateLimited { retry_after } => retry_after.filter(|wait| *wait > WORTH_WAITING),
+        _ => None,
+    }
+}
+
+/// "50 minutes", "2 hours 50 minutes", "3 days". Rounded up.
+fn in_words(time: Duration) -> String {
+    let many = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    let minutes = time.as_secs().div_ceil(60);
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => many(minutes, "minute"),
+        (hours @ 1..24, 0) => many(hours, "hour"),
+        (hours @ 1..24, minutes) => format!("{} {}", many(hours, "hour"), many(minutes, "minute")),
+        (hours, _) if hours < 48 => many(hours + 1, "hour"),
+        (hours, _) => many(hours.div_ceil(24), "day"),
+    }
+}
+
 fn trouble(error: &ModelError, provider: &str) -> Trouble {
+    if let Some(wait) = used_up(error) {
+        let hint =
+            format!("It can be used again in {}. Until then, choose another model in the settings.", in_words(wait));
+        return (format!("{provider}: the usage limit has been reached."), Some(hint));
+    }
     let hint = match error {
         ModelError::Unauthorized => format!("Check the key for {provider} in the settings."),
         ModelError::UnknownModel(_) => "Choose another model in the settings.".into(),
@@ -322,4 +349,23 @@ fn trouble(error: &ModelError, provider: &str) -> Trouble {
         ModelError::Cancelled => return (format!("{provider}: {error}."), None),
     };
     (format!("{provider}: {error}."), Some(hint))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_used_up_limit_says_when_it_ends() {
+        let after = |secs| ModelError::RateLimited { retry_after: Some(Duration::from_secs(secs)) };
+        let (message, hint) = trouble(&after(10_176), "openai");
+        assert_eq!(message, "openai: the usage limit has been reached.");
+        assert!(hint.unwrap().starts_with("It can be used again in 2 hours 50 minutes."));
+        for (secs, words) in [(121, "3 minutes"), (3_600, "1 hour"), (110_000, "31 hours"), (300_000, "4 days")] {
+            assert_eq!(in_words(Duration::from_secs(secs)), words);
+        }
+        for soon in [after(20), ModelError::RateLimited { retry_after: None }] {
+            assert!(used_up(&soon).is_none() && trouble(&soon, "openai").0.contains("rate limiting"));
+        }
+    }
 }

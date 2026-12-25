@@ -426,6 +426,17 @@ async fn a_takeover_counts_while_waiting_to_retry() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_used_up_limit_is_not_waited_for() {
+    let lost = Say::Fail(ModelError::RateLimited { retry_after: Some(Duration::from_secs(10_176)) });
+    let mut rig = Rig::new([vec![lost]]);
+    rig.begin("go");
+    assert!(rig.problem().await.contains("usage limit has been reached"));
+    rig.state(SessionState::Listening).await;
+    sleep(Duration::from_secs(600)).await;
+    assert_eq!(rig.requests(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stop_interrupts_the_wait_for_a_retry() {
     let lost = || vec![Say::Fail(ModelError::RateLimited { retry_after: Some(Duration::from_secs(25)) })];
     let mut rig = Rig::new([lost(), lost()]);

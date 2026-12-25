@@ -18,7 +18,7 @@ use tokio::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::{Shared, safety::fold, session::Msg, store::Trouble, trouble};
+use crate::{Shared, safety::fold, session::Msg, store::Trouble, trouble, used_up};
 
 const TRANSCRIBE_RATE: u32 = 16_000;
 const LEVEL_EVERY: Duration = Duration::from_millis(80);
@@ -166,7 +166,7 @@ impl Task {
                     }
                     ModelError::Network("the conversation keeps breaking off".into())
                 }
-                Err(error) if error.is_transient() => error,
+                Err(error) if error.is_transient() && used_up(&error).is_none() => error,
                 Err(error) => return Err(trouble(&error, provider)),
             };
             failures += 1;
