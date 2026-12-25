@@ -66,6 +66,7 @@ struct Tree {
     window_group: Arc<Mutex<Option<ObjectRefOwned>>>,
     /// And which of the things in there are windows.
     on_stage: Arc<Mutex<HashMap<ObjectRefOwned, bool>>>,
+    finding: Arc<tokio::sync::Mutex<()>>,
     searching: Arc<Mutex<HashSet<ObjectRefOwned>>>,
     urgent: Arc<AtomicUsize>,
 }
@@ -117,6 +118,18 @@ impl Accessibility {
     }
 
     async fn tree(&self) -> Option<Tree> {
+        if let Ok(connection) = self.connection.try_lock()
+            && let Some(tree) = connection.tree.as_ref().filter(|tree| tree.news.is_alive())
+        {
+            return Some(tree.clone());
+        }
+        // Whoever asks may have to give up before this is done, and then it still has to
+        // be done for the next one.
+        let this = self.clone();
+        tokio::spawn(async move { this.connect().await }).await.ok()?
+    }
+
+    async fn connect(&self) -> Option<Tree> {
         let mut connection = self.connection.lock().await;
         if let Some(tree) = connection.tree.as_ref().filter(|tree| tree.news.is_alive()) {
             return Some(tree.clone());
@@ -139,9 +152,9 @@ impl Accessibility {
 
     /// Gets to know the applications before the first answer is needed in a hurry.
     pub async fn warm(&self) {
-        if let Some(tree) = self.tree().await
-            && let Some(front) = tree.active().await
-        {
+        let Some(tree) = self.tree().await else { return };
+        let _ = timeout(LIST, tree.stage()).await;
+        if let Some(front) = tree.active().await {
             let _ = timeout(LIST, tree.focused_node(&front)).await;
         }
     }
@@ -225,22 +238,9 @@ impl Accessibility {
         if known.is_some() {
             return known;
         }
-        let mut found = match window.pid {
-            Some(pid) => tree.windows(Some(&HashSet::from([pid]))).await,
-            None => Vec::new(),
-        };
-        if found.is_empty() {
-            // In a sandbox the process has another number. The title is the next best.
-            found = tree.windows(None).await;
-            found.retain(|front| front.title == window.title);
-        }
-        let front = which(&found, window)?.clone();
-        let mut known = tree.known.lock().unwrap();
-        if known.len() > 200 {
-            known.clear();
-        }
-        known.insert(key, front.clone());
-        Some(front)
+        // Also finished for the next one if this one gives up.
+        let window = window.clone();
+        tokio::spawn(async move { tree.match_window(&window, key).await }).await.ok()?
     }
 
     /// Has the next question look a window up again, because it did not answer.
@@ -291,6 +291,7 @@ impl Tree {
             links: Arc::default(),
             window_group: Arc::default(),
             on_stage: Arc::default(),
+            finding: Arc::default(),
             searching: Arc::default(),
             urgent,
         };
@@ -340,6 +341,25 @@ impl Tree {
         Some(link)
     }
 
+    async fn match_window(&self, window: &Window, key: (String, String)) -> Option<Front> {
+        let mut found = match window.pid {
+            Some(pid) => self.windows(Some(&HashSet::from([pid]))).await,
+            None => Vec::new(),
+        };
+        if found.is_empty() {
+            // In a sandbox the process has another number. The title is the next best.
+            found = self.windows(None).await;
+            found.retain(|front| front.title == window.title);
+        }
+        let front = which(&found, window)?.clone();
+        let mut known = self.known.lock().unwrap();
+        if known.len() > 200 {
+            known.clear();
+        }
+        known.insert(key, front.clone());
+        Some(front)
+    }
+
     async fn pid(&self, bus_name: &str) -> Option<u32> {
         if let Some(pid) = self.pids.lock().unwrap().get(bus_name) {
             return Some(*pid);
@@ -370,14 +390,7 @@ impl Tree {
     }
 
     async fn stage(&self) -> Option<Vec<Rect>> {
-        let known = self.window_group.lock().unwrap().clone();
-        let group = match known {
-            Some(group) => group,
-            None => {
-                let group = self.find_window_group().await?;
-                self.window_group.lock().unwrap().insert(group).clone()
-            }
-        };
+        let group = self.window_group().await?;
         let children = self.children(&group).await;
         let windows = join_all(children.iter().map(async |node| {
             let known = self.on_stage.lock().unwrap().get(node).copied();
@@ -402,6 +415,25 @@ impl Tree {
         Some(windows)
     }
 
+    async fn window_group(&self) -> Option<ObjectRefOwned> {
+        if let Some(group) = self.window_group.lock().unwrap().clone() {
+            return Some(group);
+        }
+        // Finding it takes longer than anybody here may wait, so it goes on without them.
+        let tree = self.clone();
+        let find = tokio::spawn(async move {
+            let _one_at_a_time = tree.finding.lock().await;
+            let known = tree.window_group.lock().unwrap().clone();
+            if known.is_some() {
+                return known;
+            }
+            let found = tree.find_window_group().await;
+            tree.window_group.lock().unwrap().clone_from(&found);
+            found
+        });
+        find.await.ok()?
+    }
+
     async fn find_window_group(&self) -> Option<ObjectRefOwned> {
         for app in self.apps().await {
             if app.as_accessible_proxy(&self.bus).await.ok()?.name().await.ok()? != "gnome-shell" {
@@ -409,7 +441,7 @@ impl Tree {
             }
             let mut level = vec![app];
             for _ in 0..4 {
-                level = self.all_children(&level).await;
+                level = join_all(level.iter().map(|node| self.children(node))).await.into_iter().flatten().collect();
                 for node in &level {
                     if node
                         .as_accessible_proxy(&self.bus)
@@ -1070,8 +1102,10 @@ pub fn find_on_stage(size: (f64, f64), stage: &[Rect]) -> Option<(usize, Point)>
     };
     let mut found = stage.iter().enumerate().rev().filter_map(|(index, drawn)| Some((index, content(drawn)?)));
     let first = found.next()?;
-    // Of two alike, the one with the keyboard is on top of everything.
-    (found.next().is_none() || first.0 + 1 == stage.len()).then_some(first)
+    // Of several alike, the one with the keyboard is on top of everything, or else it does
+    // not matter which it is, as with maximised ones.
+    let same_place = found.all(|(_, place)| place == first.1);
+    (same_place || first.0 + 1 == stage.len()).then_some(first)
 }
 
 /// Where a window has to be when nobody says: one that is as large as a display fills
@@ -1156,7 +1190,10 @@ mod tests {
         let plain = [Rect::new(246.0, 94.0, 788.0, 649.0)];
         assert_eq!(find_on_stage((760.0, 620.0), &plain), Some((0, Point::new(260.0, 106.0))));
         assert_eq!(find_on_stage((740.0, 600.0), &plain), None, "an unknown shadow");
-        assert_eq!(find_on_stage((360.0, 616.0), &[calculator, calculator, menu]), None, "two alike");
+        let other = Rect { x: 500.0, ..calculator };
+        assert_eq!(find_on_stage((360.0, 616.0), &[other, calculator, menu]), None, "two alike");
+        let full = Rect::new(0.0, 0.0, 1280.0, 800.0);
+        assert_eq!(find_on_stage((1280.0, 800.0), &[full, full, menu]).unwrap().0, 1, "in the same place");
         assert_eq!(find_on_stage((360.0, 616.0), &[calculator, editor, calculator]).unwrap().0, 2);
     }
 

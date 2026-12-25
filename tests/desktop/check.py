@@ -748,8 +748,13 @@ def check_popups(probe, _):
             box = ImageChops.difference(closed, opened).crop((0, row, *opened.size)).getbbox()
             assert box, f"GTK {version} {kind}: nothing opened"
             left, top, right, bottom = box[0] + 14, box[1] + row + 14, box[2] - 14, box[3] + row - 14
-            inside = [name_at(probe, left + (right - left) * i / 5, top + (bottom - top) * j / 9)
-                      for i in range(6) for j in range(10)]
+            inside = []
+            # What is unknown may be asked again. What is wrong stays wrong.
+            for _ in range(3):
+                inside += [name_at(probe, left + (right - left) * i / 5, top + (bottom - top) * j / 9)
+                           for i in range(6) for j in range(10)]
+                if version == "3" or expected[kind] <= set(inside):
+                    break
             outside = [name_at(probe, x, y) for x in (30, 400, 800, 1250) for y in (300, 520, 760)
                        if not (left - 30 < x < right + 30 and top - 30 < y < bottom + 30)]
             wrong = [name for name in inside if name and name.startswith("Delete ")]
@@ -771,6 +776,7 @@ def check_popups(probe, _):
 def check_names(probe, _):
     """every control has its name, asked as the core asks, before and after typing"""
     rounds = int(os.environ.get("FREESKY_TEST_ROUNDS", 12))
+    make_room()
     program = Program("../tasks/form.py")
     try:
         time.sleep(1)
