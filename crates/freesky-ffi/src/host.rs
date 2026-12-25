@@ -96,6 +96,9 @@ enum Reply {
 
 /// Prompts wait for a person; nothing else should take this long.
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+/// macOS asks for a password after an update, once for every key, and one question waits behind
+/// the other. Whoever is not there right away has not refused.
+const SECRET_TIMEOUT: Duration = Duration::from_secs(3600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// Accessibility queries run before a click, and a hung application can stall them.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(50);
@@ -328,14 +331,14 @@ impl AudioIo for HostPlatform {
 #[async_trait]
 impl SecretStore for HostPlatform {
     async fn get(&self, name: &str) -> Result<Option<String>, PlatformError> {
-        self.ask(HostRequest::GetSecret { name }, PROMPT_TIMEOUT).await
+        self.ask(HostRequest::GetSecret { name }, SECRET_TIMEOUT).await
     }
 
     async fn set(&self, name: &str, value: &str) -> Result<(), PlatformError> {
-        self.ask(HostRequest::SetSecret { name, value }, PROMPT_TIMEOUT).await
+        self.ask(HostRequest::SetSecret { name, value }, SECRET_TIMEOUT).await
     }
 
     async fn delete(&self, name: &str) -> Result<(), PlatformError> {
-        self.ask(HostRequest::DeleteSecret { name }, PROMPT_TIMEOUT).await
+        self.ask(HostRequest::DeleteSecret { name }, SECRET_TIMEOUT).await
     }
 }

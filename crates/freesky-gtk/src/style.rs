@@ -13,7 +13,8 @@ const APP_CSS: &str = r#"
 window.freesky-floating,
 window.freesky-overlay-surface,
 window.freesky-indicator-window,
-window.freesky-confirm-window {
+window.freesky-confirm-window,
+window.freesky-canvas-window {
     background-color: transparent;
     background-image: none;
     box-shadow: none;
@@ -301,9 +302,45 @@ button.freesky-capture-stop {
     padding: 18px 20px;
 }
 
-.freesky-confirm-card.answer {
-    border-color: color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+/* Written on the desktop, on a haze that is drawn. */
+.freesky-canvas {
+    margin: 90px;
+    background: none;
+    color: #ffffff;
 }
+.canvas-haze { animation: canvas-in 200ms ease-out; }
+.freesky-canvas.canvas-1 { font-size: 46px; }
+.freesky-canvas.canvas-2 { font-size: 39px; }
+.freesky-canvas.canvas-3 { font-size: 33px; }
+.freesky-canvas.canvas-4 { font-size: 28px; }
+.freesky-canvas.canvas-5 { font-size: 24px; }
+.freesky-canvas.canvas-6 { font-size: 21px; }
+.canvas-title { font-weight: 700; font-size: 1.22em; margin-bottom: 0.45em; }
+.canvas-text { margin-bottom: 0.5em; }
+.canvas-point { margin-bottom: 0.5em; }
+.canvas-source { font-size: 0.62em; margin-bottom: 0.4em; color: rgba(255, 255, 255, 0.78); }
+.canvas-mark { color: #c4a5ff; font-weight: 700; margin-right: 0.55em; }
+.canvas-title, .canvas-text, .canvas-point, .canvas-source { animation: canvas-in 260ms ease-out both; }
+.canvas-d1 { animation-delay: 50ms; }
+.canvas-d2 { animation-delay: 100ms; }
+.canvas-d3 { animation-delay: 150ms; }
+.canvas-d4 { animation-delay: 200ms; }
+.canvas-d5 { animation-delay: 250ms; }
+.canvas-d6 { animation-delay: 300ms; }
+.canvas-d7 { animation-delay: 350ms; }
+@keyframes canvas-in { from { opacity: 0; } to { opacity: 1; } }
+.canvas-actions { margin-top: 10px; }
+.canvas-actions button {
+    font-size: 15px;
+    font-weight: 600;
+    padding: 6px 16px;
+    border-radius: 999px;
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.38);
+    box-shadow: none;
+}
+.canvas-actions button:hover { background: rgba(255, 255, 255, 0.22); }
 
 .freesky-confirm-card.high-risk {
     border-color: var(--error-color);
@@ -379,6 +416,7 @@ button.freesky-overlay-close:hover {
 .freesky-panel-card button:focus-visible,
 .freesky-panel-card togglebutton:focus-visible,
 .freesky-confirm-card button:focus-visible,
+.canvas-actions button:focus-visible,
 .freesky-capture-pill button:focus-visible,
 button.freesky-overlay-close:focus-visible {
     outline: 2px solid var(--accent-color);

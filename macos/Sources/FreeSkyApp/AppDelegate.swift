@@ -34,7 +34,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tracker: OwnWindowTracker?
     private var panelController: FloatingPanelController?
     private var confirmationController: ConfirmationWindowController?
-    private var answerController: AnswerWindowController?
+    private var desktopTextController: DesktopTextController?
     private var overlayController: OverlayWindowController?
     private var statusBarController: StatusBarController?
     private var settingsController: SettingsWindowController?
@@ -159,7 +159,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         self.panelController = panel
         self.confirmationController = confirmation
-        self.answerController = AnswerWindowController(viewModel: vm, tracker: windowTracker)
+        self.desktopTextController = DesktopTextController(
+            viewModel: vm, tracker: windowTracker, screen: { [weak panel] in panel?.screen }
+        )
         self.overlayController = overlay
         overlayBox.overlay = overlay
         self.statusBarController = statusBar
@@ -304,7 +306,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.capturingMicrophone
             _ = vm.overlays
             _ = vm.pendingConfirmation
-            _ = vm.answer
+            _ = vm.desktopText
+            _ = vm.isPanelVisible
             _ = vm.confirmationInputUnlocked
             _ = vm.config.control.keepFocus
             _ = vm.configRevision
@@ -316,7 +319,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, !self.isShuttingDown else { return }
                 self.panelController?.syncLayoutAndFocus()
                 self.confirmationController?.sync()
-                self.answerController?.sync()
+                self.desktopTextController?.sync()
                 self.overlayController?.sync()
                 self.statusBarController?.updateIndicator()
                 self.observeViewModel()

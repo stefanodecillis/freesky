@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -17,7 +17,7 @@ use crate::{
     state::ViewState,
     strings, style,
     ui::{
-        answer::AnswerCard,
+        canvas::CanvasView,
         confirmation::ConfirmationCard,
         indicator::CaptureIndicator,
         layer_shell_supported,
@@ -34,7 +34,7 @@ struct AppRuntime {
     panel: Rc<PanelWindow>,
     indicator: Rc<CaptureIndicator>,
     confirmation: Rc<ConfirmationCard>,
-    answer: Rc<AnswerCard>,
+    canvas: Rc<CanvasView>,
     overlays: Rc<OverlayManager>,
     settings: Rc<SettingsWindow>,
     onboarding: Rc<OnboardingWindow>,
@@ -99,7 +99,7 @@ impl AppRuntime {
 
     fn hide_panel(&self) {
         self.panel.hide();
-        self.state.borrow_mut().panel_visible = false;
+        self.state.borrow_mut().panel_hidden();
         if self.state.borrow().ends_when_hidden() {
             self.backend.send(Command::Deactivate);
         }
@@ -118,7 +118,7 @@ impl AppRuntime {
         self.panel.render(&snapshot);
         self.indicator.render(&snapshot);
         self.confirmation.render(snapshot.confirmation.as_ref());
-        self.answer.render(snapshot.answer.as_ref());
+        self.canvas.render(snapshot.visible_canvas(), self.panel.monitor());
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);
         self.onboarding.render(&snapshot);
@@ -135,7 +135,7 @@ impl AppRuntime {
         if let Some(r) = self.confirmation.desktop_rect() {
             rects.push(r);
         }
-        if let Some(r) = self.answer.desktop_rect() {
+        if let Some(r) = self.canvas.desktop_rect() {
             rects.push(r);
         }
         // Settings and setup are ordinary windows, and Wayland does not say where those are.
@@ -254,6 +254,7 @@ fn init_runtime(
         let slot_settings = runtime_slot.clone();
         let slot_onboard = runtime_slot.clone();
         let slot_min = runtime_slot.clone();
+        let slot_escape = runtime_slot.clone();
         let slot_submit = runtime_slot.clone();
         let slot_quit = runtime_slot.clone();
         let app_quit = app.clone();
@@ -290,6 +291,19 @@ fn init_runtime(
                 on_minimise: {
                     Box::new(move || {
                         if let Some(rt) = slot_min.borrow().as_ref() {
+                            rt.hide_panel();
+                        }
+                    })
+                },
+                on_escape: {
+                    let state = state.clone();
+                    let render = render.clone();
+                    Box::new(move || {
+                        // What is written on the desktop goes first, then the panel.
+                        if state.borrow().visible_canvas().is_some() {
+                            state.borrow_mut().canvas = None;
+                            render();
+                        } else if let Some(rt) = slot_escape.borrow().as_ref() {
                             rt.hide_panel();
                         }
                     })
@@ -372,24 +386,21 @@ fn init_runtime(
         )
     };
 
-    let answer = {
+    let canvas = {
         let state = state.clone();
-        let geom = report_geom.clone();
-        let card: Rc<RefCell<Weak<AnswerCard>>> = Rc::default();
-        let itself = card.clone();
-        let new = AnswerCard::new(
+        let render = render_now.clone();
+        CanvasView::new(
             app,
             layer_shell,
             move || {
-                state.borrow_mut().answer = None;
-                if let Some(card) = itself.borrow().upgrade() {
-                    card.render(None);
-                }
+                state.borrow_mut().canvas = None;
+                render();
             },
-            move || geom(),
-        );
-        *card.borrow_mut() = Rc::downgrade(&new);
-        new
+            {
+                let geom = report_geom.clone();
+                move || geom()
+            },
+        )
     };
 
     // Per-monitor click-through overlays
@@ -478,7 +489,7 @@ fn init_runtime(
         panel,
         indicator,
         confirmation,
-        answer,
+        canvas,
         overlays,
         settings,
         onboarding,
@@ -526,7 +537,11 @@ fn init_runtime(
         let Some(rt) = rt_tick.upgrade() else {
             return glib::ControlFlow::Break;
         };
-        let changed = rt.state.borrow_mut().tick_human_control_second();
+        let now_ms = rt.now_ms();
+        let changed = {
+            let mut state = rt.state.borrow_mut();
+            state.tick_human_control_second() | state.expire_canvas(now_ms)
+        };
         if changed {
             rt.render_all();
         }

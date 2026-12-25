@@ -25,6 +25,7 @@ pub struct PanelCallbacks {
     pub on_resume: Box<dyn Fn()>,
     pub on_toggle_mic: Box<dyn Fn(bool)>,
     pub on_minimise: Box<dyn Fn()>,
+    pub on_escape: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
     pub on_quit: Box<dyn Fn()>,
@@ -535,7 +536,7 @@ impl PanelWindow {
             key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
             key_ctrl.connect_key_pressed(move |_, key, _, mods| {
                 if key == gdk::Key::Escape && *esc_flag.borrow() {
-                    (cb.on_minimise)();
+                    (cb.on_escape)();
                     return glib::Propagation::Stop;
                 }
                 let is_d = matches!(key, gdk::Key::d | gdk::Key::D);
@@ -881,6 +882,10 @@ impl PanelWindow {
     }
 
     /// Best-known desktop rectangle for `Command::SetOwnWindows`.
+    pub fn monitor(&self) -> Option<gdk::Monitor> {
+        gdk::Display::default()?.monitor_at_surface(&self.window.surface()?)
+    }
+
     pub fn desktop_rect(&self) -> Option<freesky_api::Rect> {
         if !self.window.is_visible() {
             return None;

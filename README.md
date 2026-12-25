@@ -14,8 +14,12 @@ on your own machine.
 - **Take over by touching the mouse.** It lets go at once and continues when you stop. On
   macOS it has a pointer of its own: you can work in one application while it works in
   another, and you take over by clicking or typing where it works.
-- **It asks before it matters.** Sending, buying and deleting for good need your yes. Passwords,
-  security settings and administrator commands are off by default.
+- **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
+  readable on whatever is behind them. It goes with your next request, with Escape, or when you
+  put FreeSky away.
+- **It asks before it matters.** What you have asked for yourself is sent without another question.
+  It asks if it wants to send or agree to anything else, and always before it buys or deletes for
+  good. Passwords, security settings and administrator commands are off by default.
 - **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them.
 - **Your key, your model.** Claude, GPT, Gemini, OpenRouter, Ollama, LM Studio, or any
   server that speaks one of their protocols.
@@ -23,12 +27,14 @@ on your own machine.
 > **Early software.** It controls a real mouse and keyboard. Read
 > [what it cannot protect you from](#what-it-cannot-protect-you-from) first.
 
+![An answer, written on the desktop](docs/screenshots/writing.png)
+
 ## What works where
 
 | | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
 |---|---|---|---|---|
 | See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
-| Highlights, arrows and notes on screen | yes | yes | notes in the panel | built, not yet tried live |
+| Highlights, arrows, notes and answers on screen | yes | yes | notes in the panel | built, not yet tried live |
 | Pauses when you use the mouse | at once | at once | within about 0.3 s | at once, where it works |
 | Escape twice stops everything | with access to `/dev/input` | same | same | yes |
 | Stop shortcut | bind `freesky stop` | yes | yes | yes |

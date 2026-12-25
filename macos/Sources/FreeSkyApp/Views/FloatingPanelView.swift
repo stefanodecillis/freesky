@@ -366,10 +366,9 @@ public struct FloatingPanelView: View {
             InstructionTextField(
                 text: $viewModel.draftText,
                 placeholder: Strings.Panel.inputPlaceholder,
-                canEscapeMinimise: viewModel.canEscapeMinimise(),
                 isFocusAllowed: viewModel.canPanelKeepFocus,
                 onSend: { viewModel.submitDraft() },
-                onMinimise: { viewModel.minimisePanel() },
+                onEscape: { viewModel.escape() },
                 onToggleVoice: { viewModel.toggleMicrophone() }
             )
 

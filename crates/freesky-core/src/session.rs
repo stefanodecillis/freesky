@@ -465,7 +465,8 @@ impl Session {
                     "Ask the user, then pass their answer on with correct_task: {text}"
                 )));
                 let id = self.shared.next_id();
-                self.shared.events.emit(Event::Message { id, speaker: Speaker::Agent, text, done: true });
+                self.shared.events.emit(Event::Message { id, speaker: Speaker::Agent, text: text.clone(), done: true });
+                self.shared.events.emit(Event::Question { text });
                 SessionState::Listening
             }
             End::Failed { trouble: (message, hint), resumable } => {

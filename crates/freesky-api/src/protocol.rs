@@ -151,7 +151,13 @@ pub enum Event {
     MicrophoneLevel {
         level: f32,
     },
+    /// The agent has stopped because it needs to know something. The next instruction is the
+    /// answer. The same text is in the conversation, as a message.
+    Question {
+        text: String,
+    },
     TaskFinished {
+        /// Worth a glance: shown large, and gone after a while.
         summary: String,
         /// What the user wanted to know, for them to read at their leisure: shown large, and
         /// kept until they close it. `None` if there was nothing to tell.

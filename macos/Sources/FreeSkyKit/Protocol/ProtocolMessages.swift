@@ -285,6 +285,7 @@ public enum Event: Equatable, Hashable, Sendable {
     case confirmationClosed(id: UInt64)
     case capturing(screen: Bool, microphone: Bool)
     case microphoneLevel(level: Float)
+    case question(text: String)
     case taskFinished(summary: String, answer: String? = nil, usage: Usage)
     case permission(permission: Permission, status: PermissionStatus)
     case capabilities(capabilities: Capabilities)
@@ -370,6 +371,8 @@ extension Event: Codable {
             )
         case "microphone_level":
             self = .microphoneLevel(level: try container.decode(Float.self, forKey: .level))
+        case "question":
+            self = .question(text: try container.decode(String.self, forKey: .text))
         case "task_finished":
             self = .taskFinished(
                 summary: try container.decode(String.self, forKey: .summary),
@@ -455,6 +458,9 @@ extension Event: Codable {
         case .microphoneLevel(let level):
             try container.encode("microphone_level", forKey: .type)
             try container.encode(level, forKey: .level)
+        case .question(let text):
+            try container.encode("question", forKey: .type)
+            try container.encode(text, forKey: .text)
         case .taskFinished(let summary, let answer, let usage):
             try container.encode("task_finished", forKey: .type)
             try container.encode(summary, forKey: .summary)

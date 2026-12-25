@@ -48,8 +48,8 @@ public enum Strings {
             "FreeSky cannot notice when you use the mouse or press Escape twice. Use Stop, or restart FreeSky."
     }
 
-    public enum Answer {
-        public static let windowTitle = "FreeSky answer"
+    public enum DesktopText {
+        public static let windowTitle = "FreeSky canvas"
         public static let copy = "Copy"
         public static let close = "Close"
     }

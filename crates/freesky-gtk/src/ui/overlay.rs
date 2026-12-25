@@ -156,11 +156,11 @@ impl MonitorOverlay {
         let should_show = state.has_visual_overlays();
 
         let pango_ctx = self.drawing_area.pango_context();
-        let notes = compute_note_layouts(&pango_ctx, &state.overlays, mon_rect);
+        let notes = compute_note_layouts(&pango_ctx, state.visible_overlays(), mon_rect);
         {
             let mut d = self.data.borrow_mut();
             d.monitor_rect = mon_rect;
-            d.overlays = state.overlays.clone();
+            d.overlays = state.visible_overlays().to_vec();
             d.notes = notes.clone();
 
             match state.agent_cursor {

@@ -1,6 +1,6 @@
 //! GTK4 / libadwaita UI surfaces for FreeSky.
 
-pub mod answer;
+pub mod canvas;
 pub mod confirmation;
 pub mod indicator;
 mod keyboard;

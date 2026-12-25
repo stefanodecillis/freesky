@@ -140,17 +140,6 @@ public enum PanelFocusPolicy {
     }
 }
 
-/// Something the user wanted to know, for the card.
-public struct Answer: Equatable, Sendable {
-    public let question: String
-    public let text: String
-
-    public init(question: String, text: String) {
-        self.question = question
-        self.text = text
-    }
-}
-
 @MainActor
 @Observable
 public final class AppViewModel {
@@ -162,7 +151,12 @@ public final class AppViewModel {
     public var lastActionOutcome: ActionOutcome?
     public var refusedNotice: String?
     public var lastTaskSummary: String?
-    public var answer: Answer?
+    public private(set) var desktopText: DesktopText?
+    /// The writing on the desktop goes with the panel, and comes back with it.
+    public var visibleDesktopText: DesktopText? { isPanelVisible ? desktopText : nil }
+    /// Drawings go with the panel too. The pointer of a working agent does not.
+    public var visibleOverlays: [OverlayItem] { isPanelVisible ? overlays : [] }
+    private var desktopTextTask: Task<Void, Never>?
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
     public var agentCursor: Point? {
@@ -388,7 +382,7 @@ public final class AppViewModel {
                 pauseRequested = false
             }
             if newState == .executing {
-                answer = nil
+                write(nil)
             }
             if newState == .idle {
                 currentAction = nil
@@ -473,10 +467,12 @@ public final class AppViewModel {
         case .microphoneLevel(let level):
             microphoneLevel = max(0, min(1, level))
 
+        case .question(let text):
+            write(DesktopText(kind: .question, text: text))
+
         case .taskFinished(let summary, let answer, let usage):
             lastTaskSummary = summary
-            let question = messages.last { $0.speaker == .user }?.text ?? ""
-            self.answer = answer.map { Answer(question: question, text: $0) }
+            write(answer.map { DesktopText(kind: .answer, text: $0) } ?? DesktopText(kind: .note, text: summary))
             lastUsage = usage
             currentAction = nil
 
@@ -554,6 +550,10 @@ public final class AppViewModel {
 
     public func minimisePanel() {
         isPanelVisible = false
+        if desktopText?.kind == .note {
+            // Whoever puts FreeSky away has read how it went.
+            write(nil)
+        }
         if sessionState == .listening && !isTaskRunning && !capturingMicrophone {
             _ = core.send(.deactivate)
         }
@@ -643,8 +643,29 @@ public final class AppViewModel {
         return true
     }
 
-    public func dismissAnswer() {
-        answer = nil
+    public func dismissDesktopText() {
+        write(nil)
+    }
+
+    private func write(_ text: DesktopText?) {
+        desktopTextTask?.cancel()
+        desktopTextTask = nil
+        desktopText = text.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        guard let lasts = desktopText?.lasts else { return }
+        desktopTextTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(lasts))
+            guard !Task.isCancelled else { return }
+            self?.desktopText = nil
+        }
+    }
+
+    /// Escape in the panel: what is written on the desktop goes first, then the panel.
+    public func escape() {
+        if visibleDesktopText != nil {
+            dismissDesktopText()
+        } else if canEscapeMinimise() {
+            minimisePanel()
+        }
     }
 
     public func dismissOverlay(id: UInt64) {

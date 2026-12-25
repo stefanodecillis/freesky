@@ -39,7 +39,7 @@ public final class OverlayWindowController {
     }
 
     public func sync() {
-        guard !viewModel.overlays.isEmpty else {
+        guard !viewModel.visibleOverlays.isEmpty else {
             hideAll()
             return
         }
@@ -57,7 +57,7 @@ public final class OverlayWindowController {
             )
             let overlayView = OverlayView(
                 displayBounds: bounds,
-                items: viewModel.overlays,
+                items: viewModel.visibleOverlays,
                 onDismissNote: { [weak self] noteId in
                     self?.viewModel.dismissOverlay(id: noteId)
                 }
@@ -167,7 +167,7 @@ public final class OverlayWindowController {
     private func syncNoteCloseTargets(primaryHeight: Double) {
         var validNoteIds = Set<UInt64>()
 
-        for item in viewModel.overlays {
+        for item in viewModel.visibleOverlays {
             guard case .note(let at, _) = item.shape else { continue }
             guard let displayEntry = displayWindows.values.first(where: { $0.bounds.contains(at) }) else {
                 continue

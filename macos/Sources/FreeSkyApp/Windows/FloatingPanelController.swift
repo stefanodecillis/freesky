@@ -71,6 +71,8 @@ public final class FloatingPanelController {
         snapToCorner(viewModel.panelCorner, animated: false)
     }
 
+    public var screen: NSScreen? { panel.screen }
+
     public func setVisible(_ visible: Bool) {
         isVisible = visible
         updateFocusAllowance()

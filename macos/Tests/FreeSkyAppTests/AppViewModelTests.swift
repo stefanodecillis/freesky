@@ -695,20 +695,65 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(config.providers.map(\.baseUrl), [ProviderPreset.anthropic.defaultBaseUrl])
     }
 
-    func testAnswerIsShownUntilItIsClosedOrSomethingElseIsAsked() {
+    func testDesktopTextGoesWithThePanelAndWithTheNextRequest() {
         let vm = AppViewModel(core: RecordingCore())
-        vm.apply(.message(id: 1, speaker: .user, text: "What is new?", done: true))
+        vm.showPanel()
         vm.apply(.taskFinished(summary: "Looked it up.", answer: "- One\n- Two", usage: Usage()))
-        XCTAssertEqual(vm.answer, Answer(question: "What is new?", text: "- One\n- Two"))
-        vm.dismissAnswer()
-        XCTAssertNil(vm.answer)
-
-        vm.apply(.taskFinished(summary: "Looked it up.", answer: "Three", usage: Usage()))
         vm.apply(.state(state: .listening))
-        XCTAssertNotNil(vm.answer, "The end of the task is when it is read")
+        let answer = DesktopText(kind: .answer, text: "- One\n- Two")
+        XCTAssertEqual(vm.visibleDesktopText, answer)
+        vm.minimisePanel()
+        XCTAssertNil(vm.visibleDesktopText)
+        vm.showPanel()
+        XCTAssertEqual(vm.visibleDesktopText, answer)
+
+        // Escape takes the writing away first, and only then the panel.
+        vm.escape()
+        XCTAssertNil(vm.desktopText)
+        XCTAssertTrue(vm.isPanelVisible)
+        vm.escape()
+        XCTAssertFalse(vm.isPanelVisible)
+
+        vm.showPanel()
+        vm.apply(.question(text: "Which one?"))
+        XCTAssertEqual(vm.visibleDesktopText, DesktopText(kind: .question, text: "Which one?"))
         vm.apply(.state(state: .executing))
-        XCTAssertNil(vm.answer)
-        vm.apply(.taskFinished(summary: "Done.", usage: Usage()))
-        XCTAssertNil(vm.answer)
+        XCTAssertNil(vm.desktopText)
+
+        vm.apply(.taskFinished(summary: "Sent.", usage: Usage()))
+        XCTAssertEqual(vm.visibleDesktopText, DesktopText(kind: .note, text: "Sent."))
+        vm.minimisePanel()
+        vm.showPanel()
+        XCTAssertNil(vm.visibleDesktopText, "How it went is old news by now")
+    }
+
+    func testDesktopTextKnowsTitlesPointsAndSources() {
+        func blocks(_ text: String) -> [DesktopText.Block] { DesktopText(kind: .answer, text: text).blocks }
+        XCTAssertEqual(blocks("Today:\n\n- **One**: a\n\n• Two\n12) Three\n\nSource: x"), [
+            .title("Today"), .point(mark: "•", "**One**: a"), .point(mark: "•", "Two"), .point(mark: "12", "Three"),
+            .source("Source: x"),
+        ])
+        XCTAssertEqual(blocks("## News\n1.5 million"), [.title("News"), .text("1.5 million")])
+        XCTAssertEqual(blocks("It is 12.\nReally."), [.text("It is 12."), .text("Really.")])
+        XCTAssertEqual(blocks("-5 °C"), [.text("-5 °C")])
+        XCTAssertNil(DesktopText(kind: .answer, text: "x").lasts)
+        XCTAssertEqual(DesktopText(kind: .note, text: "x").lasts, 5)
+    }
+
+    func testDesktopTextTakesTheLargestLettersThatFitAndStaysOnItsScreen() {
+        let visible = NSRect(x: 1920, y: 30, width: 1440, height: 800)
+        let short = DesktopTextController.fitted(DesktopText(kind: .answer, text: "It is 21 °C."), in: visible.size)
+        XCTAssertEqual(short.0.size, DesktopTextView.sizes[0])
+        let page = DesktopText(kind: .answer, text: Array(repeating: "- " + String(repeating: "word ", count: 30), count: 40).joined(separator: "\n"))
+        let long = DesktopTextController.fitted(page, in: visible.size)
+        XCTAssertNotNil(long.0.scrollHeight)
+        XCTAssertLessThan(short.1.width, long.1.width)
+        for (content, size) in [(short.0.content, short.1), (page, long.1), (DesktopText(kind: .note, text: "Sent."), short.1)] {
+            for corner in [TopCorner.topLeft, .topRight] {
+                let frame = DesktopTextController.frame(size, for: content.kind, in: visible, besides: corner)
+                let text = frame.insetBy(dx: DesktopTextView.haze, dy: DesktopTextView.haze)
+                XCTAssertTrue(visible.contains(text), "\(text)")
+            }
+        }
     }
 }

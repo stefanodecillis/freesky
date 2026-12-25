@@ -108,9 +108,9 @@ pub fn outcome_refused(message: &str) -> String {
 pub const OUTCOME_CANCELLED: &str = "Stopped";
 
 // Confirmation card
-pub const ANSWER_TITLE: &str = "FreeSky answer";
-pub const ANSWER_COPY: &str = "Copy";
-pub const ANSWER_CLOSE: &str = "Close";
+pub const CANVAS_TITLE: &str = "FreeSky canvas";
+pub const CANVAS_COPY: &str = "Copy";
+pub const CANVAS_CLOSE: &str = "Close";
 
 pub const CONFIRM_TITLE: &str = "Approval required";
 pub const CONFIRM_DENY: &str = "Don't allow";
@@ -385,6 +385,12 @@ pub const DEMO_HIGHLIGHT_LABEL: &str = "Files window";
 pub const DEMO_ARROW_LABEL: &str = "Target folder";
 pub const DEMO_NOTE_TEXT: &str = "Reviewing recent items before organising.";
 pub const DEMO_CONFIRM_DELETE_MSG: &str = "FreeSky wants to delete 14 screenshots in ~/Pictures/Screenshots for good.";
+pub const DEMO_ANSWER: &str = "This week in your calendar:\n\n- **Monday 10:00**: planning with Ada\n- **Tuesday**: \
+    nothing, a good day to write\n- **Wednesday 14:30**: dentist, Via Roma 12\n- **Friday 18:00**: train to Bologna, \
+    platform not known yet\n\nSource: Calendar";
+pub const DEMO_SHORT_ANSWER: &str = "It is **21 °C** in Milan, and it stays dry until Sunday.";
+pub const DEMO_QUESTION: &str = "There are two files called \"Report\". Do you want the one from today?";
+pub const DEMO_SENT: &str = "The message to Ada is sent.";
 pub const DEMO_CONFIRM_SEND_MSG: &str = "Send the draft message to the project channel.";
 
 pub const CLI_ASK_WHILE_WORKING: &str =
@@ -447,6 +453,10 @@ mod tests {
             MODELS_LISTING,
             DEMO_CONFIRM_DELETE_MSG,
             DEMO_CONFIRM_SEND_MSG,
+            DEMO_ANSWER,
+            DEMO_SHORT_ANSWER,
+            DEMO_QUESTION,
+            DEMO_SENT,
         ];
         for risk in [
             Risk::Observe,

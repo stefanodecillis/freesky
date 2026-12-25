@@ -42,6 +42,7 @@ extension Event {
         case .confirmationNeeded(_, _, let risk): "asks, risk \(risk.rawValue)"
         case .confirmationClosed: "question closed"
         case .capturing(let screen, let microphone): "capturing screen \(screen), microphone \(microphone)"
+        case .question(let text): "asks the user, \(text.count) characters"
         case .taskFinished(_, let answer, let usage): "task finished, answer \(answer?.count ?? 0) characters, \(usage)"
         case .permission(let permission, let status): "permission \(permission.rawValue) \(status.rawValue)"
         case .keyStatus(let provider, let present): "key of \(provider) \(present)"

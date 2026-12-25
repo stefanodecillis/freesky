@@ -136,6 +136,10 @@ pub fn create_backend(demo: bool, layer_shell_supported: bool) -> Box<dyn Backen
     if demo { Box::new(DemoBackend::new(layer_shell_supported)) } else { Box::new(crate::core::CoreBackend::new()) }
 }
 
+fn finished(answer: &str) -> Event {
+    Event::TaskFinished { summary: "Looked it up.".into(), answer: Some(answer.into()), usage: Usage::default() }
+}
+
 fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
     let desktop_env = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "Wayland".to_string());
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "wayland".to_string());
@@ -329,6 +333,18 @@ impl DemoState {
                     self.run_confirm_script(Risk::Communicate, strings::DEMO_CONFIRM_SEND_MSG);
                 } else if lower.contains("takeover") || lower.contains("pause") {
                     self.run_takeover_script();
+                } else if lower.contains("week") {
+                    self.run_answer_script(|| finished(strings::DEMO_ANSWER));
+                } else if lower.contains("weather") {
+                    self.run_answer_script(|| finished(strings::DEMO_SHORT_ANSWER));
+                } else if lower.contains("report") {
+                    self.run_answer_script(|| Event::Question { text: strings::DEMO_QUESTION.into() });
+                } else if lower.contains("tell ada") {
+                    self.run_answer_script(|| Event::TaskFinished {
+                        summary: strings::DEMO_SENT.into(),
+                        answer: None,
+                        usage: Usage::default(),
+                    });
                 } else {
                     self.run_standard_script(text);
                 }
@@ -555,6 +571,16 @@ impl DemoState {
             });
             let _ = tx.send(Event::Capturing { screen: false, microphone: false });
             let _ = tx.send(Event::State { state: SessionState::Idle });
+        }));
+    }
+
+    /// What it has to say, after a moment of work.
+    fn run_answer_script(&mut self, end: fn() -> Event) {
+        let tx = self.ev_tx.clone();
+        self.active_task = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let _ = tx.send(end());
+            let _ = tx.send(Event::State { state: SessionState::Listening });
         }));
     }
 

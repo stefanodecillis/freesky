@@ -78,21 +78,21 @@ final class ScreenshotRenderTests: XCTestCase {
                 scheme: scheme
             )
 
-            try renderFloatingCard(
-                AnswerCardView(answer: Answer(
-                    question: "Apri il browser, vai su ANSA e dimmi le notizie più importanti della giornata.",
-                    text: """
-                    **Le notizie principali su ansa.it:**
-                    - Neve al Nord, diverse strade chiuse e treni in ritardo
-                    - Elezioni, i primi risultati attesi in serata
-                    - Apre il nuovo museo, ingresso gratuito per una settimana
+            // It looks the same in light and dark.
+            if scheme == .light {
+                try renderDesktopText(DesktopText(kind: .answer, text: """
+                Le notizie principali di oggi:
+                - **Neve al Nord**, diverse strade chiuse e treni in ritardo
+                - **Elezioni**, i primi risultati attesi in serata
+                - **Milano**, apre il nuovo museo, gratis per una settimana
 
-                    Fonte: ansa.it, pagina iniziale
-                    """
-                )),
-                name: "answer-card-\(suffix).png",
-                scheme: scheme
-            )
+                Fonte: ansa.it, pagina iniziale
+                """), name: "desktop-text-answer.png")
+                try renderDesktopText(
+                    DesktopText(kind: .question, text: "There are two files called \"Report\". Do you want the one from today?"),
+                    name: "desktop-text-question.png"
+                )
+            }
 
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
             try renderOverlay(name: "overlay-\(suffix).png", scheme: scheme)
@@ -141,6 +141,36 @@ final class ScreenshotRenderTests: XCTestCase {
             .padding(24)
             .background(backdropColor)
         try renderDirect(framed, name: name, scheme: scheme)
+    }
+
+    /// On a white page full of black text, which is the hardest thing to write over.
+    private func renderDesktopText(_ content: DesktopText, name: String) throws {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let (view, size) = DesktopTextController.fitted(content, in: screen.size)
+        let frame = DesktopTextController.frame(size, for: content.kind, in: screen, besides: .topRight)
+        let page = HStack(alignment: .top, spacing: 30) {
+            ForEach(0..<3, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        Text("Headline of the day").font(.system(size: 30, weight: .bold, design: .serif))
+                        LinearGradient(colors: [.yellow, .red, .teal], startPoint: .leading, endPoint: .trailing)
+                            .frame(height: 70)
+                        Text(String(repeating: "Some black text on a white page. ", count: 6)).font(.system(size: 15))
+                    }
+                }
+            }
+        }
+        .foregroundStyle(Color.black)
+        .padding(30)
+        let desktop = ZStack(alignment: .topLeading) {
+            Color.white
+            page.frame(width: screen.width, height: screen.height, alignment: .top).clipped()
+            view.frame(width: size.width, height: size.height)
+                .offset(x: frame.minX, y: screen.height - frame.maxY)
+        }
+        .frame(width: screen.width, height: screen.height)
+        .clipped()
+        try renderDirect(desktop, name: name, scheme: .light)
     }
 
     private func renderOverlay(name: String, scheme: ColorScheme) throws {

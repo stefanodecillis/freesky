@@ -4,15 +4,14 @@ import SwiftUI
 /// Multi-line instruction composer:
 /// - Return sends
 /// - Shift+Return inserts a newline
-/// - Escape minimises when idle
+/// - Escape clears what is written on the desktop, then minimises when idle
 /// - Command+D toggles voice and typing
 public struct InstructionTextField: View {
     @Binding var text: String
     let placeholder: String
-    let canEscapeMinimise: Bool
     let isFocusAllowed: Bool
     let onSend: () -> Void
-    let onMinimise: () -> Void
+    let onEscape: () -> Void
     let onToggleVoice: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -22,18 +21,16 @@ public struct InstructionTextField: View {
     public init(
         text: Binding<String>,
         placeholder: String,
-        canEscapeMinimise: Bool,
         isFocusAllowed: Bool,
         onSend: @escaping () -> Void,
-        onMinimise: @escaping () -> Void,
+        onEscape: @escaping () -> Void,
         onToggleVoice: @escaping () -> Void
     ) {
         self._text = text
         self.placeholder = placeholder
-        self.canEscapeMinimise = canEscapeMinimise
         self.isFocusAllowed = isFocusAllowed
         self.onSend = onSend
-        self.onMinimise = onMinimise
+        self.onEscape = onEscape
         self.onToggleVoice = onToggleVoice
     }
 
@@ -54,10 +51,9 @@ public struct InstructionTextField: View {
                     }
                     LiveInstructionTextView(
                         text: $text,
-                        canEscapeMinimise: canEscapeMinimise,
                         isFocusAllowed: isFocusAllowed,
                         onSend: onSend,
-                        onMinimise: onMinimise,
+                        onEscape: onEscape,
                         onToggleVoice: onToggleVoice
                     )
                     .frame(minHeight: 30, maxHeight: 82)
@@ -99,10 +95,9 @@ public struct InstructionTextField: View {
 
 private struct LiveInstructionTextView: NSViewRepresentable {
     @Binding var text: String
-    let canEscapeMinimise: Bool
     let isFocusAllowed: Bool
     let onSend: () -> Void
-    let onMinimise: () -> Void
+    let onEscape: () -> Void
     let onToggleVoice: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -152,11 +147,7 @@ private struct LiveInstructionTextView: NSViewRepresentable {
 
     private func applyCallbacks(to textView: FreeSkyNSTextView, coordinator: Coordinator) {
         textView.onSend = { coordinator.parent.onSend() }
-        textView.onEscape = {
-            if coordinator.parent.canEscapeMinimise {
-                coordinator.parent.onMinimise()
-            }
-        }
+        textView.onEscape = { coordinator.parent.onEscape() }
         textView.onToggleVoice = { coordinator.parent.onToggleVoice() }
     }
 

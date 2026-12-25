@@ -64,11 +64,30 @@ pub struct PendingConfirmation {
     pub opened_at_ms: u64,
 }
 
-/// Something the user wanted to know, for the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanvasKind {
+    /// What the user wanted to know. Stays until they close it or ask for something else.
+    Answer,
+    /// The agent waits for a word from the user.
+    Question,
+    /// How it went. Goes away by itself.
+    Note,
+}
+
+/// What is written on the desktop.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answer {
-    pub question: String,
+pub struct Canvas {
+    /// Tells it from the same words said again.
+    pub id: u64,
+    pub kind: CanvasKind,
     pub text: String,
+}
+
+impl Canvas {
+    /// As long as it takes to notice and read it.
+    pub fn lasts_ms(&self) -> Option<u64> {
+        (self.kind == CanvasKind::Note).then(|| (3000 + 60 * self.text.chars().count() as u64).clamp(5000, 14_000))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +137,7 @@ pub struct ViewState {
     pub messages: Vec<PanelMessage>,
     pub current_action: Option<RunningAction>,
     pub last_task_summary: Option<String>,
-    pub answer: Option<Answer>,
+    pub canvas: Option<Canvas>,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
     pub confirmation: Option<PendingConfirmation>,
@@ -162,7 +181,7 @@ impl ViewState {
             messages: Vec::new(),
             current_action: None,
             last_task_summary: None,
-            answer: None,
+            canvas: None,
             overlays: Vec::new(),
             agent_cursor: None,
             confirmation: None,
@@ -201,7 +220,7 @@ impl ViewState {
                 if state == SessionState::Executing {
                     // About something earlier. What is still wrong will be said again.
                     self.problem = None;
-                    self.answer = None;
+                    self.canvas = None;
                 }
                 match state {
                     SessionState::HumanControl => {
@@ -279,12 +298,12 @@ impl ViewState {
             Event::MicrophoneLevel { level } => {
                 self.mic_level = level.clamp(0.0, 1.0);
             }
+            Event::Question { text } => self.write(CanvasKind::Question, text, now_ms),
             Event::TaskFinished { summary, answer, .. } => {
+                let (kind, text) =
+                    answer.map_or((CanvasKind::Note, summary.clone()), |answer| (CanvasKind::Answer, answer));
+                self.write(kind, text, now_ms);
                 self.last_task_summary = Some(summary);
-                self.answer = answer.map(|text| {
-                    let asked = self.messages.iter().rev().find(|message| message.speaker == Speaker::User);
-                    Answer { question: asked.map_or(String::new(), |message| message.text.clone()), text }
-                });
                 self.agent_cursor = None;
                 effects.cursor_changed = true;
             }
@@ -479,9 +498,34 @@ impl ViewState {
         self.problem = None;
     }
 
+    fn write(&mut self, kind: CanvasKind, text: String, now_ms: u64) {
+        self.canvas = (!text.trim().is_empty()).then_some(Canvas { id: now_ms, kind, text });
+    }
+
+    /// The canvas goes with the panel, and comes back with it.
+    pub fn visible_canvas(&self) -> Option<&Canvas> {
+        self.canvas.as_ref().filter(|_| self.panel_visible)
+    }
+
+    /// `true` if something has been there long enough and is gone now.
+    pub fn expire_canvas(&mut self, now_ms: u64) -> bool {
+        self.canvas.take_if(|canvas| canvas.lasts_ms().is_some_and(|ms| canvas.id + ms <= now_ms)).is_some()
+    }
+
+    /// Whoever puts FreeSky away has read how it went.
+    pub fn panel_hidden(&mut self) {
+        self.panel_visible = false;
+        self.canvas.take_if(|canvas| canvas.kind == CanvasKind::Note);
+    }
+
+    /// Drawings go with the panel, the pointer of a working agent does not.
+    pub fn visible_overlays(&self) -> &[OverlayItem] {
+        if self.panel_visible { &self.overlays } else { &[] }
+    }
+
     /// Whether the overlay windows need to be visible on screen.
     pub fn has_visual_overlays(&self) -> bool {
-        self.layer_shell_available && (!self.overlays.is_empty() || self.agent_cursor.is_some())
+        self.layer_shell_available && (!self.visible_overlays().is_empty() || self.agent_cursor.is_some())
     }
 
     /// Determines panel keyboard interactivity without stealing focus from target apps.
@@ -753,6 +797,37 @@ mod tests {
         let rects = vec![Rect::new(844.0, 16.0, 420.0, 120.0)];
         assert!(s.update_own_windows(rects.clone()).is_some());
         assert!(s.update_own_windows(rects).is_none());
+    }
+
+    #[test]
+    fn the_canvas_goes_with_the_panel_and_with_the_next_request() {
+        let finished = |answer: Option<&str>| Event::TaskFinished {
+            summary: "Sent.".into(),
+            answer: answer.map(String::from),
+            usage: Usage::default(),
+        };
+        let mut s = ViewState::new(true, false);
+        s.panel_visible = true;
+        s.apply_event(finished(Some("- One")), 10);
+        let kind = |s: &ViewState| s.visible_canvas().map(|canvas| (canvas.kind, canvas.text.clone()));
+        assert_eq!(kind(&s), Some((CanvasKind::Answer, "- One".into())));
+        s.panel_hidden();
+        assert_eq!(kind(&s), None);
+        s.panel_visible = true;
+        assert!(kind(&s).is_some() && !s.expire_canvas(1_000_000), "an answer waits to be read");
+        s.apply_event(Event::State { state: SessionState::Executing }, 20);
+        assert_eq!(kind(&s), None);
+
+        s.apply_event(Event::Question { text: "Which one?".into() }, 30);
+        assert_eq!(kind(&s), Some((CanvasKind::Question, "Which one?".into())));
+
+        s.apply_event(finished(None), 1000);
+        assert_eq!(kind(&s), Some((CanvasKind::Note, "Sent.".into())));
+        assert!(!s.expire_canvas(5900) && s.expire_canvas(6000));
+        s.apply_event(finished(None), 7000);
+        s.panel_hidden();
+        s.panel_visible = true;
+        assert_eq!(kind(&s), None, "how it went is old news by now");
     }
 
     #[test]

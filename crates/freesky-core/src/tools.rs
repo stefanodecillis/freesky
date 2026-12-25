@@ -194,13 +194,15 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
                 (
                     "answer",
                     text(
-                        "If the user wanted to know something: the whole answer, in their language, as they would like to \
-                         read it on a card on their screen. Several things go on lines of their own that begin with \"- \". \
-                         Only what you have really seen, with its source if it is from a page. Leave empty if they only \
-                         wanted something done",
+                        "If the user wanted to know something: the answer, in their language. FreeSky writes it in large \
+                         letters across their screen, so it has to be taken in at a glance. The first line says the \
+                         essential, or names the subject in a few words. Several things follow on lines of their own that \
+                         begin with \"- \", the most important first, a short sentence each, at most eight unless they \
+                         want more, with the words that matter in **bold**. Only what you have really seen, with its \
+                         source at the end if it is from a page. Leave empty if they only wanted something done",
                     ),
                 ),
-                ("summary", text("What was achieved, in a sentence or two, for the user. Do not repeat the answer")),
+                ("summary", text("What was achieved, in one short sentence for the user. Do not repeat the answer")),
             ]),
             Kind::Other,
         ),
