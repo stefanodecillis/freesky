@@ -531,7 +531,9 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
 
     public func installInputTap(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) throws {
         let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+        let deviceFormat = engine.inputNode.inputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              deviceFormat.sampleRate > 0, deviceFormat.channelCount > 0 else {
             throw PlatformError.failed(message: "No active microphone input format was reported by macOS.")
         }
 
@@ -595,15 +597,17 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
             }
         }
 
-        let mixerFormat = engine.mainMixerNode.outputFormat(forBus: 0)
+        // Not the format of the mixer: that one follows the device, while the player keeps the format
+        // it was connected with and raises an exception for any other number of channels.
+        let playerFormat = playerNode.outputFormat(forBus: 0)
         let playbackBuffer: AVAudioPCMBuffer
-        if abs(mixerFormat.sampleRate - sourceFormat.sampleRate) < 0.001
-            && mixerFormat.channelCount == sourceFormat.channelCount {
+        if abs(playerFormat.sampleRate - sourceFormat.sampleRate) < 0.001
+            && playerFormat.channelCount == sourceFormat.channelCount {
             playbackBuffer = sourceBuffer
-        } else if let converter = AVAudioConverter(from: sourceFormat, to: mixerFormat) {
-            let ratio = mixerFormat.sampleRate / sourceFormat.sampleRate
+        } else if let converter = AVAudioConverter(from: sourceFormat, to: playerFormat) {
+            let ratio = playerFormat.sampleRate / sourceFormat.sampleRate
             let capacity = AVAudioFrameCount(max(64, Int(ceil(Double(samples.count) * ratio)) + 32))
-            guard let converted = AVAudioPCMBuffer(pcmFormat: mixerFormat, frameCapacity: capacity) else {
+            guard let converted = AVAudioPCMBuffer(pcmFormat: playerFormat, frameCapacity: capacity) else {
                 throw PlatformError.failed(message: "Could not allocate converted playback buffer.")
             }
             let supplied = InputSupplyFlag()
