@@ -4,3 +4,4 @@ target/
 macos/.build/
 __pycache__/
 core.[0-9]*
+/macos/bt/

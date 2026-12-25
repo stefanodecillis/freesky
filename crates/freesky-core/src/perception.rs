@@ -256,6 +256,14 @@ impl Perception {
         Ok(screens)
     }
 
+    /// Whether this place still looks as it does in the picture the model has seen.
+    pub fn is_unchanged(&self, seen: &Screen, at: Point) -> bool {
+        let state = self.inner.state.lock().unwrap();
+        let now = state.seen.get(&seen.display.id).map(|now| now.frame.clone());
+        drop(state);
+        now.is_none_or(|now| same_place(&seen.frame, &now, &seen.display, at))
+    }
+
     pub async fn until_not_excluded(&self) {
         loop {
             let news = self.inner.news.notified();
@@ -428,6 +436,58 @@ pub(crate) fn differs(before: &[Screen], after: &[Screen]) -> bool {
         || before.iter().zip(after).any(|(a, b)| changed_tiles(&a.frame, &b.frame).is_none_or(|tiles| tiles.len() > 2))
 }
 
+/// Whether what was at this place in the older picture is still there. Asked before a click: a
+/// list may have been sorted anew, or a window may have come up. Compares shapes, not colours,
+/// so a row that is now selected or a button that became active is still the same.
+pub(crate) fn same_place(before: &Frame, now: &Frame, display: &DisplayInfo, at: Point) -> bool {
+    /// A line of text around the point, in points of the desktop.
+    const HALF: (f64, f64) = (60.0, 11.0);
+    /// Out of 255. Less is a shadow or a rounding.
+    const VISIBLE: f64 = 32.0;
+    if (before.width, before.height, before.format) != (now.width, now.height, now.format) {
+        return false;
+    }
+    if Arc::ptr_eq(&before.data, &now.data) {
+        return true;
+    }
+    let area = display.bounds;
+    let range = |at: f64, half: f64, start: f64, length: f64, pixels: u32| {
+        let scale = f64::from(pixels) / length;
+        let edge = |v: f64| ((v - start) * scale).round().clamp(0.0, f64::from(pixels)) as usize;
+        edge(at - half)..edge(at + half)
+    };
+    let columns = range(at.x, HALF.0, area.x, area.w, before.width);
+    let rows = range(at.y, HALF.1, area.y, area.h, before.height);
+    let light = |frame: &Frame, x: usize, y: usize| {
+        let pixel = &frame.data[y * frame.stride as usize + x * 4..][..3];
+        // Red and blue weigh the same here, whatever their order.
+        (f64::from(pixel[0]) + 2.0 * f64::from(pixel[1]) + f64::from(pixel[2])) / 4.0
+    };
+    let (mut count, mut visible) = (0.0, 0.0);
+    let (mut a_sum, mut b_sum, mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for y in rows {
+        for x in columns.clone() {
+            let (a, b) = (light(before, x, y), light(now, x, y));
+            count += 1.0;
+            visible += f64::from((a - b).abs() > VISIBLE);
+            (a_sum, b_sum) = (a_sum + a, b_sum + b);
+            (aa, bb, ab) = (aa + a * a, bb + b * b, ab + a * b);
+        }
+    }
+    // A caret or the pointer is no other thing.
+    if visible <= count * 0.03 {
+        return true;
+    }
+    let spread = |sum: f64, squares: f64| (squares / count - (sum / count).powi(2)).max(0.0).sqrt();
+    let (a, b) = (spread(a_sum, aa), spread(b_sum, bb));
+    match (a > 4.0, b > 4.0) {
+        // Only the colour of an empty area.
+        (false, false) => true,
+        (true, true) => ((ab / count - a_sum / count * b_sum / count) / (a * b)).abs() >= 0.8,
+        _ => false,
+    }
+}
+
 /// Indices of the tiles that differ, `None` if the frames cannot be compared.
 /// Reads every second row: nothing worth noticing is a single pixel high.
 fn changed_tiles(a: &Frame, b: &Frame) -> Option<Vec<usize>> {
@@ -564,6 +624,50 @@ mod tests {
         assert_eq!(&small.data[..2], [0xFF, 0xD8]);
         let same = encode(&picture, 4000).unwrap();
         assert_eq!((same.width, same.height), (400, 200));
+    }
+
+    #[test]
+    fn a_place_is_known_by_its_shapes_not_by_its_colours() {
+        let display = DisplayInfo {
+            id: 1,
+            name: String::new(),
+            bounds: Rect::new(-200.0, 0.0, 200.0, 60.0),
+            scale: 2.0,
+            primary: true,
+        };
+        // Something like writing: strokes that differ from word to word.
+        let ink = |word: u32, x: u32, y: u32| {
+            let (letter, row) = (x / 14, y / 5 % 5);
+            (100..300).contains(&x) && (45..75).contains(&y) && (letter * 7 + word * 13 + row * (letter + word)) % 5 < 2
+        };
+        let row = |word: u32, paper: u8, pen: u8| {
+            frame(400, 120, 0, move |x, y| [if ink(word, x, y) { pen } else { paper }; 3])
+        };
+        let at = Point::new(-100.0, 30.0);
+        let same = |a: &Frame, b: &Frame| same_place(a, b, &display, at);
+        let file = row(1, 250, 30);
+        assert!(same(&file, &row(1, 250, 30)));
+        assert!(same(&file, &row(1, 200, 20)), "the pointer is over it");
+        assert!(same(&file, &row(1, 60, 255)), "it is selected");
+        assert!(!same(&file, &row(2, 250, 30)), "another file has moved up");
+        assert!(!same(&file, &row(3, 60, 255)));
+        let empty = frame(400, 120, 0, |_, _| [250; 3]);
+        assert!(!same(&file, &empty) && !same(&empty, &file), "it is gone, or something came up");
+        assert!(same(&empty, &frame(400, 120, 0, |_, _| [90; 3])));
+        let caret = frame(400, 120, 0, |x, y| [if x == 150 && (45..75).contains(&y) { 0 } else { 250 }; 3]);
+        assert!(same(&empty, &caret));
+        let elsewhere = frame(400, 120, 0, |x, y| {
+            [if x < 60 {
+                0
+            } else if ink(1, x, y) {
+                30
+            } else {
+                250
+            }; 3]
+        });
+        assert!(same(&file, &elsewhere), "what happens beside it does not matter");
+        assert!(!same(&file, &frame(300, 120, 0, |_, _| [250; 3])), "the display has changed");
+        assert!(same_place(&file, &row(2, 250, 30), &display, Point::new(-200.0, 0.0)), "a corner of the screen");
     }
 
     #[test]

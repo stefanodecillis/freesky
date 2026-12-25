@@ -137,6 +137,25 @@ async fn touching_the_mouse_takes_over_and_letting_go_gives_back() {
     assert!(rig.told().contains("user had control"));
 }
 
+/// A list that is sorted anew after a file was renamed has another file under the next click.
+#[tokio::test(start_paused = true)]
+async fn a_click_is_held_back_where_something_else_has_come() {
+    let clicks = || vec![click(100, 100), click(300, 200)];
+    let mut rig = Rig::new([clicks(), clicks(), vec![finish()]]);
+    rig.desktop.rewrites.store(true, SeqCst);
+    rig.begin("open both");
+    rig.finished().await;
+    // The second one of the first reply was held back. In the second reply it was the first
+    // that moved it again, but what never stands still must not hold up the task for ever.
+    assert_eq!(rig.desktop.clicks().len(), 3, "{:?}", rig.desktop.clicks());
+    assert_eq!(rig.told().matches("Something else is at that place").count(), 1);
+
+    let mut rig = Rig::new([clicks(), vec![finish()]]);
+    rig.begin("open both");
+    rig.finished().await;
+    assert_eq!(rig.desktop.clicks().len(), 2, "another shade is no other thing");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pause_lasts_until_resume() {
     let mut rig = Rig::new([vec![Say::Hang], vec![finish()]]);

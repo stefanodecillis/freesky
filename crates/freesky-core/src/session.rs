@@ -331,6 +331,7 @@ impl Session {
             cancel: cancel.clone(),
             access: Mutex::new(Access::Open(ticket)),
             grant: Mutex::default(),
+            moved: Mutex::default(),
             told_waiting: AtomicBool::new(false),
         };
         self.run = Some(Active { id, cancel, confirmation: None });

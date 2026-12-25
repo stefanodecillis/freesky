@@ -54,6 +54,8 @@ pub struct Desktop {
     pub offences: AtomicU32,
     /// Whether input changes the picture.
     pub reacts: AtomicBool,
+    /// Whether something else is written everywhere after each change, not only another shade.
+    pub rewrites: AtomicBool,
     /// How long each input takes, in microseconds.
     pub input_us: AtomicU64,
 }
@@ -90,15 +92,17 @@ impl Desktop {
             forbidden: AtomicBool::new(false),
             offences: AtomicU32::new(0),
             reacts: AtomicBool::new(true),
+            rewrites: AtomicBool::new(false),
             input_us: AtomicU64::new(0),
         })
     }
 
     pub fn paint(&self) {
         let shade = self.seq.fetch_add(1, SeqCst);
+        let written = self.rewrites.load(SeqCst);
         for display in self.displays.lock().unwrap().iter() {
             if let Some(frames) = &*self.frames.lock().unwrap() {
-                let _ = frames.try_send(frame(display.id, shade));
+                let _ = frames.try_send(frame(display.id, shade, written));
             }
         }
     }
@@ -144,8 +148,16 @@ pub fn element(role: &str, name: &str) -> Element {
     Element { role: role.into(), name: name.into(), bounds: None, focused: false, enabled: true }
 }
 
-fn frame(display: u32, seq: u64) -> Frame {
+fn frame(display: u32, seq: u64, written: bool) -> Frame {
     let shade = (seq * 37 % 251) as u8;
+    let mut data = vec![shade; 640 * 384 * 4];
+    if written {
+        for (i, pixel) in data.chunks_mut(4).enumerate() {
+            let (letter, line) = ((i % 640 / 10) as u64, (i / 640 / 4) as u64);
+            let ink = (letter * 7 + seq * 13 + line * (letter + seq)) % 5 < 2;
+            pixel.fill(if ink { 20 } else { 240 });
+        }
+    }
     Frame {
         display,
         seq,
@@ -154,7 +166,7 @@ fn frame(display: u32, seq: u64) -> Frame {
         height: 384,
         stride: 640 * 4,
         format: PixelFormat::Bgra8,
-        data: vec![shade; 640 * 384 * 4].into(),
+        data: data.into(),
         cursor: None,
     }
 }

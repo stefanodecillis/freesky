@@ -97,6 +97,9 @@ pub(crate) struct Run {
     pub perception: Arc<Perception>,
     pub cancel: CancellationToken,
     pub access: Mutex<Access>,
+    /// Where a click was held back because something else had come there. The new picture shows
+    /// it, so the next click goes through: some places never stand still.
+    pub moved: Mutex<Option<Point>>,
     /// Approved, but not carried out because the focus moved while the user answered.
     pub grant: Mutex<Option<(String, Risk, Instant)>>,
     /// The user knows that the provider is taking its time.
@@ -550,6 +553,12 @@ impl Run {
         if !action.is_input() {
             return (self.perform(action, screens, acted).await, "Done.".into());
         }
+        if let Some(at) = self.has_moved(&action, screens, acted).await {
+            *self.moved.lock().unwrap() = Some(at);
+            let message = "Something else is at that place by now than in your screenshot, so nothing was done. Look at \
+                           the new screenshot first.";
+            return (ActionOutcome::Failed { message: message.into() }, String::new());
+        }
         let seen = match self.judge(&action, why, declared, None, halt).await {
             Ok(seen) => seen,
             Err(verdict) => return verdict.outcome(acted),
@@ -585,6 +594,31 @@ impl Run {
             }
         }
         (ActionOutcome::Done, detail)
+    }
+
+    /// The end of a click or drag where the screen no longer shows what the model saw there.
+    async fn has_moved(&self, action: &Action, screens: &[Screen], acted: &Acted) -> Option<Point> {
+        /// A place in a new picture is never given to the pixel.
+        const NEAR: f64 = 40.0;
+        if !matches!(action, Action::Click { .. } | Action::Drag { .. }) {
+            return None;
+        }
+        // What an earlier step of this reply did has to show first.
+        if let Some(since) = acted.input_at {
+            tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => return None,
+                () = self.perception.settle(since, true) => {}
+            }
+        }
+        let (from, to) = points(action);
+        [from, to].into_iter().flatten().find(|at| {
+            if self.moved.lock().unwrap().take_if(|known| known.distance(*at) <= NEAR).is_some() {
+                return false;
+            }
+            let screen = screens.iter().find(|screen| screen.display.bounds.contains(*at));
+            screen.is_some_and(|screen| !self.perception.is_unchanged(screen, *at))
+        })
     }
 
     async fn perform(&self, action: Action, screens: &[Screen], acted: &Acted) -> ActionOutcome {

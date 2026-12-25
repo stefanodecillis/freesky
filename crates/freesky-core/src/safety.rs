@@ -181,8 +181,10 @@ const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwor
     recovery key";
 
 /// Dialogs in which the system asks the user to hand over a right.
-const ADMIN_PROMPTS: &str = "securityagent|polkit|lxqt-policykit|lxpolkit|pinentry|gcr-prompter|consent";
-const PERMISSION_PROMPTS: &str = "xdg-desktop-portal|usernotificationcenter|universalaccessauthwarn|tccd";
+const ADMIN_PROMPTS: &str = "securityagent|localauthentication|coreauth|polkit|lxqt-policykit|lxpolkit|pinentry|\
+    gcr-prompter|consent";
+const PERMISSION_PROMPTS: &str =
+    "xdg-desktop-portal|usernotificationcenter|universalaccessauthwarn|tccd|coreservicesuiagent";
 const DECLINES: &str = "cancel|deny|don't allow|no|close|annulla|nega|non consentire|cancelar|denegar|no permitir|\
     annuler|refuser|ne pas autoriser|abbrechen|ablehnen|nicht erlauben|negar|nao permitir";
 
@@ -357,18 +359,22 @@ fn press(target: Option<&Element>, now: &Situation) -> Risk {
     risk
 }
 
-/// A dialog of the system itself: agreeing to it hands over a right.
+/// A dialog of the system itself: agreeing to it hands over a right. It need not be the active
+/// window: on a Mac the agent works beside what the user has in front.
 fn system_prompt(now: &Situation) -> Risk {
-    let Some(window) = &now.window else { return Risk::Observe };
-    let id = fold(&window.app_id);
-    let asks = |list: &str| list.split('|').any(|name| id.contains(name.trim()));
-    let risk = if asks(ADMIN_PROMPTS) {
-        Risk::Privileged
-    } else if asks(PERMISSION_PROMPTS) {
-        Risk::Security
-    } else {
-        return Risk::Observe;
+    let asked_by = |window: &WindowInfo| {
+        let id = fold(&window.app_id);
+        let asks = |list: &str| list.split('|').any(|name| id.contains(name.trim()));
+        if asks(ADMIN_PROMPTS) {
+            Risk::Privileged
+        } else if asks(PERMISSION_PROMPTS) {
+            Risk::Security
+        } else {
+            Risk::Observe
+        }
     };
+    let risk = [&now.window, &now.under, &now.drop_under].into_iter().flatten().map(asked_by).max();
+    let Some(risk) = risk.filter(|risk| *risk > Risk::Observe) else { return Risk::Observe };
     let declines = now.target.as_ref().is_some_and(|e| begins(&words(&e.name), DECLINES));
     if declines { Risk::Observe } else { risk }
 }
@@ -852,6 +858,20 @@ mod tests {
             )
             .risk
         };
+        // The user has something else in front.
+        let behind = Situation {
+            window: window("org.mozilla.firefox", ""),
+            under: window("com.apple.UserNotificationCenter", ""),
+            target: element("button", "Allow"),
+            ..Situation::default()
+        };
+        let click_at = Action::Click { at: Point::default(), button: MouseButton::Left, count: 1, modifiers: vec![] };
+        assert_eq!(assess(&click_at, None, &behind).risk, Risk::Security);
+        let dropped = Situation { drop_under: behind.under.clone(), under: None, target: None, ..behind };
+        assert_eq!(
+            assess(&Action::Drag { from: Point::default(), to: Point::default() }, None, &dropped).risk,
+            Risk::Security
+        );
         assert_eq!(prompt("OK"), Risk::Privileged);
         assert_eq!(prompt("Cancel"), Risk::Navigate);
         assert_eq!(click("switch", "Firewall"), Risk::Security);

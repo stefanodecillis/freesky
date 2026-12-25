@@ -333,6 +333,13 @@ pub(crate) struct PromptParts<'a> {
 }
 
 pub(crate) fn prompt(parts: &PromptParts) -> String {
+    // Keys go to one application there, beside whatever the user is doing.
+    let keys = if parts.desktop.starts_with("macOS") {
+        "- Your keys reach only the application you work in. Shortcuts of the system, such as Command+Space and Command+Tab, \
+         do nothing: use open_app.\n"
+    } else {
+        ""
+    };
     let mut text = format!(
         "You are FreeSky, an agent that operates the user's own computer ({}). You see screenshots and act with tools. The \
          user is watching, can talk to you at any time, and may take the mouse back whenever they like.\n\
@@ -351,6 +358,7 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
          - Set risk when an action sends, deletes, buys, or handles a secret or a security setting. FreeSky then asks the \
          user; do not ask as well. Never try to get around a refusal.\n\
          - Never touch FreeSky's own windows.\n\
+         {keys}\
          - Write to the user briefly, in their language. Say nothing when the action speaks for itself.\n\
          \n\
          Doing or showing\n\
