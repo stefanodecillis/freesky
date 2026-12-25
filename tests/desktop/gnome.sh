@@ -19,7 +19,16 @@ exec dbus-run-session -- bash -c '
   export WAYLAND_DISPLAY=wayland-0
   for _ in $(seq 100); do [[ -S $XDG_RUNTIME_DIR/wayland-0 ]] && busctl --user status org.gnome.Shell && break; sleep 0.1; done
   dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
-  /usr/libexec/xdg-desktop-portal-gnome & sleep 0.5; /usr/libexec/xdg-desktop-portal &
+  # Something asks for the portals while the shell is still starting, and a portal that
+  # finds no usable display then stays useless. Start over until it is complete.
+  gnome_portal() { busctl --user introspect org.freedesktop.impl.portal.desktop.gnome /org/freedesktop/portal/desktop; }
+  for _ in $(seq 20); do
+    gnome_portal | grep -q impl.portal.RemoteDesktop && break
+    pkill "^xdg-desktop-por"; /usr/libexec/xdg-desktop-portal-gnome & sleep 0.5
+  done
+  /usr/libexec/xdg-desktop-portal --replace & sleep 0.3
   for _ in $(seq 50); do busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.RemoteDesktop version && break; sleep 0.1; done
+  # It starts with the overview, where no window has the keyboard.
+  busctl --user set-property org.gnome.Shell /org/gnome/Shell org.gnome.Shell OverviewActive b false; sleep 0.5
   exec >&3 2>&4
   "$@"' -- "$@"

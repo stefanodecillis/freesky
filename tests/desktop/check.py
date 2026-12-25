@@ -8,6 +8,7 @@ Run it through one of the session scripts, for example:
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,15 +26,27 @@ TMP = tempfile.mkdtemp(prefix="freesky-check-")
 TEXT = "Perché 100€? 你好 🙂"
 
 
-def until(what, get, seconds=5.0):
+def until(what, get, seconds=5.0, seen=lambda: None):
     end = time.monotonic() + seconds
     while True:
         value = get()
         if value:
             return value
         if time.monotonic() > end:
-            raise AssertionError(f"timed out waiting for {what}")
+            raise AssertionError(f"timed out waiting for {what}, last seen: {seen()!r}")
         time.sleep(0.02)
+
+
+def agree():
+    if DESKTOP in ("kde", "gnome"):
+        getattr(approve, DESKTOP)()
+
+
+def give_up(*_):
+    raise AssertionError("no answer within 30 seconds")
+
+
+signal.signal(signal.SIGALRM, give_up)
 
 
 class Probe:
@@ -45,7 +58,9 @@ class Probe:
     def ask(self, line):
         self.process.stdin.write(line + "\n")
         self.process.stdin.flush()
+        signal.alarm(30)
         answer = self.process.stdout.readline()
+        signal.alarm(0)
         assert answer, f"the probe died on {line!r}"
         return json.loads(answer)
 
@@ -136,7 +151,7 @@ def check_text(probe, target):
     probe("press ctrl a")
     probe("press backspace")
     probe(f"type {TEXT}")
-    until("the text", lambda: target.text() == TEXT, 10)
+    until("the text", lambda: target.text() == TEXT, 10, target.text)
 
 
 def check_shortcut(probe, target):
@@ -298,6 +313,20 @@ SUITES = {
 }
 
 
+def check_debug(probe, target):
+    """what the capture is doing"""
+    probe(f"click {target.place('entry')}")
+    probe("press ctrl a")
+    probe("press backspace")
+    probe("type Perché")
+    time.sleep(1)
+    for event in target.events("text", "key", "key-up"):
+        note([event["event"], event.get("key"), event.get("state"), event.get("text")])
+
+
+SUITES["debug"] = [check_debug]
+
+
 def note(text):
     print(f"       {text}", flush=True)
 
@@ -306,10 +335,9 @@ def main():
     failures = 0
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
-    if DESKTOP in ("kde", "gnome"):
-        getattr(approve, DESKTOP)()
-    target = Target()
+    agree()
     probe("capture 30")
+    target = Target()
     time.sleep(0.5)
     for name in sys.argv[1:] or SUITES:
         for check in SUITES[name]:

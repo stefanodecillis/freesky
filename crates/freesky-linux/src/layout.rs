@@ -14,6 +14,8 @@ pub struct Output {
     pub mode: (u32, u32),
     /// `wl_output.transform`: 0 to 3 are quarter turns, 4 to 7 the same, flipped.
     pub transform: u32,
+    /// Pictures a second, or 0 if the compositor does not say.
+    pub refresh: f64,
 }
 
 impl Output {
@@ -25,6 +27,18 @@ impl Output {
         // Logical sizes are rounded to whole units, scales are multiples of 1/120.
         (f64::from(width) / self.bounds.w * 120.0).round() / 120.0
     }
+}
+
+/// The rate to ask a compositor for so that it delivers as many pictures as possible, but
+/// not more than `max_fps`. They come with the refreshes of the display, so a limit of 30
+/// at 60 Hz has to be a little above 30, or every third refresh would be the first to count.
+pub fn capture_rate(refresh: f64, max_fps: u32) -> u32 {
+    let max_fps = f64::from(max_fps.max(1));
+    if refresh < 1.0 {
+        return max_fps as u32;
+    }
+    let every = (refresh / max_fps - 0.02).ceil().max(1.0);
+    ((refresh / every) * 1.05).ceil() as u32
 }
 
 pub fn displays(outputs: &[Output], primary: Option<&str>) -> Vec<DisplayInfo> {
@@ -90,7 +104,7 @@ mod tests {
     use super::*;
 
     fn output(id: u32, bounds: Rect, mode: (u32, u32), transform: u32) -> Output {
-        Output { id, name: format!("OUT-{id}"), bounds, mode, transform }
+        Output { id, name: format!("OUT-{id}"), bounds, mode, transform, refresh: 60.0 }
     }
 
     #[test]
@@ -98,6 +112,24 @@ mod tests {
         assert_eq!(output(1, Rect::new(0.0, 0.0, 853.0, 533.0), (1280, 800), 0).scale(), 1.5);
         assert_eq!(output(1, Rect::new(0.0, 0.0, 1536.0, 864.0), (1920, 1080), 0).scale(), 1.25);
         assert_eq!(output(1, Rect::new(0.0, 0.0, 800.0, 1280.0), (1280, 800), 1).scale(), 1.0);
+    }
+
+    #[test]
+    fn the_capture_rate_fits_the_display() {
+        for (refresh, max_fps, delivered) in [
+            (60.0, 30, 30.0),
+            (59.94, 30, 29.97),
+            (144.0, 30, 28.8),
+            (75.0, 30, 25.0),
+            (60.0, 240, 60.0),
+            (60.0, 10, 10.0),
+        ] {
+            let asked = f64::from(capture_rate(refresh, max_fps));
+            // A compositor sends a picture on the first refresh after the interval.
+            let every = (refresh / asked).ceil();
+            assert!((refresh / every - delivered).abs() < 0.01, "{refresh} Hz, limit {max_fps}: {}", refresh / every);
+        }
+        assert_eq!(capture_rate(0.0, 30), 30);
     }
 
     #[test]

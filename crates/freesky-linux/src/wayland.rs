@@ -62,6 +62,8 @@ struct Shared {
     /// Injections the compositor has not confirmed yet. Activity it reports in the
     /// meantime is ours, because it answers one connection strictly in order.
     unconfirmed: AtomicUsize,
+    has_pointer: AtomicBool,
+    has_keyboard: AtomicBool,
     closing: AtomicBool,
     dead: AtomicBool,
 }
@@ -89,6 +91,8 @@ impl Wayland {
             user_layout: Mutex::default(),
             takeover,
             unconfirmed: AtomicUsize::new(0),
+            has_pointer: AtomicBool::new(false),
+            has_keyboard: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             dead: AtomicBool::new(false),
         });
@@ -149,6 +153,15 @@ impl Wayland {
 
     fn areas(&self) -> Vec<Rect> {
         self.shared.outputs.lock().unwrap().values().map(|output| output.bounds).collect()
+    }
+
+    /// Whether applications know of a pointer. Without a mouse there is none at first.
+    pub fn has_pointer(&self) -> bool {
+        self.shared.has_pointer.load(Ordering::SeqCst)
+    }
+
+    pub fn has_keyboard(&self) -> bool {
+        self.shared.has_keyboard.load(Ordering::SeqCst)
     }
 
     pub fn user_layout(&self) -> Option<Arc<UserLayout>> {
@@ -232,7 +245,14 @@ impl State {
     fn add_output(&mut self, registry: &WlRegistry, qh: &QueueHandle<Self>, id: u32, version: u32) {
         let output: WlOutput = registry.bind(id, version.min(4), qh, id);
         let xdg = self.xdg_outputs.as_ref().map(|manager| manager.get_xdg_output(&output, qh, id));
-        let blank = Output { id, name: format!("display-{id}"), bounds: Rect::default(), mode: (0, 0), transform: 0 };
+        let blank = Output {
+            id,
+            name: format!("display-{id}"),
+            bounds: Rect::default(),
+            mode: (0, 0),
+            transform: 0,
+            refresh: 0.0,
+        };
         self.outputs.insert(id, (output, xdg, blank));
     }
 
@@ -279,10 +299,11 @@ impl Dispatch<WlOutput, u32> for State {
     fn event(state: &mut Self, _: &WlOutput, event: wl_output::Event, id: &u32, _: &Connection, _: &QueueHandle<Self>) {
         let Some((.., output)) = state.outputs.get_mut(id) else { return };
         match event {
-            wl_output::Event::Mode { flags: WEnum::Value(flags), width, height, .. }
+            wl_output::Event::Mode { flags: WEnum::Value(flags), width, height, refresh }
                 if flags.contains(wl_output::Mode::Current) =>
             {
                 output.mode = (width.max(0) as u32, height.max(0) as u32);
+                output.refresh = f64::from(refresh) / 1000.0;
             }
             wl_output::Event::Geometry { transform, .. } => output.transform = transform.into(),
             wl_output::Event::Name { name } => output.name = name,
@@ -319,10 +340,13 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
 
 impl Dispatch<WlSeat, ()> for State {
     fn event(state: &mut Self, seat: &WlSeat, event: wl_seat::Event, (): &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event
-            && has.contains(wl_seat::Capability::Keyboard)
-            && state.keyboard.is_none()
-        {
+        let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event else { return };
+        state.shared.has_pointer.store(has.contains(wl_seat::Capability::Pointer), Ordering::SeqCst);
+        let keyboard = has.contains(wl_seat::Capability::Keyboard);
+        state.shared.has_keyboard.store(keyboard, Ordering::SeqCst);
+        if !keyboard {
+            state.keyboard = None;
+        } else if state.keyboard.is_none() {
             state.keyboard = Some(seat.get_keyboard(qh, ()));
         }
     }

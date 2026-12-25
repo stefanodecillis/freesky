@@ -33,6 +33,7 @@ use pw::{
 use crate::{
     error::{Context, Result},
     frames::{FrameSink, Picture, PixelRect, Pool, Source},
+    layout::capture_rate,
     scene::Scene,
     takeover::Takeover,
 };
@@ -43,6 +44,7 @@ pub struct Cast {
     pub node: u32,
     pub display: DisplayId,
     pub bounds: Rect,
+    pub refresh: f64,
 }
 
 /// Runs until dropped, or until the compositor takes the streams away.
@@ -143,7 +145,7 @@ fn run(
                 *pw::keys::MEDIA_ROLE => "Screen",
             },
         )?;
-        let node = cast.node;
+        let (node, fps) = (cast.node, capture_rate(cast.refresh, max_fps));
         let withheld = Rc::new(RefCell::new(false));
         let reading = Reading {
             cast,
@@ -177,7 +179,7 @@ fn run(
             })
             .process(|stream, reading| reading.process(stream))
             .register()?;
-        let format = format(max_fps);
+        let format = format(fps);
         let mut params = [Pod::from_bytes(&format).expect("just serialised")];
         stream.connect(
             spa::utils::Direction::Input,
@@ -342,9 +344,9 @@ fn format(max_fps: u32) -> Vec<u8> {
             Choice,
             Range,
             Fraction,
-            fps(max_fps.max(1)),
+            fps(max_fps),
             fps(1),
-            fps(max_fps.max(1))
+            fps(max_fps)
         ),
     ))
 }

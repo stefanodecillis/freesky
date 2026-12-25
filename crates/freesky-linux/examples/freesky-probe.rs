@@ -255,6 +255,7 @@ mod linux {
                 };
                 match found {
                     Some(frame) => break frame,
+                    None if self.frames.lock().unwrap().ended => return Err("the capture has ended".into()),
                     None if Instant::now() > deadline => return Err("no picture arrived. Use capture first".into()),
                     None => sleep(Duration::from_millis(20)).await,
                 }

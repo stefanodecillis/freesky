@@ -154,7 +154,7 @@ impl Session {
             Some(clipboard) => Some(Arc::new(clipboard)),
             None => tokio::task::spawn_blocking(data_control::connect).await.ok().flatten(),
         };
-        Ok(Self {
+        let session = Self {
             remote,
             screen,
             portal,
@@ -167,7 +167,30 @@ impl Session {
             typing: Mutex::default(),
             closed,
             _watcher: watcher,
-        })
+        };
+        session.prepare().await?;
+        Ok(session)
+    }
+
+    /// Compositors create our pointer and keyboard with the first event. On a machine
+    /// that has neither, applications need a moment to notice them, and the keyboard
+    /// layout is not known before that either.
+    async fn prepare(&self) -> Result<()> {
+        self.takeover.injected();
+        if !self.wayland.has_pointer() {
+            let still = self.remote.notify_pointer_motion(&self.portal, 0.0, 0.0, Default::default());
+            still.await.context(REFUSED)?;
+        }
+        if !self.wayland.has_keyboard() || self.wayland.user_layout().is_none() {
+            self.tap(Stroke::plain(KEY_LEFTSHIFT)).await?;
+        }
+        for _ in 0..50 {
+            if self.wayland.has_pointer() && self.wayland.has_keyboard() && self.wayland.user_layout().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
     }
 
     pub async fn pipewire(&self) -> Result<OwnedFd> {
@@ -246,17 +269,6 @@ impl Session {
     }
 
     async fn text(&self, typing: &mut Typing, grapheme: &str) -> Result<()> {
-        if self.wayland.user_layout().is_none() {
-            // Compositors reveal the layout only once there is a keyboard, and without a
-            // real one ours comes into being with its first key.
-            self.tap(Stroke::plain(KEY_LEFTSHIFT)).await?;
-            for _ in 0..50 {
-                if self.wayland.user_layout().is_some() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }
         let layout =
             self.wayland.user_layout().ok_or_else(|| failed("the desktop did not say what keyboard it has"))?;
         let group = self.layouts.active(&layout).await;
@@ -364,10 +376,10 @@ fn casts(streams: &[ashpd::desktop::screencast::Stream], wayland: &Wayland) -> V
             None => outputs.first().filter(|_| streams.len() == 1),
         };
         if let Some(output) = output {
-            return Some(Cast { node, display: output.id, bounds: output.bounds });
+            return Some(Cast { node, display: output.id, bounds: output.bounds, refresh: output.refresh });
         }
         let (at, (w, h)) = (at?, stream.size()?);
-        Some(Cast { node, display: node, bounds: Rect::new(at.x, at.y, w.into(), h.into()) })
+        Some(Cast { node, display: node, bounds: Rect::new(at.x, at.y, w.into(), h.into()), refresh: 0.0 })
     };
     streams.iter().filter_map(find).collect()
 }
