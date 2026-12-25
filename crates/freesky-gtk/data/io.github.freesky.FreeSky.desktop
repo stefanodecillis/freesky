@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Name=FreeSky
+GenericName=Desktop Agent
+Comment=Control your desktop with text or voice while watching every action
+Exec=freesky %U
+Icon=io.github.freesky.FreeSky
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=agent;automation;assistant;voice;desktop;
+StartupNotify=false
+DBusActivatable=false
+Actions=toggle;settings;stop;
+
+[Desktop Action toggle]
+Name=Toggle Bar
+Exec=freesky toggle
+
+[Desktop Action settings]
+Name=Settings
+Exec=freesky settings
+
+[Desktop Action stop]
+Name=Stop Running Task
+Exec=freesky stop

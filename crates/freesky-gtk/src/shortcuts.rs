@@ -1,0 +1,112 @@
+//! Generates copy-pasteable global keybinding lines for Sway and Hyprland.
+
+/// Converts a canonical FreeSky shortcut string (e.g. `super+shift+space`) into
+/// Sway's `bindsym` syntax (e.g. `Mod4+Shift+space`).
+pub fn format_sway_binding(shortcut: &str, command: &str) -> String {
+    let parts: Vec<String> = shortcut
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "super" => "$mod".to_string(),
+            "ctrl" | "mod" => "Control".to_string(),
+            "alt" => "Mod1".to_string(),
+            "shift" => "Shift".to_string(),
+            "escape" => "Escape".to_string(),
+            "enter" => "Return".to_string(),
+            "space" => "space".to_string(),
+            "tab" => "Tab".to_string(),
+            "backspace" => "BackSpace".to_string(),
+            "delete" => "Delete".to_string(),
+            "up" => "Up".to_string(),
+            "down" => "Down".to_string(),
+            "left" => "Left".to_string(),
+            "right" => "Right".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    let combo = if parts.is_empty() { "$mod+Shift+space".to_string() } else { parts.join("+") };
+    format!("bindsym {combo} exec {command}")
+}
+
+/// Converts a canonical FreeSky shortcut string into Hyprland's `bind` syntax.
+pub fn format_hyprland_binding(shortcut: &str, command: &str) -> String {
+    let tokens: Vec<String> =
+        shortcut.split('+').map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase()).collect();
+
+    if tokens.is_empty() {
+        return format!("bind = SUPER SHIFT, SPACE, exec, {command}");
+    }
+
+    let mut mods = Vec::new();
+    let mut key = String::new();
+    for (idx, tok) in tokens.iter().enumerate() {
+        let is_last = idx + 1 == tokens.len();
+        if !is_last {
+            let m = match tok.as_str() {
+                "super" => "SUPER",
+                "ctrl" | "mod" => "CTRL",
+                "alt" => "ALT",
+                "shift" => "SHIFT",
+                other => {
+                    mods.push(other.to_ascii_uppercase());
+                    continue;
+                }
+            };
+            mods.push(m.to_string());
+        } else {
+            key = match tok.as_str() {
+                "escape" => "ESCAPE".to_string(),
+                "enter" => "RETURN".to_string(),
+                "space" => "SPACE".to_string(),
+                "tab" => "TAB".to_string(),
+                "backspace" => "BACKSPACE".to_string(),
+                "delete" => "DELETE".to_string(),
+                other => other.to_ascii_uppercase(),
+            };
+        }
+    }
+
+    format!("bind = {}, {}, exec, {command}", mods.join(" "), key)
+}
+
+pub fn sway_snippet(toggle_shortcut: &str, stop_shortcut: &str) -> String {
+    format!(
+        "{}\n{}",
+        format_sway_binding(toggle_shortcut, "freesky toggle"),
+        format_sway_binding(stop_shortcut, "freesky stop"),
+    )
+}
+
+pub fn hyprland_snippet(toggle_shortcut: &str, stop_shortcut: &str) -> String {
+    format!(
+        "{}\n{}",
+        format_hyprland_binding(toggle_shortcut, "freesky toggle"),
+        format_hyprland_binding(stop_shortcut, "freesky stop"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_default_sway_and_hyprland_bindings() {
+        assert_eq!(
+            format_sway_binding("super+shift+space", "freesky toggle"),
+            "bindsym $mod+Shift+space exec freesky toggle"
+        );
+        assert_eq!(
+            format_sway_binding("ctrl+alt+escape", "freesky stop"),
+            "bindsym Control+Mod1+Escape exec freesky stop"
+        );
+        assert_eq!(
+            format_hyprland_binding("super+shift+space", "freesky toggle"),
+            "bind = SUPER SHIFT, SPACE, exec, freesky toggle"
+        );
+        assert_eq!(
+            format_hyprland_binding("ctrl+alt+escape", "freesky stop"),
+            "bind = CTRL ALT, ESCAPE, exec, freesky stop"
+        );
+    }
+}
