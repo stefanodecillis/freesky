@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     http::{
         build_client, coordinate_space_for, data_url, map_http_error, map_reqwest_error, map_stream_error_payload,
-        normalize_base_url, resolve_key, validate_model_name,
+        normalize_base_url, resolve_key, synthetic_call_id, validate_model_name,
     },
     params::UnsupportedParams,
     sse::SseParser,
@@ -417,7 +417,7 @@ impl ResponsesStreamState {
 
         let event_type = val.get("type").and_then(Value::as_str).unwrap_or("");
         match event_type {
-            "response.output_text.delta" => {
+            "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(delta) = val.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
@@ -474,11 +474,10 @@ impl ResponsesStreamState {
                     let parsed = parse_arguments(explicit_args, &call.args_buf);
                     match parsed {
                         Ok(arguments) => {
-                            let id = if call.call_id.is_empty() { format!("call_{idx}") } else { call.call_id.clone() };
+                            let id = if call.call_id.is_empty() { synthetic_call_id() } else { call.call_id.clone() };
                             let name = call.name.clone();
                             call.emitted = true;
-                            self.emitted_call_ids.insert(id.clone());
-                            self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall { id, name, arguments })));
+                            self.emit_call(ToolCall { id, name, arguments });
                         }
                         Err(e) => {
                             self.finished = true;
@@ -495,12 +494,7 @@ impl ResponsesStreamState {
                     if !self.emitted_call_ids.contains(&id) {
                         match parse_arguments(explicit_args, "") {
                             Ok(arguments) => {
-                                self.emitted_call_ids.insert(id.clone());
-                                self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall {
-                                    id,
-                                    name: name.to_string(),
-                                    arguments,
-                                })));
+                                self.emit_call(ToolCall { id, name: name.to_string(), arguments });
                             }
                             Err(e) => {
                                 self.finished = true;
@@ -538,13 +532,7 @@ impl ResponsesStreamState {
                     if self.finished {
                         return;
                     }
-                    if !self.reasoning_items.is_empty() {
-                        let state = json!({
-                            "provider": "openai_responses",
-                            "reasoning": self.reasoning_items,
-                        });
-                        self.pending.push_back(Ok(ModelEvent::ProviderState(state)));
-                    }
+                    self.push_state();
                     if let Some(usage) = resp.get("usage").and_then(parse_responses_usage) {
                         self.pending.push_back(Ok(ModelEvent::Usage(usage)));
                     }
@@ -570,6 +558,20 @@ impl ResponsesStreamState {
         }
     }
 
+    fn emit_call(&mut self, call: ToolCall) {
+        self.emitted_call_ids.insert(call.id.clone());
+        // Before the call, so a reply cut short can still be continued.
+        self.push_state();
+        self.pending.push_back(Ok(ModelEvent::ToolCall(call)));
+    }
+
+    fn push_state(&mut self) {
+        if !self.reasoning_items.is_empty() {
+            let state = json!({ "provider": "openai_responses", "reasoning": self.reasoning_items });
+            self.pending.push_back(Ok(ModelEvent::ProviderState(state)));
+        }
+    }
+
     fn resolve_index(&self, val: &Value) -> Option<u64> {
         if let Some(idx) = val.get("output_index").and_then(Value::as_u64) {
             return Some(idx);
@@ -591,7 +593,7 @@ impl ResponsesStreamState {
             .or_else(|| item.get("id"))
             .and_then(Value::as_str)
             .map(str::to_string)
-            .unwrap_or_else(|| format!("call_{}", idx.unwrap_or(0)));
+            .unwrap_or_else(synthetic_call_id);
         if self.emitted_call_ids.contains(&id) {
             return;
         }
@@ -607,8 +609,7 @@ impl ResponsesStreamState {
                 {
                     c.emitted = true;
                 }
-                self.emitted_call_ids.insert(id.clone());
-                self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall { id, name, arguments })));
+                self.emit_call(ToolCall { id, name, arguments });
             }
             Err(e) => {
                 self.finished = true;

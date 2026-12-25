@@ -1,7 +1,10 @@
 //! Shared HTTP client setup, auth resolution, coordinate guessing and error mapping.
 
 use std::{
-    sync::Once,
+    sync::{
+        Once,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -90,6 +93,13 @@ pub(crate) fn decode_base64(data: &str) -> Result<Vec<u8>, ModelError> {
         .map_err(|_| ModelError::Protocol("provider returned invalid base64 data".into()))
 }
 
+/// For servers that leave out call ids. Unique for the process, so a call from an
+/// earlier reply is never confused with a new one.
+pub(crate) fn synthetic_call_id() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    format!("call_fs{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 pub(crate) fn data_url(img: &EncodedImage) -> String {
     format!("data:{};base64,{}", img.mime, encode_base64(&img.data))
 }
@@ -100,10 +110,9 @@ pub(crate) fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
             return Some(Duration::from_millis(ms));
         }
         if let Ok(ms) = raw_ms.trim().parse::<f64>()
-            && ms.is_finite()
-            && ms >= 0.0
+            && let Ok(wait) = Duration::try_from_secs_f64(ms / 1000.0)
         {
-            return Some(Duration::from_secs_f64(ms / 1000.0));
+            return Some(wait);
         }
     }
 
@@ -112,10 +121,9 @@ pub(crate) fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
         return Some(Duration::from_secs(secs));
     }
     if let Ok(secs) = raw.parse::<f64>()
-        && secs.is_finite()
-        && secs >= 0.0
+        && let Ok(wait) = Duration::try_from_secs_f64(secs)
     {
-        return Some(Duration::from_secs_f64(secs));
+        return Some(wait);
     }
     if let Ok(target) = httpdate::parse_http_date(raw) {
         return Some(target.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO));
@@ -360,6 +368,11 @@ mod tests {
         headers.insert(reqwest::header::RETRY_AFTER, "7".parse().unwrap());
         let err = map_http_error(StatusCode::TOO_MANY_REQUESTS, &headers, "", "m", None);
         assert!(matches!(err, ModelError::RateLimited { retry_after: Some(d) } if d == Duration::from_secs(7)));
+
+        for absurd in ["1e300", "-1", "NaN"] {
+            headers.insert(reqwest::header::RETRY_AFTER, absurd.parse().unwrap());
+            assert_eq!(parse_retry_after(&headers), None, "{absurd}");
+        }
 
         let s529 = StatusCode::from_u16(529).unwrap();
         let err = map_http_error(s529, &HeaderMap::new(), r#"{"error":{"message":"Overloaded"}}"#, "m", None);

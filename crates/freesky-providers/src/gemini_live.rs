@@ -494,12 +494,6 @@ impl GeminiRunner {
                 }
             }
 
-            if let Some(interim) = sc.pointer("/interimInputTranscription/text").and_then(Value::as_str)
-                && !interim.is_empty()
-            {
-                self.emit(LiveEvent::UserTranscript { text: interim.to_string(), done: false }).await;
-            }
-
             if let Some(in_text) = sc.pointer("/inputTranscription/text").and_then(Value::as_str)
                 && !in_text.is_empty()
             {

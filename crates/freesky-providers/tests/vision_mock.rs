@@ -56,6 +56,16 @@ fn make_model(name: &str) -> ModelRef {
     ModelRef { provider: "test".into(), model: name.into(), coordinates: None }
 }
 
+/// The first event that is not provider state, which precedes the calls it covers.
+async fn first_visible(stream: &mut freesky_api::model::ModelStream) -> ModelEvent {
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), stream.next()).await.unwrap().unwrap().unwrap();
+        if !matches!(event, ModelEvent::ProviderState(_)) {
+            return event;
+        }
+    }
+}
+
 /// Writes an HTTP/1.1 chunked frame.
 async fn write_chunk(sock: &mut tokio::net::TcpStream, data: &[u8]) -> std::io::Result<()> {
     let header = format!("{:x}\r\n", data.len());
@@ -799,7 +809,7 @@ async fn anthropic_emits_tool_call_while_stream_open_and_retries_rejected_param(
 
     let cancel = CancellationToken::new();
     let mut s = model.stream(simple_request(), cancel.clone()).await.unwrap();
-    let ev = tokio::time::timeout(Duration::from_secs(2), s.next()).await.unwrap().unwrap().unwrap();
+    let ev = first_visible(&mut s).await;
     assert_eq!(
         ev,
         ModelEvent::ToolCall(ToolCall {
@@ -854,7 +864,7 @@ async fn gemini_thought_signature_replay_synthetic_ids_and_param_retry() {
     // First call omits id (synthetic id must be generated and omitted when echoed back),
     // second call has a real id, first carries a thoughtSignature, and a trailing empty text part
     // carries another thoughtSignature that must also be preserved across turns.
-    let turn1_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"thinking...\",\"thoughtSignature\":\"sig_thought\"},{\"functionCall\":{\"name\":\"click\",\"args\":{\"x\":250,\"y\":500}},\"thoughtSignature\":\"sig_call1\"},{\"functionCall\":{\"id\":\"real_2\",\"name\":\"click\",\"args\":{\"x\":750,\"y\":800}}},{\"text\":\"\",\"thoughtSignature\":\"sig_trailing\"}]}}],\"usageMetadata\":{\"promptTokenCount\":90,\"cachedContentTokenCount\":30,\"candidatesTokenCount\":15,\"thoughtsTokenCount\":10}}\n\n";
+    let turn1_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"thought\":true,\"text\":\"thinking...\",\"thoughtSignature\":\"sig_thought\"},{\"functionCall\":{\"name\":\"click\",\"args\":{\"x\":250,\"y\":500}},\"thoughtSignature\":\"sig_call1\"},{\"functionCall\":{\"id\":\"real_2\",\"name\":\"click\",\"args\":{\"x\":750,\"y\":800}}},{\"text\":\"\",\"thoughtSignature\":\"sig_trailing\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":90,\"cachedContentTokenCount\":30,\"candidatesTokenCount\":15,\"thoughtsTokenCount\":10}}\n\n";
     let turn2_sse = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Clicked both\"}]},\"finishReason\":\"STOP\"}]}\n\n";
 
     Mock::given(method("POST"))
@@ -945,7 +955,9 @@ async fn gemini_thought_signature_replay_synthetic_ids_and_param_retry() {
     let resp_parts = bodies[2]["contents"][2]["parts"].as_array().unwrap();
     assert!(resp_parts[0]["functionResponse"].get("id").is_none());
     assert_eq!(resp_parts[1]["functionResponse"]["id"], json!("real_2"));
-    assert_eq!(resp_parts[2]["inlineData"]["mimeType"], json!("image/png"));
+    // The new screenshot travels alone: next to a function response Gemini would ignore it.
+    assert_eq!(resp_parts.len(), 2);
+    assert_eq!(bodies[2]["contents"][3]["parts"][0]["inlineData"]["mimeType"], json!("image/png"));
 }
 
 #[tokio::test]
@@ -959,7 +971,7 @@ async fn gemini_emits_first_tool_call_while_stream_open_and_utf8_splits() {
     let model = vision(&provider, &make_model("gemini-3.5-flash-lite"), Some("k".into()), ModelSpeed::Default).unwrap();
 
     let mut s = model.stream(simple_request(), CancellationToken::new()).await.unwrap();
-    let ev = tokio::time::timeout(Duration::from_secs(2), s.next()).await.unwrap().unwrap().unwrap();
+    let ev = first_visible(&mut s).await;
     assert!(matches!(
         ev,
         ModelEvent::ToolCall(ToolCall { ref name, ref arguments, .. })
@@ -1035,7 +1047,7 @@ async fn openai_chat_and_gemini_cancellation_closes_connection_and_error_mapping
         .mount(&server)
         .await;
     let mut s_empty = m_g.stream(simple_request(), CancellationToken::new()).await.unwrap();
-    assert!(matches!(s_empty.next().await.unwrap(), Err(ModelError::Protocol(_))));
+    assert!(matches!(s_empty.next().await.unwrap(), Err(ModelError::Network(_))));
 }
 
 // ============================================================================

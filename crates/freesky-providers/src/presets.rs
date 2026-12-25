@@ -10,7 +10,10 @@ pub struct Preset {
     pub base_url: &'static str,
     pub keyless: bool,
     pub key_url: &'static str,
+    /// For the agent: they see pictures and call tools.
     pub suggested_models: &'static [&'static str],
+    pub live_models: &'static [&'static str],
+    pub transcription_models: &'static [&'static str],
 }
 
 static PRESETS: &[Preset] = &[
@@ -22,6 +25,8 @@ static PRESETS: &[Preset] = &[
         keyless: false,
         key_url: "https://platform.openai.com/api-keys",
         suggested_models: &["gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"],
+        live_models: &["gpt-realtime-2.1", "gpt-realtime-2.1-mini"],
+        transcription_models: &["gpt-4o-mini-transcribe", "whisper-1"],
     },
     Preset {
         id: "anthropic",
@@ -31,6 +36,8 @@ static PRESETS: &[Preset] = &[
         keyless: false,
         key_url: "https://console.anthropic.com/settings/keys",
         suggested_models: &["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"],
+        live_models: &[],
+        transcription_models: &[],
     },
     Preset {
         id: "gemini",
@@ -39,7 +46,9 @@ static PRESETS: &[Preset] = &[
         base_url: "https://generativelanguage.googleapis.com/v1beta",
         keyless: false,
         key_url: "https://aistudio.google.com/apikey",
-        suggested_models: &["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-4-neon"],
+        suggested_models: &["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon"],
+        live_models: &["gemini-live-1", "gemini-4-live"],
+        transcription_models: &[],
     },
     Preset {
         id: "openrouter",
@@ -54,6 +63,8 @@ static PRESETS: &[Preset] = &[
             "google/gemini-3.5-flash-lite",
             "qwen/qwen3-vl-235b-a22b-instruct",
         ],
+        live_models: &[],
+        transcription_models: &[],
     },
     Preset {
         id: "ollama",
@@ -63,6 +74,8 @@ static PRESETS: &[Preset] = &[
         keyless: true,
         key_url: "",
         suggested_models: &["qwen3-vl", "qwen2.5vl"],
+        live_models: &[],
+        transcription_models: &[],
     },
     Preset {
         id: "lmstudio",
@@ -72,6 +85,8 @@ static PRESETS: &[Preset] = &[
         keyless: true,
         key_url: "",
         suggested_models: &["qwen3-vl", "qwen2.5-vl"],
+        live_models: &[],
+        transcription_models: &[],
     },
     Preset {
         id: "custom",
@@ -81,6 +96,8 @@ static PRESETS: &[Preset] = &[
         keyless: false,
         key_url: "",
         suggested_models: &[],
+        live_models: &[],
+        transcription_models: &[],
     },
 ];
 

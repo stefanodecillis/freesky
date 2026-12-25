@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     http::{
         build_client, coordinate_space_for, encode_base64, map_http_error, map_reqwest_error, map_stream_error_payload,
-        normalize_base_url, resolve_key, validate_model_name,
+        normalize_base_url, resolve_key, synthetic_call_id, validate_model_name,
     },
     params::UnsupportedParams,
     sse::SseParser,
@@ -252,9 +252,14 @@ fn build_contents(turns: &[Turn]) -> Vec<Value> {
                     }
                     parts.push(json!({ "functionResponse": Value::Object(fr) }));
                 }
-                parts.extend(parts_to_gemini(then));
                 if !parts.is_empty() {
                     contents.push(json!({ "role": "user", "parts": parts }));
+                }
+                // In a message of its own: Gemini ignores text that shares one with a function
+                // response (measured: a correction was followed 0 of 8 times, against 8 of 8).
+                let then = parts_to_gemini(then);
+                if !then.is_empty() {
+                    contents.push(json!({ "role": "user", "parts": then }));
                 }
                 last_synthetic_ids.clear();
             }
@@ -341,14 +346,13 @@ impl VisionModel for GeminiVision {
             model: self.model.clone(),
             key: self.key.clone(),
             pending: VecDeque::new(),
-            next_call_seq: 0,
             thought_parts: Vec::new(),
             text_signature: None,
             trailing_signature: None,
             call_signatures: HashMap::new(),
             synthetic_ids: Vec::new(),
             usage: None,
-            saw_candidate: false,
+            finish_reason: None,
             finished: false,
         };
 
@@ -416,14 +420,13 @@ struct GeminiStreamState {
     model: String,
     key: Option<String>,
     pending: VecDeque<Result<ModelEvent, ModelError>>,
-    next_call_seq: u64,
     thought_parts: Vec<Value>,
     text_signature: Option<String>,
     trailing_signature: Option<String>,
     call_signatures: HashMap<String, String>,
     synthetic_ids: Vec<String>,
     usage: Option<Usage>,
-    saw_candidate: bool,
+    finish_reason: Option<String>,
     finished: bool,
 }
 
@@ -466,13 +469,18 @@ impl GeminiStreamState {
             self.usage = Some(u);
         }
 
+        if let Some(reason) = val.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
+            self.finished = true;
+            self.pending.push_back(Err(ModelError::BadRequest(format!("Gemini blocked the request ({reason})"))));
+            return;
+        }
+
         let Some(candidates) = val.get("candidates").and_then(Value::as_array) else {
             return;
         };
         let Some(cand) = candidates.first() else {
             return;
         };
-        self.saw_candidate = true;
 
         if let Some(parts) = cand.pointer("/content/parts").and_then(Value::as_array) {
             for part in parts {
@@ -489,8 +497,7 @@ impl GeminiStreamState {
                     let id = match fc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                         Some(real_id) => real_id.to_string(),
                         None => {
-                            self.next_call_seq += 1;
-                            let synth = format!("gemini_call_{}", self.next_call_seq);
+                            let synth = synthetic_call_id();
                             self.synthetic_ids.push(synth.clone());
                             synth
                         }
@@ -498,6 +505,8 @@ impl GeminiStreamState {
                     if let Some(s) = sig {
                         self.call_signatures.insert(id.clone(), s);
                     }
+                    // Before the call, so a reply cut short can still be continued.
+                    self.push_state();
                     self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall { id, name, arguments })));
                     continue;
                 }
@@ -520,50 +529,52 @@ impl GeminiStreamState {
             }
         }
 
-        if let Some(reason) = cand.get("finishReason").and_then(Value::as_str)
-            && reason == "MALFORMED_FUNCTION_CALL"
-        {
-            self.finished = true;
-            self.pending.push_back(Err(ModelError::Protocol("model produced a malformed function call".into())));
+        if let Some(reason) = cand.get("finishReason").and_then(Value::as_str) {
+            self.finish_reason = Some(reason.to_string());
+        }
+    }
+
+    /// Everything Gemini signed so far. Without it, replayed calls are refused.
+    fn push_state(&mut self) {
+        let mut state = serde_json::Map::new();
+        if !self.thought_parts.is_empty() {
+            state.insert("thought_parts".into(), json!(self.thought_parts));
+        }
+        if let Some(signature) = &self.text_signature {
+            state.insert("text_signature".into(), json!(signature));
+        }
+        if let Some(signature) = &self.trailing_signature {
+            state.insert("trailing_signature".into(), json!(signature));
+        }
+        if !self.call_signatures.is_empty() {
+            state.insert("call_signatures".into(), json!(self.call_signatures));
+        }
+        if !self.synthetic_ids.is_empty() {
+            state.insert("synthetic_ids".into(), json!(self.synthetic_ids));
+        }
+        if !state.is_empty() {
+            state.insert("provider".into(), json!("gemini"));
+            self.pending.push_back(Ok(ModelEvent::ProviderState(Value::Object(state))));
         }
     }
 
     fn finalize(&mut self) {
         self.finished = true;
-        if !self.saw_candidate && self.usage.is_none() {
-            self.pending.push_back(Err(ModelError::Protocol("empty stream from Gemini".into())));
+        let failure = match self.finish_reason.as_deref() {
+            Some("STOP" | "MAX_TOKENS") => None,
+            Some("MALFORMED_FUNCTION_CALL") => {
+                Some(ModelError::Protocol("the model produced a malformed function call".into()))
+            }
+            Some(reason) => Some(ModelError::BadRequest(format!("Gemini stopped the reply ({reason})"))),
+            // The connection went away: what arrived is not the whole answer.
+            None => Some(ModelError::Network("the reply was cut off".into())),
+        };
+        if let Some(error) = failure {
+            self.pending.push_back(Err(error));
             return;
         }
 
-        let has_state = !self.thought_parts.is_empty()
-            || self.text_signature.is_some()
-            || self.trailing_signature.is_some()
-            || !self.call_signatures.is_empty()
-            || !self.synthetic_ids.is_empty();
-
-        if has_state {
-            let mut state = serde_json::Map::new();
-            state.insert("provider".into(), json!("gemini"));
-            if !self.thought_parts.is_empty() {
-                state.insert("thought_parts".into(), Value::Array(std::mem::take(&mut self.thought_parts)));
-            }
-            if let Some(sig) = self.text_signature.take() {
-                state.insert("text_signature".into(), json!(sig));
-            }
-            if let Some(sig) = self.trailing_signature.take() {
-                state.insert("trailing_signature".into(), json!(sig));
-            }
-            if !self.call_signatures.is_empty() {
-                let map: serde_json::Map<String, Value> =
-                    self.call_signatures.drain().map(|(k, v)| (k, Value::String(v))).collect();
-                state.insert("call_signatures".into(), Value::Object(map));
-            }
-            if !self.synthetic_ids.is_empty() {
-                state.insert("synthetic_ids".into(), json!(self.synthetic_ids));
-            }
-            self.pending.push_back(Ok(ModelEvent::ProviderState(Value::Object(state))));
-        }
-
+        self.push_state();
         if let Some(usage) = self.usage.take() {
             self.pending.push_back(Ok(ModelEvent::Usage(usage)));
         }

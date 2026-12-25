@@ -109,6 +109,8 @@ impl LiveModel for OpenaiLive {
             response_queued: false,
             cancel_sent: false,
             active_audio_item: None,
+            silenced_item: None,
+            open_calls: HashSet::new(),
             pending_calls: HashMap::new(),
             emitted_calls: HashSet::new(),
             history: VecDeque::new(),
@@ -272,6 +274,10 @@ struct SessionRunner {
     response_queued: bool,
     cancel_sent: bool,
     active_audio_item: Option<(String, u32)>,
+    /// The reply the user talked over. Its remaining audio is dropped.
+    silenced_item: Option<String>,
+    /// Calls this connection is still owed a result for.
+    open_calls: HashSet<String>,
     pending_calls: HashMap<String, PendingFnCall>,
     emitted_calls: HashSet<String>,
     history: VecDeque<(bool, String)>,
@@ -412,6 +418,8 @@ impl SessionRunner {
         self.response_queued = false;
         self.cancel_sent = false;
         self.active_audio_item = None;
+        self.silenced_item = None;
+        self.open_calls.clear();
         self.pending_calls.clear();
         self.emitted_calls.clear();
         Ok(())
@@ -432,18 +440,24 @@ impl SessionRunner {
         if self.history.is_empty() {
             return None;
         }
-        let mut lines = vec!["Brief summary of our conversation so far (session reconnected):".to_string()];
-        let mut total = lines[0].len();
-        for (is_user, text) in &self.history {
-            let prefix = if *is_user { "User: " } else { "Assistant: " };
-            let line = format!("{prefix}{text}");
-            if total + line.len() + 1 > MAX_SUMMARY_CHARS {
-                break;
-            }
-            total += line.len() + 1;
-            lines.push(line);
+        let mut total = 0;
+        // Newest first, so that what does not fit is the oldest.
+        let mut lines: Vec<String> = self
+            .history
+            .iter()
+            .rev()
+            .map(|(is_user, text)| format!("{}: {text}", if *is_user { "User" } else { "Assistant" }))
+            .take_while(|line| {
+                total += line.len() + 1;
+                total <= MAX_SUMMARY_CHARS
+            })
+            .collect();
+        if lines.is_empty() {
+            return None;
         }
-        if lines.len() == 1 { None } else { Some(lines.join("\n")) }
+        lines.push("Our conversation so far, continued after a reconnection:".into());
+        lines.reverse();
+        Some(lines.join("\n"))
     }
 
     async fn request_response(&mut self, ws: &mut WsStream) -> Result<(), ModelError> {
@@ -497,14 +511,14 @@ impl SessionRunner {
             }
             LiveInput::ToolResult { result, speak } => {
                 let output = if result.is_error { format!("Error: {}", result.text) } else { result.text };
-                let msg = json!({
-                    "type": "conversation.item.create",
-                    "item": {
-                        "type": "function_call_output",
-                        "call_id": result.call_id,
-                        "output": output,
-                    }
-                });
+                let item = if self.open_calls.remove(&result.call_id) {
+                    json!({ "type": "function_call_output", "call_id": result.call_id, "output": output })
+                } else {
+                    // Asked before a reconnection: this session never saw the call.
+                    let text = format!("Result of the earlier {} call: {output}", result.name);
+                    json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": text }] })
+                };
+                let msg = json!({ "type": "conversation.item.create", "item": item });
                 send_json(ws, &msg, &self.model, self.key.as_deref()).await?;
                 if speak {
                     self.request_response(ws).await?;
@@ -518,6 +532,7 @@ impl SessionRunner {
                     send_json(ws, &json!({ "type": "response.cancel" }), &self.model, self.key.as_deref()).await?;
                 }
                 if let Some((item_id, content_index)) = self.active_audio_item.take() {
+                    self.silenced_item = Some(item_id.clone());
                     let truncate = json!({
                         "type": "conversation.item.truncate",
                         "item_id": item_id,
@@ -529,6 +544,16 @@ impl SessionRunner {
                 Ok(())
             }
         }
+    }
+
+    /// The server keeps the session open after most errors, and so do we. Only a
+    /// rejected key or model makes going on pointless.
+    async fn report(&self, error: ModelError) -> Result<(), ModelError> {
+        if matches!(error, ModelError::Unauthorized | ModelError::UnknownModel(_)) {
+            return Err(error);
+        }
+        let _ = self.ev_tx.send(Err(error)).await;
+        Ok(())
     }
 
     async fn emit(&self, event: LiveEvent) {
@@ -586,7 +611,11 @@ impl SessionRunner {
                 }
             }
             "response.output_audio.delta" | "response.audio.delta" => {
-                if let Some(item_id) = val.get("item_id").and_then(Value::as_str) {
+                let item = val.get("item_id").and_then(Value::as_str);
+                if self.cancel_sent || (item.is_some() && item == self.silenced_item.as_deref()) {
+                    return Ok(ServerAction::Continue);
+                }
+                if let Some(item_id) = item {
                     let content_idx = val.get("content_index").and_then(Value::as_u64).unwrap_or(0) as u32;
                     self.active_audio_item = Some((item_id.to_string(), content_idx));
                 }
@@ -648,6 +677,7 @@ impl SessionRunner {
                         .unwrap_or("{}");
                     let arguments = parse_call_args(raw_args)?;
                     self.emitted_calls.insert(id.clone());
+                    self.open_calls.insert(id.clone());
                     self.emit(LiveEvent::ToolCall(ToolCall { id, name, arguments })).await;
                 }
             }
@@ -679,7 +709,8 @@ impl SessionRunner {
                             .and_then(|e| e.get("message"))
                             .and_then(Value::as_str)
                             .unwrap_or("realtime response failed");
-                        return Err(map_stream_error_payload(code, msg, &self.model, self.key.as_deref()));
+                        let error = map_stream_error_payload(code, msg, &self.model, self.key.as_deref());
+                        self.report(error).await?;
                     }
                 }
                 self.emit(LiveEvent::TurnDone).await;
@@ -700,7 +731,7 @@ impl SessionRunner {
                         self.response_queued = true;
                     }
                     _ => {
-                        return Err(parse_realtime_error(&val, &self.model, self.key.as_deref()));
+                        self.report(parse_realtime_error(&val, &self.model, self.key.as_deref())).await?;
                     }
                 }
             }
@@ -722,6 +753,7 @@ impl SessionRunner {
         let raw_args = item.get("arguments").and_then(Value::as_str).unwrap_or("{}");
         let arguments = parse_call_args(raw_args)?;
         self.emitted_calls.insert(id.clone());
+        self.open_calls.insert(id.clone());
         self.emit(LiveEvent::ToolCall(ToolCall { id, name, arguments })).await;
         Ok(())
     }
@@ -794,6 +826,37 @@ fn parse_realtime_usage(u: &Value) -> Option<Usage> {
 mod tests {
     use super::*;
     use freesky_api::config::ApiStyle;
+
+    #[test]
+    fn a_long_conversation_keeps_its_latest_turns() {
+        let (_, in_rx) = mpsc::channel(1);
+        let (ev_tx, _events) = mpsc::channel(1);
+        let mut runner = SessionRunner {
+            ws_url: String::new(),
+            model: String::new(),
+            key: None,
+            setup: LiveSetup { instructions: String::new(), tools: vec![], voice: None, speak: true },
+            session_lifetime: DEFAULT_SESSION_LIFETIME,
+            cancel: CancellationToken::new(),
+            in_rx,
+            ev_tx,
+            response_active: false,
+            response_queued: false,
+            cancel_sent: false,
+            active_audio_item: None,
+            silenced_item: None,
+            open_calls: HashSet::new(),
+            pending_calls: HashMap::new(),
+            emitted_calls: HashSet::new(),
+            history: VecDeque::new(),
+        };
+        for turn in 0..10 {
+            runner.record_turn(true, &format!("turn {turn} {}", "x".repeat(300)));
+        }
+        let summary = runner.build_summary().unwrap();
+        assert!(summary.contains("turn 9") && !summary.contains("turn 0"), "{summary}");
+        assert!(summary.find("turn 8") < summary.find("turn 9"));
+    }
 
     #[tokio::test]
     async fn reconnects_at_session_limit_and_carries_summary() {

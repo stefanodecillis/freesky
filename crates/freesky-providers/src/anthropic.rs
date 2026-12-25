@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     http::{
         build_client, coordinate_space_for, encode_base64, map_http_error, map_reqwest_error, map_stream_error_payload,
-        normalize_base_url, resolve_key, validate_model_name,
+        normalize_base_url, resolve_key, synthetic_call_id, validate_model_name,
     },
     params::UnsupportedParams,
     sse::SseParser,
@@ -150,25 +150,7 @@ fn build_messages(turns: &[Turn]) -> Vec<Value> {
         let (role, blocks) = match turn {
             Turn::User(parts) => ("user", parts_to_blocks(parts)),
             Turn::Assistant { text, calls, provider_state } => {
-                let mut blocks = Vec::new();
-                if let Some(state) = provider_state
-                    && state.get("provider").and_then(Value::as_str) == Some("anthropic")
-                    && let Some(saved) = state.get("blocks").and_then(Value::as_array)
-                {
-                    blocks.extend(saved.iter().cloned());
-                }
-                if !text.is_empty() {
-                    blocks.push(json!({ "type": "text", "text": text }));
-                }
-                for call in calls {
-                    blocks.push(json!({
-                        "type": "tool_use",
-                        "id": call.id,
-                        "name": call.name,
-                        "input": call.arguments,
-                    }));
-                }
-                ("assistant", blocks)
+                ("assistant", assistant_blocks(text, calls, provider_state.as_ref()))
             }
             Turn::ToolResults { results, then } => {
                 let mut blocks = Vec::new();
@@ -202,6 +184,31 @@ fn build_messages(turns: &[Turn]) -> Vec<Value> {
     }
 
     messages.into_iter().map(|(role, content)| json!({ "role": role, "content": content })).collect()
+}
+
+/// Signed thinking is only accepted back in its original place, so the saved reply is
+/// replayed as it came whenever it holds exactly the calls being replayed.
+fn assistant_blocks(text: &str, calls: &[ToolCall], provider_state: Option<&Value>) -> Vec<Value> {
+    let saved = provider_state
+        .filter(|state| state.get("provider").and_then(Value::as_str) == Some("anthropic"))
+        .and_then(|state| state.get("blocks").and_then(Value::as_array));
+    let kind = |block: &Value, kind: &str| block.get("type").and_then(Value::as_str) == Some(kind);
+    if let Some(saved) = saved {
+        let ids = saved.iter().filter(|b| kind(b, "tool_use")).map(|b| b.get("id").and_then(Value::as_str));
+        if ids.eq(calls.iter().map(|call| Some(call.id.as_str()))) {
+            return saved.clone();
+        }
+    }
+    let mut blocks = Vec::new();
+    if !text.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
+    }
+    blocks.extend(calls.iter().map(tool_use_block));
+    blocks
+}
+
+fn tool_use_block(call: &ToolCall) -> Value {
+    json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments })
 }
 
 fn parts_to_blocks(parts: &[Part]) -> Vec<Value> {
@@ -289,7 +296,8 @@ impl VisionModel for AnthropicVision {
             key: self.key.clone(),
             pending: VecDeque::new(),
             blocks: HashMap::new(),
-            thinking_blocks: Vec::new(),
+            reply: Vec::new(),
+            refused: false,
             usage: Usage::default(),
             saw_usage: false,
             finished: false,
@@ -353,7 +361,7 @@ impl VisionModel for AnthropicVision {
 }
 
 enum ActiveBlock {
-    Text,
+    Text(String),
     ToolUse { id: String, name: String, json_buf: String, initial_input: Option<Value> },
     Thinking { thinking: String, signature: String },
 }
@@ -368,7 +376,9 @@ struct AnthropicStreamState {
     key: Option<String>,
     pending: VecDeque<Result<ModelEvent, ModelError>>,
     blocks: HashMap<u64, ActiveBlock>,
-    thinking_blocks: Vec<Value>,
+    /// The finished blocks of this reply, in order.
+    reply: Vec<Value>,
+    refused: bool,
     usage: Usage,
     saw_usage: bool,
     finished: bool,
@@ -407,12 +417,11 @@ impl AnthropicStreamState {
                 };
                 match cb.get("type").and_then(Value::as_str) {
                     Some("text") => {
-                        if let Some(text) = cb.get("text").and_then(Value::as_str)
-                            && !text.is_empty()
-                        {
-                            self.pending.push_back(Ok(ModelEvent::TextDelta(text.to_string())));
+                        let text = cb.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                        if !text.is_empty() {
+                            self.pending.push_back(Ok(ModelEvent::TextDelta(text.clone())));
                         }
-                        self.blocks.insert(idx, ActiveBlock::Text);
+                        self.blocks.insert(idx, ActiveBlock::Text(text));
                     }
                     Some("tool_use") => {
                         let id = cb.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -429,7 +438,7 @@ impl AnthropicStreamState {
                     }
                     Some("redacted_thinking") => {
                         if let Some(data) = cb.get("data").and_then(Value::as_str) {
-                            self.thinking_blocks.push(json!({
+                            self.reply.push(json!({
                                 "type": "redacted_thinking",
                                 "data": data,
                             }));
@@ -448,6 +457,9 @@ impl AnthropicStreamState {
                         if let Some(text) = delta.get("text").and_then(Value::as_str)
                             && !text.is_empty()
                         {
+                            if let Some(ActiveBlock::Text(whole)) = self.blocks.get_mut(&idx) {
+                                whole.push_str(text);
+                            }
                             self.pending.push_back(Ok(ModelEvent::TextDelta(text.to_string())));
                         }
                     }
@@ -481,7 +493,11 @@ impl AnthropicStreamState {
                     return;
                 };
                 match block {
-                    ActiveBlock::Text => {}
+                    ActiveBlock::Text(text) => {
+                        if !text.is_empty() {
+                            self.reply.push(json!({ "type": "text", "text": text }));
+                        }
+                    }
                     ActiveBlock::ToolUse { id, name, json_buf, initial_input } => {
                         let trimmed = json_buf.trim();
                         let arguments = if !trimmed.is_empty() {
@@ -500,12 +516,16 @@ impl AnthropicStreamState {
                         } else {
                             json!({})
                         };
-                        let id = if id.is_empty() { format!("toolu_{idx}") } else { id };
-                        self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall { id, name, arguments })));
+                        let id = if id.is_empty() { synthetic_call_id() } else { id };
+                        let call = ToolCall { id, name, arguments };
+                        self.reply.push(tool_use_block(&call));
+                        // Before the call, so a reply cut short can still be continued.
+                        self.push_state();
+                        self.pending.push_back(Ok(ModelEvent::ToolCall(call)));
                     }
                     ActiveBlock::Thinking { thinking, signature } => {
                         if !signature.is_empty() {
-                            self.thinking_blocks.push(json!({
+                            self.reply.push(json!({
                                 "type": "thinking",
                                 "thinking": thinking,
                                 "signature": signature,
@@ -515,22 +535,24 @@ impl AnthropicStreamState {
                 }
             }
             "message_delta" => {
+                self.refused |= val.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("refusal");
                 if let Some(u) = val.get("usage") {
                     self.update_usage(u);
                 }
             }
             "message_stop" => {
-                if !self.thinking_blocks.is_empty() {
-                    self.pending.push_back(Ok(ModelEvent::ProviderState(json!({
-                        "provider": "anthropic",
-                        "blocks": self.thinking_blocks,
-                    }))));
+                if !self.reply.is_empty() {
+                    self.push_state();
                 }
                 if self.saw_usage {
                     self.pending.push_back(Ok(ModelEvent::Usage(self.usage)));
                 }
                 self.finished = true;
-                self.pending.push_back(Ok(ModelEvent::Done));
+                self.pending.push_back(if self.refused {
+                    Err(ModelError::BadRequest("the model declined to do this".into()))
+                } else {
+                    Ok(ModelEvent::Done)
+                });
             }
             "error" => {
                 let err = val.get("error").unwrap_or(&val);
@@ -541,6 +563,11 @@ impl AnthropicStreamState {
             }
             _ => {}
         }
+    }
+
+    fn push_state(&mut self) {
+        let state = json!({ "provider": "anthropic", "blocks": self.reply });
+        self.pending.push_back(Ok(ModelEvent::ProviderState(state)));
     }
 
     fn update_usage(&mut self, u: &Value) {

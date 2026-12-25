@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     http::{
         build_client, coordinate_space_for, data_url, map_http_error, map_reqwest_error, map_stream_error_payload,
-        normalize_base_url, resolve_key, validate_model_name,
+        normalize_base_url, resolve_key, synthetic_call_id, validate_model_name,
     },
     params::UnsupportedParams,
     sse::SseParser,
@@ -507,7 +507,12 @@ impl ChatStreamState {
         let func = tc.get("function");
         let name_delta = func.and_then(|f| f.get("name")).and_then(Value::as_str).unwrap_or("");
 
-        let idx = if let Some(i) = tc.get("index").and_then(Value::as_u64) {
+        let numbered = tc.get("index").and_then(Value::as_u64).filter(|i| {
+            // Some Ollama versions number every call 0. A new id then means a new call.
+            let taken = |c: &ChatToolCall| !id_delta.is_empty() && !c.id.is_empty() && c.id != id_delta;
+            !self.calls.get(i).is_some_and(taken)
+        });
+        let idx = if let Some(i) = numbered {
             self.next_synthetic_index = self.next_synthetic_index.max(i + 1);
             i
         } else if !id_delta.is_empty() {
@@ -581,10 +586,10 @@ impl ChatStreamState {
         };
 
         if let Some(arguments) = arguments {
-            let id = if call.id.is_empty() { format!("call_{idx}") } else { call.id.clone() };
+            let id = if call.id.is_empty() { synthetic_call_id() } else { call.id.clone() };
             let name = call.name.clone();
             call.emitted = true;
-            self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall { id, name, arguments })));
+            self.emit_call(ToolCall { id, name, arguments });
         }
     }
 
@@ -612,11 +617,24 @@ impl ChatStreamState {
                 }
             }
         };
-        let id = if call.id.is_empty() { format!("call_{idx}") } else { call.id.clone() };
+        let id = if call.id.is_empty() { synthetic_call_id() } else { call.id.clone() };
         let name = call.name.clone();
         call.emitted = true;
         if !name.is_empty() {
-            self.pending.push_back(Ok(ModelEvent::ToolCall(ToolCall { id, name, arguments })));
+            self.emit_call(ToolCall { id, name, arguments });
+        }
+    }
+
+    fn emit_call(&mut self, call: ToolCall) {
+        // Before the call, so a reply cut short can still be continued.
+        self.push_state();
+        self.pending.push_back(Ok(ModelEvent::ToolCall(call)));
+    }
+
+    fn push_state(&mut self) {
+        if !self.reasoning_details.is_empty() {
+            let state = json!({ "provider": "openai_chat", "reasoning_details": self.reasoning_details });
+            self.pending.push_back(Ok(ModelEvent::ProviderState(state)));
         }
     }
 
@@ -638,12 +656,7 @@ impl ChatStreamState {
         if self.finished {
             return;
         }
-        if !self.reasoning_details.is_empty() {
-            self.pending.push_back(Ok(ModelEvent::ProviderState(json!({
-                "provider": "openai_chat",
-                "reasoning_details": self.reasoning_details,
-            }))));
-        }
+        self.push_state();
         if let Some(usage) = self.usage.take() {
             self.pending.push_back(Ok(ModelEvent::Usage(usage)));
         }

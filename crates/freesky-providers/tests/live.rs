@@ -526,3 +526,62 @@ async fn live_realtime_audio_in_and_talk_over_reply() {
 
     drop(session.input);
 }
+
+/// The user corrects the agent after its first call: the rest of the reply is dropped
+/// and the conversation goes on. Providers that sign their reasoning are strict here.
+#[tokio::test]
+#[ignore = "calls real providers"]
+async fn live_correction_in_the_middle_of_a_reply() {
+    let base = std::env::var("FREESKY_TEST_BASE").unwrap();
+    let tool = ToolSpec {
+        name: "click".into(),
+        description: "Click a named control".into(),
+        parameters: json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
+    };
+    let correct = async |style: ApiStyle, version: &str, name: &str| {
+        let provider =
+            Provider { id: "live".into(), style, base_url: format!("{base}/{version}"), key_env: None, keyless: false };
+        let model_ref = ModelRef { provider: "live".into(), model: name.into(), coordinates: None };
+        let key = std::env::var("FREESKY_TEST_KEY").ok();
+        let model = vision(&provider, &model_ref, key, ModelSpeed::Default).unwrap();
+        let ask = "Click File, then Edit, then View, then Help. Make all four calls in this one reply.";
+        let mut request = ModelRequest {
+            system: "You operate a desktop through tools.".into(),
+            tools: vec![tool.clone()],
+            turns: vec![Turn::User(vec![Part::Text(ask.into())])],
+            max_output_tokens: 2000,
+        };
+        let cancel = CancellationToken::new();
+        let mut reply = model.stream(request.clone(), cancel.clone()).await.unwrap();
+        let mut provider_state = None;
+        let call = loop {
+            match reply.next().await.expect("the reply ended without a call").unwrap() {
+                ModelEvent::ProviderState(state) => provider_state = Some(state),
+                ModelEvent::ToolCall(call) => break call,
+                _ => {}
+            }
+        };
+        cancel.cancel();
+        drop(reply);
+
+        let done =
+            ToolResult { call_id: call.id.clone(), name: call.name.clone(), text: "done".into(), is_error: false };
+        request.turns.push(Turn::Assistant { text: String::new(), calls: vec![call], provider_state });
+        let correction = "Correction: forget the others, click only Window now.";
+        request.turns.push(Turn::ToolResults { results: vec![done], then: vec![Part::Text(correction.into())] });
+        let mut reply = model.stream(request, CancellationToken::new()).await.unwrap();
+        let mut clicked = vec![];
+        while let Some(event) = reply.next().await {
+            if let ModelEvent::ToolCall(call) = event.unwrap_or_else(|error| panic!("{name}: {error}")) {
+                clicked.push(call.arguments["name"].as_str().unwrap_or_default().to_owned());
+            }
+        }
+        assert_eq!(clicked, ["Window"], "{name}");
+    };
+    tokio::join!(
+        correct(ApiStyle::Anthropic, "v1", "claude-haiku-5-5"),
+        correct(ApiStyle::Anthropic, "v1", "claude-sonnet-5-6"),
+        correct(ApiStyle::Gemini, "v1beta", "gemini-3.5-flash-lite"),
+        correct(ApiStyle::Openai, "v1", "gpt-6.1-terra"),
+    );
+}
