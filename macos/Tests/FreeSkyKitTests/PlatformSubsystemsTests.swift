@@ -616,6 +616,56 @@ final class PlatformSubsystemsTests: XCTestCase {
         }
     }
 
+    func testStopInputDuringSuspendedMicrophonePermissionPreventsMicStart() async throws {
+        actor SuspendingMicPermission: MicrophonePermissionChecking {
+            private var enteredContinuation: CheckedContinuation<Void, Never>?
+            private var resumeContinuation: CheckedContinuation<Void, Never>?
+            private var isWaiting = false
+
+            func ensureAuthorized() async throws {
+                await withCheckedContinuation { cont in
+                    isWaiting = true
+                    resumeContinuation = cont
+                    enteredContinuation?.resume()
+                    enteredContinuation = nil
+                }
+            }
+
+            func waitUntilPrompting() async {
+                if isWaiting { return }
+                await withCheckedContinuation { cont in
+                    enteredContinuation = cont
+                }
+            }
+
+            func grantPrompt() {
+                isWaiting = false
+                resumeContinuation?.resume()
+                resumeContinuation = nil
+            }
+        }
+
+        let driver = FakeAudioDriver()
+        let permission = SuspendingMicPermission()
+        let controller = AudioController(driver: driver, permission: permission)
+
+        let startTask = Task {
+            try await controller.startInput(rate: 16_000) { _ in }
+        }
+
+        // Wait until startInput is suspended on the permission prompt, then stopInput before it grants.
+        await permission.waitUntilPrompting()
+        await controller.stopInput()
+        await permission.grantPrompt()
+        try await startTask.value
+
+        XCTAssertFalse(driver.isEngineRunning, "Audio engine must not start after stopInput ran during prompt")
+        XCTAssertFalse(
+            driver.log.contains(where: { $0.hasPrefix("installInputTap") }),
+            "Input tap must not be installed when stopInput cancelled startInput"
+        )
+    }
+
     // MARK: - App Matching & HotKey Conflict Reporting
 
     func testAppMatchingAndHotKeyConflictReporting() throws {

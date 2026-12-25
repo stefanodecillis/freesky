@@ -9,6 +9,7 @@ final class AppViewModelTests: XCTestCase {
         private let continuation: AsyncStream<Event>.Continuation
         private let lock = NSLock()
         private var recorded: [Command] = []
+        private var emergencyStopCalls = 0
 
         init() {
             var cont: AsyncStream<Event>.Continuation!
@@ -20,12 +21,22 @@ final class AppViewModelTests: XCTestCase {
             lock.withLock { recorded }
         }
 
+        var emergencyStopCount: Int {
+            lock.withLock { emergencyStopCalls }
+        }
+
+        func clearCommands() {
+            lock.withLock { recorded.removeAll() }
+        }
+
         func send(_ command: Command) -> Bool {
             lock.withLock { recorded.append(command) }
             return true
         }
 
-        func emergencyStop() {}
+        func emergencyStop() {
+            lock.withLock { emergencyStopCalls += 1 }
+        }
         func pushFrame(_ frame: CapturedFrame) {}
         func pushAudio(_ samples: [Int16]) {}
         func reportHumanActivity(_ activity: HumanActivity) {}
@@ -211,5 +222,150 @@ final class AppViewModelTests: XCTestCase {
             XCTAssertTrue(line.hasPrefix("Counts as "))
             XCTAssertTrue(line.hasSuffix("You decide this in Settings, Safety."))
         }
+    }
+
+    func testTakeoverRetriesOnPermissionGrantAndBlocksSessionWhenTapFails() {
+        final class FakeTakeoverMonitor: TakeoverMonitoring, @unchecked Sendable {
+            private let lock = NSLock()
+            var shouldFail = true
+            var startCalls = 0
+            func start(
+                onActivity: @escaping @Sendable (HumanActivity) -> Void,
+                onEmergencyStop: @escaping @Sendable () -> Void
+            ) throws {
+                try lock.withLock {
+                    startCalls += 1
+                    if shouldFail {
+                        throw PlatformError.permissionDenied(permission: .inputControl)
+                    }
+                }
+            }
+            func stop() {}
+        }
+
+        // Case A: launch fails before permission -> Accessibility granted -> retries and succeeds.
+        let coreA = RecordingCore()
+        let monitorA = FakeTakeoverMonitor()
+        let coordinatorA = TakeoverCoordinator(monitor: monitorA, onActivity: { _ in }, onEmergencyStop: {})
+        XCTAssertEqual(coordinatorA.ensureRunning(inputControlGranted: false), .waitingForPermission)
+
+        let vmA = AppViewModel(core: coreA, takeover: coordinatorA)
+        monitorA.shouldFail = false
+        vmA.apply(.permission(permission: .accessibility, status: .granted))
+        XCTAssertEqual(coordinatorA.state, .running)
+        XCTAssertNil(vmA.problem)
+
+        // Case B: input control is granted, yet tap still cannot start -> notice shown and no session opens.
+        let coreB = RecordingCore()
+        let monitorB = FakeTakeoverMonitor()
+        let coordinatorB = TakeoverCoordinator(monitor: monitorB, onActivity: { _ in }, onEmergencyStop: {})
+        let vmB = AppViewModel(core: coreB, takeover: coordinatorB)
+        vmB.apply(.permission(permission: .accessibility, status: .granted))
+
+        XCTAssertEqual(coordinatorB.state, .failed)
+        XCTAssertEqual(
+            vmB.problem?.message,
+            "FreeSky cannot notice when you use the mouse or press Escape twice. Use Stop, or restart FreeSky."
+        )
+
+        coreB.clearCommands()
+        vmB.showPanel()
+        XCTAssertTrue(coreB.commands.isEmpty, "Must not send activate when takeover failed with input control granted")
+
+        vmB.draftText = "Open Finder"
+        vmB.submitDraft()
+        XCTAssertTrue(coreB.commands.isEmpty, "Must not send activate or instruct without takeover protection")
+        XCTAssertEqual(vmB.draftText, "Open Finder", "Draft must survive refused activation")
+    }
+
+    func testInitialConfigDecidesOnboardingAndShortcutsOnce() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        var initialConfigs: [Config] = []
+        var shortcutUpdates: [General] = []
+        vm.onInitialConfigReceived = { initialConfigs.append($0) }
+        vm.onShortcutsChanged = { shortcutUpdates.append($0) }
+
+        // Nothing runs before the core emits the first config_changed.
+        XCTAssertTrue(initialConfigs.isEmpty)
+        XCTAssertTrue(shortcutUpdates.isEmpty)
+
+        // First config_changed delivers saved user settings (onboarded: true, custom shortcut).
+        var saved = Config()
+        saved.general.onboarded = true
+        saved.general.shortcut = "mod+shift+k"
+        vm.apply(.configChanged(config: saved))
+
+        XCTAssertEqual(initialConfigs.count, 1)
+        XCTAssertEqual(initialConfigs[0].general.onboarded, true)
+        XCTAssertEqual(initialConfigs[0].general.shortcut, "mod+shift+k")
+        XCTAssertTrue(shortcutUpdates.isEmpty, "Initial shortcuts come from onInitialConfigReceived, not defaults")
+
+        // Subsequent config_changed never re-runs initial launch routing, only updates changed shortcuts.
+        var updated = saved
+        updated.general.onboarded = false
+        updated.general.shortcut = "ctrl+alt+p"
+        vm.apply(.configChanged(config: updated))
+
+        XCTAssertEqual(initialConfigs.count, 1, "Initial onboarding decision must run only once")
+        XCTAssertEqual(shortcutUpdates.map(\.shortcut), ["ctrl+alt+p"])
+    }
+
+    func testSubmitDraftAndSubmitInstructionSendActivateFirst() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        // After Stop the session is idle; submitDraft must send activate before instruct.
+        vm.apply(.state(state: .idle))
+        vm.draftText = "Open Notes"
+        vm.submitDraft()
+        XCTAssertEqual(core.commands, [.activate, .instruct(text: "Open Notes")])
+
+        core.clearCommands()
+        vm.submitInstruction("Create a new note")
+        XCTAssertEqual(core.commands, [.activate, .instruct(text: "Create a new note")])
+    }
+
+    func testMinimisePanelKeepsSessionAliveWhileMicrophoneIsOn() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+
+        // Listening with microphone ON: hiding panel must NOT deactivate the session.
+        vm.apply(.state(state: .listening))
+        vm.apply(.capturing(screen: true, microphone: true))
+        vm.minimisePanel()
+        XCTAssertFalse(core.commands.contains(.deactivate), "Must not cut off user while microphone is active")
+
+        // Listening with microphone OFF and no task running: hiding panel deactivates.
+        vm.apply(.capturing(screen: true, microphone: false))
+        vm.minimisePanel()
+        XCTAssertEqual(core.commands, [.deactivate])
+
+        // Executing with microphone OFF: hiding panel must NOT deactivate.
+        core.clearCommands()
+        vm.apply(.state(state: .executing))
+        vm.minimisePanel()
+        XCTAssertTrue(core.commands.isEmpty)
+    }
+
+    func testEmergencyStopHotKeyCallsCoreDirectlyBeforeMainActorRuns() async {
+        let core = RecordingCore()
+        let startedMainActorStop = expectation(description: "MainActor UI stop ran")
+
+        // Dispatch from a background thread while MainActor is blocked/not yet running this task:
+        // core.emergencyStop() must execute immediately before returning from handle().
+        let countRightAfterCall = await Task.detached { () -> Int in
+            HotKeyActionRouter.handle(
+                slot: .emergencyStop,
+                core: core,
+                onTogglePanel: {},
+                onStopUI: { startedMainActorStop.fulfill() }
+            )
+            return core.emergencyStopCount
+        }.value
+
+        XCTAssertEqual(countRightAfterCall, 1, "core.emergencyStop() must run directly in hotkey handler")
+        await fulfillment(of: [startedMainActorStop], timeout: 2.0)
     }
 }

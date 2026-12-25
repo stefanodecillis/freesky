@@ -261,4 +261,60 @@ final class InputAndTakeoverTests: XCTestCase {
             .activity(.emergencyStop)
         )
     }
+
+    func testTakeoverCoordinatorRetriesAfterPermissionGrantAndReportsFailure() {
+        final class FakeTakeoverMonitor: TakeoverMonitoring, @unchecked Sendable {
+            private let lock = NSLock()
+            var shouldFail = true
+            var startAttempts = 0
+            var stopCalls = 0
+
+            func start(
+                onActivity: @escaping @Sendable (HumanActivity) -> Void,
+                onEmergencyStop: @escaping @Sendable () -> Void
+            ) throws {
+                try lock.withLock {
+                    startAttempts += 1
+                    if shouldFail {
+                        throw PlatformError.permissionDenied(permission: .inputControl)
+                    }
+                }
+            }
+
+            func stop() {
+                lock.withLock { stopCalls += 1 }
+            }
+        }
+
+        // 1. Launch without Accessibility -> waitingForPermission -> grant Accessibility -> retries and runs.
+        let monitor = FakeTakeoverMonitor()
+        let coordinator = TakeoverCoordinator(
+            monitor: monitor,
+            onActivity: { _ in },
+            onEmergencyStop: {}
+        )
+        XCTAssertEqual(coordinator.ensureRunning(inputControlGranted: false), .waitingForPermission)
+        XCTAssertEqual(monitor.startAttempts, 1)
+
+        monitor.shouldFail = false
+        XCTAssertEqual(coordinator.ensureRunning(inputControlGranted: true), .running)
+        XCTAssertEqual(monitor.startAttempts, 2)
+
+        // Already running: does not restart tap.
+        XCTAssertEqual(coordinator.ensureRunning(inputControlGranted: true), .running)
+        XCTAssertEqual(monitor.startAttempts, 2)
+
+        coordinator.stop()
+        XCTAssertEqual(coordinator.state, .idle)
+        XCTAssertEqual(monitor.stopCalls, 1)
+
+        // 2. If tap still cannot start although input control is granted -> .failed.
+        let brokenMonitor = FakeTakeoverMonitor()
+        let brokenCoordinator = TakeoverCoordinator(
+            monitor: brokenMonitor,
+            onActivity: { _ in },
+            onEmergencyStop: {}
+        )
+        XCTAssertEqual(brokenCoordinator.ensureRunning(inputControlGranted: true), .failed)
+    }
 }
