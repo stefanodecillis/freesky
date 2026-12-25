@@ -89,6 +89,21 @@ key_env = "FREESKY_TEST_KEY"
 ''')
 
 
+def approve_control():
+    """Agrees to FreeSky's request to see and control this test session, as its owner would."""
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    if desktop not in ("gnome", "kde"):
+        return
+    sys.path.insert(0, str(HERE.parent / "desktop"))
+    import approve
+    if desktop == "kde":
+        store = "org.freedesktop.impl.portal.PermissionStore"
+        subprocess.run(["busctl", "--user", "call", store, "/" + store.replace(".", "/"), store, "SetPermission",
+                        "sbssas", "kde-authorized", "true", "remote-desktop", "io.github.freesky.FreeSky", "1", "yes"],
+                       check=True, stdout=subprocess.DEVNULL)
+    getattr(approve, desktop)()
+
+
 def wait_for_window(deadline):
     """Until something is open, and then until it has had time to draw itself."""
     if "SWAYSOCK" in os.environ:
@@ -120,6 +135,7 @@ def run(name, model, speed, results):
     command = [os.environ["FREESKY_TASK"], str(work / "config"), "--limit", str(task.limit)]
     command += ["--approve"] if task.approve else []
     command += ["--correct", str(task.correct[0]), task.correct[1]] if task.correct else []
+    approve_control()
     began = time.time()
     done = subprocess.run([*command, task.prompt], capture_output=True, text=True)
     took = time.time() - began
