@@ -234,6 +234,35 @@ pub(crate) fn is_unknown_model_error(code: Option<&str>, message: &str) -> bool 
         || lower.contains("not found for api version")
 }
 
+/// An empty account answers with the same status as too many requests, or with that of
+/// a malformed one. Every provider words it differently, and none is helped by waiting.
+pub(crate) fn is_out_of_credit(status: Option<StatusCode>, code: Option<&str>, body: &str) -> bool {
+    const CODES: [&str; 5] = [
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "billing_not_active",
+        "billing_error",
+        "insufficient_credits",
+    ];
+    const WORDS: [&str; 7] = [
+        "credit balance is too low",
+        "insufficient credit",
+        "insufficient balance",
+        "credits are depleted",
+        "out of credits",
+        "exceeded your current quota",
+        "requires more credits",
+    ];
+    if status == Some(StatusCode::PAYMENT_REQUIRED) || code.is_some_and(|code| CODES.contains(&code)) {
+        return true;
+    }
+    let body = body.to_ascii_lowercase();
+    // Gemini uses one sentence for the limit per minute and for the end of the quota.
+    // The name of the limit tells them apart.
+    let per_minute = body.contains("perminute") && !body.contains("perday");
+    WORDS.iter().any(|words| body.contains(words)) && !per_minute
+}
+
 pub(crate) fn map_http_error(
     status: StatusCode,
     headers: &HeaderMap,
@@ -245,6 +274,9 @@ pub(crate) fn map_http_error(
     let (code, _, json_msg) = extract_error_fields(body);
     let sanitized = sanitize_error_text(body, content_type, Some(status), key);
 
+    if is_out_of_credit(Some(status), code.as_deref(), body) {
+        return ModelError::NoCredit(sanitized);
+    }
     match status.as_u16() {
         401 | 403 => ModelError::Unauthorized,
         404 => {
@@ -288,6 +320,9 @@ pub(crate) fn map_stream_error_payload(
     key: Option<&str>,
 ) -> ModelError {
     let clean = sanitize_error_text(message, None, None, key);
+    if is_out_of_credit(None, code, message) {
+        return ModelError::NoCredit(clean);
+    }
     if let Some(c) = code {
         let lower = c.to_ascii_lowercase();
         if lower.contains("auth") || lower.contains("permission") || lower.contains("unauthenticated") {
@@ -360,6 +395,57 @@ mod tests {
         );
         assert!(!err2.to_string().contains("sk-test-99999"));
         assert!(err2.to_string().contains("[redacted]"));
+    }
+
+    #[test]
+    fn an_empty_account_is_not_a_rate_limit() {
+        let error = |status: u16, body: &str| {
+            map_http_error(StatusCode::from_u16(status).unwrap(), &HeaderMap::new(), body, "m", None)
+        };
+        for (status, body, said) in [
+            // OpenAI
+            (
+                429,
+                r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}"#,
+                "billing",
+            ),
+            // Anthropic
+            (
+                400,
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#,
+                "credit balance",
+            ),
+            // OpenRouter and others that speak chat completions
+            (
+                402,
+                r#"{"error":{"code":402,"message":"Insufficient credits. Add more using https://openrouter.ai/credits"}}"#,
+                "openrouter.ai/credits",
+            ),
+            // Gemini
+            (
+                429,
+                r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Your prepayment credits are depleted."}}"#,
+                "prepayment",
+            ),
+            (
+                429,
+                r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota.","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}"#,
+                "quota",
+            ),
+        ] {
+            let error = error(status, body);
+            assert!(matches!(error, ModelError::NoCredit(_)) && !error.is_transient(), "{error:?}");
+            assert!(error.to_string().contains(said), "{error}");
+        }
+        for body in [
+            r#"{"error":{"message":"Rate limit reached for gpt-6.1 on requests per min. Add a payment method at https://platform.openai.com/account/billing.","type":"requests","code":"rate_limit_exceeded"}}"#,
+            r#"{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your organization's rate limit."}}"#,
+            r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota.","details":[{"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}}"#,
+        ] {
+            assert!(matches!(error(429, body), ModelError::RateLimited { .. }), "{body}");
+        }
+        let in_stream = map_stream_error_payload(Some("insufficient_quota"), "Check your billing.", "m", None);
+        assert!(matches!(in_stream, ModelError::NoCredit(_)));
     }
 
     #[test]

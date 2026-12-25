@@ -20,8 +20,10 @@ use tokio_tungstenite::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    http::{encode_base64, ensure_rustls_provider, resolve_key, sanitize_error_text, validate_model_name},
-    ws::{base64_to_pcm16, http_base_to_ws_url, map_ws_error, pcm16_to_base64},
+    http::{
+        encode_base64, ensure_rustls_provider, is_out_of_credit, resolve_key, sanitize_error_text, validate_model_name,
+    },
+    ws::{base64_to_pcm16, http_base_to_ws_url, map_ws_error, news, open_in_time, pcm16_to_base64},
 };
 
 const INPUT_RATE: u32 = 16_000;
@@ -79,7 +81,8 @@ impl LiveModel for GeminiLive {
             return Err(ModelError::Cancelled);
         }
 
-        let ws = open_and_setup(&self.ws_url, &self.model, self.key.as_deref(), &setup, None, &cancel).await?;
+        let opening = open_and_setup(&self.ws_url, &self.model, self.key.as_deref(), &setup, None, &cancel);
+        let ws = open_in_time(opening).await?;
 
         let (in_tx, in_rx) = mpsc::channel(128);
         let (ev_tx, ev_rx) = mpsc::channel(128);
@@ -326,14 +329,14 @@ impl GeminiRunner {
     async fn reconnect(&mut self, ws: &mut WsStream) -> Result<(), ModelError> {
         tracing::debug!(has_handle = self.resumption_handle.is_some(), "reconnecting Gemini Live session");
         let _ = ws.close(None).await;
-        let new_ws = open_and_setup(
+        let new_ws = open_in_time(open_and_setup(
             &self.ws_url,
             &self.model,
             self.key.as_deref(),
             &self.setup,
             self.resumption_handle.as_deref(),
             &self.cancel,
-        )
+        ))
         .await?;
         *ws = new_ws;
         self.input_transcript_buf.clear();
@@ -392,7 +395,7 @@ impl GeminiRunner {
             LiveInput::ToolResult { result, speak } => {
                 if !self.open_calls.remove(&result.call_id) {
                     // A call takes one response. Later news about it is told as a note.
-                    let text = format!("[{}: {}]", result.name, result.text);
+                    let text = news(&result.name, &result.text);
                     let turn = json!({ "role": "user", "parts": [{ "text": text }] });
                     let msg = json!({ "clientContent": { "turns": [turn], "turnComplete": speak } });
                     return send_json(ws, &msg, &self.model, self.key.as_deref()).await;
@@ -631,6 +634,9 @@ fn map_close_frame(
     };
     let clean = sanitize_error_text(frame.reason.as_str(), None, None, key);
     let lower = clean.to_ascii_lowercase();
+    if is_out_of_credit(None, None, &clean) {
+        return ModelError::NoCredit(clean);
+    }
     match frame.code {
         CloseCode::Invalid => ModelError::BadRequest(clean),
         CloseCode::Policy => {

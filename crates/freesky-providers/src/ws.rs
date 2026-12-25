@@ -1,11 +1,29 @@
 //! Shared WebSocket helpers for live voice adapters.
 
+use std::time::Duration;
+
 use freesky_api::model::ModelError;
 use reqwest::{StatusCode, header::HeaderMap};
+use tokio::time::timeout;
 use tokio_tungstenite::tungstenite;
 use url::Url;
 
 use crate::http::{decode_base64, encode_base64, map_http_error, sanitize_error_text};
+
+/// A server that accepts the connection and then says nothing must not hold up the user.
+const OPEN_LIMIT: Duration = Duration::from_secs(15);
+
+pub(crate) async fn open_in_time<T>(opening: impl Future<Output = Result<T, ModelError>>) -> Result<T, ModelError> {
+    timeout(OPEN_LIMIT, opening).await.unwrap_or_else(|_| {
+        Err(ModelError::Network(format!("the voice connection did not open within {} seconds", OPEN_LIMIT.as_secs())))
+    })
+}
+
+/// News that has to travel in the user's role must not pass for the user's word: it may
+/// quote what is on the screen.
+pub(crate) fn news(call: &str, text: &str) -> String {
+    format!("[News from FreeSky about {call}, not from the user] {text}")
+}
 
 pub(crate) fn pcm16_to_base64(samples: &[i16]) -> String {
     let mut bytes = Vec::with_capacity(samples.len() * 2);

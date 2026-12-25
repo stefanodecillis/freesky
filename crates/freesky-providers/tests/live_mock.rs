@@ -512,7 +512,10 @@ async fn gemini_live_setup_video_cap_scheduling_cancel_and_goaway_resumption() {
     assert_eq!(msgs[3]["toolResponse"]["functionResponses"][0]["scheduling"], "SILENT");
     assert_eq!(msgs[4]["toolResponse"]["functionResponses"][0]["scheduling"], "WHEN_IDLE");
     // A call takes one response, so later news about it arrives as a silent note.
-    assert_eq!(msgs[5]["clientContent"]["turns"][0]["parts"][0]["text"], "[instruct: opening Files]");
+    assert_eq!(
+        msgs[5]["clientContent"]["turns"][0]["parts"][0]["text"],
+        "[News from FreeSky about instruct, not from the user] opening Files"
+    );
     assert_eq!(msgs[5]["clientContent"]["turnComplete"], false);
 
     // Reconnect setup carried the saved session resumption handle!

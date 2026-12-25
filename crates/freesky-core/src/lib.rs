@@ -295,6 +295,7 @@ fn trouble(error: &ModelError, provider: &str) -> Trouble {
     let hint = match error {
         ModelError::Unauthorized => format!("Check the key for {provider} in the settings."),
         ModelError::UnknownModel(_) => "Choose another model in the settings.".into(),
+        ModelError::NoCredit(_) => "Add credit with the provider, or choose another provider or model.".into(),
         ModelError::RateLimited { .. } => "Wait a little, or choose another model.".into(),
         ModelError::Network(_) => "Check the internet connection and the provider's address.".into(),
         ModelError::Server(_) => "Try again in a moment.".into(),
