@@ -49,7 +49,8 @@ It needs GTK 4, libadwaita, gtk4-layer-shell, PipeWire and librsvg at run time. 
 macOS, with Xcode and Rust installed: `./macos/build-app.sh`, then open
 `macos/.build/FreeSky.app`.
 
-`freesky --demo` shows the interface without a key and without touching anything.
+`freesky --demo` (on macOS, `open macos/.build/FreeSky.app --args --demo`) shows the
+interface without a key and without touching anything.
 
 ## Use
 
@@ -61,7 +62,7 @@ keyring. Then:
 | Open or hide | Super+Shift+Space on Linux, Control+Space on macOS |
 | Send, or correct a running task | Enter |
 | Voice or typing | Ctrl+D, Command+D |
-| Stop | the Stop button, `freesky stop`, or the stop shortcut |
+| Stop | the Stop button, Escape twice, the stop shortcut, or `freesky stop` on Linux |
 
 Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
 the two lines for your configuration.

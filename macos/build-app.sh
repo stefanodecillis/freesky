@@ -99,6 +99,8 @@ cat > "${OUTPUT_APP}/Contents/Info.plist" <<EOF
     <string>FreeSky</string>
     <key>CFBundleExecutable</key>
     <string>FreeSky</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>${BUNDLE_ID}</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -128,6 +130,31 @@ cat > "${OUTPUT_APP}/Contents/Info.plist" <<EOF
 EOF
 
 plutil -lint "${OUTPUT_APP}/Contents/Info.plist" >/dev/null
+
+# Build AppIcon.icns from assets/icon-1024.png, scaling the artwork to 824x824 on a
+# 1024x1024 transparent canvas so it matches the macOS icon grid margin.
+if [[ -f "${REPO_ROOT}/assets/icon-1024.png" ]]; then
+    ICON_TMP="$(mktemp -d)"
+    trap 'rm -rf "${ICON_TMP}"' EXIT
+    ICONSET_DIR="${ICON_TMP}/AppIcon.iconset"
+    mkdir -p "${ICONSET_DIR}"
+
+    sips -z 824 824 "${REPO_ROOT}/assets/icon-1024.png" --out "${ICON_TMP}/scaled.png" >/dev/null
+    sips -p 1024 1024 "${ICON_TMP}/scaled.png" --out "${ICON_TMP}/canvas-1024.png" >/dev/null
+
+    sips -z 16 16     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
+    sips -z 32 32     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
+    sips -z 32 32     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
+    sips -z 64 64     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_32x32@2x.png" >/dev/null
+    sips -z 128 128   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_128x128.png" >/dev/null
+    sips -z 256 256   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+    sips -z 256 256   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_256x256.png" >/dev/null
+    sips -z 512 512   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+    sips -z 512 512   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_512x512.png" >/dev/null
+    cp "${ICON_TMP}/canvas-1024.png" "${ICONSET_DIR}/icon_512x512@2x.png"
+
+    iconutil -c icns "${ICONSET_DIR}" -o "${OUTPUT_APP}/Contents/Resources/AppIcon.icns"
+fi
 
 # Copy the vector mark as a reference resource.
 if [[ -f "${REPO_ROOT}/assets/icon.svg" ]]; then
