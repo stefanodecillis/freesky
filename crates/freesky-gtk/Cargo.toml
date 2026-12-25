@@ -1,0 +1,29 @@
+[package]
+name = "freesky-gtk"
+description = "GTK4/libadwaita Linux application for FreeSky"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "freesky"
+path = "src/main.rs"
+
+[dependencies]
+freesky-api.workspace = true
+freesky-app.workspace = true
+freesky-linux.workspace = true
+freesky-providers.workspace = true
+futures-util.workspace = true
+gtk4 = { version = "0.11", features = ["v4_16"] }
+gtk4-layer-shell = "0.9"
+libadwaita = { version = "0.9", features = ["v1_7"] }
+pangocairo = "0.22"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

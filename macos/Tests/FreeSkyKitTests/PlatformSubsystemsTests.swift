@@ -1,0 +1,800 @@
+import Carbon
+import CFreeSky
+import XCTest
+@testable import FreeSkyKit
+
+final class PlatformSubsystemsTests: XCTestCase {
+    // MARK: - Permissions
+
+    private actor FakePermissionBackend: PermissionSystemBackend {
+        var statuses: [Permission: PermissionStatus]
+        var grantOnRequest: Set<Permission>
+        var openedSettings: [Permission] = []
+        var requestCount: [Permission: Int] = [:]
+
+        init(statuses: [Permission: PermissionStatus], grantOnRequest: Set<Permission> = []) {
+            self.statuses = statuses
+            self.grantOnRequest = grantOnRequest
+        }
+
+        func status(for permission: Permission) async -> PermissionStatus {
+            statuses[permission] ?? .notDetermined
+        }
+
+        func request(_ permission: Permission) async -> PermissionStatus {
+            requestCount[permission, default: 0] += 1
+            if grantOnRequest.contains(permission) {
+                statuses[permission] = .granted
+                return .granted
+            }
+            statuses[permission] = .denied
+            return .denied
+        }
+
+        func openSystemSettings(for permission: Permission) async {
+            openedSettings.append(permission)
+        }
+    }
+
+    func testPermissionFlowAndSettingsURLs() async {
+        let backend = FakePermissionBackend(
+            statuses: [
+                .screenCapture: .notDetermined,
+                .accessibility: .denied,
+                .microphone: .granted,
+                .inputControl: .notDetermined,
+            ],
+            grantOnRequest: [.screenCapture]
+        )
+        let coordinator = PermissionCoordinator(backend: backend)
+
+        let screenResult = await coordinator.request(.screenCapture)
+        XCTAssertEqual(screenResult, .granted)
+
+        let axResult = await coordinator.request(.accessibility)
+        XCTAssertEqual(axResult, .denied)
+        let opened = await backend.openedSettings
+        XCTAssertEqual(opened, [.accessibility])
+
+        let micResult = await coordinator.request(.microphone)
+        XCTAssertEqual(micResult, .granted)
+        let micRequests = await backend.requestCount[.microphone]
+        XCTAssertNil(micRequests)
+
+        XCTAssertTrue(PermissionCoordinator.settingsURL(for: .screenCapture).absoluteString.contains("Privacy_ScreenCapture"))
+        XCTAssertTrue(PermissionCoordinator.settingsURL(for: .accessibility).absoluteString.contains("Privacy_Accessibility"))
+        XCTAssertTrue(PermissionCoordinator.settingsURL(for: .microphone).absoluteString.contains("Privacy_Microphone"))
+    }
+
+    // MARK: - Screen Capture Manager Fakes & Tests
+
+    private final class FakeStreamHandle: DisplayStreamHandle, @unchecked Sendable {
+        let displayID: DisplayId
+        private let lock = NSLock()
+        private(set) var stopped = false
+        private(set) var lastExcluded: Set<String>
+        let emit: @Sendable (CapturedFrame) -> Void
+        let fail: @Sendable (Error) -> Void
+
+        init(
+            displayID: DisplayId,
+            excluded: Set<String>,
+            onFrame: @escaping @Sendable (CapturedFrame) -> Void,
+            onStoppedWithError: @escaping @Sendable (Error) -> Void
+        ) {
+            self.displayID = displayID
+            self.lastExcluded = excluded
+            self.emit = onFrame
+            self.fail = onStoppedWithError
+        }
+
+        func updateExcluded(_ set: Set<String>) {
+            lock.withLock { lastExcluded = set }
+        }
+
+        var currentExcluded: Set<String> {
+            lock.withLock { lastExcluded }
+        }
+
+        var isStopped: Bool {
+            lock.withLock { stopped }
+        }
+
+        func stop() async {
+            lock.withLock { stopped = true }
+        }
+    }
+
+    private actor FakeCaptureBackend: CaptureBackend {
+        var displayList: [DisplayInfo]
+        var streams: [DisplayId: FakeStreamHandle] = [:]
+        var allCreatedHandles: [FakeStreamHandle] = []
+        var filterUpdateCount = 0
+        var failingDisplayIDs: Set<DisplayId> = []
+        var coveredOnStart: Set<String>?
+        var coveredOnFilterUpdate: Set<String>?
+        var shouldFailFilterUpdate = false
+
+        private var suspendStartForDisplay: DisplayId?
+        private var startEnteredContinuation: CheckedContinuation<Void, Never>?
+        private var startResumeContinuation: CheckedContinuation<Void, Never>?
+
+        init(displays: [DisplayInfo]) {
+            self.displayList = displays
+        }
+
+        func setDisplays(_ list: [DisplayInfo]) {
+            self.displayList = list
+        }
+
+        func setFailingDisplays(_ ids: Set<DisplayId>) {
+            self.failingDisplayIDs = ids
+        }
+
+        func setCoverage(onStart: Set<String>?, onUpdate: Set<String>?, failUpdate: Bool = false) {
+            self.coveredOnStart = onStart
+            self.coveredOnFilterUpdate = onUpdate
+            self.shouldFailFilterUpdate = failUpdate
+        }
+
+        func suspendNextStart(for displayID: DisplayId) {
+            suspendStartForDisplay = displayID
+        }
+
+        func waitUntilStartSuspended() async {
+            if startResumeContinuation != nil { return }
+            await withCheckedContinuation { cont in
+                startEnteredContinuation = cont
+            }
+        }
+
+        func resumeSuspendedStart() {
+            startResumeContinuation?.resume()
+            startResumeContinuation = nil
+        }
+
+        func displays() async throws -> [DisplayInfo] {
+            displayList
+        }
+
+        func startStream(
+            for display: DisplayInfo,
+            options: CaptureOptions,
+            excludedBundleIDs: Set<String>,
+            onFrame: @escaping @Sendable (CapturedFrame) -> Void,
+            onStoppedWithError: @escaping @Sendable (Error) -> Void
+        ) async throws -> StartedDisplayStream {
+            if suspendStartForDisplay == display.id {
+                suspendStartForDisplay = nil
+                await withCheckedContinuation { cont in
+                    startResumeContinuation = cont
+                    startEnteredContinuation?.resume()
+                    startEnteredContinuation = nil
+                }
+            }
+            if failingDisplayIDs.contains(display.id) {
+                throw PlatformError.failed(message: "Simulated start failure for display \(display.id)")
+            }
+            let handle = FakeStreamHandle(
+                displayID: display.id,
+                excluded: excludedBundleIDs,
+                onFrame: onFrame,
+                onStoppedWithError: onStoppedWithError
+            )
+            streams[display.id] = handle
+            allCreatedHandles.append(handle)
+            let covered = coveredOnStart ?? excludedBundleIDs
+            return StartedDisplayStream(handle: handle, coveredExcludedBundleIDs: covered)
+        }
+
+        func updateFilter(
+            stream: any DisplayStreamHandle,
+            display: DisplayInfo,
+            excludedBundleIDs: Set<String>
+        ) async throws -> Set<String> {
+            filterUpdateCount += 1
+            if shouldFailFilterUpdate {
+                throw PlatformError.failed(message: "Filter update failed")
+            }
+            (stream as? FakeStreamHandle)?.updateExcluded(excludedBundleIDs)
+            return coveredOnFilterUpdate ?? excludedBundleIDs
+        }
+    }
+
+    func testCaptureManagerMultiDisplayExclusionAndDynamicDisplays() async throws {
+        let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
+        let d2 = DisplayInfo(id: 2, name: "External", bounds: Rect(x: 1512, y: 0, w: 2560, h: 1440), scale: 2, primary: false)
+        let backend = FakeCaptureBackend(displays: [d1])
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+
+        final class FrameCollector: @unchecked Sendable {
+            let lock = NSLock()
+            var frames: [CapturedFrame] = []
+            func add(_ frame: CapturedFrame) { lock.withLock { frames.append(frame) } }
+            var all: [CapturedFrame] { lock.withLock { frames } }
+        }
+        let collector = FrameCollector()
+
+        try await manager.startCapture(
+            options: CaptureOptions(maxFps: 30, excludedApps: ["com.1password.1password"])
+        ) { frame in
+            collector.add(frame)
+        }
+
+        let activeBefore = await manager.activeDisplayIDs
+        XCTAssertEqual(activeBefore, [1])
+        let stream1 = await backend.streams[1]
+        XCTAssertEqual(stream1?.currentExcluded, ["io.github.freesky.FreeSky", "com.1password.1password"])
+
+        // Unrelated app launch does not trigger filter churn; excluded app launch updates filter.
+        await manager.handleAppLaunched(bundleID: "com.apple.TextEdit")
+        var updates = await backend.filterUpdateCount
+        XCTAssertEqual(updates, 0)
+        await manager.handleAppLaunched(bundleID: "com.1password.1password")
+        updates = await backend.filterUpdateCount
+        XCTAssertEqual(updates, 1)
+
+        // Emitting frames assigns monotonic sequence numbers per display.
+        let sample = CapturedFrame(display: 1, seq: 0, width: 2, height: 2, stride: 8, pixels: Data(count: 16), cursor: nil)
+        stream1?.emit(sample)
+        stream1?.emit(sample)
+        XCTAssertEqual(collector.all.map(\.seq), [1, 2])
+        XCTAssertFalse(sample.debugDescription.contains("00"))
+
+        // Adding a second display starts its stream; removing the first stops it.
+        await backend.setDisplays([d1, d2])
+        await manager.handleDisplaysChanged()
+        let activeBoth = await manager.activeDisplayIDs
+        XCTAssertEqual(activeBoth, [1, 2])
+
+        await backend.setDisplays([d2])
+        await manager.handleDisplaysChanged()
+        let activeAfterRemove = await manager.activeDisplayIDs
+        XCTAssertEqual(activeAfterRemove, [2])
+        XCTAssertEqual(stream1?.isStopped, true)
+
+        await manager.stopCapture()
+        let activeStopped = await manager.activeDisplayIDs
+        XCTAssertTrue(activeStopped.isEmpty)
+    }
+
+    func testStopCaptureDuringSuspendedStartStreamLeavesNoStreamRunning() async throws {
+        let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
+        let backend = FakeCaptureBackend(displays: [d1])
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+
+        await backend.suspendNextStart(for: 1)
+        let startTask = Task {
+            try await manager.startCapture(options: CaptureOptions(maxFps: 30, excludedApps: [])) { _ in }
+        }
+
+        // Wait until startStream is suspended inside the actor's `await`, then stop capture.
+        await backend.waitUntilStartSuspended()
+        await manager.stopCapture()
+        await backend.resumeSuspendedStart()
+        try await startTask.value
+
+        let active = await manager.activeDisplayIDs
+        XCTAssertTrue(active.isEmpty, "No stream may stay active after stopCapture")
+        let created = await backend.allCreatedHandles
+        XCTAssertEqual(created.count, 1)
+        XCTAssertTrue(created[0].isStopped, "Stream returned after stopCapture must be stopped immediately")
+    }
+
+    func testPartialDisplayStartFailureStopsAlreadyStartedStreams() async {
+        let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
+        let d2 = DisplayInfo(id: 2, name: "Broken", bounds: Rect(x: 1512, y: 0, w: 1920, h: 1080), scale: 1, primary: false)
+        let backend = FakeCaptureBackend(displays: [d1, d2])
+        await backend.setFailingDisplays([2])
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+
+        do {
+            try await manager.startCapture(options: CaptureOptions(maxFps: 30, excludedApps: [])) { _ in }
+            XCTFail("Expected startCapture to throw when display 2 fails")
+        } catch {
+            // Expected.
+        }
+
+        let active = await manager.activeDisplayIDs
+        XCTAssertTrue(active.isEmpty)
+        let created = await backend.allCreatedHandles
+        XCTAssertEqual(created.count, 1)
+        XCTAssertTrue(created[0].isStopped, "Display 1 stream must be rolled back when display 2 fails")
+    }
+
+    func testCaptureExclusionGuardAndUncoveredFrontmostFrameDropping() async throws {
+        // Pure unit tests on CaptureExclusionGuard.
+        var exclusionGuard = CaptureExclusionGuard(
+            excludedBundleIDs: ["com.1password.1password"],
+            filterCoveredBundleIDs: [],
+            frontmostBundleID: "com.apple.Safari"
+        )
+        XCTAssertTrue(exclusionGuard.shouldDeliverFrame())
+        XCTAssertFalse(exclusionGuard.shouldRefreshFilter(forBundleID: "com.apple.Safari"))
+        XCTAssertTrue(exclusionGuard.shouldRefreshFilter(forBundleID: "com.1password.1password"))
+
+        exclusionGuard.frontmostBundleID = "com.1password.1password"
+        XCTAssertFalse(exclusionGuard.shouldDeliverFrame(), "Uncovered excluded frontmost app must drop frames")
+
+        exclusionGuard.filterCoveredBundleIDs = ["com.1password.1password"]
+        XCTAssertTrue(exclusionGuard.shouldDeliverFrame(), "Covered excluded frontmost app may deliver blanked frames")
+
+        // Manager-level integration: excluded app activated before filter covers it drops frames;
+        // once filter updates and covers it, frames resume; unhide also refreshes filter.
+        let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
+        let backend = FakeCaptureBackend(displays: [d1])
+        await backend.setCoverage(onStart: ["io.github.freesky.FreeSky"], onUpdate: [], failUpdate: true)
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+
+        final class Counter: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+            func inc() { lock.withLock { count += 1 } }
+            var value: Int { lock.withLock { count } }
+        }
+        let delivered = Counter()
+
+        try await manager.startCapture(
+            options: CaptureOptions(maxFps: 30, excludedApps: ["com.1password.1password"]),
+            initialFrontmostBundleID: "com.apple.Safari"
+        ) { _ in
+            delivered.inc()
+        }
+
+        let maybeStream1 = await backend.streams[1]
+        let stream1 = try XCTUnwrap(maybeStream1)
+        let sample = CapturedFrame(display: 1, seq: 0, width: 2, height: 2, stride: 8, pixels: Data(count: 16), cursor: nil)
+
+        stream1.emit(sample)
+        XCTAssertEqual(delivered.value, 1)
+
+        // Activate excluded app while filter update fails (still uncovered): frames must be dropped.
+        await manager.handleAppActivated(bundleID: "com.1password.1password")
+        stream1.emit(sample)
+        XCTAssertEqual(delivered.value, 1, "Frame must be dropped while uncovered excluded app is frontmost")
+
+        // Now allow filter update to succeed and cover 1Password, then trigger unhide refresh.
+        await backend.setCoverage(
+            onStart: ["io.github.freesky.FreeSky"],
+            onUpdate: ["io.github.freesky.FreeSky", "com.1password.1password"],
+            failUpdate: false
+        )
+        await manager.handleAppUnhidden(bundleID: "com.1password.1password")
+        stream1.emit(sample)
+        XCTAssertEqual(delivered.value, 2, "Frames resume once filter covers the excluded app")
+
+        await manager.stopCapture()
+    }
+
+    func testStreamStoppedWithErrorRestartsWithBackoffAndStopsOnStopCapture() async throws {
+        let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
+        let backend = FakeCaptureBackend(displays: [d1])
+        let manager = ScreenCaptureManager(
+            backend: backend,
+            ownBundleID: "io.github.freesky.FreeSky",
+            restartBackoffNanoseconds: [10_000_000, 20_000_000]
+        )
+
+        final class SeqCollector: @unchecked Sendable {
+            let lock = NSLock()
+            var seqs: [UInt64] = []
+            func add(_ seq: UInt64) { lock.withLock { seqs.append(seq) } }
+            var all: [UInt64] { lock.withLock { seqs } }
+        }
+        let collector = SeqCollector()
+
+        try await manager.startCapture(options: CaptureOptions(maxFps: 30, excludedApps: [])) { frame in
+            collector.add(frame.seq)
+        }
+
+        let maybeFirst = await backend.streams[1]
+        let firstHandle = try XCTUnwrap(maybeFirst)
+        let sample = CapturedFrame(display: 1, seq: 0, width: 2, height: 2, stride: 8, pixels: Data(count: 16), cursor: nil)
+        firstHandle.emit(sample)
+
+        // Simulate SCStreamDelegate.stream(_:didStopWithError:).
+        firstHandle.fail(PlatformError.sessionLost(reason: "display sleep"))
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            let createdCount = await backend.allCreatedHandles.count
+            if createdCount >= 2 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        let handles = await backend.allCreatedHandles
+        XCTAssertEqual(handles.count, 2, "Stream should automatically restart after didStopWithError")
+        let maybeSecond = await backend.streams[1]
+        let secondHandle = try XCTUnwrap(maybeSecond)
+        XCTAssertFalse(secondHandle === firstHandle)
+        secondHandle.emit(sample)
+        XCTAssertEqual(collector.all, [1, 2], "Sequence numbers continue monotonically after stream restart")
+
+        await manager.stopCapture()
+        let activeAfterStop = await manager.activeDisplayIDs
+        XCTAssertTrue(activeAfterStop.isEmpty)
+    }
+
+    // MARK: - Accessibility Mapping
+
+    func testAccessibilityRoleAndNameMapping() {
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXTextField", subrole: "AXSecureTextField"), "password_field")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXButton", subrole: nil), "button")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXTextField", subrole: nil), "text_field")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXLink", subrole: nil), "link")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXMenuItem", subrole: nil), "menu_item")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXCheckBox", subrole: nil), "checkbox")
+        XCTAssertEqual(AccessibilityRoleMapper.map(role: "AXWebArea", subrole: nil), "web_area")
+
+        XCTAssertEqual(
+            AccessibilityNameResolver.resolve(title: "Save", description: "Desc", linkedLabel: "Label"),
+            "Save"
+        )
+        XCTAssertEqual(
+            AccessibilityNameResolver.resolve(title: "  ", description: "Submit order", linkedLabel: "Label"),
+            "Submit order"
+        )
+        XCTAssertEqual(
+            AccessibilityNameResolver.resolve(title: nil, description: "", linkedLabel: "Password"),
+            "Password"
+        )
+        XCTAssertEqual(
+            AccessibilityNameResolver.resolve(
+                title: nil,
+                description: nil,
+                linkedLabel: nil,
+                staticValue: "top-secret",
+                isPasswordField: true
+            ),
+            ""
+        )
+    }
+
+    // MARK: - Audio Resampling, Two-Reply Heard-ms, Deadlock Avoidance & AEC Switch
+
+    private final class FakeAudioDriver: AudioEngineDriver, @unchecked Sendable {
+        var isEngineRunning = false
+        var isPlayerPlaying = false
+        var isVoiceProcessingEnabled = false
+        var samplePosition = PlayerSamplePosition(sampleTime: 0, sampleRate: 48_000)
+        var failStartEngine = false
+        var log: [String] = []
+        var pendingCompletions: [@Sendable () -> Void] = []
+
+        func currentPlayerPosition() -> PlayerSamplePosition? {
+            isPlayerPlaying ? samplePosition : nil
+        }
+
+        func ensurePlayerAttached() {
+            log.append("ensurePlayerAttached")
+        }
+
+        func reconnectPlayerToMixer() {
+            log.append("reconnectPlayerToMixer")
+        }
+
+        func enableVoiceProcessing() throws {
+            XCTAssertFalse(isEngineRunning, "Voice processing must only be switched while engine is stopped")
+            isVoiceProcessingEnabled = true
+            log.append("enableVoiceProcessing")
+        }
+
+        func installInputTap(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) throws {
+            log.append("installInputTap:\(rate)")
+        }
+
+        func removeInputTap() {
+            log.append("removeInputTap")
+        }
+
+        func startEngine() throws {
+            if failStartEngine {
+                throw PlatformError.failed(message: "Audio device unavailable")
+            }
+            isEngineRunning = true
+            log.append("startEngine")
+        }
+
+        func stopEngine() {
+            isEngineRunning = false
+            log.append("stopEngine")
+        }
+
+        func startPlayer() {
+            isPlayerPlaying = true
+            log.append("startPlayer")
+        }
+
+        func stopPlayer() {
+            isPlayerPlaying = false
+            log.append("stopPlayer")
+            // Synchronously invoke scheduled completion callbacks just like AVAudioPlayerNode.stop() does.
+            let callbacks = pendingCompletions
+            pendingCompletions.removeAll()
+            for callback in callbacks {
+                callback()
+            }
+        }
+
+        func schedulePlayback(rate: UInt32, samples: [Int16], onFinished: @escaping @Sendable () -> Void) throws {
+            log.append("schedulePlayback:\(samples.count)")
+            pendingCompletions.append(onFinished)
+        }
+    }
+
+    private struct AlwaysAuthorizedMic: MicrophonePermissionChecking {
+        func ensureAuthorized() async throws {}
+    }
+
+    func testAudioResamplerAndTwoRepliesWithPauseBetweenThem() {
+        var resampler = PCM16Resampler(inputRate: 48_000, outputRate: 16_000, chunkMilliseconds: 50)
+        let stereo = [Float](repeating: 0.5, count: 4800 * 2)
+        let chunks = resampler.append(interleavedFloat32: stereo, channels: 2)
+        XCTAssertEqual(chunks.count, 2)
+        XCTAssertEqual(chunks[0].count, 800)
+        XCTAssertGreaterThan(chunks[0][0], 15_000)
+
+        // Two replies with a 5-second silence pause while player sampleTime keeps advancing.
+        var accounting = PlaybackAccounting()
+        let gen1 = accounting.enqueue(
+            rate: 24_000,
+            sampleCount: 24_000, // 1000 ms
+            at: 10.0,
+            playerPosition: PlayerSamplePosition(sampleTime: 0, sampleRate: 48_000)
+        )
+        // Reply 1 finishes naturally after 1 second (48_000 frames).
+        XCTAssertTrue(accounting.markBufferFinished(generation: gen1, at: 11.0))
+
+        // 5 seconds of silence pass while player keeps running (sampleTime advances to 288_000 = 6.0 s).
+        _ = accounting.enqueue(
+            rate: 24_000,
+            sampleCount: 24_000, // 1000 ms
+            at: 16.0,
+            playerPosition: PlayerSamplePosition(sampleTime: 288_000, sampleRate: 48_000)
+        )
+
+        // Interrupted 250 ms into reply 2 (288_000 + 12_000 = 300_000 samples at 48 kHz).
+        let heardReply2 = accounting.stop(
+            at: 16.25,
+            playerPosition: PlayerSamplePosition(sampleTime: 300_000, sampleRate: 48_000)
+        )
+        XCTAssertEqual(heardReply2, 250, "Second reply must measure from its own start sampleTime, not first play()")
+        XCTAssertEqual(accounting.stop(at: 16.5), 0)
+    }
+
+    func testAudioControllerNoDeadlockOnStopAndReconfiguresEngineForVoiceProcessing() async throws {
+        let driver = FakeAudioDriver()
+        final class FakeClock: @unchecked Sendable {
+            var now: TimeInterval = 100.0
+        }
+        let clock = FakeClock()
+        let controller = AudioController(driver: driver, permission: AlwaysAuthorizedMic(), clock: { clock.now })
+
+        // Play audio first (engine running, voice processing disabled).
+        driver.samplePosition = PlayerSamplePosition(sampleTime: 0, sampleRate: 48_000)
+        try controller.play(rate: 24_000, samples: [Int16](repeating: 100, count: 24_000))
+        XCTAssertTrue(driver.isEngineRunning)
+        XCTAssertTrue(driver.isPlayerPlaying)
+
+        // Starting input while playback is running must stop engine, enable AEC, reconnect player, and restart.
+        driver.log.removeAll()
+        try await controller.startInput(rate: 16_000) { _ in }
+        XCTAssertTrue(driver.isVoiceProcessingEnabled)
+        XCTAssertTrue(driver.isEngineRunning)
+        XCTAssertTrue(driver.isPlayerPlaying)
+        XCTAssertEqual(driver.log, [
+            "ensurePlayerAttached",
+            "stopPlayer",
+            "stopEngine",
+            "enableVoiceProcessing",
+            "reconnectPlayerToMixer",
+            "installInputTap:16000",
+            "startEngine",
+            "startPlayer",
+        ])
+
+        // Queue new audio and stopPlayback: stopPlayer fires completion synchronously -> must not deadlock.
+        driver.samplePosition = PlayerSamplePosition(sampleTime: 48_000, sampleRate: 48_000)
+        try controller.play(rate: 24_000, samples: [Int16](repeating: 200, count: 24_000))
+        driver.samplePosition = PlayerSamplePosition(sampleTime: 64_800, sampleRate: 48_000) // +350 ms
+        clock.now = 100.35
+        let heardMs = await controller.stopPlayback()
+        XCTAssertEqual(heardMs, 350)
+
+        // If engine fails to start, startInput returns an error instead of swallowing it.
+        await controller.stopInput()
+        driver.failStartEngine = true
+        do {
+            try await controller.startInput(rate: 16_000) { _ in }
+            XCTFail("Expected startInput to throw when engine fails to start")
+        } catch let error as PlatformError {
+            if case .failed = error {
+                // Expected.
+            } else {
+                XCTFail("Unexpected PlatformError: \(error)")
+            }
+        }
+    }
+
+    func testStopInputDuringSuspendedMicrophonePermissionPreventsMicStart() async throws {
+        actor SuspendingMicPermission: MicrophonePermissionChecking {
+            private var enteredContinuation: CheckedContinuation<Void, Never>?
+            private var resumeContinuation: CheckedContinuation<Void, Never>?
+            private var isWaiting = false
+
+            func ensureAuthorized() async throws {
+                await withCheckedContinuation { cont in
+                    isWaiting = true
+                    resumeContinuation = cont
+                    enteredContinuation?.resume()
+                    enteredContinuation = nil
+                }
+            }
+
+            func waitUntilPrompting() async {
+                if isWaiting { return }
+                await withCheckedContinuation { cont in
+                    enteredContinuation = cont
+                }
+            }
+
+            func grantPrompt() {
+                isWaiting = false
+                resumeContinuation?.resume()
+                resumeContinuation = nil
+            }
+        }
+
+        let driver = FakeAudioDriver()
+        let permission = SuspendingMicPermission()
+        let controller = AudioController(driver: driver, permission: permission)
+
+        let startTask = Task {
+            try await controller.startInput(rate: 16_000) { _ in }
+        }
+
+        // Wait until startInput is suspended on the permission prompt, then stopInput before it grants.
+        await permission.waitUntilPrompting()
+        await controller.stopInput()
+        await permission.grantPrompt()
+        try await startTask.value
+
+        XCTAssertFalse(driver.isEngineRunning, "Audio engine must not start after stopInput ran during prompt")
+        XCTAssertFalse(
+            driver.log.contains(where: { $0.hasPrefix("installInputTap") }),
+            "Input tap must not be installed when stopInput cancelled startInput"
+        )
+    }
+
+    // MARK: - App Matching & HotKey Conflict Reporting
+
+    func testAppMatchingAndHotKeyConflictReporting() throws {
+        let apps = [
+            AppCandidate(bundleID: "com.apple.finder", localizedName: "Finder"),
+            AppCandidate(bundleID: "com.apple.Notes", localizedName: "Notes", displayName: "Notes"),
+            AppCandidate(bundleID: "com.apple.Safari", localizedName: "Safari"),
+        ]
+        XCTAssertEqual(AppMatchResolver.bestMatch(query: "com.apple.Notes", candidates: apps)?.localizedName, "Notes")
+        XCTAssertEqual(AppMatchResolver.bestMatch(query: "finder.app", candidates: apps)?.bundleID, "com.apple.finder")
+        XCTAssertEqual(AppMatchResolver.bestMatch(query: "Saf", candidates: apps)?.bundleID, "com.apple.Safari")
+
+        final class ConflictHotKeyBackend: HotKeyBackend, @unchecked Sendable {
+            func setHandler(_ handler: @escaping @Sendable (HotKeySlot) -> Void) {}
+            func register(slot: HotKeySlot, keyCode: UInt32, carbonModifiers: UInt32) throws {
+                throw CarbonHotKeyError(status: OSStatus(eventHotKeyExistsErr))
+            }
+            func unregister(slot: HotKeySlot) {}
+        }
+
+        let spec = try XCTUnwrap(ShortcutSpec.parse("ctrl+space"))
+        XCTAssertEqual(spec.displaySymbols, "⌃Space")
+        XCTAssertEqual(spec.accessibleName, "Control Space")
+
+        let controller = HotKeyController(backend: ConflictHotKeyBackend(), layout: MappedKeyboardLayout.usQWERTY)
+        XCTAssertThrowsError(try controller.register(slot: .togglePanel, shortcut: "ctrl+space")) { error in
+            guard let hkError = error as? HotKeyRegistrationError else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertEqual(hkError, .alreadyInUse(spec))
+            XCTAssertTrue(hkError.localizedDescription.contains("Control Space"))
+            XCTAssertTrue(hkError.localizedDescription.contains("already used"))
+        }
+    }
+
+    // MARK: - NativeCore Bridge: Shutdown Replies & Event Decode Error Logging
+
+    func testNativeCoreBridgeHandlesShutdownRepliesAndLogsMalformedEventTypeOnly() async throws {
+        final class FakeCoreHarness: @unchecked Sendable {
+            static let shared = FakeCoreHarness()
+            let lock = NSLock()
+            var host: FreeSkyHost?
+            var replies: [(UInt64, String)] = []
+            var shutdownReplyArrived = DispatchSemaphore(value: 0)
+            var shutdownReceivedStopCaptureReply = false
+
+            func reset() {
+                lock.withLock {
+                    host = nil
+                    replies.removeAll()
+                    shutdownReplyArrived = DispatchSemaphore(value: 0)
+                    shutdownReceivedStopCaptureReply = false
+                }
+            }
+        }
+
+        final class MockHostBridge: HostPlatformBridge, @unchecked Sendable {
+            func handleRequest(_ request: HostRequest) async -> HostReplyPayload {
+                .okNull
+            }
+            func performInput(_ event: InputEvent) -> InputDispatchStatus { .ok }
+            func releaseAll() {}
+            func playAudio(rate: UInt32, samples: [Int16]) {}
+        }
+
+        FakeCoreHarness.shared.reset()
+        let interface = FreeSkyCInterface(
+            start: { _, _, host in
+                FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.host = host }
+                return OpaquePointer(bitPattern: 0x1234)
+            },
+            shutdown: { _ in
+                // Simulate Rust core sending stop_capture DURING freesky_shutdown and waiting for reply.
+                let host = FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.host }
+                if let host {
+                    #"{"type":"stop_capture"}"#.withCString { host.request(host.context, 777, $0) }
+                    let waited = FakeCoreHarness.shared.shutdownReplyArrived.wait(timeout: .now() + 1.0)
+                    FakeCoreHarness.shared.lock.withLock {
+                        FakeCoreHarness.shared.shutdownReceivedStopCaptureReply = (waited == .success)
+                    }
+                }
+            },
+            send: { _, _ in true },
+            reply: { _, id, raw in
+                guard let raw else { return }
+                let text = String(cString: raw)
+                FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.replies.append((id, text)) }
+                if id == 777 {
+                    FakeCoreHarness.shared.shutdownReplyArrived.signal()
+                }
+            },
+            emergencyStop: { _ in },
+            pushFrame: { _, _, _, _, _, _, _, _, _, _ in },
+            pushAudio: { _, _, _ in },
+            humanActivity: { _, _ in }
+        )
+
+        final class DecodeLog: @unchecked Sendable {
+            let lock = NSLock()
+            var types: [String] = []
+            func append(_ type: String) { lock.withLock { types.append(type) } }
+            var all: [String] { lock.withLock { types } }
+        }
+        let decodeLog = DecodeLog()
+
+        let core = try NativeCore(
+            configDir: "/tmp/freesky-test",
+            capabilities: .currentMacOS(),
+            host: MockHostBridge(),
+            interface: interface,
+            onEventDecodeFailure: { eventType in
+                decodeLog.append(eventType)
+            }
+        )
+
+        // Malformed event: must report ONLY the event's `type`, never its payload text/secret.
+        let host = try XCTUnwrap(FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.host })
+        #"{"type":"future_secret_event","text":"TOP_SECRET_42"}"#.withCString { host.event(host.context, $0) }
+        #"not-json"#.withCString { host.event(host.context, $0) }
+
+        XCTAssertEqual(decodeLog.all, ["future_secret_event", "<invalid>"])
+        for entry in decodeLog.all {
+            XCTAssertFalse(entry.contains("TOP_SECRET_42"))
+        }
+
+        // Shutdown must keep handle available while freesky_shutdown runs so stop_capture reply arrives.
+        core.shutdown()
+        let gotShutdownReply = FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.shutdownReceivedStopCaptureReply }
+        XCTAssertTrue(gotShutdownReply, "stop_capture reply must reach freesky_reply during freesky_shutdown")
+        XCTAssertFalse(core.send(.activate), "Handle must be cleared after freesky_shutdown returns")
+    }
+}

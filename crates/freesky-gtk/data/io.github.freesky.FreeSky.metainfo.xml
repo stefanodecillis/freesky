@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.freesky.FreeSky</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>FreeSky</name>
+  <summary>Desktop agent controlled by text or voice</summary>
+  <description>
+    <p>
+      FreeSky opens a compact floating bar over your desktop so you can describe a task by
+      typing or speaking, watch each step on screen, correct the agent, or take over immediately.
+    </p>
+    <p>
+      Screen and microphone capture run only during an active session and are always indicated on
+      screen. Risky actions stop and ask for approval before running.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.freesky.FreeSky.desktop</launchable>
+  <url type="homepage">https://github.com/freesky/freesky</url>
+  <developer id="io.github.freesky">
+    <name>FreeSky Contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-25">
+      <description>
+        <p>Initial Linux GTK4 and libadwaita application.</p>
+      </description>
+    </release>
+  </releases>
+</component>

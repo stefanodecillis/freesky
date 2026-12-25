@@ -1,0 +1,226 @@
+import XCTest
+@testable import FreeSkyKit
+
+final class ProtocolSerializationTests: XCTestCase {
+    func testLiteralContractCommandsMatchRustSerde() throws {
+        // Mirrors crates/freesky-api/tests/contract.rs
+        let instruct = Command.instruct(text: "hi")
+        XCTAssertEqual(
+            try decodeJSON(Command.self, #"{"type":"instruct","text":"hi"}"#),
+            instruct
+        )
+        XCTAssertEqual(try canonicalJSON(instruct), try canonicalJSONString(#"{"type":"instruct","text":"hi"}"#))
+
+        let stop = Command.stop
+        XCTAssertEqual(try decodeJSON(Command.self, #"{"type":"stop"}"#), stop)
+        XCTAssertEqual(FreeSkyJSON.encodeString(stop), #"{"type":"stop"}"#)
+
+        let setKeyNil = Command.setKey(provider: "openai", key: nil)
+        XCTAssertEqual(
+            try canonicalJSON(setKeyNil),
+            try canonicalJSONString(#"{"type":"set_key","provider":"openai","key":null}"#)
+        )
+        XCTAssertEqual(
+            try decodeJSON(Command.self, #"{"type":"set_key","provider":"openai","key":null}"#),
+            setKeyNil
+        )
+
+        let allCommands: [Command] = [
+            .activate,
+            .deactivate,
+            .instruct(text: "open Finder"),
+            .stop,
+            .pause,
+            .resume,
+            .answer(id: 7, approve: true),
+            .setMicrophone(on: true),
+            .setConfig(config: Config()),
+            .setKey(provider: "anthropic", key: "sk-test"),
+            .setKey(provider: "anthropic", key: nil),
+            .testProvider(provider: "openai", model: "gpt-6.1-terra"),
+            .setOwnWindows(rects: [Rect(x: 100, y: 20, w: 420, h: 140)]),
+            .dismissOverlay(id: 42),
+            .requestPermission(permission: .screenCapture),
+            .resetMemory,
+        ]
+        for command in allCommands {
+            let encoded = try FreeSkyJSON.encode(command)
+            let decoded = try FreeSkyJSON.decode(Command.self, from: encoded)
+            XCTAssertEqual(decoded, command)
+        }
+    }
+
+    func testLiteralContractEventsAndActionsMatchRustSerde() throws {
+        // Mirrors crates/freesky-api/tests/contract.rs
+        let stateEvent = try decodeJSON(Event.self, #"{"type":"state","state":"human_control"}"#)
+        XCTAssertEqual(stateEvent, .state(state: .humanControl))
+        XCTAssertEqual(
+            try canonicalJSON(stateEvent),
+            try canonicalJSONString(#"{"type":"state","state":"human_control"}"#)
+        )
+
+        // Omitted defaulted fields `button` and `modifiers` on Action::Click.
+        let click = try decodeJSON(Action.self, #"{"type":"click","at":{"x":1,"y":2},"count":1}"#)
+        XCTAssertEqual(click, .click(at: Point(x: 1, y: 2), button: .left, count: 1, modifiers: []))
+        XCTAssertTrue(click.isInput)
+
+        let highlight = Action.highlight(bounds: Rect(x: 10, y: 20, w: 30, h: 40), label: "Send")
+        XCTAssertFalse(highlight.isInput)
+
+        let allEvents: [Event] = [
+            .state(state: .awaitingConfirmation),
+            .message(id: 1, speaker: .agent, text: "Opening Safari", done: false),
+            .actionStarted(id: 2, action: click, summary: "clicking button"),
+            .actionFinished(id: 2, outcome: .done),
+            .actionFinished(id: 3, outcome: .failed(message: "timed out")),
+            .actionFinished(id: 4, outcome: .cancelled),
+            .actionFinished(id: 5, outcome: .refused(message: "blocked by policy")),
+            .overlays(items: [
+                OverlayItem(id: 1, shape: .highlight(bounds: Rect(x: 1, y: 2, w: 3, h: 4), label: "Target")),
+                OverlayItem(id: 2, shape: .arrow(from: Point(x: 0, y: 0), to: Point(x: 50, y: 50), label: nil)),
+                OverlayItem(id: 3, shape: .note(at: Point(x: 20, y: 30), text: "Check here")),
+            ]),
+            .agentCursor(at: Point(x: 500, y: 300)),
+            .confirmationNeeded(id: 9, message: "Delete draft", risk: .delete),
+            .confirmationClosed(id: 9),
+            .capturing(screen: true, microphone: false),
+            .microphoneLevel(level: 0.5),
+            .taskFinished(summary: "Done", usage: Usage(inputTokens: 100, cachedInputTokens: 40, outputTokens: 20)),
+            .permission(permission: .accessibility, status: .granted),
+            .capabilities(capabilities: Capabilities(
+                desktop: "macOS 15.0",
+                detectsTakeover: true,
+                globalEscape: true,
+                hidesOwnWindows: true,
+                excludesApps: true,
+                overlays: true
+            )),
+            .configChanged(config: Config()),
+            .keyStatus(provider: "openai", present: true),
+            .providerTested(provider: "openai", model: "gpt-6.1-terra", error: nil, latencyMs: 118),
+            .problem(message: "Key rejected", hint: "Update your API key in Settings."),
+        ]
+        for event in allEvents {
+            let data = try FreeSkyJSON.encode(event)
+            let roundTripped = try FreeSkyJSON.decode(Event.self, from: data)
+            XCTAssertEqual(roundTripped, event)
+        }
+    }
+
+    func testLiteralHostRequestsAndRepliesMatchHostRs() throws {
+        // Mirrors crates/freesky-ffi/tests/host.rs
+        XCTAssertEqual(try decodeJSON(HostRequest.self, #"{"type":"displays"}"#), .displays)
+        XCTAssertEqual(
+            try decodeJSON(HostRequest.self, #"{"type":"get_secret","name":"openai"}"#),
+            .getSecret(name: "openai")
+        )
+        XCTAssertEqual(
+            try decodeJSON(InputEvent.self, #"{"type":"text","grapheme":"è"}"#),
+            .text(grapheme: "è")
+        )
+
+        let display = DisplayInfo(
+            id: 1,
+            name: "Built-in",
+            bounds: Rect(x: 0, y: 0, w: 1512, h: 982),
+            scale: 2,
+            primary: true
+        )
+        XCTAssertEqual(
+            try canonicalJSONString(HostReplyPayload.ok([display]).json),
+            try canonicalJSONString(
+                #"{"ok":[{"id":1,"name":"Built-in","bounds":{"x":0,"y":0,"w":1512,"h":982},"scale":2,"primary":true}]}"#
+            )
+        )
+        XCTAssertEqual(HostReplyPayload.okNull.json, #"{"ok":null}"#)
+        let nilSecret: String? = nil
+        XCTAssertEqual(HostReplyPayload.okOptional(nilSecret).json, #"{"ok":null}"#)
+
+        let deniedReply = HostReplyPayload.error(.permissionDenied(permission: .microphone))
+        XCTAssertEqual(
+            try canonicalJSONString(deniedReply.json),
+            try canonicalJSONString(#"{"error":{"kind":"permission_denied","permission":"microphone"}}"#)
+        )
+
+        let allRequests: [HostRequest] = [
+            .permission(permission: .screenCapture),
+            .requestPermission(permission: .microphone),
+            .displays,
+            .startCapture(options: CaptureOptions(maxFps: 30, excludedApps: ["com.1password.1password"])),
+            .stopCapture,
+            .activeWindow,
+            .elementAt(at: Point(x: 12, y: 34)),
+            .focusedElement,
+            .elements(limit: 50),
+            .openApp(name: "Finder"),
+            .startInput(rate: 24_000),
+            .stopInput,
+            .stopPlayback,
+            .getSecret(name: "openai"),
+            .setSecret(name: "openai", value: "secret"),
+            .deleteSecret(name: "openai"),
+        ]
+        for request in allRequests {
+            let encoded = try FreeSkyJSON.encode(request)
+            let decoded = try FreeSkyJSON.decode(HostRequest.self, from: encoded)
+            XCTAssertEqual(decoded, request)
+        }
+    }
+
+    func testConfigDefaultsAndPartialDecoding() throws {
+        // Empty JSON decodes to default Config just like #[serde(default)] in config.rs.
+        let empty = try decodeJSON(Config.self, "{}")
+        XCTAssertEqual(empty, Config())
+        XCTAssertEqual(empty.general.shortcut, "ctrl+space")
+        XCTAssertEqual(empty.control.resumeAfterSecs, 3)
+        XCTAssertTrue(empty.control.keepFocus)
+
+        // Partial section keeps other defaults.
+        let partial = try decodeJSON(Config.self, #"{"control":{"max_turns":5}}"#)
+        XCTAssertEqual(partial.control.maxTurns, 5)
+        XCTAssertTrue(partial.control.keepFocus)
+        XCTAssertEqual(partial.control.resumeAfterSecs, 3)
+
+        // Explicit null for resume_after_secs overrides the default 3.
+        let manualResume = try decodeJSON(Config.self, #"{"control":{"resume_after_secs":null}}"#)
+        XCTAssertNil(manualResume.control.resumeAfterSecs)
+
+        // CoordinateSpace::Normalized1000 serialises as "normalized1000".
+        let ref = ModelRef(provider: "gemini", model: "gemini-3.5-flash-lite", coordinates: .normalized1000)
+        XCTAssertEqual(
+            try canonicalJSON(ref),
+            try canonicalJSONString(#"{"provider":"gemini","model":"gemini-3.5-flash-lite","coordinates":"normalized1000"}"#)
+        )
+
+        // Provider omits key_env when nil, includes when set.
+        let provider = Provider(id: "ollama", style: .openaiChat, baseUrl: "http://localhost:11434/v1", keyless: true)
+        let providerJSON = FreeSkyJSON.encodeString(provider)
+        XCTAssertFalse(providerJSON.contains("key_env"))
+        XCTAssertEqual(try decodeJSON(Provider.self, providerJSON), provider)
+    }
+
+    func testRiskOrderingAndSafetyDefaults() {
+        XCTAssertTrue(Risk.navigate < Risk.communicate && Risk.communicate < Risk.privileged)
+        XCTAssertEqual(max(Risk.delete, Risk.observe), .delete)
+
+        let safety = Safety()
+        for risk in [Risk.communicate, .delete, .purchase, .credential, .security, .privileged] {
+            XCTAssertNotEqual(safety.decide(risk), .allow)
+        }
+        XCTAssertEqual(safety.decide(.observe), .allow)
+    }
+
+    private func decodeJSON<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try FreeSkyJSON.decode(type, from: json)
+    }
+
+    private func canonicalJSON<T: Encodable>(_ value: T) throws -> NSDictionary {
+        let data = try FreeSkyJSON.encode(value)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+    }
+
+    private func canonicalJSONString(_ json: String) throws -> NSDictionary {
+        let data = try XCTUnwrap(json.data(using: .utf8))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+    }
+}

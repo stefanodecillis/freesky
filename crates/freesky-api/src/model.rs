@@ -117,6 +117,8 @@ pub enum ModelEvent {
     TextDelta(String),
     /// Sent as soon as one call is complete, while the rest is still streaming.
     ToolCall(ToolCall),
+    /// Everything the provider needs back so far. Sent before each call it covers, so a
+    /// reply can be cut short after any call. The newest replaces the earlier ones.
     ProviderState(Value),
     Usage(Usage),
     /// Always last on success.
@@ -154,7 +156,8 @@ pub enum LiveInput {
         result: ToolResult,
         speak: bool,
     },
-    /// The user talked over the reply and heard this much of it.
+    /// The user talked over the reply and heard this much of it. Audio of that reply still
+    /// on its way is dropped by the adapter.
     Interrupted {
         heard_ms: u32,
     },
@@ -164,10 +167,13 @@ pub enum LiveInput {
 pub enum LiveEvent {
     SpeechStarted,
     SpeechStopped,
+    /// While `done` is false, `text` is the newly heard piece. With `done`, it is the
+    /// whole utterance and replaces the pieces.
     UserTranscript {
         text: String,
         done: bool,
     },
+    /// As for the user.
     AgentTranscript {
         text: String,
         done: bool,
@@ -182,7 +188,8 @@ pub enum LiveEvent {
 }
 
 /// One open conversation. Dropping `input` closes it. The adapter reconnects by
-/// itself when a provider limits session length; `events` ends only for good.
+/// itself when a provider limits session length. An error in `events` is a report; the
+/// conversation is over when the channel closes.
 pub struct LiveSession {
     pub input: mpsc::Sender<LiveInput>,
     pub events: mpsc::Receiver<Result<LiveEvent, ModelError>>,

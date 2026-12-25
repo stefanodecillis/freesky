@@ -1,0 +1,281 @@
+//! High-visibility confirmation card with a 400 ms accidental-input guard and
+//! default focus on "Don't allow".
+
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use freesky_api::{Rect, Risk};
+use gtk4::{gdk, glib, prelude::*};
+use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+
+use crate::{
+    state::{CONFIRMATION_INPUT_GUARD_MS, PendingConfirmation},
+    strings,
+    ui::{monitor_rect_for_window, window_size},
+};
+
+const CARD_WIDTH: i32 = 440;
+
+struct ActiveCard {
+    id: u64,
+    opened_at: Instant,
+}
+
+pub struct ConfirmationCard {
+    window: gtk4::Window,
+    card: gtk4::Box,
+    risk_badge: gtk4::Box,
+    risk_icon: gtk4::Image,
+    risk_label: gtk4::Label,
+    message_label: gtk4::Label,
+    explanation_label: gtk4::Label,
+    guard_label: gtk4::Label,
+    deny_btn: gtk4::Button,
+    allow_btn: gtk4::Button,
+    active: Rc<RefCell<Option<ActiveCard>>>,
+}
+
+impl ConfirmationCard {
+    pub fn new(
+        app: &libadwaita::Application,
+        layer_shell: bool,
+        on_answer: impl Fn(u64, bool) + 'static,
+        on_geometry_changed: impl Fn() + 'static,
+    ) -> Rc<Self> {
+        let on_answer = Rc::new(on_answer);
+        let active: Rc<RefCell<Option<ActiveCard>>> = Rc::new(RefCell::new(None));
+
+        let window = gtk4::Window::builder()
+            .application(app)
+            .title(strings::CONFIRM_TITLE)
+            .default_width(CARD_WIDTH)
+            .resizable(false)
+            .decorated(false)
+            .build();
+        window.add_css_class("freesky-confirm-window");
+        window.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_CONFIRM_WINDOW)]);
+
+        if layer_shell {
+            window.init_layer_shell();
+            window.set_namespace(Some("freesky-confirmation"));
+            window.set_layer(Layer::Overlay);
+            // Leaving all edges unanchored centers the card prominently on screen.
+            window.set_keyboard_mode(KeyboardMode::Exclusive);
+            window.set_exclusive_zone(0);
+        }
+
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        card.set_width_request(CARD_WIDTH);
+        card.add_css_class("freesky-confirm-card");
+
+        // Risk header badge (icon + explicit text, never colour alone)
+        let risk_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let risk_badge = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        risk_badge.add_css_class("freesky-risk-badge");
+        let risk_icon = gtk4::Image::from_icon_name("dialog-warning-symbolic");
+        risk_icon.set_pixel_size(15);
+        risk_badge.append(&risk_icon);
+        let risk_label = gtk4::Label::new(None);
+        risk_badge.append(&risk_label);
+        risk_row.append(&risk_badge);
+        card.append(&risk_row);
+
+        let message_label = gtk4::Label::new(None);
+        message_label.add_css_class("freesky-confirm-message");
+        message_label.set_xalign(0.0);
+        message_label.set_wrap(true);
+        message_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        card.append(&message_label);
+
+        let explanation_label = gtk4::Label::new(None);
+        explanation_label.add_css_class("freesky-confirm-sub");
+        explanation_label.set_xalign(0.0);
+        explanation_label.set_wrap(true);
+        card.append(&explanation_label);
+
+        let guard_label = gtk4::Label::new(Some(strings::CONFIRM_GUARD_HINT));
+        guard_label.add_css_class("dim-label");
+        guard_label.add_css_class("caption");
+        guard_label.set_xalign(0.0);
+        card.append(&guard_label);
+
+        let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        actions.set_halign(gtk4::Align::End);
+        actions.set_margin_top(4);
+
+        let allow_btn = gtk4::Button::with_label(strings::CONFIRM_ALLOW_ONCE);
+        allow_btn.set_sensitive(false);
+        allow_btn.update_property(&[gtk4::accessible::Property::Label(strings::CONFIRM_ALLOW_ONCE)]);
+
+        let deny_btn = gtk4::Button::with_label(strings::CONFIRM_DENY);
+        deny_btn.add_css_class("suggested-action");
+        deny_btn.set_sensitive(false);
+        deny_btn.update_property(&[gtk4::accessible::Property::Label(strings::CONFIRM_DENY)]);
+
+        // Place "Don't allow" as default focused safe option alongside "Allow once".
+        actions.append(&deny_btn);
+        actions.append(&allow_btn);
+        card.append(&actions);
+
+        window.set_child(Some(&card));
+
+        // Defense-in-depth: verify the 400 ms guard inside every click handler too.
+        {
+            let active = active.clone();
+            let cb = on_answer.clone();
+            deny_btn.connect_clicked(move |_| {
+                if let Some(id) = ready_id(&active) {
+                    cb(id, false);
+                }
+            });
+        }
+        {
+            let active = active.clone();
+            let cb = on_answer.clone();
+            allow_btn.connect_clicked(move |_| {
+                if let Some(id) = ready_id(&active) {
+                    cb(id, true);
+                }
+            });
+        }
+
+        // Swallow all key events during the 400 ms guard window; Escape denies afterwards.
+        {
+            let active = active.clone();
+            let cb = on_answer.clone();
+            let key_ctrl = gtk4::EventControllerKey::new();
+            key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            key_ctrl.connect_key_pressed(move |_, key, _, _| {
+                let guard = active.borrow();
+                let Some(card_state) = guard.as_ref() else {
+                    return glib::Propagation::Proceed;
+                };
+                if card_state.opened_at.elapsed() < Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS) {
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::Escape {
+                    let id = card_state.id;
+                    drop(guard);
+                    cb(id, false);
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+            window.add_controller(key_ctrl);
+        }
+
+        // Closing the window denies safely once open.
+        {
+            let active = active.clone();
+            let cb = on_answer.clone();
+            window.connect_close_request(move |_| {
+                if let Some(card_state) = active.borrow().as_ref() {
+                    cb(card_state.id, false);
+                }
+                glib::Propagation::Stop
+            });
+        }
+
+        let on_geom = Rc::new(on_geometry_changed);
+        {
+            let cb = on_geom.clone();
+            window.connect_map(move |win| {
+                let cb_layout = cb.clone();
+                if let Some(surface) = win.surface() {
+                    surface.connect_layout(move |_, _, _| cb_layout());
+                }
+                cb();
+            });
+        }
+        {
+            let cb = on_geom.clone();
+            window.connect_unmap(move |_| cb());
+        }
+
+        Rc::new(Self {
+            window,
+            card,
+            risk_badge,
+            risk_icon,
+            risk_label,
+            message_label,
+            explanation_label,
+            guard_label,
+            deny_btn,
+            allow_btn,
+            active,
+        })
+    }
+
+    pub fn render(&self, confirmation: Option<&PendingConfirmation>) {
+        let Some(conf) = confirmation else {
+            *self.active.borrow_mut() = None;
+            if self.window.is_visible() {
+                self.window.set_visible(false);
+            }
+            return;
+        };
+
+        // Do not restart the 400 ms timer if the same confirmation is already displayed.
+        if self.active.borrow().as_ref().is_some_and(|a| a.id == conf.id) {
+            return;
+        }
+
+        let high_risk =
+            matches!(conf.risk, Risk::Delete | Risk::Purchase | Risk::Credential | Risk::Security | Risk::Privileged);
+        if high_risk {
+            self.card.add_css_class("high-risk");
+            self.risk_badge.add_css_class("high-risk");
+            self.risk_icon.set_icon_name(Some("security-high-symbolic"));
+        } else {
+            self.card.remove_css_class("high-risk");
+            self.risk_badge.remove_css_class("high-risk");
+            self.risk_icon.set_icon_name(Some("dialog-warning-symbolic"));
+        }
+
+        self.risk_label.set_text(strings::risk_title(conf.risk));
+        self.message_label.set_text(&conf.message);
+        self.explanation_label.set_text(strings::risk_explanation(conf.risk));
+        self.guard_label.set_visible(true);
+        self.deny_btn.set_sensitive(false);
+        self.allow_btn.set_sensitive(false);
+
+        let id = conf.id;
+        *self.active.borrow_mut() = Some(ActiveCard { id, opened_at: Instant::now() });
+
+        self.window.present();
+
+        let active = self.active.clone();
+        let deny_btn = self.deny_btn.clone();
+        let allow_btn = self.allow_btn.clone();
+        let guard_label = self.guard_label.clone();
+        glib::timeout_add_local_once(Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS), move || {
+            let still_same = active.borrow().as_ref().is_some_and(|a| a.id == id);
+            if !still_same {
+                return;
+            }
+            guard_label.set_visible(false);
+            deny_btn.set_sensitive(true);
+            allow_btn.set_sensitive(true);
+            deny_btn.grab_focus();
+        });
+    }
+
+    pub fn desktop_rect(&self) -> Option<Rect> {
+        if !self.window.is_visible() {
+            return None;
+        }
+        let mon = monitor_rect_for_window(&self.window)?;
+        let (w, h) = window_size(&self.window).unwrap_or((f64::from(CARD_WIDTH), 220.0));
+        Some(crate::state::centered_rect(mon, w, h))
+    }
+}
+
+fn ready_id(active: &RefCell<Option<ActiveCard>>) -> Option<u64> {
+    let guard = active.borrow();
+    let card = guard.as_ref()?;
+    if card.opened_at.elapsed() >= Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS) { Some(card.id) } else { None }
+}

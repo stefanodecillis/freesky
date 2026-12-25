@@ -1,0 +1,150 @@
+import AppKit
+@preconcurrency import AVFoundation
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+public protocol PermissionSystemBackend: Sendable {
+    func status(for permission: Permission) async -> PermissionStatus
+    func request(_ permission: Permission) async -> PermissionStatus
+    func openSystemSettings(for permission: Permission) async
+}
+
+/// Coordinates permission queries, prompts, and System Settings links cleanly behind a protocol.
+public actor PermissionCoordinator {
+    private let backend: any PermissionSystemBackend
+    private var cached: [Permission: PermissionStatus] = [:]
+
+    public init(backend: any PermissionSystemBackend) {
+        self.backend = backend
+    }
+
+    public static func settingsURL(for permission: Permission) -> URL {
+        let pane: String
+        switch permission {
+        case .screenCapture:
+            pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        case .accessibility, .inputControl:
+            pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        case .microphone:
+            pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        }
+        return URL(string: pane)!
+    }
+
+    public func status(for permission: Permission) async -> PermissionStatus {
+        let current = await backend.status(for: permission)
+        cached[permission] = current
+        return current
+    }
+
+    public func refreshAll() async -> [Permission: PermissionStatus] {
+        for permission in Permission.allCases {
+            cached[permission] = await backend.status(for: permission)
+        }
+        return cached
+    }
+
+    public func request(_ permission: Permission) async -> PermissionStatus {
+        let before = await backend.status(for: permission)
+        if before == .granted {
+            cached[permission] = .granted
+            return .granted
+        }
+        if before == .denied {
+            await backend.openSystemSettings(for: permission)
+            cached[permission] = .denied
+            return .denied
+        }
+        let after = await backend.request(permission)
+        cached[permission] = after
+        if after != .granted && permission != .microphone {
+            await backend.openSystemSettings(for: permission)
+        }
+        return after
+    }
+
+    public func openSystemSettings(for permission: Permission) async {
+        await backend.openSystemSettings(for: permission)
+    }
+}
+
+/// Real macOS TCC permission checks and prompts. Compiled here; never executed in tests.
+public final class SystemPermissionBackend: PermissionSystemBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var requestedPermissions: Set<Permission> = []
+
+    public init() {}
+
+    public func status(for permission: Permission) async -> PermissionStatus {
+        switch permission {
+        case .screenCapture:
+            if CGPreflightScreenCaptureAccess() {
+                return .granted
+            }
+            return wasRequested(permission) ? .denied : .notDetermined
+
+        case .accessibility:
+            if AXIsProcessTrusted() {
+                return .granted
+            }
+            return wasRequested(permission) ? .denied : .notDetermined
+
+        case .inputControl:
+            if AXIsProcessTrusted() || CGPreflightPostEventAccess() {
+                return .granted
+            }
+            return wasRequested(permission) ? .denied : .notDetermined
+
+        case .microphone:
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized:
+                return .granted
+            case .denied, .restricted:
+                return .denied
+            case .notDetermined:
+                return .notDetermined
+            @unknown default:
+                return .unavailable
+            }
+        }
+    }
+
+    public func request(_ permission: Permission) async -> PermissionStatus {
+        markRequested(permission)
+        switch permission {
+        case .screenCapture:
+            let granted = CGRequestScreenCaptureAccess()
+            return granted ? .granted : .denied
+
+        case .accessibility:
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            let trusted = AXIsProcessTrustedWithOptions(options)
+            return trusted ? .granted : .denied
+
+        case .inputControl:
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            let trusted = AXIsProcessTrustedWithOptions(options) || CGRequestPostEventAccess()
+            return trusted ? .granted : .denied
+
+        case .microphone:
+            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            return granted ? .granted : .denied
+        }
+    }
+
+    public func openSystemSettings(for permission: Permission) async {
+        let url = PermissionCoordinator.settingsURL(for: permission)
+        await MainActor.run {
+            _ = NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func wasRequested(_ permission: Permission) -> Bool {
+        lock.withLock { requestedPermissions.contains(permission) }
+    }
+
+    private func markRequested(_ permission: Permission) {
+        lock.withLock { _ = requestedPermissions.insert(permission) }
+    }
+}

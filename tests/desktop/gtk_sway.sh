@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# End-to-end Sway desktop integration tests + light/dark/150%-scale screenshot capture for freesky-gtk.
+# Run via: scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_sway.sh
+set -euo pipefail
+
+BIN="/src/target/debug/freesky"
+ATSPI="python3 /src/tests/desktop/atspi_helper.py"
+TARGET="python3 /src/tests/desktop/gtk_target_app.py"
+SHOTS="/src/docs/screenshots"
+
+mkdir -p "$SHOTS"
+export GTK_A11Y=atspi
+export GDK_BACKEND=wayland
+
+# Ensure AT-SPI bus is running in the session.
+if ! busctl --user status org.a11y.Bus >/dev/null 2>&1; then
+  /usr/libexec/at-spi-bus-launcher --launch-immediately >/tmp/atspi.log 2>&1 &
+  for _ in $(seq 50); do
+    busctl --user status org.a11y.Bus >/dev/null 2>&1 && break
+    sleep 0.05
+  done
+fi
+
+PIDS=()
+cleanup() {
+  for p in "${PIDS[@]:-}"; do
+    kill "$p" 2>/dev/null || true
+  done
+  pkill -f "$BIN" 2>/dev/null || true
+  pkill -f "gtk_target_app.py" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+kill_freesky() {
+  pkill -f "$BIN" 2>/dev/null || true
+  for _ in $(seq 40); do
+    pgrep -f "$BIN" >/dev/null 2>&1 || break
+    sleep 0.05
+  done
+}
+
+start_freesky() {
+  local extra_env=("$@")
+  env "${extra_env[@]}" "$BIN" --demo >/tmp/freesky-sway.log 2>&1 &
+  PIDS+=($!)
+  $ATSPI wait-window --name "FreeSky command bar" --timeout 15
+  $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 10
+}
+
+# Keep a virtual keyboard attached on seat0 (headless Sway starts with WLR_LIBINPUT_NO_DEVICES=1)
+# so Wayland clients hold a real wl_keyboard, just like a desktop with a physical keyboard.
+wtype -s 180000 "" >/dev/null 2>&1 &
+VKB_PID=$!
+PIDS+=($VKB_PID)
+for _ in $(seq 40); do
+  [[ "$(swaymsg -t get_seats | jq '.[0].capabilities // 0')" -ge 2 ]] && break
+  sleep 0.05
+done
+
+echo "=== [Sway] Part 1: Focus, click-through, CLI, takeover, confirmation guard ==="
+rm -f /tmp/target.log
+$TARGET --log /tmp/target.log >/tmp/target-err.log 2>&1 &
+TARGET_PID=$!
+PIDS+=($TARGET_PID)
+for _ in $(seq 200); do
+  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "io.github.freesky.TestTarget" and .focused? == true)' >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.05
+done
+swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "io.github.freesky.TestTarget" and .focused? == true)' >/dev/null || { echo "FAIL: target app not focused in Sway"; exit 1; }
+
+# Start FreeSky --demo while target app is focused.
+start_freesky
+
+# 1. Keyboard focus must remain in the target app.
+wtype "focus-ok"
+for _ in $(seq 40); do
+  grep -q "^TEXT:focus-ok$" /tmp/target.log 2>/dev/null && break
+  sleep 0.05
+done
+grep -q "^TEXT:focus-ok$" /tmp/target.log
+echo "[PASS] Sway: keyboard focus remained in target app when FreeSky opened"
+
+# 2. Ask command -> running state, single action label, inline capture badge, no duplicate Stop.
+"$BIN" ask "Open Files and check budget"
+$ATSPI wait-window --name "FreeSky Overlay" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+
+python3 - <<'PY'
+import json, subprocess, sys
+out = subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts"]).decode()
+data = json.loads(out)
+assert "Capture status indicator" not in data, f"Floating pill should be hidden while panel is open: {list(data)}"
+panel = data.get("FreeSky command bar", [])
+working_hits = [t for t in panel if t.startswith("Working:") or "opening Files" in t or "selecting quarterly report" in t]
+assert len(working_hits) == 1, f"Expected single running action label, got {working_hits} in {panel}"
+assert any("Screen shared" in t for t in panel), f"Expected inline capture badge accessible label in {panel}"
+stop_hits = [t for t in panel if t == "Stop"]
+assert len(stop_hits) == 1, f"Expected single Stop button on screen, got {stop_hits}"
+PY
+echo "[PASS] Sway: single running action label, inline capture badge, single Stop button"
+
+# 3. Click-through check on empty overlay area (500, 450) lands in target app underneath.
+BEFORE_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
+python3 /src/tests/desktop/wl_click.py 500 450
+for _ in $(seq 30); do
+  AFTER_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
+  [[ $AFTER_CLICKS -gt $BEFORE_CLICKS ]] && break
+  sleep 0.05
+done
+AFTER_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
+[[ $AFTER_CLICKS -gt $BEFORE_CLICKS ]] || { echo "FAIL: click through empty overlay did not reach target app"; exit 1; }
+echo "[PASS] Sway: click on empty overlay area passed through to target app ($BEFORE_CLICKS -> $AFTER_CLICKS)"
+
+# 4. Interactive Note close button intercepts click (does NOT pass through) and dismisses the note.
+# Note at (96, 370) width 248 -> 24x24 close button sits at (312, 378), center (324, 390).
+BEFORE_NOTE_CLICKS=$AFTER_CLICKS
+python3 /src/tests/desktop/wl_click.py 324 390
+$ATSPI wait-text --window "FreeSky Overlay" --text "Close note" --gone --timeout 5
+AFTER_NOTE_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
+[[ $AFTER_NOTE_CLICKS -eq $BEFORE_NOTE_CLICKS ]] || { echo "FAIL: note close button leaked click to target app"; exit 1; }
+echo "[PASS] Sway: overlay Note close button dismissed note without leaking click"
+
+# 5. `toggle` hides panel + shows floating capture pill; second `toggle` restores panel + hides pill.
+"$BIN" ask "Open Files and check budget"
+$ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+T0=$(date +%s%3N)
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+$ATSPI wait-window --name "Capture status indicator" --timeout 5
+T1=$(date +%s%3N)
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --timeout 5
+$ATSPI wait-window --name "Capture status indicator" --gone --timeout 5
+T2=$(date +%s%3N)
+echo "[PASS] Sway: toggle hides/restores panel and swaps floating capture pill (hide+detect $((T1-T0))ms, show+detect $((T2-T1))ms)"
+
+# 6. `stop` reaches running instance and clears overlays + capture.
+"$BIN" stop
+$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
+$ATSPI wait-window --name "FreeSky Overlay" --gone --timeout 5
+$ATSPI wait-window --name "Capture status indicator" --gone --timeout 5
+echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared overlays"
+
+# 7. Takeover state ("You have control" + "On hold: open Files" + Resume + Earlier toggle).
+"$BIN" ask "pause for takeover demo"
+$ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
+python3 - <<'PY'
+import json, subprocess
+data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts", "--window", "FreeSky command bar"]).decode())
+panel = data.get("FreeSky command bar", [])
+assert not any("Working:" in t for t in panel), f"Must not say Working during takeover: {panel}"
+assert any("Resume" == t for t in panel), f"Expected Resume button: {panel}"
+assert any(t.startswith("Earlier (") for t in panel), f"Expected Earlier toggle: {panel}"
+PY
+"$BIN" stop
+$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
+echo "[PASS] Sway: takeover shows 'You have control' + 'On hold: open Files' + Resume + Earlier"
+
+# 8. Confirmation card: neutral category line, On hold in panel, 400ms guard, default Don't allow.
+"$BIN" ask "Delete old screenshots"
+$ATSPI wait-window --name "Action approval request" --timeout 5
+# Immediately press Return inside 400ms guard window -> must be ignored.
+wtype -k Return
+sleep 0.12
+$ATSPI wait-window --name "Action approval request" --timeout 1
+echo "[PASS] Sway: confirmation 400 ms guard ignored immediate Return"
+
+python3 - <<'PY'
+import json, subprocess
+data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts"]).decode())
+panel = data.get("FreeSky command bar", [])
+card = data.get("Action approval request", [])
+assert any("Waiting for your answer" in t for t in panel), f"Missing panel status: {panel}"
+assert any("On hold: remove old screenshots" in t for t in panel), f"Missing panel on-hold line: {panel}"
+assert not any("Working:" in t for t in panel), f"Panel must not say Working during confirm: {panel}"
+assert any("Move 14 screenshots" in t for t in card), f"Missing core message: {card}"
+assert any("Counts as deleting. You decide this in Settings, Safety." in t for t in card), f"Missing neutral category line: {card}"
+assert not any("Permanently removes" in t for t in card), f"Contradictory text must be gone: {card}"
+PY
+
+sleep 0.45
+$ATSPI check-focus --window "Action approval request" --expect "Don't allow"
+wtype -k Return
+$ATSPI wait-window --name "Action approval request" --gone --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Action cancelled as requested." --timeout 5
+echo "[PASS] Sway: confirmation card neutral copy, On hold panel, default focus Don't allow"
+
+# Close target app before capturing clean desktop screenshots.
+kill "$TARGET_PID" 2>/dev/null || true
+wait "$TARGET_PID" 2>/dev/null || true
+kill_freesky
+
+if [[ "${FREESKY_SKIP_SCREENSHOTS:-0}" == "1" ]]; then
+  echo "Skipping screenshot capture (FREESKY_SKIP_SCREENSHOTS=1)."
+  exit 0
+fi
+
+echo "=== [Sway] Part 2: Capturing Light, Dark, and 150%-scale screenshots ==="
+rm -f "$SHOTS"/sway_*.png
+
+capture_theme() {
+  local mode="$1" # light or dark
+  local env_args=()
+  if [[ "$mode" == "dark" ]]; then
+    env_args=(ADW_DEBUG_COLOR_SCHEME=prefer-dark)
+  fi
+
+  start_freesky "${env_args[@]}"
+  sleep 0.25
+  grim "$SHOTS/sway_${mode}_idle.png"
+
+  if [[ "$mode" == "light" ]]; then
+    # Toggle hide+show so show(true) focuses the composer directly, then type text
+    # to verify vertical alignment of typed text vs mic/send.
+    "$BIN" toggle
+    $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+    "$BIN" toggle
+    $ATSPI wait-window --name "FreeSky command bar" --timeout 5
+    sleep 0.15
+    wtype "Check quarterly budget"
+    sleep 0.2
+    grim "$SHOTS/sway_${mode}_typed.png"
+    wtype -M ctrl -k a -m ctrl -k BackSpace
+    sleep 0.1
+  fi
+
+  "$BIN" ask "Open Files and check budget"
+  $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
+  $ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+  sleep 0.25
+  grim "$SHOTS/sway_${mode}_working.png"
+
+  if [[ "$mode" == "light" ]]; then
+    "$BIN" toggle
+    $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+    $ATSPI wait-window --name "Capture status indicator" --timeout 5
+    sleep 0.2
+    grim "$SHOTS/sway_light_minimised_capturing.png"
+    "$BIN" toggle
+    $ATSPI wait-window --name "FreeSky command bar" --timeout 5
+  fi
+
+  "$BIN" stop
+  $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
+
+  if [[ "$mode" == "light" ]]; then
+    "$BIN" ask "pause for takeover demo"
+    $ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
+    $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
+    sleep 0.15
+    grim "$SHOTS/sway_light_takeover.png"
+    "$BIN" stop
+    $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
+  fi
+
+  "$BIN" ask "Delete old screenshots"
+  $ATSPI wait-window --name "Action approval request" --timeout 5
+  sleep 0.55
+  grim "$SHOTS/sway_${mode}_confirm.png"
+  "$BIN" stop
+  $ATSPI wait-window --name "Action approval request" --gone --timeout 5
+
+  "$BIN" toggle
+  $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+  "$BIN" settings
+  $ATSPI wait-window --name "FreeSky Settings" --timeout 18
+  sleep 0.45
+  grim "$SHOTS/sway_${mode}_settings.png"
+  kill_freesky
+
+  # First-run onboarding (fresh empty XDG_CONFIG_HOME, non-demo)
+  local tmpcfg
+  tmpcfg=$(mktemp -d)
+  env "${env_args[@]}" XDG_CONFIG_HOME="$tmpcfg" "$BIN" >/tmp/freesky-onboard.log 2>&1 &
+  PIDS+=($!)
+  $ATSPI wait-window --name "Set up FreeSky" --timeout 18
+  sleep 0.35
+  grim "$SHOTS/sway_${mode}_onboarding.png"
+  kill_freesky
+  rm -rf "$tmpcfg"
+}
+
+capture_theme light
+capture_theme dark
+
+# 150% text scale check via gsettings (GTK4 Wayland honours text-scaling-factor -> 147456 xft-dpi).
+gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
+start_freesky
+"$BIN" ask "Open Files"
+$ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
+"$BIN" stop
+$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
+
+"$BIN" ask "pause for takeover demo"
+$ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
+sleep 0.15
+grim "$SHOTS/sway_light_scale150_takeover.png"
+"$BIN" stop
+$ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
+
+"$BIN" ask "Delete old screenshots"
+$ATSPI wait-window --name "Action approval request" --timeout 5
+sleep 0.55
+grim "$SHOTS/sway_light_scale150_confirm.png"
+kill_freesky
+gsettings set org.gnome.desktop.interface text-scaling-factor 1.0
+
+echo "=== [Sway] ALL CHECKS PASSED ==="
+ls -lh "$SHOTS"/sway_*.png

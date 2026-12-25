@@ -18,7 +18,7 @@ fn config_survives_toml() {
 fn a_partial_section_keeps_the_other_defaults() {
     let config: Config = toml::from_str("[control]\nmax_turns = 5\n").unwrap();
     assert_eq!(config.control.max_turns, 5);
-    assert!(config.control.keep_focus);
+    assert_eq!(config.control.resume_after_secs, Some(3));
 }
 
 #[test]

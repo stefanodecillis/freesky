@@ -2,3 +2,5 @@ target/
 *.log
 .DS_Store
 macos/.build/
+__pycache__/
+core.[0-9]*
