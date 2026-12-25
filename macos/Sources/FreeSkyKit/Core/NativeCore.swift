@@ -75,6 +75,55 @@ public enum NativeCoreError: Error, Equatable, Sendable {
     case failedToStart
 }
 
+/// Routes host requests so stateful capture and audio operations execute strictly in the order
+/// sent by the core while read-only lookups such as `element_at` run concurrently without waiting.
+public enum HostRequestLane: Equatable, Sendable {
+    case capture
+    case audio
+    case concurrent
+
+    public static func lane(for request: HostRequest) -> HostRequestLane {
+        switch request {
+        case .startCapture, .stopCapture:
+            return .capture
+        case .startInput, .stopInput, .stopPlayback:
+            return .audio
+        case .displays, .permission, .requestPermission,
+             .activeWindow, .elementAt, .focusedElement, .elements,
+             .openApp, .getSecret, .setSecret, .deleteSecret:
+            return .concurrent
+        }
+    }
+}
+
+/// Strictly FIFO serial queue accepting async work synchronously from C callbacks so a later
+/// `stop_*` request can never overtake an earlier `start_*` request.
+public final class SerialRequestQueue: @unchecked Sendable {
+    private let continuation: AsyncStream<@Sendable () async -> Void>.Continuation
+    private let workerTask: Task<Void, Never>
+
+    public init(priority: TaskPriority = .userInitiated) {
+        var streamContinuation: AsyncStream<@Sendable () async -> Void>.Continuation!
+        let stream = AsyncStream<@Sendable () async -> Void> { cont in
+            streamContinuation = cont
+        }
+        self.continuation = streamContinuation
+        self.workerTask = Task.detached(priority: priority) {
+            for await work in stream {
+                await work()
+            }
+        }
+    }
+
+    public func enqueue(_ work: @escaping @Sendable () async -> Void) {
+        continuation.yield(work)
+    }
+
+    public func finish() {
+        continuation.finish()
+    }
+}
+
 /// Thread-safe reader/writer lock wrapper so concurrent calls (including `emergencyStop`
 /// from the event tap thread and `reply` during shutdown) do not block each other.
 private final class RWLock: @unchecked Sendable {
@@ -108,6 +157,8 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         let continuation: AsyncStream<Event>.Continuation
         let replyHandler: @Sendable (UInt64, HostReplyPayload) -> Void
         let onEventDecodeFailure: (@Sendable (String) -> Void)?
+        let captureQueue = SerialRequestQueue(priority: .userInitiated)
+        let audioQueue = SerialRequestQueue(priority: .userInitiated)
 
         init(
             host: any HostPlatformBridge,
@@ -119,6 +170,11 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
             self.continuation = continuation
             self.replyHandler = replyHandler
             self.onEventDecodeFailure = onEventDecodeFailure
+        }
+
+        func finishQueues() {
+            captureQueue.finish()
+            audioQueue.finish()
         }
     }
 
@@ -205,6 +261,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
                 stateBox.isStarting = false
                 stateBox.pendingReplies.removeAll()
             }
+            context.finishQueues()
             streamContinuation.finish()
             retained.release()
             throw NativeCoreError.failedToStart
@@ -333,6 +390,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         state.rwLock.withWriteLock {
             state.handle = nil
         }
+        retainedContext.takeUnretainedValue().finishQueues()
         continuation.finish()
         retainedContext.release()
     }
@@ -381,9 +439,19 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
             context.replyHandler(id, .error(.failed(message: "Core sent a malformed host request")))
             return
         }
-        Task.detached(priority: .userInitiated) {
+        let work: @Sendable () async -> Void = {
             let reply = await context.host.handleRequest(request)
             context.replyHandler(id, reply)
+        }
+        switch HostRequestLane.lane(for: request) {
+        case .capture:
+            context.captureQueue.enqueue(work)
+        case .audio:
+            context.audioQueue.enqueue(work)
+        case .concurrent:
+            Task.detached(priority: .userInitiated) {
+                await work()
+            }
         }
     }
 
