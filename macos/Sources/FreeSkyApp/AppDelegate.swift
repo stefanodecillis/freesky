@@ -213,7 +213,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .path ?? NSTemporaryDirectory()
         try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
         do {
-            return try NativeCore(configDir: configDir, host: dispatcher)
+            let core = try NativeCore(configDir: configDir, host: dispatcher)
+            #if FREESKY_TESTING
+            TestHooks.start(directory: configDir) { [weak core] command in _ = core?.send(command) }
+            #endif
+            return core
         } catch {
             fputs("FreeSky: failed to start native core; pass --demo to run without it.\n", stderr)
             fatalError("Could not start the FreeSky core.")

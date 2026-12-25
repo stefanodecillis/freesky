@@ -303,6 +303,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
 
     @discardableResult
     public func send(_ command: Command) -> Bool {
+        if let line = command.logLine { Log.session.notice("> \(line, privacy: .public)") }
         let json = FreeSkyJSON.encodeString(command)
         return state.rwLock.withReadLock {
             guard let handle = state.handle else { return false }
@@ -413,8 +414,12 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         guard let rawContext, let rawJSON else { return }
         let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
         let json = String(cString: rawJSON)
+        #if FREESKY_TESTING
+        TestHooks.saw(json)
+        #endif
         do {
             let event = try FreeSkyJSON.decode(Event.self, from: json)
+            if let line = event.logLine { Log.session.notice("< \(line, privacy: .public)") }
             context.continuation.yield(event)
         } catch {
             // Log only the event's `type`, never its content, so secrets/text/transcripts are never logged.

@@ -1,5 +1,6 @@
 import Carbon
 import CFreeSky
+@preconcurrency import AVFoundation
 import XCTest
 @testable import FreeSkyKit
 
@@ -475,14 +476,22 @@ final class PlatformSubsystemsTests: XCTestCase {
             log.append("reconnectPlayerToMixer")
         }
 
-        func enableVoiceProcessing() throws {
+        var configurationChanged: (@Sendable () -> Void)?
+        var onSamples: (@Sendable ([Int16]) -> Void)?
+
+        func onConfigurationChange(_ handler: @escaping @Sendable () -> Void) {
+            configurationChanged = handler
+        }
+
+        func setVoiceProcessing(_ on: Bool) throws {
             XCTAssertFalse(isEngineRunning, "Voice processing must only be switched while engine is stopped")
-            isVoiceProcessingEnabled = true
-            log.append("enableVoiceProcessing")
+            isVoiceProcessingEnabled = on
+            log.append("setVoiceProcessing:\(on)")
         }
 
         func installInputTap(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) throws {
             log.append("installInputTap:\(rate)")
+            self.onSamples = onSamples
         }
 
         func removeInputTap() {
@@ -588,7 +597,7 @@ final class PlatformSubsystemsTests: XCTestCase {
             "ensurePlayerAttached",
             "stopPlayer",
             "stopEngine",
-            "enableVoiceProcessing",
+            "setVoiceProcessing:true",
             "reconnectPlayerToMixer",
             "installInputTap:16000",
             "startEngine",
@@ -615,6 +624,84 @@ final class PlatformSubsystemsTests: XCTestCase {
             } else {
                 XCTFail("Unexpected PlatformError: \(error)")
             }
+        }
+    }
+
+    /// macOS stops the engine right after voice processing is switched on. Nobody is told but us.
+    func testMicrophoneComesBackAfterMacOSStopsTheEngine() async throws {
+        final class FakeClock: @unchecked Sendable { var now: TimeInterval = 100 }
+        final class Heard: @unchecked Sendable { var chunks: [[Int16]] = [] }
+        let (driver, clock, heard) = (FakeAudioDriver(), FakeClock(), Heard())
+        let controller = AudioController(driver: driver, permission: AlwaysAuthorizedMic(), clock: { clock.now })
+        try await controller.startInput(rate: 24_000) { heard.chunks.append($0) }
+        XCTAssertNotNil(driver.configurationChanged)
+
+        driver.isEngineRunning = false
+        driver.log.removeAll()
+        controller.recover()
+        XCTAssertEqual(driver.log, [
+            "stopPlayer", "removeInputTap", "reconnectPlayerToMixer", "installInputTap:24000", "startEngine",
+        ])
+        driver.onSamples?([1, 2])
+        XCTAssertEqual(heard.chunks, [[1, 2]])
+
+        // A notification that comes late finds the engine running.
+        driver.log.removeAll()
+        controller.recover()
+        XCTAssertEqual(driver.log, [])
+
+        // If echo cancellation keeps stopping it, it goes, and replies are not listened to.
+        for _ in 0..<AudioController.restartsWithVoiceProcessing {
+            driver.isEngineRunning = false
+            controller.recover()
+        }
+        XCTAssertFalse(driver.isVoiceProcessingEnabled)
+        XCTAssertTrue(driver.isEngineRunning)
+        try controller.play(rate: 24_000, samples: [5])
+        driver.onSamples?([3, 4])
+        XCTAssertEqual(heard.chunks.last, [0, 0])
+        _ = await controller.stopPlayback()
+        driver.onSamples?([3, 4])
+        XCTAssertEqual(heard.chunks.last, [3, 4])
+
+        // It does not try for ever, but time heals.
+        for _ in 0..<AudioController.mostRestarts {
+            driver.isEngineRunning = false
+            controller.recover()
+        }
+        XCTAssertFalse(driver.isEngineRunning)
+
+        await controller.stopInput()
+        clock.now += 60
+        controller.recover()
+        XCTAssertFalse(driver.isEngineRunning, "Nobody wants the microphone any more")
+    }
+
+    /// `AVAudioConverter` makes silence out of more than two channels unless told which one to take.
+    func testMicrophoneConverterTakesTheVoiceOutOfAnyNumberOfChannels() throws {
+        let converter = try XCTUnwrap(MicrophoneConverter(rate: 24_000))
+        for channels: AVAudioChannelCount in [1, 2, 3, 5, 7, 9] {
+            let layout = try XCTUnwrap(
+                AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels)
+            )
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout)
+            var samples: [Int16] = []
+            for part in 0..<25 {
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1920))
+                buffer.frameLength = 1920
+                let data = try XCTUnwrap(buffer.floatChannelData)
+                for channel in 0..<Int(channels) {
+                    for i in 0..<1920 {
+                        data[channel][i] = channel == 0 ? Float(0.3 * sin(Double(part * 1920 + i) * 0.0576)) : 0
+                    }
+                }
+                let chunks = converter.convert(buffer)
+                XCTAssertTrue(chunks.allSatisfy { $0.count == 960 })
+                samples += chunks.flatMap { $0 }
+            }
+            XCTAssertGreaterThan(samples.count, 22_000, "\(channels) channels")
+            let power = samples.reduce(0.0) { $0 + pow(Double($1) / 32768, 2) } / Double(max(1, samples.count))
+            XCTAssertEqual(power.squareRoot(), 0.212, accuracy: 0.01, "\(channels) channels")
         }
     }
 

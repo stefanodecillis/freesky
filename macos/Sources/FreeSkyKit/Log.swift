@@ -1,0 +1,84 @@
+import os
+
+/// What FreeSky does, for Console and `log stream --predicate 'subsystem == "io.github.freesky.FreeSky"'`.
+/// Never what the user says, types or sees, and never a key.
+public enum Log {
+    public static let audio = Logger(subsystem: "io.github.freesky.FreeSky", category: "audio")
+    public static let session = Logger(subsystem: "io.github.freesky.FreeSky", category: "session")
+    public static let input = Logger(subsystem: "io.github.freesky.FreeSky", category: "input")
+}
+
+extension Command {
+    /// What was asked, without its content. `nil` for what happens all the time.
+    var logLine: String? {
+        switch self {
+        case .activate: "activate"
+        case .deactivate: "deactivate"
+        case .instruct(let text): "instruct, \(text.count) characters"
+        case .stop: "stop"
+        case .pause: "pause"
+        case .resume: "resume"
+        case .answer(_, let approve): "answer \(approve)"
+        case .setMicrophone(let on): "microphone \(on)"
+        case .setConfig: "set_config"
+        case .setKey(let provider, let key): "\(key == nil ? "forget" : "set") key of \(provider)"
+        case .testProvider(let provider, let model): "test \(provider) \(model)"
+        case .requestPermission(let permission): "request permission \(permission.rawValue)"
+        case .resetMemory: "reset_memory"
+        case .setOwnWindows, .dismissOverlay: nil
+        }
+    }
+}
+
+extension Event {
+    /// What happened, without its content. `nil` for what happens all the time.
+    var logLine: String? {
+        switch self {
+        case .state(let state): "state \(state.rawValue)"
+        case .message(_, let speaker, let text, let done):
+            done ? "\(speaker.rawValue) said \(text.count) characters" : nil
+        case .actionStarted(_, let action, _): "action \(action.logLine)"
+        case .actionFinished(_, let outcome): "action \(outcome.logLine)"
+        case .confirmationNeeded(_, _, let risk): "asks, risk \(risk.rawValue)"
+        case .confirmationClosed: "question closed"
+        case .capturing(let screen, let microphone): "capturing screen \(screen), microphone \(microphone)"
+        case .taskFinished(_, let usage): "task finished, \(usage)"
+        case .permission(let permission, let status): "permission \(permission.rawValue) \(status.rawValue)"
+        case .keyStatus(let provider, let present): "key of \(provider) \(present)"
+        case .providerTested(let provider, let model, let error, let latency):
+            "tested \(provider) \(model): \(error ?? "fine") after \(latency) ms"
+        case .problem(let message, let hint): "problem: \(message) \(hint ?? "")"
+        case .configChanged: "config changed"
+        case .memoryCleared: "memory cleared"
+        case .capabilities, .microphoneLevel, .agentCursor, .overlays: nil
+        }
+    }
+}
+
+private extension ActionOutcome {
+    var logLine: String {
+        switch self {
+        case .done: "done"
+        case .failed(let message): "failed: \(message)"
+        case .cancelled: "cancelled"
+        case .refused(let message): "refused: \(message)"
+        }
+    }
+}
+
+private extension Action {
+    var logLine: String {
+        switch self {
+        case .move: "move"
+        case .click(_, let button, let count, _): "click \(button.rawValue) \(count)"
+        case .drag: "drag"
+        case .scroll: "scroll"
+        case .type(let text): "type \(text.count) characters"
+        case .keypress(let keys): "press \(keys.count) keys"
+        case .wait(let ms): "wait \(ms) ms"
+        case .openApp: "open_app"
+        case .highlight, .arrow, .annotate: "draw"
+        case .clearOverlays: "clear_overlays"
+        }
+    }
+}

@@ -202,7 +202,10 @@ public protocol AudioEngineDriver: AnyObject, Sendable {
     func currentPlayerPosition() -> PlayerSamplePosition?
     func ensurePlayerAttached()
     func reconnectPlayerToMixer()
-    func enableVoiceProcessing() throws
+    func setVoiceProcessing(_ on: Bool) throws
+    /// macOS stops the engine whenever the audio devices or their formats change, which includes
+    /// switching voice processing on. Called after that, from any thread.
+    func onConfigurationChange(_ handler: @escaping @Sendable () -> Void)
     func installInputTap(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) throws
     func removeInputTap()
     func startEngine() throws
@@ -226,6 +229,17 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
     private var isInputRunning = false
     private var inputGeneration: UInt64 = 0
     private var accounting = PlaybackAccounting()
+    /// What the microphone was started with, for as long as it is wanted.
+    private var input: (rate: UInt32, onSamples: @Sendable ([Int16]) -> Void)?
+    /// Without echo cancellation the voice model would hear its own replies and interrupt itself.
+    private var isDeafWhilePlaying = false
+    private var restarts: [TimeInterval] = []
+    private let recoveryQueue = DispatchQueue(label: "io.github.freesky.audio-recovery")
+
+    /// Restarts within `restartWindow` before voice processing is given up, and before everything is.
+    static let restartsWithVoiceProcessing = 4
+    static let mostRestarts = 8
+    static let restartWindow: TimeInterval = 10
 
     public init(
         driver: any AudioEngineDriver,
@@ -235,6 +249,54 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
         self.driver = driver
         self.permission = permission
         self.clock = clock
+        driver.onConfigurationChange { [weak self] in
+            self?.recoveryQueue.async { self?.recover() }
+        }
+    }
+
+    /// Starts the engine again after macOS has stopped it, with the formats that are valid now.
+    func recover() {
+        engineLock.withLock {
+            let (wanted, playing) = stateLock.withLock { (isInputRunning ? input : nil, accounting.isPlaying) }
+            // A later start may already have dealt with it.
+            guard !driver.isEngineRunning, wanted != nil || playing else { return }
+            let now = clock()
+            restarts = restarts.filter { now - $0 < Self.restartWindow } + [now]
+            Log.audio.notice("macOS stopped the audio engine, restart \(self.restarts.count, privacy: .public)")
+            // What was queued has the old format.
+            _ = stateLock.withLock { accounting.stop(at: now) }
+            driver.stopPlayer()
+            driver.removeInputTap()
+            guard restarts.count <= Self.mostRestarts else {
+                stateLock.withLock { isInputRunning = false }
+                Log.audio.error("The audio engine does not stay on, giving up")
+                return
+            }
+            do {
+                if restarts.count > Self.restartsWithVoiceProcessing, driver.isVoiceProcessingEnabled {
+                    Log.audio.error("Going on without echo cancellation")
+                    try driver.setVoiceProcessing(false)
+                    stateLock.withLock { isDeafWhilePlaying = true }
+                }
+                driver.reconnectPlayerToMixer()
+                if let wanted {
+                    try driver.installInputTap(rate: wanted.rate, onSamples: delivering(to: wanted.onSamples))
+                }
+                try driver.startEngine()
+            } catch {
+                Log.audio.error("Restart failed: \(error.localizedDescription, privacy: .public)")
+                recoveryQueue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.recover() }
+            }
+        }
+    }
+
+    private func delivering(to onSamples: @escaping @Sendable ([Int16]) -> Void) -> @Sendable ([Int16]) -> Void {
+        let meter = LevelLog()
+        return { [weak self] samples in
+            meter.add(samples)
+            let deaf = self.map { me in me.stateLock.withLock { me.isDeafWhilePlaying && me.accounting.isPlaying } }
+            onSamples(deaf == true ? [Int16](repeating: 0, count: samples.count) : samples)
+        }
     }
 
     public func startInput(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) async throws {
@@ -256,13 +318,14 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
                 driver.removeInputTap()
                 stateLock.withLock { isInputRunning = false }
             }
+            restarts = []
 
             driver.ensurePlayerAttached()
 
             // Voice processing can only be switched while AVAudioEngine is stopped and changes
             // the graph's formats, so pause playback, stop engine, enable AEC, and reconnect.
             var resumePlaybackAfterSwitch = false
-            if !driver.isVoiceProcessingEnabled {
+            if !driver.isVoiceProcessingEnabled && !stateLock.withLock({ isDeafWhilePlaying }) {
                 let wasPlaying = driver.isPlayerPlaying
                 let wasRunning = driver.isEngineRunning
                 if wasPlaying {
@@ -277,14 +340,15 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
                     driver.stopEngine()
                 }
                 do {
-                    try driver.enableVoiceProcessing()
+                    try driver.setVoiceProcessing(true)
                 } catch {
-                    throw PlatformError.failed(message: "Could not enable voice processing: \(error.localizedDescription)")
+                    Log.audio.error("No echo cancellation: \(error.localizedDescription, privacy: .public)")
+                    stateLock.withLock { isDeafWhilePlaying = true }
                 }
                 driver.reconnectPlayerToMixer()
             }
 
-            try driver.installInputTap(rate: rate, onSamples: onSamples)
+            try driver.installInputTap(rate: rate, onSamples: delivering(to: onSamples))
 
             if !driver.isEngineRunning {
                 do {
@@ -300,8 +364,10 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
             }
 
             stateLock.withLock {
+                input = (rate, onSamples)
                 isInputRunning = true
             }
+            Log.audio.notice("Microphone on at \(rate, privacy: .public) Hz")
         }
     }
 
@@ -313,12 +379,14 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
 
         engineLock.withLock {
             let wasRunning = stateLock.withLock { () -> Bool in
+                input = nil
                 guard isInputRunning else { return false }
                 isInputRunning = false
                 return true
             }
             guard wasRunning else { return }
             driver.removeInputTap()
+            Log.audio.notice("Microphone off")
 
             let stillPlaying = stateLock.withLock { accounting.isPlaying }
             if !stillPlaying && driver.isEngineRunning {
@@ -406,8 +474,22 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
     private var isAttached = false
+    private var observer: (any NSObjectProtocol)?
 
     public init() {}
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    public func onConfigurationChange(_ handler: @escaping @Sendable () -> Void) {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { _ in handler() }
+    }
 
     public var isEngineRunning: Bool { engine.isRunning }
     public var isPlayerPlaying: Bool { playerNode.isPlaying }
@@ -438,8 +520,8 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
         engine.connect(playerNode, to: engine.mainMixerNode, format: updatedFormat)
     }
 
-    public func enableVoiceProcessing() throws {
-        try engine.inputNode.setVoiceProcessingEnabled(true)
+    public func setVoiceProcessing(_ on: Bool) throws {
+        try engine.inputNode.setVoiceProcessingEnabled(on)
     }
 
     public func installInputTap(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) throws {
@@ -448,43 +530,16 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
             throw PlatformError.failed(message: "No active microphone input format was reported by macOS.")
         }
 
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: Double(rate),
-            channels: 1,
-            interleaved: true
-        ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+        guard let converter = MicrophoneConverter(rate: rate) else {
             throw PlatformError.failed(message: "Could not create audio resampler for \(rate) Hz.")
         }
-
-        let targetChunkFrames = max(1, Int((Double(rate) * 0.04).rounded()))
-        let chunkBox = InputChunkAccumulator(chunkSamples: targetChunkFrames)
+        let channels = inputFormat.channelCount
+        let hertz = inputFormat.sampleRate
+        Log.audio.notice("Listening to \(channels, privacy: .public) channels at \(hertz, privacy: .public) Hz")
         let tapBufferSize = AVAudioFrameCount(max(512, Int(inputFormat.sampleRate * 0.04)))
-
-        engine.inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: inputFormat) { buffer, _ in
-            let ratio = targetFormat.sampleRate / inputFormat.sampleRate
-            let outCapacity = AVAudioFrameCount(max(64, Int(ceil(Double(buffer.frameLength) * ratio)) + 32))
-            guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else {
-                return
-            }
-            let supplied = InputSupplyFlag()
-            var convertError: NSError?
-            converter.convert(to: converted, error: &convertError) { _, outStatus in
-                if supplied.takeOnce() {
-                    outStatus.pointee = .haveData
-                    return buffer
-                }
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            guard convertError == nil,
-                  converted.frameLength > 0,
-                  let channelData = converted.int16ChannelData else {
-                return
-            }
-            let count = Int(converted.frameLength)
-            let slice = Array(UnsafeBufferPointer(start: channelData[0], count: count))
-            for chunk in chunkBox.append(slice) {
+        // Without a format of our own, which would have to match the device exactly.
+        engine.inputNode.installTap(onBus: 0, bufferSize: tapBufferSize, format: nil) { buffer, _ in
+            for chunk in converter.convert(buffer) {
                 onSamples(chunk)
             }
         }
@@ -605,24 +660,78 @@ private final class InputSupplyFlag: @unchecked Sendable {
     }
 }
 
-private final class InputChunkAccumulator: @unchecked Sendable {
-    private let lock = NSLock()
+/// Turns what the microphone delivers into chunks of 40 ms of mono PCM16. With voice processing a
+/// Mac delivers up to nine channels: the first one is the voice, and a plain `AVAudioConverter`
+/// makes silence out of more than two.
+public final class MicrophoneConverter: @unchecked Sendable {
+    private let target: AVAudioFormat
     private let chunkSamples: Int
+    private let lock = NSLock()
+    private var converter: AVAudioConverter?
     private var pending: [Int16] = []
 
-    init(chunkSamples: Int) {
-        self.chunkSamples = chunkSamples
+    public init?(rate: UInt32) {
+        guard rate > 0, let target = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: Double(rate),
+            channels: 1,
+            interleaved: true
+        ) else { return nil }
+        self.target = target
+        chunkSamples = max(1, Int((Double(rate) * 0.04).rounded()))
     }
 
-    func append(_ samples: [Int16]) -> [[Int16]] {
+    public func convert(_ buffer: AVAudioPCMBuffer) -> [[Int16]] {
         lock.withLock {
-            pending.append(contentsOf: samples)
-            var out: [[Int16]] = []
+            // The format can change while the microphone is on, for instance with a headset.
+            if converter?.inputFormat != buffer.format {
+                converter = AVAudioConverter(from: buffer.format, to: target)
+                if buffer.format.channelCount > 1 {
+                    converter?.channelMap = [0]
+                }
+            }
+            let ratio = target.sampleRate / buffer.format.sampleRate
+            let capacity = AVAudioFrameCount(max(64, Int(ceil(Double(buffer.frameLength) * ratio)) + 32))
+            guard let converter, let converted = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
+                return []
+            }
+            let supplied = InputSupplyFlag()
+            var failure: NSError?
+            converter.convert(to: converted, error: &failure) { _, status in
+                if supplied.takeOnce() {
+                    status.pointee = .haveData
+                    return buffer
+                }
+                status.pointee = .noDataNow
+                return nil
+            }
+            guard failure == nil, let samples = converted.int16ChannelData else { return [] }
+            pending.append(contentsOf: UnsafeBufferPointer(start: samples[0], count: Int(converted.frameLength)))
+            var chunks: [[Int16]] = []
             while pending.count >= chunkSamples {
-                out.append(Array(pending.prefix(chunkSamples)))
+                chunks.append(Array(pending.prefix(chunkSamples)))
                 pending.removeFirst(chunkSamples)
             }
-            return out
+            return chunks
+        }
+    }
+}
+
+/// Logs every two seconds how loud the microphone is, never what it hears.
+private final class LevelLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var chunks = 0
+    private var peak: Int32 = 0
+    private var since = ProcessInfo.processInfo.systemUptime
+
+    func add(_ samples: [Int16]) {
+        lock.withLock {
+            chunks += 1
+            peak = samples.reduce(peak) { max($0, abs(Int32($1))) }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - since >= 2 else { return }
+            Log.audio.info("Microphone: \(self.chunks, privacy: .public) chunks, peak \(self.peak, privacy: .public)")
+            (chunks, peak, since) = (0, 0, now)
         }
     }
 }

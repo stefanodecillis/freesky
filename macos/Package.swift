@@ -10,7 +10,9 @@ let rustLibPath = repoRoot.appendingPathComponent("target/release/libfreesky_ffi
 let skipRustLink = ProcessInfo.processInfo.environment["FREESKY_NO_RUST_CORE"] == "1"
 let linkRustCore = !skipRustLink && FileManager.default.fileExists(atPath: rustLibPath)
 
-let coreSwiftSettings: [SwiftSetting] = linkRustCore ? [.define("FREESKY_LINK_CORE")] : []
+let forTesting = ProcessInfo.processInfo.environment["FREESKY_TESTING"] == "1"
+let coreSwiftSettings: [SwiftSetting] = (linkRustCore ? [.define("FREESKY_LINK_CORE")] : [])
+    + (forTesting ? [.define("FREESKY_TESTING")] : [])
 let coreLinkerSettings: [LinkerSetting] = linkRustCore
     ? [
         .unsafeFlags(["-L", rustReleaseDir, "-lfreesky_ffi"]),

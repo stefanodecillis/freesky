@@ -17,8 +17,10 @@ usage() {
 Usage: $(basename "$0") [--debug|--release] [--output PATH] [--no-rust]
 
 Environment variables:
-  CODESIGN_IDENTITY   Signing identity for codesign (default: "-" for ad-hoc signing)
+  CODESIGN_IDENTITY   Signing identity for codesign (default: "-" for ad-hoc signing). With any
+                      certificate, macOS keeps the permissions from one build to the next.
   FREESKY_NO_RUST_CORE Set to 1 to skip building/linking libfreesky_ffi.a (demo core only)
+  FREESKY_TESTING     Set to 1 to add the command pipe for live tests. Never ship such a build.
   FREESKY_VERSION     CFBundleShortVersionString (default: 0.1.0)
   FREESKY_BUILD_NUMBER CFBundleVersion (default: 1)
 EOF
@@ -164,8 +166,11 @@ fi
 echo "Signing ${OUTPUT_APP} with identity '${IDENTITY}'..."
 if [[ "${IDENTITY}" == "-" ]]; then
     codesign --force --deep --sign - "${OUTPUT_APP}"
+elif [[ "${IDENTITY}" == "Developer ID"* ]]; then
+    codesign --force --deep --options runtime --timestamp --entitlements "${SCRIPT_DIR}/FreeSky.entitlements" \
+        --sign "${IDENTITY}" "${OUTPUT_APP}"
 else
-    codesign --force --deep --options runtime --timestamp --sign "${IDENTITY}" "${OUTPUT_APP}"
+    codesign --force --deep --sign "${IDENTITY}" "${OUTPUT_APP}"
 fi
 
 codesign --verify --strict --verbose=2 "${OUTPUT_APP}"
