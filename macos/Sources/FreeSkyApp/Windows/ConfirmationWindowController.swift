@@ -1,0 +1,111 @@
+import AppKit
+import SwiftUI
+
+/// Non-activating confirmation panel that intercepts Escape/Return only after the 400 ms guard
+/// and maps both strictly to "Don't Allow" so stray keypresses can never approve an action.
+private final class ConfirmationNSPanel: NSPanel {
+    var onCancelKey: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func keyDown(with event: NSEvent) {
+        // Escape (53) or Return (36 / 76): trigger default "Don't Allow" (guarded by 400 ms check).
+        if event.keyCode == 53 || event.keyCode == 36 || event.keyCode == 76 {
+            onCancelKey?()
+            return
+        }
+        // Ignore all other keys while confirmation is open.
+    }
+}
+
+@MainActor
+public final class ConfirmationWindowController {
+    private let viewModel: AppViewModel
+    private let tracker: OwnWindowTracker
+    private var panel: ConfirmationNSPanel?
+
+    public init(viewModel: AppViewModel, tracker: OwnWindowTracker) {
+        self.viewModel = viewModel
+        self.tracker = tracker
+    }
+
+    public func sync() {
+        guard let pending = viewModel.pendingConfirmation else {
+            hide()
+            return
+        }
+
+        let cardView = ConfirmationCardView(
+            confirmation: pending,
+            isInteractive: viewModel.confirmationInputUnlocked,
+            onDontAllow: { [weak self] in
+                self?.viewModel.answerConfirmation(approve: false)
+            },
+            onAllowOnce: { [weak self] in
+                self?.viewModel.answerConfirmation(approve: true)
+            }
+        )
+
+        if let panel {
+            if let hosting = panel.contentView as? NSHostingView<ConfirmationCardView> {
+                hosting.rootView = cardView
+                hosting.layoutSubtreeIfNeeded()
+                let height = max(180, hosting.fittingSize.height)
+                var frame = panel.frame
+                let top = frame.maxY
+                frame.size = NSSize(width: ConfirmationCardView.width, height: height)
+                frame.origin.y = top - height
+                panel.setFrame(frame, display: true)
+            }
+            if !panel.isVisible {
+                positionProminently(panel)
+                panel.orderFrontRegardless()
+            }
+            tracker.publishCurrentFrames()
+            return
+        }
+
+        let hosting = NSHostingView(rootView: cardView)
+        hosting.layoutSubtreeIfNeeded()
+        let initialHeight = max(180, hosting.fittingSize.height)
+
+        let created = ConfirmationNSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: ConfirmationCardView.width, height: initialHeight),
+            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        created.level = .screenSaver
+        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        created.isFloatingPanel = true
+        created.hidesOnDeactivate = false
+        created.isOpaque = false
+        created.backgroundColor = .clear
+        created.hasShadow = false
+        created.contentView = hosting
+        created.onCancelKey = { [weak self] in
+            self?.viewModel.answerConfirmation(approve: false)
+        }
+
+        self.panel = created
+        tracker.register(created)
+        positionProminently(created)
+        created.orderFrontRegardless()
+        tracker.publishCurrentFrames()
+    }
+
+    public func hide() {
+        guard let panel else { return }
+        panel.orderOut(nil)
+        tracker.publishCurrentFrames()
+    }
+
+    private func positionProminently(_ panel: NSPanel) {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let visible = screen.visibleFrame
+        let x = visible.midX - panel.frame.width / 2
+        let y = visible.maxY - panel.frame.height - 96
+        panel.setFrameOrigin(CGPoint(x: x, y: y))
+    }
+}

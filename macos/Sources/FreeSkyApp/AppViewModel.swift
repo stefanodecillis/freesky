@@ -1,0 +1,607 @@
+import Foundation
+import FreeSkyKit
+import Observation
+
+public enum TopCorner: String, Equatable, Hashable, Sendable {
+    case topLeft
+    case topRight
+}
+
+public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
+    case models
+    case control
+    case voice
+    case privacy
+    case safety
+    case shortcuts
+    case instructions
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .models: return Strings.Settings.Tabs.models
+        case .control: return Strings.Settings.Tabs.control
+        case .voice: return Strings.Settings.Tabs.voice
+        case .privacy: return Strings.Settings.Tabs.privacy
+        case .safety: return Strings.Settings.Tabs.safety
+        case .shortcuts: return Strings.Settings.Tabs.shortcuts
+        case .instructions: return Strings.Settings.Tabs.instructions
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .models: return "cpu"
+        case .control: return "slider.horizontal.3"
+        case .voice: return "waveform"
+        case .privacy: return "hand.raised"
+        case .safety: return "shield"
+        case .shortcuts: return "command"
+        case .instructions: return "text.alignleft"
+        }
+    }
+}
+
+public struct TranscriptItem: Identifiable, Equatable, Sendable {
+    public let id: UInt64
+    public let speaker: Speaker
+    public var text: String
+    public var done: Bool
+
+    public init(id: UInt64, speaker: Speaker, text: String, done: Bool) {
+        self.id = id
+        self.speaker = speaker
+        self.text = text
+        self.done = done
+    }
+}
+
+public struct ActiveAction: Equatable, Sendable {
+    public let id: UInt64
+    public let action: Action
+    public let summary: String
+
+    public init(id: UInt64, action: Action, summary: String) {
+        self.id = id
+        self.action = action
+        self.summary = summary
+    }
+}
+
+public struct PendingConfirmation: Equatable, Sendable {
+    public let id: UInt64
+    public let message: String
+    public let risk: Risk
+    public let presentedAt: TimeInterval
+
+    public init(id: UInt64, message: String, risk: Risk, presentedAt: TimeInterval) {
+        self.id = id
+        self.message = message
+        self.risk = risk
+        self.presentedAt = presentedAt
+    }
+}
+
+public struct ProviderTestState: Equatable, Sendable {
+    public let provider: String
+    public let model: String
+    public let isTesting: Bool
+    public let error: String?
+    public let latencyMs: UInt32?
+
+    public init(
+        provider: String,
+        model: String,
+        isTesting: Bool,
+        error: String? = nil,
+        latencyMs: UInt32? = nil
+    ) {
+        self.provider = provider
+        self.model = model
+        self.isTesting = isTesting
+        self.error = error
+        self.latencyMs = latencyMs
+    }
+}
+
+public struct ProblemBanner: Equatable, Sendable {
+    public let message: String
+    public let hint: String?
+
+    public init(message: String, hint: String?) {
+        self.message = message
+        self.hint = hint
+    }
+}
+
+/// Pure 400 ms input guard preventing stray key presses from accidentally answering a confirmation card.
+public struct ConfirmationInputGuard: Sendable {
+    public static let minimumDelay: TimeInterval = 0.400
+
+    public static func isAllowed(presentedAt: TimeInterval, now: TimeInterval) -> Bool {
+        (now - presentedAt) >= minimumDelay
+    }
+
+    public static func remainingDelay(presentedAt: TimeInterval, now: TimeInterval) -> TimeInterval {
+        max(0, minimumDelay - (now - presentedAt))
+    }
+}
+
+/// Pure policy determining whether the floating panel may keep keyboard focus.
+public enum PanelFocusPolicy {
+    public static func canKeepKeyboardFocus(sessionState: SessionState, keepFocusSetting: Bool) -> Bool {
+        switch sessionState {
+        case .executing:
+            return keepFocusSetting
+        case .idle, .listening, .humanControl, .awaitingConfirmation:
+            return true
+        }
+    }
+}
+
+@MainActor
+@Observable
+public final class AppViewModel {
+    public static let maxVisiblePanelMessages = 3
+
+    public var sessionState: SessionState = .idle
+    public var messages: [TranscriptItem] = []
+    public var currentAction: ActiveAction?
+    public var lastActionOutcome: ActionOutcome?
+    public var lastTaskSummary: String?
+    public var lastUsage: Usage?
+    public var overlays: [OverlayItem] = []
+    public var agentCursor: Point?
+    public var pendingConfirmation: PendingConfirmation?
+    public var confirmationInputUnlocked: Bool = false
+    public var capturingScreen: Bool = false
+    public var capturingMicrophone: Bool = false
+    public var microphoneLevel: Float = 0
+    public var permissions: [Permission: PermissionStatus] = [
+        .screenCapture: .notDetermined,
+        .accessibility: .notDetermined,
+        .inputControl: .notDetermined,
+        .microphone: .notDetermined,
+    ]
+    public var capabilities: Capabilities?
+    public var config: Config = Config()
+    public var keyPresence: [String: Bool] = [:]
+    public var providerTests: [String: ProviderTestState] = [:]
+    public var problem: ProblemBanner?
+    public var hotKeyWarning: String?
+    public var memoryResetNoticeVisible: Bool = false
+
+    /// Preserved across minimising the panel and stopping tasks.
+    public var draftText: String = ""
+    public var isPanelVisible: Bool = false
+    public var isEarlierExpanded: Bool = false
+    public var panelCorner: TopCorner = .topRight
+    public var resumeCountdownSecs: Int?
+    public var selectedSettingsSection: SettingsSection = .models
+
+    public var onShowSettings: (() -> Void)?
+    public var onShowFirstRun: (() -> Void)?
+    public var onRequestPanelVisibility: ((Bool) -> Void)?
+    public var onRequestCornerChange: ((TopCorner) -> Void)?
+    public var onShortcutsChanged: ((General) -> Void)?
+    public var onExcludedAppsChanged: (([String]) -> Void)?
+    public var onOpenPermissionSettings: ((Permission) -> Void)?
+    public var onQuit: (() -> Void)?
+
+    private let core: any FreeSkyCore
+    private let clock: @Sendable () -> TimeInterval
+    private var eventTask: Task<Void, Never>?
+    private var countdownTask: Task<Void, Never>?
+    private var confirmationUnlockTask: Task<Void, Never>?
+
+    public init(
+        core: any FreeSkyCore,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.core = core
+        self.clock = clock
+    }
+
+    public func startListeningToCore() {
+        guard eventTask == nil else { return }
+        let stream = core.events
+        eventTask = Task { [weak self] in
+            for await event in stream {
+                guard !Task.isCancelled else { break }
+                self?.apply(event)
+            }
+        }
+    }
+
+    public func stopListeningToCore() {
+        eventTask?.cancel()
+        eventTask = nil
+        countdownTask?.cancel()
+        countdownTask = nil
+        confirmationUnlockTask?.cancel()
+        confirmationUnlockTask = nil
+    }
+
+    // MARK: - Derived UI State
+
+    public var isTaskRunning: Bool {
+        switch sessionState {
+        case .executing, .humanControl, .awaitingConfirmation:
+            return true
+        case .idle, .listening:
+            return false
+        }
+    }
+
+    public var isCapturingAnything: Bool {
+        capturingScreen || capturingMicrophone
+    }
+
+    public var isOnHold: Bool {
+        sessionState == .humanControl || sessionState == .awaitingConfirmation
+    }
+
+    public var statusLine: String {
+        switch sessionState {
+        case .idle:
+            return Strings.Status.ready
+        case .listening:
+            return Strings.Status.listening
+        case .executing:
+            if let action = currentAction, !action.summary.isEmpty {
+                return Strings.Status.workingOn(action.summary)
+            }
+            return Strings.Status.working
+        case .humanControl:
+            if let secs = resumeCountdownSecs, secs > 0 {
+                return Strings.Status.humanControlResuming(seconds: secs)
+            }
+            return Strings.Status.humanControl
+        case .awaitingConfirmation:
+            return Strings.Status.waitingForAnswer
+        }
+    }
+
+    /// Action text shown only when an action is on hold (never duplicated with "Working: ...").
+    public var heldActionLine: String? {
+        guard isOnHold, let action = currentAction, !action.summary.isEmpty else {
+            return nil
+        }
+        return Strings.Status.onHold(action.summary)
+    }
+
+    public var latestUserRequest: TranscriptItem? {
+        messages.last(where: { $0.speaker == .user })
+    }
+
+    public var latestAgentReply: TranscriptItem? {
+        guard let lastAgent = messages.last(where: { $0.speaker == .agent }) else {
+            return nil
+        }
+        if let lastUserIdx = messages.lastIndex(where: { $0.speaker == .user }),
+           let lastAgentIdx = messages.lastIndex(where: { $0.id == lastAgent.id }),
+           lastAgentIdx < lastUserIdx {
+            return nil
+        }
+        return lastAgent
+    }
+
+    public var earlierMessages: [TranscriptItem] {
+        var excluded = Set<UInt64>()
+        if let req = latestUserRequest { excluded.insert(req.id) }
+        if let reply = latestAgentReply { excluded.insert(reply.id) }
+        return messages.filter { !excluded.contains($0.id) }
+    }
+
+    public var visiblePanelMessages: [TranscriptItem] {
+        var result: [TranscriptItem] = []
+        if let req = latestUserRequest { result.append(req) }
+        if let reply = latestAgentReply { result.append(reply) }
+        return result
+    }
+
+    public var canPanelKeepFocus: Bool {
+        PanelFocusPolicy.canKeepKeyboardFocus(
+            sessionState: sessionState,
+            keepFocusSetting: config.control.keepFocus
+        )
+    }
+
+    public func canEscapeMinimise() -> Bool {
+        !isTaskRunning
+    }
+
+    public func isConfirmationReady(at now: TimeInterval? = nil) -> Bool {
+        guard let pending = pendingConfirmation else { return false }
+        return ConfirmationInputGuard.isAllowed(presentedAt: pending.presentedAt, now: now ?? clock())
+    }
+
+    // MARK: - Event Reduction
+
+    public func apply(_ event: Event) {
+        switch event {
+        case .state(let newState):
+            let previous = sessionState
+            sessionState = newState
+            if newState == .idle {
+                currentAction = nil
+                agentCursor = nil
+                stopCountdown()
+            } else if newState == .listening {
+                currentAction = nil
+                stopCountdown()
+            } else if newState == .humanControl {
+                if previous != .humanControl {
+                    startResumeCountdown()
+                }
+            } else {
+                stopCountdown()
+            }
+
+        case .message(let id, let speaker, let text, let done):
+            if let index = messages.firstIndex(where: { $0.id == id }) {
+                messages[index].text = text
+                messages[index].done = done
+            } else {
+                messages.append(TranscriptItem(id: id, speaker: speaker, text: text, done: done))
+                if messages.count > 20 {
+                    messages.removeFirst(messages.count - 20)
+                }
+            }
+
+        case .actionStarted(let id, let action, let summary):
+            currentAction = ActiveAction(id: id, action: action, summary: summary)
+            lastActionOutcome = nil
+
+        case .actionFinished(let id, let outcome):
+            if currentAction?.id == id {
+                currentAction = nil
+            }
+            lastActionOutcome = outcome
+
+        case .overlays(let items):
+            overlays = items
+
+        case .agentCursor(let at):
+            agentCursor = at
+
+        case .confirmationNeeded(let id, let message, let risk):
+            let now = clock()
+            pendingConfirmation = PendingConfirmation(id: id, message: message, risk: risk, presentedAt: now)
+            confirmationInputUnlocked = false
+            scheduleConfirmationUnlock(presentedAt: now)
+
+        case .confirmationClosed(let id):
+            if pendingConfirmation?.id == id {
+                pendingConfirmation = nil
+                confirmationInputUnlocked = false
+                confirmationUnlockTask?.cancel()
+                confirmationUnlockTask = nil
+            }
+
+        case .capturing(let screen, let microphone):
+            capturingScreen = screen
+            capturingMicrophone = microphone
+            if !microphone {
+                microphoneLevel = 0
+            }
+
+        case .microphoneLevel(let level):
+            microphoneLevel = max(0, min(1, level))
+
+        case .taskFinished(let summary, let usage):
+            lastTaskSummary = summary
+            lastUsage = usage
+            currentAction = nil
+
+        case .permission(let permission, let status):
+            permissions[permission] = status
+
+        case .capabilities(let caps):
+            capabilities = caps
+
+        case .configChanged(let newConfig):
+            let oldGeneral = config.general
+            let oldExcluded = config.privacy.excludedApps
+            config = newConfig
+            if oldGeneral.shortcut != newConfig.general.shortcut
+                || oldGeneral.stopShortcut != newConfig.general.stopShortcut {
+                onShortcutsChanged?(newConfig.general)
+            }
+            if oldExcluded != newConfig.privacy.excludedApps {
+                onExcludedAppsChanged?(newConfig.privacy.excludedApps)
+            }
+
+        case .keyStatus(let provider, let present):
+            keyPresence[provider] = present
+
+        case .providerTested(let provider, let model, let error, let latencyMs):
+            let key = Self.testKey(provider: provider, model: model)
+            providerTests[key] = ProviderTestState(
+                provider: provider,
+                model: model,
+                isTesting: false,
+                error: error,
+                latencyMs: error == nil ? latencyMs : nil
+            )
+
+        case .problem(let message, let hint):
+            problem = ProblemBanner(message: message, hint: hint)
+        }
+    }
+
+    // MARK: - User Intents
+
+    public func togglePanel() {
+        if isPanelVisible {
+            minimisePanel()
+        } else {
+            showPanel()
+        }
+    }
+
+    public func showPanel() {
+        isPanelVisible = true
+        if sessionState == .idle {
+            _ = core.send(.activate)
+        }
+        onRequestPanelVisibility?(true)
+    }
+
+    public func minimisePanel() {
+        isPanelVisible = false
+        if !isTaskRunning && sessionState == .listening {
+            _ = core.send(.deactivate)
+        }
+        onRequestPanelVisibility?(false)
+    }
+
+    public func submitDraft() {
+        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        problem = nil
+        draftText = ""
+        _ = core.send(.instruct(text: trimmed))
+    }
+
+    public func submitInstruction(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        problem = nil
+        _ = core.send(.instruct(text: trimmed))
+    }
+
+    public func stopTask() {
+        // Keep draftText intact so a half-typed correction survives stopping.
+        _ = core.send(.stop)
+    }
+
+    public func pauseTask() {
+        _ = core.send(.pause)
+    }
+
+    public func resumeTask() {
+        stopCountdown()
+        _ = core.send(.resume)
+    }
+
+    public func toggleMicrophone() {
+        _ = core.send(.setMicrophone(on: !capturingMicrophone))
+    }
+
+    @discardableResult
+    public func answerConfirmation(approve: Bool, now: TimeInterval? = nil) -> Bool {
+        guard let pending = pendingConfirmation else { return false }
+        let checkTime = now ?? clock()
+        guard ConfirmationInputGuard.isAllowed(presentedAt: pending.presentedAt, now: checkTime) else {
+            return false
+        }
+        _ = core.send(.answer(id: pending.id, approve: approve))
+        return true
+    }
+
+    public func dismissOverlay(id: UInt64) {
+        overlays.removeAll { $0.id == id }
+        _ = core.send(.dismissOverlay(id: id))
+    }
+
+    public func requestPermission(_ permission: Permission) {
+        _ = core.send(.requestPermission(permission: permission))
+    }
+
+    public func openPermissionSettings(_ permission: Permission) {
+        onOpenPermissionSettings?(permission)
+    }
+
+    public func updateConfig(_ mutate: (inout Config) -> Void) {
+        var next = config
+        mutate(&next)
+        config = next
+        _ = core.send(.setConfig(config: next))
+    }
+
+    public func setKey(provider: String, key: String?) {
+        _ = core.send(.setKey(provider: provider, key: key))
+    }
+
+    public func testProvider(provider: String, model: String) {
+        let trimmedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Self.testKey(provider: trimmedProvider, model: trimmedModel)
+        providerTests[key] = ProviderTestState(provider: trimmedProvider, model: trimmedModel, isTesting: true)
+        _ = core.send(.testProvider(provider: trimmedProvider, model: trimmedModel))
+    }
+
+    public func testResult(provider: String, model: String) -> ProviderTestState? {
+        providerTests[Self.testKey(provider: provider, model: model)]
+    }
+
+    public func resetMemory() {
+        _ = core.send(.resetMemory)
+        memoryResetNoticeVisible = true
+    }
+
+    public func reportOwnWindows(_ rects: [Rect]) {
+        _ = core.send(.setOwnWindows(rects: rects))
+    }
+
+    public func noteLocalHumanActivity() {
+        if sessionState == .humanControl {
+            startResumeCountdown()
+        }
+    }
+
+    public func setCorner(_ corner: TopCorner) {
+        panelCorner = corner
+        onRequestCornerChange?(corner)
+    }
+
+    public func dismissProblem() {
+        problem = nil
+    }
+
+    public static func testKey(provider: String, model: String) -> String {
+        "\(provider)::\(model)"
+    }
+
+    // MARK: - Timers
+
+    private func startResumeCountdown() {
+        countdownTask?.cancel()
+        guard let initial = config.control.resumeAfterSecs, initial > 0 else {
+            resumeCountdownSecs = nil
+            return
+        }
+        resumeCountdownSecs = Int(initial)
+        countdownTask = Task { [weak self] in
+            var remaining = Int(initial)
+            while remaining > 0 && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { break }
+                remaining -= 1
+                self?.resumeCountdownSecs = remaining > 0 ? remaining : nil
+            }
+        }
+    }
+
+    private func stopCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        resumeCountdownSecs = nil
+    }
+
+    private func scheduleConfirmationUnlock(presentedAt: TimeInterval) {
+        confirmationUnlockTask?.cancel()
+        let remaining = ConfirmationInputGuard.remainingDelay(presentedAt: presentedAt, now: clock())
+        if remaining <= 0 {
+            confirmationInputUnlocked = true
+            return
+        }
+        confirmationUnlockTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((remaining * 1_000_000_000).rounded(.up)))
+            guard !Task.isCancelled else { return }
+            self?.confirmationInputUnlocked = true
+        }
+    }
+}
