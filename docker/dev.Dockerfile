@@ -40,7 +40,7 @@ RUN setcap -r /usr/bin/kwin_wayland
 FROM archlinux:base AS hyprland
 RUN pacman -Syu --noconfirm --needed hyprland gtk4 python-gobject python-pillow at-spi2-core \
       pipewire wireplumber libpulse xkeyboard-config mesa jq procps-ng gnome-calculator gnome-text-editor \
-      ttf-dejavu dbus sway \
+      ttf-dejavu dbus labwc \
  && pacman -Scc --noconfirm
 ENV LANG=C.UTF-8
 WORKDIR /src

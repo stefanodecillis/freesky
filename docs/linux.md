@@ -8,7 +8,7 @@ returns an error that says so.
 | Sees through | `wlr-screencopy`, one picture per change | the ScreenCast portal, over PipeWire |
 | Acts through | its own virtual pointer and keyboard | the RemoteDesktop portal, over libei |
 | Asks the user | never: these compositors trust every program | once, then a restore token |
-| Knows windows from | the compositor's IPC socket | Plasma: a KWin script. GNOME: accessibility only |
+| Knows windows from | the compositor's IPC socket | Plasma: a KWin script. GNOME: the shell's accessibility tree |
 | Excluded applications | blanked | Plasma: blanked. GNOME: the capture pauses |
 
 ## Public surface
@@ -40,8 +40,9 @@ what arrived there. It runs inside the session scripts next to it:
     FREESKY_DOCKER_ARGS="-e FREESKY_TEST_OUTPUTS=2 -e FREESKY_TEST_SCALE=1.5 -e FREESKY_TEST_SIZE=1920x1200" \
       scripts/dev.sh --image kde tests/desktop/kde.sh tests/desktop/check.py displays
 
-Suites: `input`, `capture`, `takeover`, `displays`, `access`, `apps`, `typing`, `lost`
-(portals only), `audio`, `services`. Plasma and Hyprland need a GPU at
+Suites: `input`, `capture`, `takeover`, `displays`, `access`, `names`, `popups`, `apps`,
+`typing`, `still`, `lost` (portals only), `audio`, `services`. `FREESKY_TEST_LOAD=3` keeps
+three processors busy meanwhile, `FREESKY_TEST_TRANSFORM=90` turns the display. Plasma and Hyprland need a GPU at
 `/dev/dri/renderD128`. A checkout that changes the Dockerfile should set
 `FREESKY_IMAGE=some-name`, or it replaces the images of every other checkout.
 
@@ -80,6 +81,33 @@ which brings a complete one.
 **Which display is which.** Plasma gives its streams no position. Their PipeWire nodes
 are named after the output. If that fails too, the session is refused: guessing would
 mean clicking on the wrong display.
+
+**What is on top.** `element_at` guards every click, so a wrong answer is worse than none.
+
+- GTK 4 ignores open popovers in its own hit test. Every popup takes the keyboard focus,
+  so those that are open are found on the way from the focused control to its window.
+  Then the window has to be able to find the focused control: if it cannot, something is
+  in between that was not recognised, and the answer is `None`.
+- GTK 4 also places what is in a popup up to nine pixels off, so near the edge of a menu
+  entry the answer is `None`.
+- GTK 3 and Qt menus are windows of their own, whose position nobody knows. While one is
+  open the answer is `None` everywhere in that application.
+- An answer counts only if no focus or window event came in while it was looked up.
+- A popup that does not take the focus, such as a list of completions, is not noticed.
+
+**Asking applications.** They answer one question at a time, half a millisecond each when
+idle. The core asks for the target, the focus and the window at once, so everything else
+steps aside for `element_at`. And nothing may be sent to an object without a name: the
+accessibility bus disconnects whoever does.
+
+**Where windows are on GNOME.** The shell describes its windows to assistive technology,
+with their shadows. The size of the shadow is known for GTK 4 with and without libadwaita
+and for windows that have none. Others, such as a floating Firefox, have no known position,
+and then controls have no bounds.
+
+**A still screen may not be finished.** On a busy machine GTK was seen to draw a pressed
+button and then nothing for 1.8 seconds before it drew the result. The capture was not
+behind. Waiting for "the first change and then quiet" stops in that gap.
 
 **Excluded applications on GNOME.** Nobody says where windows are, so while an excluded
 application is running, every picture is checked: it passes only if that application shows

@@ -421,10 +421,10 @@ def check_focus(probe, target):
     assert len(probe("elements 2")) == 2
 
 
-def make_room():
+def make_room(change="disable"):
     """Sway keeps new windows behind one that is fullscreen."""
     if DESKTOP == "sway":
-        subprocess.run(["swaymsg", '[app_id="org.freesky.Target"] fullscreen disable'], stdout=subprocess.DEVNULL)
+        subprocess.run(["swaymsg", f'[app_id="org.freesky.Target"] fullscreen {change}'], stdout=subprocess.DEVNULL)
 
 
 def check_window(probe, target):
@@ -845,6 +845,7 @@ def main():
     load.extend(subprocess.Popen(busy) for _ in range(int(os.environ.get("FREESKY_TEST_LOAD", 0))))
     for name in sys.argv[1:]:
         for check in SUITES[name]:
+            make_room("enable")
             try:
                 check(probe, target)
                 print(f"  ok   {name}: {check.__doc__}", flush=True)
