@@ -43,9 +43,22 @@ pub fn status_working(summary: &str) -> String {
     if trimmed.is_empty() { STATUS_WORKING.to_string() } else { format!("Working: {trimmed}") }
 }
 
+pub fn action_on_hold(summary: &str) -> String {
+    let trimmed = summary.trim();
+    if trimmed.is_empty() { ON_HOLD_PAUSED.to_string() } else { format!("On hold: {trimmed}") }
+}
+
+pub const ON_HOLD_PAUSED: &str = "Paused while you use the desktop";
+
 pub fn status_human_control_resuming(secs: u32) -> String {
     format!("You have control, resuming in {secs} s")
 }
+
+pub fn btn_earlier(count: usize) -> String {
+    format!("Earlier ({count})")
+}
+
+pub const BTN_HIDE_EARLIER: &str = "Hide earlier";
 
 pub const BTN_STOP: &str = "Stop";
 pub const BTN_RESUME: &str = "Resume";
@@ -117,15 +130,15 @@ pub fn risk_title(risk: Risk) -> &'static str {
 
 pub fn risk_explanation(risk: Risk) -> &'static str {
     match risk {
-        Risk::Observe => "Reads information on screen without making changes.",
-        Risk::Navigate => "Moves between windows or controls.",
-        Risk::Edit => "Modifies local content.",
-        Risk::Communicate => "Sends a message, email, or post to other people.",
-        Risk::Delete => "Permanently removes files or data that may not be recoverable.",
-        Risk::Purchase => "Spends money or commits to a paid order.",
-        Risk::Credential => "Enters a password or accesses stored secrets.",
-        Risk::Security => "Changes permissions, firewall, or security settings.",
-        Risk::Privileged => "Runs a command with administrator privileges.",
+        Risk::Observe => "Counts as reading the screen. You decide this in Settings, Safety.",
+        Risk::Navigate => "Counts as navigating windows. You decide this in Settings, Safety.",
+        Risk::Edit => "Counts as editing content. You decide this in Settings, Safety.",
+        Risk::Communicate => "Counts as sending or posting. You decide this in Settings, Safety.",
+        Risk::Delete => "Counts as deleting. You decide this in Settings, Safety.",
+        Risk::Purchase => "Counts as buying or committing money. You decide this in Settings, Safety.",
+        Risk::Credential => "Counts as passwords or payment details. You decide this in Settings, Safety.",
+        Risk::Security => "Counts as security settings or permissions. You decide this in Settings, Safety.",
+        Risk::Privileged => "Counts as administrator commands. You decide this in Settings, Safety.",
     }
 }
 
@@ -171,6 +184,13 @@ pub const MODELS_SUGGESTIONS: &str = "Suggestions";
 pub const MODELS_NONE: &str = "None";
 pub const MODELS_TEST: &str = "Test";
 pub const MODELS_TESTING: &str = "Testing connection...";
+pub const MODELS_GET_KEY: &str = "Get API key";
+pub const MODELS_REFRESH_LIST: &str = "Refresh models";
+pub const MODELS_LISTING: &str = "Loading models...";
+
+pub fn models_listed_count(count: usize) -> String {
+    format!("Loaded {count} models from provider")
+}
 
 pub fn models_key_env(var: &str) -> String {
     format!("Read from environment variable {var}")
@@ -350,8 +370,8 @@ pub const STUB_CORE_HINT: &str = "Run freesky --demo to preview the interface wi
 // Demo backend strings
 pub const DEMO_ACTION_OPEN_FILES: &str = "opening Files";
 pub const DEMO_ACTION_SELECT_REPORT: &str = "selecting quarterly report";
-pub const DEMO_ACTION_PREPARE_DELETE: &str = "removing old screenshots";
-pub const DEMO_ACTION_WAIT_TAKEOVER: &str = "waiting while you type";
+pub const DEMO_ACTION_PREPARE_DELETE: &str = "remove old screenshots";
+pub const DEMO_ACTION_WAIT_TAKEOVER: &str = "open Files";
 pub const DEMO_HIGHLIGHT_LABEL: &str = "Files window";
 pub const DEMO_ARROW_LABEL: &str = "Target folder";
 pub const DEMO_NOTE_TEXT: &str = "Reviewing recent items before organising.";
@@ -404,9 +424,31 @@ mod tests {
             ONBOARDING_STEP_3_SUB,
             STUB_CORE_UNAVAILABLE,
             STUB_CORE_HINT,
+            ON_HOLD_PAUSED,
+            BTN_HIDE_EARLIER,
+            MODELS_GET_KEY,
+            MODELS_REFRESH_LIST,
+            MODELS_LISTING,
             DEMO_CONFIRM_DELETE_MSG,
             DEMO_CONFIRM_SEND_MSG,
         ];
+        for risk in [
+            Risk::Observe,
+            Risk::Navigate,
+            Risk::Edit,
+            Risk::Communicate,
+            Risk::Delete,
+            Risk::Purchase,
+            Risk::Credential,
+            Risk::Security,
+            Risk::Privileged,
+        ] {
+            for text in [risk_title(risk), risk_explanation(risk)] {
+                assert!(!text.contains('!'), "unexpected exclamation mark in: {text}");
+                assert!(!text.to_lowercase().contains("oops"), "unexpected 'Oops' in: {text}");
+                assert!(!contains_emoji(text), "unexpected emoji in: {text}");
+            }
+        }
         for text in samples {
             assert!(!text.contains('!'), "unexpected exclamation mark in: {text}");
             assert!(!text.to_lowercase().contains("oops"), "unexpected 'Oops' in: {text}");

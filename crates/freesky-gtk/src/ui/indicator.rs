@@ -13,7 +13,8 @@ use crate::{
     ui::{monitor_rect_for_window, window_size},
 };
 
-pub const INDICATOR_MARGIN_TOP: i32 = 10;
+// Pill uses 10 px outer CSS margin for its shadow, landing 10 px from the top edge visually.
+pub const INDICATOR_MARGIN_TOP: i32 = 0;
 
 pub struct CaptureIndicator {
     window: gtk4::Window,
@@ -110,7 +111,7 @@ impl CaptureIndicator {
     }
 
     pub fn render(&self, state: &ViewState) {
-        let should_show = state.show_capture_indicator();
+        let should_show = state.show_floating_capture_pill();
         if !should_show {
             if self.window.is_visible() {
                 self.window.set_visible(false);

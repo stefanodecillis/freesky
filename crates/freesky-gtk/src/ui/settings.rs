@@ -11,7 +11,10 @@ use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
 
 use crate::{
-    presets::{ModelRole, PRESETS, suggestions_for},
+    backend::{
+        ModelRole, fetch_models_async, preset_by_id, preset_to_provider, provider_display_name, selectable_presets,
+        suggested_models_for,
+    },
     shortcuts::{hyprland_snippet, sway_snippet},
     state::{ProviderTestResult, ViewState},
     strings,
@@ -36,7 +39,7 @@ pub struct SettingsCallbacks {
 struct RoleWidgets {
     provider_combo: libadwaita::ComboRow,
     model_entry: libadwaita::EntryRow,
-    suggestions_box: gtk4::FlowBox,
+    suggestions_box: gtk4::Box,
     test_btn: gtk4::Button,
     provider_ids: Rc<RefCell<Vec<Option<String>>>>,
 }
@@ -45,6 +48,9 @@ pub struct SettingsWindow {
     window: libadwaita::Window,
     config: Rc<RefCell<Config>>,
     key_present: Rc<RefCell<BTreeMap<String, bool>>>,
+    fetched_models: Rc<RefCell<BTreeMap<String, Vec<String>>>>,
+    last_rendered_config: RefCell<Option<Config>>,
+    last_rendered_keys: RefCell<Option<BTreeMap<String, bool>>>,
     syncing: Rc<RefCell<bool>>,
     callbacks: Rc<SettingsCallbacks>,
 
@@ -99,6 +105,7 @@ impl SettingsWindow {
         let callbacks = Rc::new(callbacks);
         let config = Rc::new(RefCell::new(Config::default()));
         let key_present = Rc::new(RefCell::new(BTreeMap::new()));
+        let fetched_models: Rc<RefCell<BTreeMap<String, Vec<String>>>> = Rc::new(RefCell::new(BTreeMap::new()));
         let syncing = Rc::new(RefCell::new(false));
 
         let window = libadwaita::Window::builder()
@@ -249,6 +256,9 @@ impl SettingsWindow {
             window,
             config,
             key_present,
+            fetched_models,
+            last_rendered_config: RefCell::new(None),
+            last_rendered_keys: RefCell::new(None),
             syncing,
             callbacks,
             providers_group,
@@ -301,6 +311,16 @@ impl SettingsWindow {
 
     /// Reconciles settings widgets with `ViewState` without triggering feedback loops.
     pub fn render(&self, state: &ViewState) {
+        self.render_test_result(state.provider_test.as_ref());
+
+        let config_same = self.last_rendered_config.borrow().as_ref() == Some(&state.config);
+        let keys_same = self.last_rendered_keys.borrow().as_ref() == Some(&state.key_present);
+        if config_same && keys_same {
+            return;
+        }
+        *self.last_rendered_config.borrow_mut() = Some(state.config.clone());
+        *self.last_rendered_keys.borrow_mut() = Some(state.key_present.clone());
+
         *self.syncing.borrow_mut() = true;
         *self.config.borrow_mut() = state.config.clone();
         *self.key_present.borrow_mut() = state.key_present.clone();
@@ -420,8 +440,9 @@ impl SettingsWindow {
                 strings::MODELS_KEY_MISSING.to_string()
             };
 
+            let display_name = provider_display_name(&provider.id);
             let expander = libadwaita::ExpanderRow::builder()
-                .title(&provider.id)
+                .title(&display_name)
                 .subtitle(format!("{} · {}", provider.base_url, status))
                 .build();
 
@@ -432,14 +453,76 @@ impl SettingsWindow {
                 save_btn.set_valign(gtk4::Align::Center);
                 save_btn.add_css_class("suggested-action");
                 {
-                    let pid = provider.id.clone();
+                    let provider_clone = provider.clone();
                     let row = key_row.clone();
                     let cb = self.callbacks.clone();
+                    let fetched = self.fetched_models.clone();
+                    let status_lbl = self.test_status_label.clone();
+                    let agent_box = self.agent_role.suggestions_box.clone();
+                    let agent_entry = self.agent_role.model_entry.clone();
+                    let voice_box = self.voice_role.suggestions_box.clone();
+                    let voice_entry = self.voice_role.model_entry.clone();
+                    let trans_box = self.transcription_role.suggestions_box.clone();
+                    let trans_entry = self.transcription_role.model_entry.clone();
+                    let cfg_ref = self.config.clone();
                     save_btn.connect_clicked(move |_| {
                         let val = row.text().to_string();
                         if !val.trim().is_empty() {
-                            (cb.on_set_key)(pid.clone(), Some(val));
+                            let pid = provider_clone.id.clone();
+                            (cb.on_set_key)(pid.clone(), Some(val.clone()));
                             row.set_text("");
+
+                            // Populate live model suggestions once a key is set via freesky_providers::list_models.
+                            let fetched = fetched.clone();
+                            let status_lbl = status_lbl.clone();
+                            let provider_for_ui = provider_clone.clone();
+                            let cfg_ref = cfg_ref.clone();
+                            let agent_box = agent_box.clone();
+                            let agent_entry = agent_entry.clone();
+                            let voice_box = voice_box.clone();
+                            let voice_entry = voice_entry.clone();
+                            let trans_box = trans_box.clone();
+                            let trans_entry = trans_entry.clone();
+                            fetch_models_async(provider_clone.clone(), Some(val), move |result| {
+                                if let Ok(models) = result
+                                    && !models.is_empty()
+                                {
+                                    let count = models.len();
+                                    fetched.borrow_mut().insert(pid.clone(), models.clone());
+                                    status_lbl.remove_css_class("error");
+                                    status_lbl.add_css_class("success");
+                                    status_lbl.set_text(&strings::models_listed_count(count));
+                                    status_lbl.set_visible(true);
+                                    let cfg = cfg_ref.borrow();
+                                    if cfg.agent.provider == pid {
+                                        populate_suggestions(
+                                            &agent_box,
+                                            &agent_entry,
+                                            Some(&provider_for_ui),
+                                            ModelRole::Agent,
+                                            Some(&models),
+                                        );
+                                    }
+                                    if cfg.live.as_ref().is_some_and(|m| m.provider == pid) {
+                                        populate_suggestions(
+                                            &voice_box,
+                                            &voice_entry,
+                                            Some(&provider_for_ui),
+                                            ModelRole::Voice,
+                                            Some(&models),
+                                        );
+                                    }
+                                    if cfg.transcriber.as_ref().is_some_and(|m| m.provider == pid) {
+                                        populate_suggestions(
+                                            &trans_box,
+                                            &trans_entry,
+                                            Some(&provider_for_ui),
+                                            ModelRole::Transcription,
+                                            Some(&models),
+                                        );
+                                    }
+                                }
+                            });
                         }
                     });
                 }
@@ -458,12 +541,68 @@ impl SettingsWindow {
                 }
                 key_row.add_suffix(&clear_btn);
                 expander.add_row(&key_row);
+
+                if let Some(key_url) = preset_by_id(&provider.id).map(|p| p.key_url).filter(|u| !u.is_empty()) {
+                    let link_row =
+                        libadwaita::ActionRow::builder().title(strings::MODELS_GET_KEY).subtitle(key_url).build();
+                    let open_link = gtk4::LinkButton::with_label(key_url, strings::MODELS_GET_KEY);
+                    open_link.set_valign(gtk4::Align::Center);
+                    link_row.add_suffix(&open_link);
+                    expander.add_row(&link_row);
+                }
             }
 
             let meta_row = libadwaita::ActionRow::builder()
                 .title(strings::MODELS_API_STYLE)
                 .subtitle(strings::api_style_label(provider.style))
                 .build();
+            if provider.keyless {
+                let refresh_btn = gtk4::Button::with_label(strings::MODELS_REFRESH_LIST);
+                refresh_btn.set_valign(gtk4::Align::Center);
+                {
+                    let provider_clone = provider.clone();
+                    let fetched = self.fetched_models.clone();
+                    let status_lbl = self.test_status_label.clone();
+                    let agent_box = self.agent_role.suggestions_box.clone();
+                    let agent_entry = self.agent_role.model_entry.clone();
+                    let cfg_ref = self.config.clone();
+                    refresh_btn.connect_clicked(move |_| {
+                        let pid = provider_clone.id.clone();
+                        status_lbl.remove_css_class("error");
+                        status_lbl.remove_css_class("success");
+                        status_lbl.set_text(strings::MODELS_LISTING);
+                        status_lbl.set_visible(true);
+                        let fetched = fetched.clone();
+                        let status_lbl = status_lbl.clone();
+                        let provider_for_ui = provider_clone.clone();
+                        let cfg_ref = cfg_ref.clone();
+                        let agent_box = agent_box.clone();
+                        let agent_entry = agent_entry.clone();
+                        fetch_models_async(provider_clone.clone(), None, move |result| match result {
+                            Ok(models) => {
+                                let count = models.len();
+                                fetched.borrow_mut().insert(pid.clone(), models.clone());
+                                status_lbl.add_css_class("success");
+                                status_lbl.set_text(&strings::models_listed_count(count));
+                                if cfg_ref.borrow().agent.provider == pid {
+                                    populate_suggestions(
+                                        &agent_box,
+                                        &agent_entry,
+                                        Some(&provider_for_ui),
+                                        ModelRole::Agent,
+                                        Some(&models),
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                status_lbl.add_css_class("error");
+                                status_lbl.set_text(&err);
+                            }
+                        });
+                    });
+                }
+                meta_row.add_suffix(&refresh_btn);
+            }
             let remove_btn = gtk4::Button::with_label(strings::MODELS_REMOVE_PROVIDER);
             remove_btn.add_css_class("destructive-action");
             remove_btn.set_valign(gtk4::Align::Center);
@@ -500,7 +639,7 @@ impl SettingsWindow {
             ids.push(None);
         }
         for p in providers {
-            labels.push(p.id.clone());
+            labels.push(provider_display_name(&p.id));
             ids.push(Some(p.id.clone()));
         }
         if labels.is_empty() {
@@ -524,18 +663,9 @@ impl SettingsWindow {
         let active_provider = target_provider.and_then(|pid| providers.iter().find(|p| p.id == pid));
         widgets.test_btn.set_sensitive(active_provider.is_some() && !model_name.trim().is_empty());
 
-        while let Some(child) = widgets.suggestions_box.first_child() {
-            widgets.suggestions_box.remove(&child);
-        }
-        for suggestion in suggestions_for(active_provider, role) {
-            let chip = gtk4::Button::with_label(suggestion);
-            chip.add_css_class("pill");
-            chip.add_css_class("caption");
-            let entry = widgets.model_entry.clone();
-            let text = suggestion.to_string();
-            chip.connect_clicked(move |_| entry.set_text(&text));
-            widgets.suggestions_box.insert(&chip, -1);
-        }
+        let fetched = self.fetched_models.borrow();
+        let fetched_slice = active_provider.and_then(|p| fetched.get(&p.id)).map(Vec::as_slice);
+        populate_suggestions(&widgets.suggestions_box, &widgets.model_entry, active_provider, role, fetched_slice);
     }
 
     fn rebuild_excluded_rows(&self, apps: &[String]) {
@@ -583,7 +713,8 @@ fn build_models_page(
     // Add provider group (from preset or custom URL)
     let add_group = libadwaita::PreferencesGroup::builder().title(strings::MODELS_ADD_PROVIDER).build();
 
-    let preset_labels: Vec<&str> = PRESETS.iter().map(|p| p.label).collect();
+    let presets = selectable_presets();
+    let preset_labels: Vec<&str> = presets.iter().map(|p| p.name).collect();
     let preset_combo =
         libadwaita::ComboRow::builder().title("Preset").model(&gtk4::StringList::new(&preset_labels)).build();
     let add_preset_btn = gtk4::Button::with_label(strings::MODELS_ADD_CONFIRM);
@@ -594,16 +725,17 @@ fn build_models_page(
         let cfg_ref = config.clone();
         let cb = callbacks.clone();
         add_preset_btn.connect_clicked(move |_| {
+            let all = selectable_presets();
             let idx = combo.selected() as usize;
-            let Some(preset) = PRESETS.get(idx) else {
+            let Some(preset) = all.get(idx) else {
                 return;
             };
             let mut next = cfg_ref.borrow().clone();
             if !next.providers.iter().any(|p| p.id == preset.id) {
-                next.providers.push(preset.to_provider());
+                next.providers.push(preset_to_provider(preset));
                 if next.agent.provider.is_empty() {
                     next.agent.provider = preset.id.to_string();
-                    next.agent.model = preset.default_agent_model.to_string();
+                    next.agent.model = preset.suggested_models.first().copied().unwrap_or("").to_string();
                 }
                 (cb.on_config_changed)(next);
             }
@@ -751,17 +883,23 @@ fn build_role_section(
     }
     model_entry.add_suffix(&test_btn);
 
-    let suggestions_box = gtk4::FlowBox::new();
-    suggestions_box.set_selection_mode(gtk4::SelectionMode::None);
-    suggestions_box.set_column_spacing(6);
-    suggestions_box.set_row_spacing(6);
+    let suggestions_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    suggestions_box.set_valign(gtk4::Align::Center);
     suggestions_box.set_margin_top(6);
     suggestions_box.set_margin_bottom(6);
-    suggestions_box.set_margin_start(12);
-    suggestions_box.set_margin_end(12);
+
+    let suggestions_scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .max_content_width(420)
+        .valign(gtk4::Align::Center)
+        .child(&suggestions_box)
+        .build();
 
     let suggestions_row = libadwaita::ActionRow::builder().title(strings::MODELS_SUGGESTIONS).build();
-    suggestions_row.add_suffix(&suggestions_box);
+    suggestions_row.add_suffix(&suggestions_scroll);
 
     // Immediate saving when provider or model changes
     {
@@ -1388,6 +1526,26 @@ fn build_instructions_page(
 
     page.add(&group);
     (page, text_view)
+}
+
+fn populate_suggestions(
+    suggestions_box: &gtk4::Box,
+    model_entry: &libadwaita::EntryRow,
+    provider: Option<&Provider>,
+    role: ModelRole,
+    fetched: Option<&[String]>,
+) {
+    while let Some(child) = suggestions_box.first_child() {
+        suggestions_box.remove(&child);
+    }
+    for suggestion in suggested_models_for(provider, role, fetched) {
+        let chip = gtk4::Button::with_label(&suggestion);
+        chip.add_css_class("freesky-chip");
+        chip.set_valign(gtk4::Align::Center);
+        let entry = model_entry.clone();
+        chip.connect_clicked(move |_| entry.set_text(&suggestion));
+        suggestions_box.append(&chip);
+    }
 }
 
 fn decision_index(decision: Decision) -> u32 {

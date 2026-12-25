@@ -62,7 +62,8 @@ impl MonitorOverlay {
             .application(app)
             .title("FreeSky Overlay")
             .decorated(false)
-            .resizable(false)
+            .default_width(monitor_rect.w.round() as i32)
+            .default_height(monitor_rect.h.round() as i32)
             .focusable(false)
             .build();
         window.add_css_class("freesky-overlay-surface");
@@ -154,7 +155,8 @@ impl MonitorOverlay {
         let mon_rect = monitor_geometry(&self.monitor);
         let should_show = state.has_visual_overlays();
 
-        let notes = compute_note_layouts(&state.overlays, mon_rect);
+        let pango_ctx = self.drawing_area.pango_context();
+        let notes = compute_note_layouts(&pango_ctx, &state.overlays, mon_rect);
         {
             let mut d = self.data.borrow_mut();
             d.monitor_rect = mon_rect;
@@ -308,7 +310,18 @@ fn apply_input_region(window: &gtk4::Window, notes: &[NoteLayout]) {
     surface.set_input_region(Some(&region));
 }
 
-fn compute_note_layouts(items: &[OverlayItem], mon: Rect) -> Vec<NoteLayout> {
+fn note_text_layout(pango_ctx: &pango::Context, text: &str) -> pango::Layout {
+    let layout = pango::Layout::new(pango_ctx);
+    layout.set_text(text);
+    let font = pango::FontDescription::from_string("Sans 9.5");
+    layout.set_font_description(Some(&font));
+    let text_w = (NOTE_WIDTH - NOTE_PAD * 2.0 - f64::from(NOTE_CLOSE_SIZE) - 10.0).max(60.0);
+    layout.set_width((text_w * f64::from(pango::SCALE)) as i32);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    layout
+}
+
+fn compute_note_layouts(pango_ctx: &pango::Context, items: &[OverlayItem], mon: Rect) -> Vec<NoteLayout> {
     let mut out = Vec::new();
     for item in items {
         let OverlayShape::Note { at, text } = &item.shape else {
@@ -317,8 +330,9 @@ fn compute_note_layouts(items: &[OverlayItem], mon: Rect) -> Vec<NoteLayout> {
         if !mon.contains(*at) {
             continue;
         }
-        let approx_lines = ((text.len() as f64) / 28.0).ceil().clamp(1.0, 6.0);
-        let h = (NOTE_PAD * 2.0 + approx_lines * 19.0).max(46.0);
+        let layout = note_text_layout(pango_ctx, text);
+        let (_, text_h) = layout.pixel_size();
+        let h = (NOTE_PAD * 2.0 + f64::from(text_h) + 2.0).max(46.0);
         let local_x = (at.x - mon.x).clamp(8.0, (mon.w - NOTE_WIDTH - 8.0).max(8.0));
         let local_y = (at.y - mon.y).clamp(8.0, (mon.h - h - 8.0).max(8.0));
         let close_x = (local_x + NOTE_WIDTH - f64::from(NOTE_CLOSE_SIZE) - 8.0).round() as i32;
@@ -550,15 +564,9 @@ fn draw_note_card(
     let _ = cr.fill();
 
     // Wrapped note text leaving room on the right for the close button
-    let layout = pango::Layout::new(pango_ctx);
-    layout.set_text(&note.text);
-    let font = pango::FontDescription::from_string("Sans 9.5");
-    layout.set_font_description(Some(&font));
-    let text_w = (r.w - NOTE_PAD * 2.0 - f64::from(NOTE_CLOSE_SIZE) - 10.0).max(60.0);
-    layout.set_width((text_w * f64::from(pango::SCALE)) as i32);
-    layout.set_wrap(pango::WrapMode::WordChar);
+    let layout = note_text_layout(pango_ctx, &note.text);
 
-    cr.move_to(r.x + NOTE_PAD + 4.0, r.y + NOTE_PAD - 1.0);
+    cr.move_to(r.x + NOTE_PAD + 4.0, r.y + NOTE_PAD);
     if is_dark {
         cr.set_source_rgba(0.95, 0.96, 0.98, 1.0);
     } else {

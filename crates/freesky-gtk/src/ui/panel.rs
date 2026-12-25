@@ -3,22 +3,20 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use freesky_api::{
-    SessionState,
-    protocol::{ActionOutcome, Speaker},
-};
+use freesky_api::{SessionState, protocol::Speaker};
 use gtk4::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
-    state::{PanelKeyboardPolicy, ViewState},
+    state::{ActionBanner, PanelKeyboardPolicy, ViewState},
     strings,
     ui::{monitor_rect_for_window, window_size},
 };
 
 pub const PANEL_WIDTH: i32 = 420;
-pub const PANEL_MARGIN_TOP: i32 = 16;
-pub const PANEL_MARGIN_RIGHT: i32 = 16;
+// Card uses 16 px outer CSS margin for its shadow, landing 16 px from the screen edges visually.
+pub const PANEL_MARGIN_TOP: i32 = 0;
+pub const PANEL_MARGIN_RIGHT: i32 = 0;
 
 /// Callbacks emitted by user actions in the floating panel.
 pub struct PanelCallbacks {
@@ -43,6 +41,9 @@ pub struct PanelWindow {
     status_dot: gtk4::Box,
     status_spinner: libadwaita::Spinner,
     status_label: gtk4::Label,
+    capture_badge: gtk4::Box,
+    capture_screen_icon: gtk4::Image,
+    capture_mic_icon: gtk4::Image,
     resume_btn: gtk4::Button,
     stop_btn: gtk4::Button,
     problem_box: gtk4::Box,
@@ -50,11 +51,16 @@ pub struct PanelWindow {
     problem_hint: gtk4::Label,
     gnome_notice_box: gtk4::Box,
     gnome_notes_box: gtk4::Box,
-    activity_scroll: gtk4::ScrolledWindow,
     activity_box: gtk4::Box,
-    messages_box: gtk4::Box,
+    latest_request_label: gtk4::Label,
+    latest_reply_scroll: gtk4::ScrolledWindow,
+    latest_reply_label: gtk4::Label,
     action_strip: gtk4::Box,
+    action_icon: gtk4::Image,
     action_label: gtk4::Label,
+    earlier_btn: gtk4::ToggleButton,
+    earlier_scroll: gtk4::ScrolledWindow,
+    earlier_box: gtk4::Box,
     text_view: gtk4::TextView,
     placeholder_label: gtk4::Label,
     mic_btn: gtk4::ToggleButton,
@@ -62,7 +68,7 @@ pub struct PanelWindow {
     send_btn: gtk4::Button,
     updating_mic: Rc<RefCell<bool>>,
     escape_can_minimise: Rc<RefCell<bool>>,
-    last_policy: RefCell<PanelKeyboardPolicy>,
+    last_policy: Rc<RefCell<PanelKeyboardPolicy>>,
     callbacks: Rc<PanelCallbacks>,
 }
 
@@ -71,6 +77,7 @@ impl PanelWindow {
         let callbacks = Rc::new(callbacks);
         let updating_mic = Rc::new(RefCell::new(false));
         let escape_can_minimise = Rc::new(RefCell::new(true));
+        let last_policy = Rc::new(RefCell::new(PanelKeyboardPolicy::OnDemand));
 
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
@@ -90,7 +97,9 @@ impl PanelWindow {
             window.set_anchor(Edge::Right, true);
             window.set_margin(Edge::Top, PANEL_MARGIN_TOP);
             window.set_margin(Edge::Right, PANEL_MARGIN_RIGHT);
-            window.set_keyboard_mode(KeyboardMode::OnDemand);
+            // Start non-interactive so mapping the bar never steals focus on Sway or KWin;
+            // switch to OnDemand on pointer entry or explicit toggle.
+            window.set_keyboard_mode(KeyboardMode::None);
             window.set_exclusive_zone(0);
         }
 
@@ -99,9 +108,21 @@ impl PanelWindow {
         card.set_width_request(PANEL_WIDTH);
         card.add_css_class("freesky-panel-card");
 
+        if layer_shell {
+            let motion = gtk4::EventControllerMotion::new();
+            let win_motion = window.clone();
+            let policy_motion = last_policy.clone();
+            motion.connect_enter(move |_, _, _| {
+                if *policy_motion.borrow() == PanelKeyboardPolicy::OnDemand {
+                    win_motion.set_keyboard_mode(KeyboardMode::OnDemand);
+                }
+            });
+            card.add_controller(motion);
+        }
+
         // Header strip inside WindowHandle so it can be dragged on GNOME
         let header_handle = gtk4::WindowHandle::new();
-        let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 5);
         header.add_css_class("freesky-panel-header");
 
         let app_icon = gtk4::Image::from_icon_name("io.github.freesky.FreeSky-symbolic");
@@ -125,21 +146,47 @@ impl PanelWindow {
         status_label.add_css_class("freesky-status-label");
         status_label.add_css_class("freesky-status-idle");
         status_label.set_xalign(0.0);
+        status_label.set_valign(gtk4::Align::Center);
         status_label.set_hexpand(true);
-        status_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-        status_label.set_single_line_mode(true);
+        status_label.set_wrap(true);
+        status_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         header.append(&status_label);
+
+        // Inline capture indicator (shown inside the panel while open; floating pill takes over when minimised)
+        let capture_badge = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(4)
+            .accessible_role(gtk4::AccessibleRole::Group)
+            .build();
+        capture_badge.add_css_class("freesky-inline-capture");
+        capture_badge.set_valign(gtk4::Align::Center);
+        capture_badge.set_visible(false);
+        capture_badge.update_property(&[gtk4::accessible::Property::Label(strings::CAPTURING_SCREEN)]);
+
+        let capture_dot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        capture_dot.add_css_class("freesky-inline-dot");
+        capture_dot.set_valign(gtk4::Align::Center);
+        capture_badge.append(&capture_dot);
+
+        let capture_screen_icon = gtk4::Image::from_icon_name("video-display-symbolic");
+        capture_screen_icon.set_pixel_size(13);
+        capture_badge.append(&capture_screen_icon);
+
+        let capture_mic_icon = gtk4::Image::from_icon_name("audio-input-microphone-symbolic");
+        capture_mic_icon.set_pixel_size(13);
+        capture_badge.append(&capture_mic_icon);
+        header.append(&capture_badge);
 
         let resume_btn = gtk4::Button::with_label(strings::BTN_RESUME);
         resume_btn.add_css_class("suggested-action");
         resume_btn.add_css_class("freesky-resume-btn");
+        resume_btn.set_valign(gtk4::Align::Center);
         resume_btn.set_visible(false);
         resume_btn.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_RESUME)]);
         {
             let cb = callbacks.clone();
             resume_btn.connect_clicked(move |_| (cb.on_resume)());
         }
-        header.append(&resume_btn);
 
         let stop_btn = gtk4::Button::new();
         let stop_content = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
@@ -150,6 +197,7 @@ impl PanelWindow {
         stop_btn.set_child(Some(&stop_content));
         stop_btn.add_css_class("destructive-action");
         stop_btn.add_css_class("freesky-stop-btn");
+        stop_btn.set_valign(gtk4::Align::Center);
         stop_btn.set_visible(false);
         stop_btn.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_STOP)]);
         {
@@ -161,6 +209,7 @@ impl PanelWindow {
         let min_btn = gtk4::Button::from_icon_name("window-minimize-symbolic");
         min_btn.add_css_class("flat");
         min_btn.add_css_class("freesky-icon-btn");
+        min_btn.set_valign(gtk4::Align::Center);
         min_btn.set_tooltip_text(Some(strings::BTN_MINIMISE));
         min_btn.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_MINIMISE)]);
         {
@@ -178,6 +227,7 @@ impl PanelWindow {
         let menu_btn = gtk4::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .menu_model(&menu_model)
+            .valign(gtk4::Align::Center)
             .tooltip_text(strings::BTN_MENU)
             .build();
         menu_btn.add_css_class("flat");
@@ -270,36 +320,87 @@ impl PanelWindow {
         gnome_notes_box.set_visible(false);
         card.append(&gnome_notes_box);
 
-        // Bounded activity area (recent messages + running action; hidden when empty)
+        // Compact activity area: latest request (1 dimmed line), latest reply (plain text,
+        // max ~4 lines scrolling if longer), on-hold/outcome row, and optional Earlier disclosure.
         let activity_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         activity_box.add_css_class("freesky-activity-box");
+        activity_box.set_visible(false);
 
-        let messages_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-        activity_box.append(&messages_box);
+        let latest_request_label = gtk4::Label::new(None);
+        latest_request_label.add_css_class("freesky-latest-request");
+        latest_request_label.set_xalign(0.0);
+        latest_request_label.set_single_line_mode(true);
+        latest_request_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        latest_request_label.set_visible(false);
+        activity_box.append(&latest_request_label);
+
+        let latest_reply_label = gtk4::Label::new(None);
+        latest_reply_label.add_css_class("freesky-latest-reply");
+        latest_reply_label.set_xalign(0.0);
+        latest_reply_label.set_yalign(0.0);
+        latest_reply_label.set_wrap(true);
+        latest_reply_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+
+        let latest_reply_scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .propagate_natural_height(true)
+            .max_content_height(92)
+            .child(&latest_reply_label)
+            .visible(false)
+            .build();
+        activity_box.append(&latest_reply_scroll);
 
         let action_strip = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         action_strip.add_css_class("freesky-action-strip");
         action_strip.set_visible(false);
-        let action_icon = gtk4::Image::from_icon_name("system-run-symbolic");
+        let action_icon = gtk4::Image::from_icon_name("media-playback-pause-symbolic");
         action_icon.set_pixel_size(14);
+        action_icon.set_valign(gtk4::Align::Center);
         action_strip.append(&action_icon);
         let action_label = gtk4::Label::new(None);
         action_label.set_xalign(0.0);
+        action_label.set_valign(gtk4::Align::Center);
         action_label.set_wrap(true);
+        action_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         action_label.set_hexpand(true);
         action_label.add_css_class("caption");
         action_strip.append(&action_label);
+        action_strip.append(&resume_btn);
         activity_box.append(&action_strip);
 
-        let activity_scroll = gtk4::ScrolledWindow::builder()
+        let earlier_btn = gtk4::ToggleButton::with_label(&strings::btn_earlier(0));
+        earlier_btn.add_css_class("flat");
+        earlier_btn.add_css_class("freesky-earlier-btn");
+        earlier_btn.set_halign(gtk4::Align::Start);
+        earlier_btn.set_visible(false);
+
+        let earlier_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        earlier_box.add_css_class("freesky-earlier-box");
+        let earlier_scroll = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
             .propagate_natural_height(true)
-            .max_content_height(210)
-            .child(&activity_box)
+            .max_content_height(132)
+            .child(&earlier_box)
             .visible(false)
             .build();
-        card.append(&activity_scroll);
+        {
+            let earlier_scroll = earlier_scroll.clone();
+            earlier_btn.connect_toggled(move |btn| {
+                let open = btn.is_active();
+                earlier_scroll.set_visible(open);
+                if open {
+                    btn.set_label(strings::BTN_HIDE_EARLIER);
+                } else {
+                    let count = btn.widget_name().parse::<usize>().unwrap_or(0);
+                    btn.set_label(&strings::btn_earlier(count));
+                }
+            });
+        }
+        activity_box.append(&earlier_btn);
+        activity_box.append(&earlier_scroll);
+        card.append(&activity_box);
 
         // Composer area
         let composer_wrap = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
@@ -312,8 +413,8 @@ impl PanelWindow {
         let text_view = gtk4::TextView::builder()
             .wrap_mode(gtk4::WrapMode::WordChar)
             .accepts_tab(false)
-            .top_margin(5)
-            .bottom_margin(5)
+            .top_margin(6)
+            .bottom_margin(6)
             .left_margin(2)
             .right_margin(2)
             .hexpand(true)
@@ -326,21 +427,26 @@ impl PanelWindow {
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
             .propagate_natural_height(true)
             .min_content_height(30)
-            .max_content_height(86)
+            .max_content_height(84)
             .hexpand(true)
+            .valign(gtk4::Align::Center)
             .child(&text_view)
             .build();
+        input_scroll.add_css_class("freesky-input-scroll");
 
         let placeholder_label = gtk4::Label::new(Some(strings::INPUT_PLACEHOLDER));
         placeholder_label.add_css_class("freesky-placeholder");
-        placeholder_label.set_halign(gtk4::Align::Start);
-        placeholder_label.set_valign(gtk4::Align::Start);
-        placeholder_label.set_margin_top(5);
+        placeholder_label.set_halign(gtk4::Align::Fill);
+        placeholder_label.set_xalign(0.0);
+        placeholder_label.set_valign(gtk4::Align::Center);
+        placeholder_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         placeholder_label.set_margin_start(3);
         placeholder_label.set_can_target(false);
 
         let input_overlay = gtk4::Overlay::new();
         input_overlay.set_hexpand(true);
+        input_overlay.set_valign(gtk4::Align::Center);
+        input_overlay.set_overflow(gtk4::Overflow::Hidden);
         input_overlay.set_child(Some(&input_scroll));
         input_overlay.add_overlay(&placeholder_label);
         composer_frame.append(&input_overlay);
@@ -349,7 +455,7 @@ impl PanelWindow {
         mic_btn.set_icon_name("audio-input-microphone-symbolic");
         mic_btn.add_css_class("flat");
         mic_btn.add_css_class("freesky-mic-btn");
-        mic_btn.set_valign(gtk4::Align::End);
+        mic_btn.set_valign(gtk4::Align::Center);
         mic_btn.set_tooltip_text(Some(strings::A11Y_MIC_START));
         mic_btn.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_MIC_START)]);
         {
@@ -367,7 +473,7 @@ impl PanelWindow {
         let send_btn = gtk4::Button::from_icon_name("go-up-symbolic");
         send_btn.add_css_class("suggested-action");
         send_btn.add_css_class("freesky-send-btn");
-        send_btn.set_valign(gtk4::Align::End);
+        send_btn.set_valign(gtk4::Align::Center);
         send_btn.set_sensitive(false);
         send_btn.set_tooltip_text(Some(strings::BTN_SEND));
         send_btn.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_SEND)]);
@@ -471,6 +577,9 @@ impl PanelWindow {
             status_dot,
             status_spinner,
             status_label,
+            capture_badge,
+            capture_screen_icon,
+            capture_mic_icon,
             resume_btn,
             stop_btn,
             problem_box,
@@ -478,11 +587,16 @@ impl PanelWindow {
             problem_hint,
             gnome_notice_box,
             gnome_notes_box,
-            activity_scroll,
             activity_box,
-            messages_box,
+            latest_request_label,
+            latest_reply_scroll,
+            latest_reply_label,
             action_strip,
+            action_icon,
             action_label,
+            earlier_btn,
+            earlier_scroll,
+            earlier_box,
             text_view,
             placeholder_label,
             mic_btn,
@@ -490,7 +604,7 @@ impl PanelWindow {
             send_btn,
             updating_mic,
             escape_can_minimise,
-            last_policy: RefCell::new(PanelKeyboardPolicy::OnDemand),
+            last_policy,
             callbacks,
         })
     }
@@ -510,6 +624,12 @@ impl PanelWindow {
     /// stealing focus from the user's current application.
     pub fn show(&self, focus_input: bool) {
         if self.layer_shell {
+            let mode = if focus_input && *self.last_policy.borrow() == PanelKeyboardPolicy::OnDemand {
+                KeyboardMode::OnDemand
+            } else {
+                KeyboardMode::None
+            };
+            self.window.set_keyboard_mode(mode);
             self.window.set_visible(true);
             if focus_input {
                 self.text_view.grab_focus();
@@ -526,6 +646,9 @@ impl PanelWindow {
     /// Hides the panel without destroying it or clearing the draft text.
     pub fn hide(&self) {
         self.window.set_visible(false);
+        if self.layer_shell {
+            self.window.set_keyboard_mode(KeyboardMode::None);
+        }
     }
 
     /// Reconciles all panel widgets with the latest `ViewState`.
@@ -537,11 +660,9 @@ impl PanelWindow {
             let policy = state.panel_keyboard_policy();
             if *self.last_policy.borrow() != policy {
                 *self.last_policy.borrow_mut() = policy;
-                let mode = match policy {
-                    PanelKeyboardPolicy::None => KeyboardMode::None,
-                    PanelKeyboardPolicy::OnDemand => KeyboardMode::OnDemand,
-                };
-                self.window.set_keyboard_mode(mode);
+                if policy == PanelKeyboardPolicy::None {
+                    self.window.set_keyboard_mode(KeyboardMode::None);
+                }
             }
         }
 
@@ -577,10 +698,26 @@ impl PanelWindow {
             }
         }
 
+        // Inline capture indicator inside the open panel
+        let show_inline_capture = state.show_inline_capture_indicator();
+        self.capture_badge.set_visible(show_inline_capture);
+        if show_inline_capture {
+            self.capture_screen_icon.set_visible(state.capturing_screen);
+            self.capture_mic_icon.set_visible(state.capturing_mic);
+            let label = state.capture_indicator_label();
+            self.capture_badge.set_tooltip_text(Some(label));
+            self.capture_badge.update_property(&[gtk4::accessible::Property::Label(label)]);
+            if state.capturing_screen {
+                self.capture_screen_icon.update_property(&[gtk4::accessible::Property::Label(label)]);
+            }
+            if state.capturing_mic {
+                self.capture_mic_icon.update_property(&[gtk4::accessible::Property::Label(label)]);
+            }
+        }
+
         // Stop is always visible and reachable while a task runs (or capture is active).
         let show_stop = state.is_task_active() || state.capturing_mic;
         self.stop_btn.set_visible(show_stop);
-        self.resume_btn.set_visible(state.session == SessionState::HumanControl);
 
         // Microphone button and level meter
         *self.updating_mic.borrow_mut() = true;
@@ -637,71 +774,87 @@ impl PanelWindow {
         }
         self.gnome_notes_box.set_visible(!fallback_notes.is_empty());
 
-        // Recent messages (bounded to MAX_VISIBLE_MESSAGES)
-        clear_box(&self.messages_box);
-        for msg in &state.messages {
-            let row = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-            row.add_css_class("freesky-msg-row");
-            match msg.speaker {
-                Speaker::User => row.add_css_class("freesky-msg-user"),
-                Speaker::Agent => row.add_css_class("freesky-msg-agent"),
-            }
-            let speaker_lbl = gtk4::Label::new(Some(match msg.speaker {
-                Speaker::User => strings::SPEAKER_USER,
-                Speaker::Agent => strings::SPEAKER_AGENT,
-            }));
-            speaker_lbl.add_css_class("freesky-msg-speaker");
-            speaker_lbl.set_xalign(0.0);
-            row.append(&speaker_lbl);
+        // Compact non-chat activity: latest request (one dimmed line) + latest reply (plain text)
+        let activity = state.activity_view();
 
-            let body = gtk4::Label::new(Some(&msg.text));
-            body.add_css_class("freesky-msg-text");
-            body.set_xalign(0.0);
-            body.set_wrap(true);
-            body.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
-            row.append(&body);
-            self.messages_box.append(&row);
-        }
-
-        // Running action / recent outcome strip
-        self.action_strip.remove_css_class("failed");
-        let show_action = if let Some(action) = &state.current_action {
-            match &action.outcome {
-                None => {
-                    self.action_label.set_text(&strings::status_working(&action.summary));
-                    true
-                }
-                Some(ActionOutcome::Failed { message }) => {
-                    self.action_strip.add_css_class("failed");
-                    self.action_label.set_text(&strings::outcome_failed(message));
-                    true
-                }
-                Some(ActionOutcome::Refused { message }) => {
-                    self.action_strip.add_css_class("failed");
-                    self.action_label.set_text(&strings::outcome_refused(message));
-                    true
-                }
-                Some(ActionOutcome::Cancelled) if state.session == SessionState::Idle => {
-                    self.action_label.set_text(strings::OUTCOME_CANCELLED);
-                    true
-                }
-                Some(ActionOutcome::Done | ActionOutcome::Cancelled) => false,
-            }
+        if let Some(req) = &activity.latest_request {
+            self.latest_request_label.set_text(req);
+            self.latest_request_label.set_tooltip_text(Some(req));
+            self.latest_request_label.set_visible(true);
         } else {
-            false
-        };
-        self.action_strip.set_visible(show_action);
-
-        let has_activity = !state.messages.is_empty() || show_action;
-        self.activity_scroll.set_visible(has_activity);
-        if has_activity {
-            // Keep the newest message/action visible at the bottom of the compact area.
-            let scroll = self.activity_scroll.clone();
-            glib::idle_add_local_once(move || {
-                let adj = scroll.vadjustment();
-                adj.set_value(adj.upper());
-            });
+            self.latest_request_label.set_visible(false);
         }
+
+        if let Some(reply) = &activity.latest_reply {
+            self.latest_reply_label.set_text(reply);
+            self.latest_reply_scroll.set_visible(true);
+        } else {
+            self.latest_reply_scroll.set_visible(false);
+        }
+
+        // Secondary on-hold / outcome row (never duplicates the running status line)
+        self.action_strip.remove_css_class("freesky-hold-strip");
+        self.action_strip.remove_css_class("freesky-action-strip");
+        self.action_strip.remove_css_class("failed");
+        let show_banner = match state.action_banner() {
+            Some(ActionBanner::OnHold { text, show_resume }) => {
+                self.action_strip.add_css_class("freesky-hold-strip");
+                self.action_icon.set_icon_name(Some("media-playback-pause-symbolic"));
+                self.action_label.set_text(&text);
+                self.resume_btn.set_visible(show_resume);
+                true
+            }
+            Some(ActionBanner::Outcome { text, is_error }) => {
+                self.action_strip.add_css_class("freesky-action-strip");
+                if is_error {
+                    self.action_strip.add_css_class("failed");
+                    self.action_icon.set_icon_name(Some("dialog-error-symbolic"));
+                } else {
+                    self.action_icon.set_icon_name(Some("media-playback-stop-symbolic"));
+                }
+                self.action_label.set_text(&text);
+                self.resume_btn.set_visible(false);
+                true
+            }
+            None => {
+                self.resume_btn.set_visible(false);
+                false
+            }
+        };
+        self.action_strip.set_visible(show_banner);
+
+        // Older messages collapsed behind a small "Earlier" toggle
+        clear_box(&self.earlier_box);
+        let earlier_count = activity.earlier.len();
+        if earlier_count > 0 {
+            self.earlier_btn.set_widget_name(&earlier_count.to_string());
+            if self.earlier_btn.is_active() {
+                self.earlier_btn.set_label(strings::BTN_HIDE_EARLIER);
+            } else {
+                self.earlier_btn.set_label(&strings::btn_earlier(earlier_count));
+            }
+            self.earlier_btn.set_visible(true);
+            for msg in &activity.earlier {
+                let lbl = gtk4::Label::new(Some(&msg.text));
+                lbl.set_xalign(0.0);
+                lbl.set_wrap(true);
+                lbl.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+                match msg.speaker {
+                    Speaker::User => lbl.add_css_class("freesky-earlier-user"),
+                    Speaker::Agent => lbl.add_css_class("freesky-earlier-agent"),
+                }
+                self.earlier_box.append(&lbl);
+            }
+            self.earlier_scroll.set_visible(self.earlier_btn.is_active());
+        } else {
+            self.earlier_btn.set_active(false);
+            self.earlier_btn.set_visible(false);
+            self.earlier_scroll.set_visible(false);
+        }
+
+        let has_activity =
+            activity.latest_request.is_some() || activity.latest_reply.is_some() || show_banner || earlier_count > 0;
+        self.activity_box.set_visible(has_activity);
 
         // Sync placeholder/send button if draft changed externally
         let buf = self.text_view.buffer();
@@ -711,7 +864,6 @@ impl PanelWindow {
         }
         self.placeholder_label.set_visible(state.draft_text.is_empty());
         self.send_btn.set_sensitive(!state.draft_text.trim().is_empty());
-        let _ = &self.activity_box;
     }
 
     /// Best-known desktop rectangle for `Command::SetOwnWindows`.

@@ -12,15 +12,116 @@ use std::{
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::ModelRef,
+    config::{ModelRef, Provider},
     model::Usage,
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ActionOutcome, OverlayItem, OverlayShape, Speaker},
 };
+use freesky_providers::Preset;
 use futures_util::stream::{self, BoxStream};
+use gtk4::glib;
 use tokio::{sync::mpsc, task::JoinHandle};
 
-use crate::{presets::PRESETS, strings};
+use crate::strings;
+
+/// Role a model can fill in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRole {
+    Agent,
+    Voice,
+    Transcription,
+}
+
+/// Converts a `freesky_providers::Preset` into a persisted `Provider` config entry.
+pub fn preset_to_provider(preset: &Preset) -> Provider {
+    Provider {
+        id: preset.id.to_string(),
+        style: preset.style,
+        base_url: preset.base_url.to_string(),
+        key_env: None,
+        keyless: preset.keyless,
+    }
+}
+
+/// Built-in presets with fixed endpoints (excludes the blank `"custom"` template).
+pub fn selectable_presets() -> Vec<&'static Preset> {
+    freesky_providers::presets().iter().filter(|p| p.id != "custom").collect()
+}
+
+/// Finds a built-in preset matching a provider ID.
+pub fn preset_by_id(id: &str) -> Option<&'static Preset> {
+    freesky_providers::presets().iter().find(|p| p.id == id)
+}
+
+/// Human-readable display name for a configured provider (e.g. `"Anthropic"` instead of `"anthropic"`).
+pub fn provider_display_name(provider_id: &str) -> String {
+    preset_by_id(provider_id).map(|p| p.name.to_string()).unwrap_or_else(|| provider_id.to_string())
+}
+
+/// Suggested models for a role, combining live models from `freesky_providers::list_models`
+/// (when available) with built-in preset suggestions from `freesky_providers::presets()`.
+pub fn suggested_models_for(provider: Option<&Provider>, role: ModelRole, fetched: Option<&[String]>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let static_list: &[&str] = provider
+        .and_then(|p| preset_by_id(&p.id))
+        .map(|preset| match role {
+            ModelRole::Agent => preset.suggested_models,
+            ModelRole::Voice => preset.live_models,
+            ModelRole::Transcription => preset.transcription_models,
+        })
+        .unwrap_or(&[]);
+
+    for item in static_list {
+        out.push((*item).to_string());
+    }
+    if let Some(live) = fetched {
+        for model in live {
+            if !out.contains(model) {
+                out.push(model.clone());
+            }
+            if out.len() >= 12 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Queries `freesky_providers::list_models` off the UI thread and invokes `on_done`
+/// on the GTK main loop.
+pub fn fetch_models_async(
+    provider: Provider,
+    key: Option<String>,
+    on_done: impl FnOnce(Result<Vec<String>, String>) + 'static,
+) {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<String>, String>>();
+    std::thread::Builder::new()
+        .name("freesky-list-models".into())
+        .spawn(move || {
+            let res =
+                tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string()).and_then(
+                    |rt| {
+                        rt.block_on(async move {
+                            freesky_providers::list_models(&provider, key).await.map_err(|e| e.to_string())
+                        })
+                    },
+                );
+            let _ = tx.send(res);
+        })
+        .ok();
+
+    let mut cb = Some(on_done);
+    glib::timeout_add_local(Duration::from_millis(80), move || match rx.try_recv() {
+        Ok(result) => {
+            if let Some(f) = cb.take() {
+                f(result);
+            }
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+}
 
 pub type EventStream = BoxStream<'static, Event>;
 
@@ -94,7 +195,8 @@ impl DemoBackend {
 
         let mut config = Config::default();
         config.general.onboarded = true;
-        config.providers = vec![PRESETS[0].to_provider(), PRESETS[1].to_provider(), PRESETS[4].to_provider()];
+        config.providers =
+            ["anthropic", "openai", "ollama"].into_iter().filter_map(preset_by_id).map(preset_to_provider).collect();
         config.agent = ModelRef { provider: "anthropic".into(), model: "claude-sonnet-5-6".into(), coordinates: None };
 
         let caps = detect_capabilities(layer_shell_supported);
@@ -416,7 +518,7 @@ impl DemoState {
                     id: ov2_id,
                     shape: OverlayShape::Arrow {
                         from: Point::new(560.0, 320.0),
-                        to: Point::new(310.0, 230.0),
+                        to: Point::new(355.0, 255.0),
                         label: Some(strings::DEMO_ARROW_LABEL.into()),
                     },
                 },
@@ -427,7 +529,7 @@ impl DemoState {
             ];
             *overlays_store.lock().expect("overlays lock") = items.clone();
             let _ = tx.send(Event::Overlays { items });
-            let _ = tx.send(Event::AgentCursor { at: Point::new(260.0, 225.0) });
+            let _ = tx.send(Event::AgentCursor { at: Point::new(225.0, 215.0) });
 
             tokio::time::sleep(Duration::from_millis(2200)).await;
             let _ = tx.send(Event::ActionFinished { id: act1_id, outcome: ActionOutcome::Done });

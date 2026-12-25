@@ -45,13 +45,15 @@ impl AppRuntime {
     }
 
     fn render_all(&self) {
-        let state = self.state.borrow();
-        self.panel.render(&state);
-        self.indicator.render(&state);
-        self.confirmation.render(state.confirmation.as_ref());
-        self.overlays.render(&state);
-        self.settings.render(&state);
-        self.onboarding.render(&state);
+        // Clone state before mutating GTK widgets: showing/hiding windows emits
+        // synchronous map/unmap signals that inspect or update runtime state.
+        let snapshot = self.state.borrow().clone();
+        self.panel.render(&snapshot);
+        self.indicator.render(&snapshot);
+        self.confirmation.render(snapshot.confirmation.as_ref());
+        self.overlays.render(&snapshot);
+        self.settings.render(&snapshot);
+        self.onboarding.render(&snapshot);
     }
 
     fn report_own_windows(&self) {
@@ -71,8 +73,9 @@ impl AppRuntime {
         if let Some(r) = self.onboarding.desktop_rect() {
             rects.push(r);
         }
-        let changed = self.state.borrow_mut().update_own_windows(rects);
-        if let Some(rects) = changed {
+        if let Ok(mut state) = self.state.try_borrow_mut()
+            && let Some(rects) = state.update_own_windows(rects)
+        {
             self.backend.send(Command::SetOwnWindows { rects });
         }
     }
@@ -215,6 +218,7 @@ fn init_runtime(
                         if let Some(rt) = slot_min.borrow().as_ref() {
                             rt.panel.hide();
                             state.borrow_mut().panel_visible = false;
+                            rt.render_all();
                             geom();
                         }
                     })
@@ -279,6 +283,7 @@ fn init_runtime(
                 if let Some(rt) = slot_open.borrow().as_ref() {
                     rt.panel.show(true);
                     rt.state.borrow_mut().panel_visible = true;
+                    rt.render_all();
                     rt.report_own_windows();
                 }
             },
@@ -369,6 +374,7 @@ fn init_runtime(
                         if let Some(rt) = slot.borrow().as_ref() {
                             rt.panel.show(true);
                             rt.state.borrow_mut().panel_visible = true;
+                            rt.render_all();
                             rt.report_own_windows();
                         }
                         if let Some(text) = first_task {

@@ -13,13 +13,32 @@ use freesky_api::{
 
 use crate::strings;
 
-/// Maximum number of recent messages kept visible in the compact floating bar
-/// so it stays a focused bar and never turns into a chat log.
-pub const MAX_VISIBLE_MESSAGES: usize = 4;
+/// Maximum number of recent messages kept in memory (latest turn is shown
+/// inline; older turns collapse behind the "Earlier" control).
+pub const MAX_STORED_MESSAGES: usize = 20;
 
 /// Confirmation cards ignore input during this window to prevent stray
 /// keystrokes meant for another application from accepting or denying an action.
 pub const CONFIRMATION_INPUT_GUARD_MS: u64 = 400;
+
+/// Non-redundant status row shown below the latest reply only when an action is
+/// on hold or finished with a notable outcome. Never duplicates `"Working: ..."`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionBanner {
+    /// Task is paused waiting for confirmation or human control (no busy icon).
+    OnHold { text: String, show_resume: bool },
+    /// Completed with a notable outcome (failed, refused, or stopped).
+    Outcome { text: String, is_error: bool },
+}
+
+/// Compact activity split for the floating bar so it stays a command bar rather
+/// than a chat log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityView {
+    pub latest_request: Option<String>,
+    pub latest_reply: Option<String>,
+    pub earlier: Vec<PanelMessage>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelMessage {
@@ -189,8 +208,8 @@ impl ViewState {
                     existing.done = done;
                 } else {
                     self.messages.push(PanelMessage { id, speaker, text, done });
-                    if self.messages.len() > MAX_VISIBLE_MESSAGES {
-                        let excess = self.messages.len() - MAX_VISIBLE_MESSAGES;
+                    if self.messages.len() > MAX_STORED_MESSAGES {
+                        let excess = self.messages.len() - MAX_STORED_MESSAGES;
                         self.messages.drain(0..excess);
                     }
                 }
@@ -301,6 +320,60 @@ impl ViewState {
         }
     }
 
+    /// Splits stored messages into the latest request (one dimmed line), the
+    /// latest reply (plain text), and earlier turns behind the "Earlier" toggle.
+    pub fn activity_view(&self) -> ActivityView {
+        let latest_user_idx = self.messages.iter().rposition(|m| m.speaker == Speaker::User);
+        let latest_agent_idx = match latest_user_idx {
+            Some(u) => self.messages.iter().rposition(|m| m.speaker == Speaker::Agent).filter(|&a| a > u),
+            None => self.messages.iter().rposition(|m| m.speaker == Speaker::Agent),
+        };
+        let latest_request = latest_user_idx.map(|i| self.messages[i].text.clone());
+        let latest_reply = latest_agent_idx.map(|i| self.messages[i].text.clone());
+        let earlier = self
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| Some(*idx) != latest_user_idx && Some(*idx) != latest_agent_idx)
+            .map(|(_, m)| m.clone())
+            .collect();
+        ActivityView { latest_request, latest_reply, earlier }
+    }
+
+    /// Secondary row shown below the latest reply only when something is on hold
+    /// or finished with an error/cancellation. Never duplicates the running status line.
+    pub fn action_banner(&self) -> Option<ActionBanner> {
+        match self.session {
+            SessionState::Executing => None,
+            SessionState::AwaitingConfirmation => self
+                .current_action
+                .as_ref()
+                .filter(|a| a.outcome.is_none() && !a.summary.trim().is_empty())
+                .map(|a| ActionBanner::OnHold { text: strings::action_on_hold(&a.summary), show_resume: false }),
+            SessionState::HumanControl => {
+                let text = match &self.current_action {
+                    Some(a) if a.outcome.is_none() && !a.summary.trim().is_empty() => {
+                        strings::action_on_hold(&a.summary)
+                    }
+                    _ => strings::ON_HOLD_PAUSED.to_string(),
+                };
+                Some(ActionBanner::OnHold { text, show_resume: true })
+            }
+            SessionState::Idle | SessionState::Listening => match self.current_action.as_ref()?.outcome.as_ref()? {
+                ActionOutcome::Failed { message } => {
+                    Some(ActionBanner::Outcome { text: strings::outcome_failed(message), is_error: true })
+                }
+                ActionOutcome::Refused { message } => {
+                    Some(ActionBanner::Outcome { text: strings::outcome_refused(message), is_error: true })
+                }
+                ActionOutcome::Cancelled if self.session == SessionState::Idle => {
+                    Some(ActionBanner::Outcome { text: strings::OUTCOME_CANCELLED.to_string(), is_error: false })
+                }
+                ActionOutcome::Done | ActionOutcome::Cancelled => None,
+            },
+        }
+    }
+
     /// Whether a task or capture session is currently running and Stop must be reachable.
     pub fn is_task_active(&self) -> bool {
         matches!(
@@ -314,10 +387,20 @@ impl ViewState {
         self.session == SessionState::Idle
     }
 
-    /// Capture indicator must be visible whenever screen or microphone capture is on,
-    /// regardless of whether the panel is minimised.
-    pub fn show_capture_indicator(&self) -> bool {
+    /// Whether screen or microphone capture is currently active.
+    pub fn is_capturing(&self) -> bool {
         self.capturing_screen || self.capturing_mic
+    }
+
+    /// Inline capture badge lives inside the open panel so only one Stop button is on screen.
+    pub fn show_inline_capture_indicator(&self) -> bool {
+        self.is_capturing() && self.panel_visible
+    }
+
+    /// Separate floating capture pill appears only when the panel is minimised,
+    /// keeping capture status and Stop reachable at all times.
+    pub fn show_floating_capture_pill(&self) -> bool {
+        self.is_capturing() && !self.panel_visible
     }
 
     /// Capture indicator label (always accompanied by an icon; never colour alone).
@@ -482,22 +565,68 @@ mod tests {
     }
 
     #[test]
-    fn messages_replace_in_place_and_stay_bounded() {
+    fn action_banner_never_duplicates_working_and_shows_on_hold() {
         let mut s = ViewState::new(true, false);
-        for id in 1..=6 {
-            s.apply_event(
-                Event::Message { id, speaker: Speaker::Agent, text: format!("msg {id}"), done: false },
-                id * 10,
-            );
-        }
-        assert_eq!(s.messages.len(), MAX_VISIBLE_MESSAGES);
-        assert_eq!(s.messages.first().unwrap().id, 3);
-        assert_eq!(s.messages.last().unwrap().id, 6);
+        s.apply_event(Event::State { state: SessionState::Executing }, 10);
+        s.apply_event(
+            Event::ActionStarted {
+                id: 1,
+                action: Action::OpenApp { name: "Files".into() },
+                summary: "opening Files".into(),
+            },
+            20,
+        );
+        // Running action is in the status line, never duplicated below it.
+        assert_eq!(s.status_line(), "Working: opening Files");
+        assert_eq!(s.action_banner(), None);
 
-        s.apply_event(Event::Message { id: 6, speaker: Speaker::Agent, text: "msg 6 updated".into(), done: true }, 90);
-        assert_eq!(s.messages.len(), MAX_VISIBLE_MESSAGES);
-        assert_eq!(s.messages.last().unwrap().text, "msg 6 updated");
-        assert!(s.messages.last().unwrap().done);
+        // During confirmation, the row says On hold without a busy state.
+        s.apply_event(
+            Event::ActionStarted {
+                id: 2,
+                action: Action::Keypress { keys: vec!["delete".into()] },
+                summary: "remove old screenshots".into(),
+            },
+            30,
+        );
+        s.apply_event(
+            Event::ConfirmationNeeded { id: 9, message: "Move screenshots to trash.".into(), risk: Risk::Delete },
+            40,
+        );
+        assert_eq!(
+            s.action_banner(),
+            Some(ActionBanner::OnHold { text: "On hold: remove old screenshots".into(), show_resume: false })
+        );
+
+        // During takeover, the row says On hold and exposes Resume.
+        s.apply_event(Event::State { state: SessionState::HumanControl }, 50);
+        assert_eq!(
+            s.action_banner(),
+            Some(ActionBanner::OnHold { text: "On hold: remove old screenshots".into(), show_resume: true })
+        );
+    }
+
+    #[test]
+    fn messages_replace_in_place_and_split_into_latest_and_earlier() {
+        let mut s = ViewState::new(true, false);
+        s.apply_event(Event::Message { id: 1, speaker: Speaker::User, text: "first task".into(), done: true }, 10);
+        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "first reply".into(), done: true }, 20);
+        s.apply_event(Event::Message { id: 3, speaker: Speaker::User, text: "second task".into(), done: true }, 30);
+        s.apply_event(Event::Message { id: 4, speaker: Speaker::Agent, text: "working...".into(), done: false }, 40);
+        s.apply_event(Event::Message { id: 4, speaker: Speaker::Agent, text: "second reply".into(), done: true }, 50);
+
+        let view = s.activity_view();
+        assert_eq!(view.latest_request.as_deref(), Some("second task"));
+        assert_eq!(view.latest_reply.as_deref(), Some("second reply"));
+        assert_eq!(view.earlier.len(), 2);
+        assert_eq!(view.earlier[0].text, "first task");
+        assert_eq!(view.earlier[1].text, "first reply");
+
+        // Bounded total storage
+        for id in 5..=30 {
+            s.apply_event(Event::Message { id, speaker: Speaker::Agent, text: format!("m{id}"), done: true }, id * 10);
+        }
+        assert_eq!(s.messages.len(), MAX_STORED_MESSAGES);
     }
 
     #[test]
@@ -533,21 +662,31 @@ mod tests {
     }
 
     #[test]
-    fn capture_indicator_tracks_screen_and_mic_while_minimised() {
+    fn capture_indicator_swaps_between_inline_and_floating_pill() {
         let mut s = ViewState::new(true, false);
-        s.panel_visible = false;
-        assert!(!s.show_capture_indicator());
+        s.panel_visible = true;
+        assert!(!s.is_capturing());
+        assert!(!s.show_inline_capture_indicator());
+        assert!(!s.show_floating_capture_pill());
 
+        // While panel is open, indicator is inside the panel and the floating pill stays hidden.
         s.apply_event(Event::Capturing { screen: true, microphone: false }, 10);
-        assert!(s.show_capture_indicator());
+        assert!(s.show_inline_capture_indicator());
+        assert!(!s.show_floating_capture_pill());
         assert_eq!(s.capture_indicator_label(), "Screen shared");
 
+        // Minimising the panel brings up the floating pill so capture stays visible.
+        s.panel_visible = false;
+        assert!(!s.show_inline_capture_indicator());
+        assert!(s.show_floating_capture_pill());
+
         s.apply_event(Event::Capturing { screen: true, microphone: true }, 20);
-        assert!(s.show_capture_indicator());
+        assert!(s.show_floating_capture_pill());
         assert_eq!(s.capture_indicator_label(), "Screen and microphone");
 
         s.apply_event(Event::Capturing { screen: false, microphone: false }, 30);
-        assert!(!s.show_capture_indicator());
+        assert!(!s.is_capturing());
+        assert!(!s.show_floating_capture_pill());
     }
 
     #[test]

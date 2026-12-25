@@ -14,7 +14,7 @@ use gtk4::prelude::*;
 use libadwaita::prelude::*;
 
 use crate::{
-    presets::PRESETS,
+    backend::{preset_to_provider, selectable_presets},
     state::ViewState,
     strings,
     ui::{monitor_rect_for_window, window_size},
@@ -64,6 +64,7 @@ impl OnboardingWindow {
         let step_label = gtk4::Label::new(Some(&strings::onboarding_step_label(1, 3)));
         step_label.add_css_class("dim-label");
         step_label.add_css_class("caption");
+        step_label.set_margin_start(8);
         header.pack_start(&step_label);
         header.set_title_widget(Some(&libadwaita::WindowTitle::new(strings::ONBOARDING_TITLE, "")));
         toolbar.add_top_bar(&header);
@@ -76,24 +77,36 @@ impl OnboardingWindow {
         let step1 = make_step_box(strings::ONBOARDING_STEP_1_TITLE, strings::ONBOARDING_STEP_1_SUB);
         let group1 = libadwaita::PreferencesGroup::new();
 
-        let preset_names: Vec<&str> = PRESETS.iter().map(|p| p.label).collect();
+        let presets = selectable_presets();
+        let preset_names: Vec<&str> = presets.iter().map(|p| p.name).collect();
         let preset_combo = libadwaita::ComboRow::builder()
             .title(strings::MODELS_PROVIDER_LABEL)
             .model(&gtk4::StringList::new(&preset_names))
             .build();
-        let model_row = libadwaita::EntryRow::builder()
-            .title(strings::MODELS_MODEL_NAME)
-            .text(PRESETS[0].default_agent_model)
-            .build();
+        let first_model = presets.first().and_then(|p| p.suggested_models.first()).copied().unwrap_or("");
+        let model_row = libadwaita::EntryRow::builder().title(strings::MODELS_MODEL_NAME).text(first_model).build();
         let key_row = libadwaita::PasswordEntryRow::builder().title(strings::MODELS_API_KEY).build();
+
+        let key_link =
+            gtk4::LinkButton::with_label(presets.first().map(|p| p.key_url).unwrap_or(""), strings::MODELS_GET_KEY);
+        key_link.set_halign(gtk4::Align::Start);
+        key_link.set_visible(presets.first().is_some_and(|p| !p.key_url.is_empty()));
 
         {
             let model_row = model_row.clone();
             let key_row = key_row.clone();
+            let key_link = key_link.clone();
             preset_combo.connect_selected_notify(move |combo| {
-                if let Some(preset) = PRESETS.get(combo.selected() as usize) {
-                    model_row.set_text(preset.default_agent_model);
+                let all = selectable_presets();
+                if let Some(preset) = all.get(combo.selected() as usize) {
+                    model_row.set_text(preset.suggested_models.first().copied().unwrap_or(""));
                     key_row.set_visible(!preset.keyless);
+                    if !preset.key_url.is_empty() {
+                        key_link.set_uri(preset.key_url);
+                        key_link.set_visible(true);
+                    } else {
+                        key_link.set_visible(false);
+                    }
                 }
             });
         }
@@ -111,6 +124,7 @@ impl OnboardingWindow {
         test_label.set_hexpand(true);
         test_label.add_css_class("caption");
         test_row.append(&test_btn);
+        test_row.append(&key_link);
         test_row.append(&test_label);
         step1.append(&test_row);
 
@@ -122,13 +136,14 @@ impl OnboardingWindow {
             let cb = callbacks.clone();
             let lbl = test_label.clone();
             test_btn.connect_clicked(move |_| {
-                let Some(preset) = PRESETS.get(combo.selected() as usize) else {
+                let all = selectable_presets();
+                let Some(preset) = all.get(combo.selected() as usize) else {
                     return;
                 };
                 let model_name = model.text().trim().to_string();
                 let mut next = cfg_ref.borrow().clone();
                 if !next.providers.iter().any(|p| p.id == preset.id) {
-                    next.providers.push(preset.to_provider());
+                    next.providers.push(preset_to_provider(preset));
                 }
                 next.agent = ModelRef { provider: preset.id.into(), model: model_name.clone(), coordinates: None };
                 let key_val = (!preset.keyless && !key.text().trim().is_empty())
@@ -163,10 +178,11 @@ impl OnboardingWindow {
             let stack = stack.clone();
             let step_lbl = step_label.clone();
             next1.connect_clicked(move |_| {
-                if let Some(preset) = PRESETS.get(combo.selected() as usize) {
+                let all = selectable_presets();
+                if let Some(preset) = all.get(combo.selected() as usize) {
                     let mut next = cfg_ref.borrow().clone();
                     if !next.providers.iter().any(|p| p.id == preset.id) {
-                        next.providers.push(preset.to_provider());
+                        next.providers.push(preset_to_provider(preset));
                     }
                     next.agent = ModelRef {
                         provider: preset.id.into(),
@@ -234,7 +250,7 @@ impl OnboardingWindow {
         examples.set_row_spacing(8);
         for example in strings::ONBOARDING_EXAMPLES {
             let btn = gtk4::Button::with_label(example);
-            btn.add_css_class("pill");
+            btn.add_css_class("freesky-chip");
             let entry = task_entry.clone();
             let text = (*example).to_string();
             btn.connect_clicked(move |_| entry.set_text(&text));

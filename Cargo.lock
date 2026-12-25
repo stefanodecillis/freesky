@@ -379,6 +379,7 @@ name = "freesky-gtk"
 version = "0.1.0"
 dependencies = [
  "freesky-api",
+ "freesky-providers",
  "futures-util",
  "gtk4",
  "gtk4-layer-shell",
