@@ -5,7 +5,7 @@ pub mod host;
 use std::{
     ffi::{CStr, c_char},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
@@ -20,11 +20,24 @@ use host::{FreeSkyHost, HostPlatform};
 
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(1);
 
+/// Never freed, only emptied. The shell answers from threads of its own, and one of them
+/// may be on its way into a call while another shuts down. Keeping these few bytes makes
+/// that harmless instead of a use after free.
 pub struct FreeSky {
+    platform: Arc<HostPlatform>,
+    running: RwLock<Option<Running>>,
+}
+
+struct Running {
     runtime: Runtime,
     core: CoreHandle,
-    platform: Arc<HostPlatform>,
     events: JoinHandle<()>,
+}
+
+impl FreeSky {
+    fn core(&self) -> Option<CoreHandle> {
+        self.running.read().unwrap().as_ref().map(|running| running.core.clone())
+    }
 }
 
 /// # Safety
@@ -54,7 +67,7 @@ fn start(config_dir: &str, capabilities: &str, host: FreeSkyHost) -> Result<Free
         }
     });
     drop(_inside);
-    Ok(FreeSky { runtime, core, platform, events })
+    Ok(FreeSky { platform, running: RwLock::new(Some(Running { runtime, core, events })) })
 }
 
 /// # Safety
@@ -79,18 +92,16 @@ pub unsafe extern "C" fn freesky_start(
 }
 
 /// # Safety
-/// `core` must come from `freesky_start` and must not be used afterwards.
+/// `core` must come from `freesky_start`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn freesky_shutdown(core: *mut FreeSky) {
-    if core.is_null() {
-        return;
-    }
-    let FreeSky { runtime, core, platform, events } = *unsafe { Box::from_raw(core) };
+pub unsafe extern "C" fn freesky_shutdown(core: *const FreeSky) {
+    let Some(shell) = (unsafe { core.as_ref() }) else { return };
+    let Some(Running { runtime, core, events }) = shell.running.write().unwrap().take() else { return };
     core.send(Command::Deactivate);
     drop(core);
     // The event stream ends when the core has let go of the screen and the microphone.
     let _ = runtime.block_on(async { tokio::time::timeout(SHUTDOWN_LIMIT, events).await });
-    platform.disconnect();
+    shell.platform.disconnect();
     runtime.shutdown_background();
 }
 
@@ -101,8 +112,11 @@ pub unsafe extern "C" fn freesky_send(core: *const FreeSky, command: *const c_ch
     let (Some(core), Some(command)) = (unsafe { core.as_ref() }, unsafe { read(command) }) else { return false };
     match serde_json::from_str(command) {
         Ok(command) => {
-            core.core.send(command);
-            true
+            let core = core.core();
+            if let Some(core) = &core {
+                core.send(command);
+            }
+            core.is_some()
         }
         // Without the text: it may hold a key or what the user wrote.
         Err(error) => {
@@ -125,8 +139,8 @@ pub unsafe extern "C" fn freesky_reply(core: *const FreeSky, id: u64, reply: *co
 /// `core` must come from `freesky_start`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn freesky_emergency_stop(core: *const FreeSky) {
-    if let Some(core) = unsafe { core.as_ref() } {
-        core.core.emergency_stop();
+    if let Some(core) = unsafe { core.as_ref() }.and_then(FreeSky::core) {
+        core.emergency_stop();
     }
 }
 
@@ -176,7 +190,9 @@ pub unsafe extern "C" fn freesky_human_activity(core: *const FreeSky, kind: i32)
         1 => core.platform.human_activity(HumanActivity::Keyboard),
         2 => {
             // At once, not when the core next looks at its messages.
-            core.core.emergency_stop();
+            if let Some(core) = core.core() {
+                core.emergency_stop();
+            }
             core.platform.human_activity(HumanActivity::EmergencyStop);
         }
         _ => {}

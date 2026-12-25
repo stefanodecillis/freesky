@@ -61,10 +61,8 @@ extern "C" fn request(context: *mut c_void, id: u64, json: *const c_char) {
         while shell.core.load(SeqCst).is_null() {
             std::thread::yield_now();
         }
-        if !shell.closed.load(SeqCst) {
-            let reply = CString::new(reply).unwrap();
-            unsafe { freesky_reply(shell.core.load(SeqCst), id, reply.as_ptr()) };
-        }
+        let reply = CString::new(reply).unwrap();
+        unsafe { freesky_reply(shell.core.load(SeqCst), id, reply.as_ptr()) };
     });
 }
 
@@ -150,6 +148,30 @@ fn shutting_down_in_the_middle_lets_go_of_the_screen() {
     assert!(begun.elapsed() < Duration::from_millis(900), "{:?}", begun.elapsed());
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(shell.late.load(SeqCst), 0);
+}
+
+#[test]
+fn calls_that_arrive_after_a_shutdown_do_nothing() {
+    let (_, core) = begin();
+    let core = core as usize;
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(move || {
+                let (core, pixels) = (core as *mut FreeSky, [0u8; 64]);
+                for id in 0..20_000 {
+                    unsafe {
+                        freesky_reply(core, id, c"{\"ok\":null}".as_ptr());
+                        freesky_push_frame(core, 1, id, 4, 4, 16, pixels.as_ptr(), 64, 0.0, 0.0);
+                        freesky_emergency_stop(core);
+                    }
+                }
+            });
+        }
+        unsafe { freesky_shutdown(core as *mut FreeSky) };
+    });
+    let core = core as *mut FreeSky;
+    assert!(!unsafe { freesky_send(core, c"{\"type\":\"stop\"}".as_ptr()) });
+    unsafe { freesky_shutdown(core) };
 }
 
 #[test]
