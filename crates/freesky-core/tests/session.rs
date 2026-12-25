@@ -523,20 +523,37 @@ async fn a_slow_application_is_given_time_to_react() {
 
 #[tokio::test(start_paused = true)]
 async fn a_list_that_opens_in_steps_is_seen_open() {
-    // As measured on a busy machine, and what the same steps look like on an idle one.
-    for (steps, at_most) in [([200, 490, 100], 1400), ([20, 45, 12], 260)] {
+    // As measured on a busy machine. In the second case the click came right after some
+    // typing, and what still changed at once was the text.
+    for steps in [vec![200, 490, 100], vec![15, 300, 310, 180]] {
         let rig = Rig::new([vec![click(1, 1)], vec![finish()]]);
         rig.begin("go");
         rig.eventually("a click", |r| r.desktop.clicks().len() == 1).await;
-        let clicked = Instant::now();
-        for step in steps {
-            sleep(Duration::from_millis(step)).await;
+        for step in &steps {
+            sleep(Duration::from_millis(*step)).await;
             assert_eq!(rig.requests(), 1, "asked before the list was open: {steps:?}");
             rig.desktop.paint();
         }
         rig.eventually("the next request", |r| r.requests() == 2).await;
-        assert!(clicked.elapsed() < Duration::from_millis(at_most), "{steps:?} took {:?}", clicked.elapsed());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quick_application_is_not_waited_for() {
+    const CLICKS: usize = 8;
+    let script = (0..CLICKS).map(|n| vec![click(10 + 40 * n as i32, 1)]).chain([vec![finish()]]);
+    let rig = Rig::new(script);
+    rig.begin("go");
+    let mut waits = vec![];
+    for n in 1..=CLICKS {
+        rig.eventually("a click", |r| r.desktop.clicks().len() == n).await;
+        let clicked = Instant::now();
+        sleep(Duration::from_millis(25)).await;
+        rig.desktop.paint();
+        rig.eventually("the next request", |r| r.requests() == n + 1).await;
+        waits.push(clicked.elapsed().as_millis());
+    }
+    assert!(waits[0] < 600 && *waits.last().unwrap() < 250, "{waits:?}");
 }
 
 #[tokio::test(start_paused = true)]

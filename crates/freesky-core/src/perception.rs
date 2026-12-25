@@ -37,6 +37,10 @@ const REACTION_LIMIT: Duration = Duration::from_millis(800);
 /// first step tells how fast this application is right now, and so how long to expect
 /// between the steps. Measured on a busy machine: 200, 690 and 790 ms.
 const STEPS: f64 = 2.5;
+/// A single reaction can seem too quick, when it still belongs to the step before. So the
+/// slowest of the last few counts, and before there are any, this.
+const FIRST_GUESS: Duration = Duration::from_millis(200);
+const REMEMBERED: usize = 4;
 const LONGEST_QUIET: Duration = Duration::from_millis(800);
 const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 /// A small area that keeps changing is a spinner or a caret, not the page.
@@ -113,6 +117,8 @@ struct State {
     seen: BTreeMap<DisplayId, Seen>,
     /// When something meaningful changed, the latest last.
     changes: VecDeque<Instant>,
+    /// How long the last inputs took to show.
+    pace: VecDeque<Duration>,
     status: Status,
 }
 
@@ -149,7 +155,12 @@ impl Perception {
     ) -> Self {
         let inner = Arc::new(Inner {
             platform,
-            state: Mutex::new(State { seen: BTreeMap::new(), changes: VecDeque::new(), status: Status::Running }),
+            state: Mutex::new(State {
+                seen: BTreeMap::new(),
+                changes: VecDeque::new(),
+                pace: VecDeque::from([FIRST_GUESS]),
+                status: Status::Running,
+            }),
             news: Notify::new(),
             events,
             excluded: Mutex::new(excluded),
@@ -194,18 +205,28 @@ impl Perception {
     pub async fn settle(&self, since: Instant, after_input: bool) {
         loop {
             let news = self.inner.news.notified();
-            let (first, last) = {
+            let (reaction, last, slowest) = {
                 let state = self.inner.state.lock().unwrap();
-                let first = state.changes.iter().find(|at| **at > since).copied();
-                (first, state.changes.back().copied().filter(|at| *at > since).unwrap_or(since))
+                let reaction = state.changes.iter().find(|at| **at > since).map(|first| *first - since);
+                let last = state.changes.back().copied().filter(|at| *at > since).unwrap_or(since);
+                (reaction, last, state.pace.iter().copied().max().unwrap_or(FIRST_GUESS))
             };
-            let until = match first {
+            let until = match reaction {
                 None if after_input => since + REACTION_LIMIT,
-                Some(first) if after_input => last + (first - since).mul_f64(STEPS).clamp(QUIET, LONGEST_QUIET),
+                Some(reaction) if after_input => {
+                    last + reaction.max(slowest).mul_f64(STEPS).clamp(QUIET, LONGEST_QUIET)
+                }
                 _ => last + QUIET,
             };
             let until = until.min(since + SETTLE_LIMIT);
             if Instant::now() >= until {
+                if let Some(reaction) = reaction.filter(|_| after_input) {
+                    let pace = &mut self.inner.state.lock().unwrap().pace;
+                    pace.push_back(reaction);
+                    if pace.len() > REMEMBERED {
+                        pace.pop_front();
+                    }
+                }
                 return;
             }
             let _ = timeout(until - Instant::now(), news).await;
