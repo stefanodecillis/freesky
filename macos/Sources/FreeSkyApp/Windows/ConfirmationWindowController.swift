@@ -55,11 +55,13 @@ public final class ConfirmationWindowController {
                 hosting.rootView = cardView
                 hosting.layoutSubtreeIfNeeded()
                 let height = hosting.fittingSize.height.rounded(.up)
-                var frame = panel.frame
-                let top = frame.maxY
-                frame.size = NSSize(width: ConfirmationCardView.width, height: height)
-                frame.origin.y = top - height
-                panel.setFrame(frame, display: true)
+                // Not while it is as it should be: that would stop it on its way down.
+                if panel.frame.height != height {
+                    var frame = panel.frame
+                    frame.origin.y = frame.maxY - height
+                    frame.size.height = height
+                    panel.setFrame(frame, display: true)
+                }
             }
             if !panel.isVisible {
                 present(panel)
@@ -114,16 +116,21 @@ public final class ConfirmationWindowController {
             panel.orderFrontRegardless()
             return
         }
-        panel.setFrameOrigin(CGPoint(x: place.x, y: place.y + 10))
+        panel.setFrameOrigin(CGPoint(x: place.x, y: place.y + 8))
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().alphaValue = 1
-            panel.animator().setFrameOrigin(place)
-        } completionHandler: { [weak self] in
-            Task { @MainActor in self?.tracker.publishCurrentFrames() }
+        Task { [weak self] in
+            // By then the label that was in this place is gone.
+            try? await Task.sleep(for: .seconds(0.08))
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+                // The origin alone cannot be animated.
+                panel.animator().setFrame(NSRect(origin: place, size: panel.frame.size), display: true)
+            } completionHandler: {
+                Task { @MainActor in self?.tracker.publishCurrentFrames() }
+            }
         }
     }
 }

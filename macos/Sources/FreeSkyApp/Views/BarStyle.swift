@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 
-/// Dark in both themes, because the bar lies on whatever the owner is looking at.
+/// Dark in both themes, because the bar lies on whatever the owner is looking at. Nothing of that
+/// shines through.
 enum BarStyle {
-    static let surface = Color(red: 0.11, green: 0.11, blue: 0.125).opacity(0.96)
+    static let surface = Color(red: 0.11, green: 0.11, blue: 0.125)
     static let line = Color.white.opacity(0.2)
     static let violet = Color(red: 0.655, green: 0.545, blue: 0.98)
     static let lightViolet = Color(red: 0.77, green: 0.65, blue: 1.0)
@@ -20,57 +22,161 @@ enum BarStyle {
     }
 }
 
+extension AnyTransition {
+    /// The old is gone before the new comes, so that the two are never read through each other.
+    static func swap(from offset: CGFloat = 0, isAnimated: Bool) -> AnyTransition {
+        guard isAnimated else { return .identity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: offset)).animation(.easeOut(duration: 0.18).delay(0.08)),
+            removal: .opacity.animation(.easeOut(duration: 0.08))
+        )
+    }
+}
+
 /// Four dots: they rise with the voice, and a wave runs through them while the agent works.
 struct BarDots: View {
     let viewModel: AppViewModel
     let mode: BarState.Mode
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var motion = Motion()
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
-    private static let width: CGFloat = 3
-    private static let height: CGFloat = 16
-
-    /// Follows what it is told a little later, so that nothing jumps.
-    private final class Motion {
-        var heights: [CGFloat] = [0, 0, 0, 0]
-        private var last: Date?
-
-        func step(to now: Date, _ wanted: (Int) -> CGFloat) -> [CGFloat] {
-            let passed = min(0.1, max(0, now.timeIntervalSince(last ?? now)))
-            last = now
-            for index in heights.indices {
-                heights[index] += (wanted(index) - heights[index]) * min(1, passed * 16)
+    var body: some View {
+        Group {
+            if isStaticPreviewRender {
+                HStack(spacing: DotsView.width) {
+                    ForEach(0..<DotsView.count, id: \.self) { index in
+                        Capsule().fill(BarStyle.lightViolet).frame(
+                            width: DotsView.width,
+                            height: DotsView.height(index, level: mode == .listening ? viewModel.microphoneLevel : 0)
+                        )
+                    }
+                }
+            } else {
+                LiveDots(viewModel: viewModel, mode: mode, reduceMotion: reduceMotion)
             }
-            return heights
+        }
+        .frame(width: CGFloat(2 * DotsView.count) * DotsView.width, height: DotsView.height)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LiveDots: NSViewRepresentable {
+    let viewModel: AppViewModel
+    let mode: BarState.Mode
+    let reduceMotion: Bool
+
+    func makeNSView(context: Context) -> DotsView {
+        DotsView(viewModel: viewModel)
+    }
+
+    func updateNSView(_ view: DotsView, context: Context) {
+        view.motion = switch mode {
+        case .listening: .voice
+        case .working where !reduceMotion: .wave
+        default: .none
+        }
+    }
+}
+
+/// Core Animation moves them outside of this process. Drawing them here for each picture of the
+/// screen took a seventh of a processor core for as long as FreeSky listened.
+private final class DotsView: NSView {
+    enum Motion {
+        case none, voice, wave
+    }
+
+    static let count = 4
+    static let width: CGFloat = 3
+    static let height: CGFloat = 16
+    private static let settling: TimeInterval = 0.14
+
+    var motion = Motion.none {
+        didSet { if motion != oldValue { change() } }
+    }
+
+    private let viewModel: AppViewModel
+    private let dots = (0..<DotsView.count).map { _ in CALayer() }
+    private var isFollowing = false
+
+    init(viewModel: AppViewModel) {
+        self.viewModel = viewModel
+        super.init(frame: .zero)
+        wantsLayer = true
+        for (index, dot) in dots.enumerated() {
+            dot.backgroundColor = NSColor(BarStyle.lightViolet).cgColor
+            dot.cornerRadius = Self.width / 2
+            dot.bounds = CGRect(x: 0, y: 0, width: Self.width, height: Self.width)
+            dot.position = CGPoint(x: CGFloat(2 * index + 1) * Self.width, y: Self.height / 2)
+            layer?.addSublayer(dot)
         }
     }
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60)) { timeline in
-            Canvas { context, size in
-                let time = timeline.date.timeIntervalSinceReferenceDate
-                // Quiet speech is meant to be seen, too.
-                let level = CGFloat(min(1, viewModel.microphoneLevel.squareRoot()))
-                let heights = motion.step(to: timeline.date) { index in
-                    switch mode {
-                    case .listening: level * [0.7, 1, 0.85, 0.6][index]
-                    case .working where !reduceMotion: 0.45 * max(0, CGFloat(sin(time * 5 - Double(index) * 0.8)))
-                    default: 0
-                    }
-                }
-                for (index, rise) in heights.enumerated() {
-                    let high = Self.width + rise * (Self.height - Self.width)
-                    let dot = CGRect(
-                        x: 1.5 + CGFloat(index) * 2 * Self.width, y: (size.height - high) / 2,
-                        width: Self.width, height: high
-                    )
-                    context.fill(Path(roundedRect: dot, cornerRadius: Self.width / 2), with: .color(BarStyle.lightViolet))
-                }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    static func height(_ index: Int, level: Float) -> CGFloat {
+        // Quiet speech is meant to be seen, too.
+        let level = CGFloat(min(1, max(0, level).squareRoot()))
+        return width + level * [0.7, 1, 0.85, 0.6][index] * (height - width)
+    }
+
+    private func change() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for dot in dots {
+            // From where they are.
+            if let now = dot.presentation()?.bounds { dot.bounds = now }
+            dot.removeAnimation(forKey: "wave")
+        }
+        CATransaction.commit()
+        rise(to: motion == .voice ? viewModel.microphoneLevel : 0)
+        if motion == .wave { startWave() }
+        if motion == .voice { follow() }
+    }
+
+    private func rise(to level: Float) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(false)
+        CATransaction.setAnimationDuration(Self.settling)
+        for (index, dot) in dots.enumerated() {
+            dot.bounds.size.height = Self.height(index, level: level)
+        }
+        CATransaction.commit()
+    }
+
+    private func follow() {
+        guard motion == .voice, !isFollowing else { return }
+        isFollowing = true
+        withObservationTracking {
+            _ = viewModel.microphoneLevel
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isFollowing = false
+                guard self.motion == .voice else { return }
+                self.rise(to: self.viewModel.microphoneLevel)
+                self.follow()
             }
         }
-        .frame(width: 8 * Self.width, height: Self.height)
-        .accessibilityHidden(true)
+    }
+
+    private func startWave() {
+        let steps = 40
+        for (index, dot) in dots.enumerated() {
+            let wave = CAKeyframeAnimation(keyPath: "bounds.size.height")
+            wave.values = (0...steps).map { step in
+                let angle = Double(step) / Double(steps) * 2 * .pi - Double(index) * 0.8
+                return Self.width + 0.45 * max(0, CGFloat(sin(angle))) * (Self.height - Self.width)
+            }
+            wave.duration = 1.25
+            wave.repeatCount = .infinity
+            wave.beginTime = dot.convertTime(CACurrentMediaTime(), from: nil) + Self.settling
+            wave.isRemovedOnCompletion = false
+            dot.add(wave, forKey: "wave")
+        }
     }
 }
 
@@ -83,19 +189,71 @@ struct BarGlow: View {
 
     var body: some View {
         if isOn {
-            let ring = RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(BarStyle.violet, lineWidth: 3).blur(radius: 5)
             Group {
-                if reduceMotion || isStaticPreviewRender {
-                    ring.opacity(0.7)
+                if isStaticPreviewRender {
+                    RoundedRectangle(cornerRadius: FloatingPanelView.pillHeight / 2, style: .continuous)
+                        .fill(BarStyle.violet).blur(radius: GlowView.radius).opacity(0.7)
                 } else {
-                    ring.phaseAnimator([0.35, 0.95]) { view, opacity in
-                        view.opacity(opacity)
-                    } animation: { _ in .easeInOut(duration: 1.7) }
+                    LiveGlow(breathes: !reduceMotion)
                 }
             }
             .transition(.opacity)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+    }
+}
+
+private struct LiveGlow: NSViewRepresentable {
+    let breathes: Bool
+
+    func makeNSView(context: Context) -> GlowView {
+        GlowView(breathes: breathes)
+    }
+
+    func updateNSView(_ view: GlowView, context: Context) {}
+}
+
+/// Only a shadow, without anything that casts it. The bar covers its middle.
+private final class GlowView: NSView {
+    static let radius: CGFloat = 5
+
+    private let glow = CALayer()
+
+    init(breathes: Bool) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        glow.shadowColor = NSColor(BarStyle.violet).cgColor
+        glow.shadowRadius = Self.radius
+        glow.shadowOffset = .zero
+        glow.shadowOpacity = 1
+        glow.opacity = 0.7
+        layer?.addSublayer(glow)
+        if breathes {
+            let breath = CABasicAnimation(keyPath: "opacity")
+            breath.fromValue = 0.4
+            breath.toValue = 1
+            breath.duration = 1.7
+            breath.autoreverses = true
+            breath.repeatCount = .infinity
+            breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            breath.isRemovedOnCompletion = false
+            glow.add(breath, forKey: "breath")
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.frame = bounds
+        glow.shadowPath = RoundedRectangle(cornerRadius: FloatingPanelView.pillHeight / 2, style: .continuous)
+            .path(in: bounds).cgPath
+        CATransaction.commit()
     }
 }

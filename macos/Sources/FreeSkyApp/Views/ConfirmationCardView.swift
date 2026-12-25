@@ -20,7 +20,8 @@ public struct ConfirmationMessageParts: Equatable, Sendable {
 }
 
 public struct ConfirmationCardView: View {
-    public static let width: CGFloat = 340
+    /// In line with the pill it hangs from.
+    public static let width: CGFloat = FloatingPanelView.pillWidth
 
     let confirmation: PendingConfirmation
     let isInteractive: Bool

@@ -17,7 +17,8 @@ private final class DesktopTextPanel: NSPanel {
     }
 }
 
-/// Writes on the desktop: an answer at the side, a question below like a subtitle. It takes the keyboard only when it is clicked, so it can appear while the owner types.
+/// Writes on the desktop: an answer at the side, a question below like a subtitle. It takes the
+/// keyboard only when it is clicked, so it can appear while the owner types.
 @MainActor
 public final class DesktopTextController {
     private let viewModel: AppViewModel

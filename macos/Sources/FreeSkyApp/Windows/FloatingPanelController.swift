@@ -6,13 +6,48 @@ import SwiftUI
 final class FreeSkyNSPanel: NSPanel {
     var allowsKeyFocus: Bool = true
 
+    /// Where the keyboard belongs when this window gets it.
+    weak var field: NSView?
+
     override var canBecomeKey: Bool {
         allowsKeyFocus
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        if firstResponder === self {
+            makeFirstResponder(field)
+        }
+    }
+
+    /// `resignKey()` alone only tells the window. The keys would go on coming here, and not to the
+    /// application the owner types in. They go back when the window that has them closes, so that is
+    /// one nobody sees.
+    func giveUpKeyboard() {
+        guard isKeyWindow else { return }
+        let taker = KeyboardTaker(
+            contentRect: NSRect(origin: frame.origin, size: NSSize(width: 1, height: 1)),
+            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false
+        )
+        taker.isReleasedWhenClosed = false
+        taker.alphaValue = 0
+        taker.orderFrontRegardless()
+        taker.makeKey()
+        taker.orderOut(nil)
     }
 
     override var canBecomeMain: Bool {
         false
     }
+}
+
+private final class KeyboardTaker: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// Counts from the top, so that what is in it stays there while the window grows and shrinks.
+private final class TopView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// The window of the bar: built once, at the top of the screen, as wide as the bar and as high as
@@ -21,13 +56,15 @@ final class FreeSkyNSPanel: NSPanel {
 public final class FloatingPanelController {
     /// As long as the bar takes to close.
     private static let closing: TimeInterval = 0.2
+    private static let maxHeight: CGFloat = 420
 
     private let viewModel: AppViewModel
     private let tracker: OwnWindowTracker
     private let presentation = BarPresentation(isOpen: false)
     private let panel: FreeSkyNSPanel
     private let hostingView: NSHostingView<FloatingPanelView>
-    private var dragStartOrigin: CGPoint?
+    /// From the pointer to the origin of the window.
+    private var dragOffset: CGSize?
     private var isVisible = false
     private var pendingShrink: Task<Void, Never>?
 
@@ -53,14 +90,19 @@ public final class FloatingPanelController {
         panel.animationBehavior = .none
 
         let hostingView = NSHostingView(rootView: FloatingPanelView(viewModel: viewModel, presentation: presentation))
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        // Always at its full height behind the window, which shows as much of it as is needed. As the
+        // content of the window itself it would resize it on its own, before anything has faded away.
+        hostingView.sizingOptions = [.intrinsicContentSize]
+        hostingView.frame = NSRect(x: 0, y: 0, width: FloatingPanelView.width, height: Self.maxHeight)
+        let content = TopView()
+        content.addSubview(hostingView)
         self.panel = panel
         self.hostingView = hostingView
-        panel.contentView = hostingView
+        panel.contentView = content
         hostingView.rootView = FloatingPanelView(
             viewModel: viewModel,
             presentation: presentation,
-            onDragChanged: { [weak self] in self?.drag(by: $0) },
+            onDragChanged: { [weak self] in self?.drag() },
             onDragEnded: { [weak self] in self?.endDrag() }
         )
 
@@ -70,9 +112,9 @@ public final class FloatingPanelController {
 
     public var screen: NSScreen? { panel.screen }
 
-    /// The middle of the lower edge of the pill, for what hangs from it.
+    /// The middle of the lower edge of the pill, or of the label below it, for what hangs from it.
     public var pillBottom: CGPoint {
-        CGPoint(x: panel.frame.midX, y: panel.frame.maxY - FloatingPanelView.margin - FloatingPanelView.pillHeight)
+        CGPoint(x: panel.frame.midX, y: panel.frame.maxY - fittedSize().height + FloatingPanelView.margin)
     }
 
     public func setVisible(_ visible: Bool) {
@@ -91,9 +133,8 @@ public final class FloatingPanelController {
                 presentation.isOpen = true
             }
         } else {
-            if panel.isKeyWindow {
-                panel.resignKey()
-            }
+            panel.allowsKeyFocus = false
+            panel.giveUpKeyboard()
             withAnimation(reduceMotion ? nil : .easeIn(duration: Self.closing)) {
                 presentation.isOpen = false
             }
@@ -134,10 +175,10 @@ public final class FloatingPanelController {
     }
 
     private func updateFocusAllowance() {
-        let allowed = viewModel.canPanelKeepFocus
+        let allowed = viewModel.canPanelKeepFocus && isVisible
         panel.allowsKeyFocus = allowed
-        if !allowed && panel.isKeyWindow {
-            panel.resignKey()
+        if !allowed {
+            panel.giveUpKeyboard()
         }
     }
 
@@ -171,25 +212,27 @@ public final class FloatingPanelController {
     private func fittedSize() -> NSSize {
         hostingView.layoutSubtreeIfNeeded()
         let least = FloatingPanelView.pillHeight + 2 * FloatingPanelView.margin
-        return NSSize(width: FloatingPanelView.width, height: min(420, max(least, hostingView.fittingSize.height.rounded(.up))))
+        return NSSize(width: FloatingPanelView.width, height: min(Self.maxHeight, max(least, hostingView.intrinsicContentSize.height.rounded(.up))))
     }
 
-    private func drag(by translation: CGSize) {
-        let start = dragStartOrigin ?? panel.frame.origin
-        dragStartOrigin = start
-        // SwiftUI counts downwards, AppKit upwards.
-        panel.setFrameOrigin(CGPoint(x: start.x + translation.width, y: start.y - translation.height))
+    /// Measured on the screen, because the window moves under the pointer.
+    private func drag() {
+        let pointer = NSEvent.mouseLocation
+        let origin = panel.frame.origin
+        let offset = dragOffset ?? CGSize(width: origin.x - pointer.x, height: origin.y - pointer.y)
+        dragOffset = offset
+        panel.setFrameOrigin(CGPoint(x: pointer.x + offset.width, y: pointer.y + offset.height))
         tracker.publishCurrentFrames()
     }
 
     /// To the nearest of the three places at the top.
     private func endDrag() {
+        dragOffset = nil
         guard let screen = activeScreen() else { return }
         let place = (panel.frame.midX - screen.visibleFrame.minX) / max(1, screen.visibleFrame.width)
         let corner: TopCorner = place < 1 / 3 ? .topLeft : place > 2 / 3 ? .topRight : .topCentre
         viewModel.panelCorner = corner
         snapToCorner(corner, animated: true)
-        dragStartOrigin = nil
     }
 
     /// Where the pointer is.

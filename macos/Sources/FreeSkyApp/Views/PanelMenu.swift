@@ -66,6 +66,13 @@ enum PanelMenu {
 final class MenuAnchor {
     weak var view: NSView?
 
+    /// How far to the left of the button the menu has to begin to be clear of the edge of the screen.
+    /// The window of a menu is wider than what one sees of it, and that window must not reach far
+    /// beyond the edge either.
+    static func shift(buttonRight: CGFloat, screenRight: CGFloat) -> CGFloat {
+        max(0, buttonRight - (screenRight - 30))
+    }
+
     static func origin(below button: NSRect, isFlipped: Bool, menuWidth: CGFloat) -> NSPoint {
         // The menu begins some points above the place it is given.
         let gap: CGFloat = 8
@@ -74,7 +81,11 @@ final class MenuAnchor {
 
     func open(_ menu: NSMenu) {
         guard let view else { return }
-        let origin = Self.origin(below: view.bounds, isFlipped: view.isFlipped, menuWidth: menu.size.width)
+        var origin = Self.origin(below: view.bounds, isFlipped: view.isFlipped, menuWidth: menu.size.width)
+        if let window = view.window, let screen = window.screen {
+            let button = window.convertToScreen(view.convert(view.bounds, to: nil))
+            origin.x -= Self.shift(buttonRight: button.maxX, screenRight: screen.frame.maxX)
+        }
         menu.popUp(positioning: nil, at: origin, in: view)
     }
 }

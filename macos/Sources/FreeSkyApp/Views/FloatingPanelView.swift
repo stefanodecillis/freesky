@@ -16,13 +16,14 @@ final class BarPresentation {
 struct FloatingPanelView: View {
     static let pillWidth: CGFloat = 300
     static let pillHeight: CGFloat = 40
+    private static let buttonSize: CGFloat = 28
     /// Around the pill, for its glow and for the small buttons at its corners.
     static let margin: CGFloat = 14
     static let width = pillWidth + 2 * margin
 
     @Bindable var viewModel: AppViewModel
     let presentation: BarPresentation
-    let onDragChanged: ((CGSize) -> Void)?
+    let onDragChanged: (() -> Void)?
     let onDragEnded: (() -> Void)?
 
     @Environment(\.controlActiveState) private var activeState
@@ -34,7 +35,7 @@ struct FloatingPanelView: View {
     init(
         viewModel: AppViewModel,
         presentation: BarPresentation = BarPresentation(),
-        onDragChanged: ((CGSize) -> Void)? = nil,
+        onDragChanged: (() -> Void)? = nil,
         onDragEnded: (() -> Void)? = nil
     ) {
         self.viewModel = viewModel
@@ -54,24 +55,28 @@ struct FloatingPanelView: View {
             pill(bar)
                 .overlay(alignment: .topLeading) { closeButton.offset(x: -7, y: -7) }
                 .overlay(alignment: .topTrailing) { menuButton.offset(x: 7, y: -7) }
-                // It opens out of a dot and closes into one.
-                .frame(width: isOpen ? Self.pillWidth : 56)
                 .opacity(isOpen ? 1 : 0)
             if let caption = bar.caption, isOpen {
                 captionLabel(caption)
-                    .transition(.opacity.combined(with: .offset(y: -6)))
+                    .id(caption.text)
+                    .transition(.swap(from: -6, isAnimated: isAnimated))
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(Self.margin)
         .frame(width: Self.width, alignment: .top)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .animation(motion(.easeOut(duration: 0.18)), value: bar.caption)
         .environment(\.colorScheme, .dark)
+        // The window may be higher than this for a moment. The pill stays at the top of it.
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    private var isAnimated: Bool { !reduceMotion && !isStaticPreviewRender }
+
     private func motion(_ animation: Animation) -> Animation? {
-        reduceMotion || isStaticPreviewRender ? nil : animation
+        isAnimated ? animation : nil
     }
 
     // MARK: - Pill
@@ -79,14 +84,17 @@ struct FloatingPanelView: View {
     private func pill(_ bar: BarState) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.pillHeight / 2, style: .continuous)
         let isKey = activeState == .key
-        return HStack(spacing: 8) {
+        let isRecording = viewModel.capturingScreen || viewModel.capturingMicrophone
+        // With several lines of text the buttons stay in the lower corner.
+        return HStack(alignment: .bottom, spacing: 8) {
             // Lit whenever the screen or the microphone is being recorded.
-            if viewModel.capturingScreen || viewModel.capturingMicrophone {
+            if isRecording {
                 Circle()
                     .fill(BarStyle.red)
                     .frame(width: 7, height: 7)
                     .help(recorded)
                     .accessibilityLabel(recorded)
+                    .frame(height: Self.buttonSize)
                     .transition(.scale.combined(with: .opacity))
             }
             InstructionTextField(
@@ -96,33 +104,41 @@ struct FloatingPanelView: View {
                 isFocusAllowed: viewModel.canPanelKeepFocus,
                 onSend: { viewModel.submitDraft() },
                 onEscape: { viewModel.escape() },
-                onToggleVoice: { viewModel.toggleMicrophone() }
+                onToggleVoice: { viewModel.toggleMicrophone() },
+                onDragChanged: { onDragChanged?() },
+                onDragEnded: { onDragEnded?() }
             )
+            .frame(minHeight: Self.buttonSize)
             if bar.mode == .listening || bar.mode == .working {
-                BarDots(viewModel: viewModel, mode: bar.mode).transition(.opacity)
+                BarDots(viewModel: viewModel, mode: bar.mode)
+                    .frame(height: Self.buttonSize)
+                    .transition(.swap(isAnimated: isAnimated))
             }
             if bar.mode == .paused {
                 roundButton("stop.fill", label: Strings.Panel.stop, isFilled: false) { viewModel.stopTask() }
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.swap(isAnimated: isAnimated))
             }
             mainButton(bar.action(hasText: hasText))
         }
         .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .frame(minHeight: Self.pillHeight)
-        .background(shape.fill(BarStyle.surface))
+        // The round button has the same centre as the end of the pill.
+        .padding(.trailing, (Self.pillHeight - Self.buttonSize) / 2)
+        .padding(.vertical, (Self.pillHeight - Self.buttonSize) / 2)
+        .frame(width: Self.pillWidth)
+        // It opens out of a dot and closes into one. What is in it is uncovered, not squeezed.
+        .frame(width: presentation.isOpen ? Self.pillWidth : 56)
+        .clipShape(shape)
+        .background(shape.fill(BarStyle.surface).shadow(color: .black.opacity(0.35), radius: 6, y: 2))
         .overlay(shape.strokeBorder(BarStyle.border(bar.mode, isKey: isKey), lineWidth: 1.25))
         .background(BarGlow(isOn: bar.mode == .listening))
-        .clipShape(shape.inset(by: -12))
-        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
         .contentShape(shape)
         .gesture(
             DragGesture(minimumDistance: 4)
-                .onChanged { onDragChanged?($0.translation) }
+                .onChanged { _ in onDragChanged?() }
                 .onEnded { _ in onDragEnded?() }
         )
         .animation(motion(.easeOut(duration: 0.22)), value: bar.mode)
+        .animation(motion(.easeOut(duration: 0.22)), value: isRecording)
         .animation(motion(.easeOut(duration: 0.16)), value: hasText)
     }
 
@@ -160,7 +176,7 @@ struct FloatingPanelView: View {
                 .font(.system(size: symbol == "stop.fill" ? 11 : 14, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(isFilled ? BarStyle.ink : Color.white)
-                .frame(width: 29, height: 29)
+                .frame(width: Self.buttonSize, height: Self.buttonSize)
                 .background(Circle().fill(Color.white.opacity(isFilled ? 1 : 0)))
                 .contentShape(Circle())
         }
@@ -186,7 +202,7 @@ struct FloatingPanelView: View {
     private var menuButton: some View {
         Button { menuAnchor.open(PanelMenu.make(for: viewModel)) } label: { cornerLabel("ellipsis") }
             .buttonStyle(.plain)
-            .background(MenuAnchorView(anchor: menuAnchor))
+            .background { if !isStaticPreviewRender { MenuAnchorView(anchor: menuAnchor) } }
             .help(Strings.Panel.menu)
             .accessibilityLabel(Strings.Panel.menu)
             .cornerVisibility(showsCorners, motion(.easeOut(duration: 0.16)))
@@ -249,8 +265,9 @@ struct FloatingPanelView: View {
 }
 
 private extension View {
-    /// Out of sight, but still there for VoiceOver.
+    /// Out of sight, but still there for VoiceOver. They come when the bar is there, not on its way.
     func cornerVisibility(_ isShown: Bool, _ animation: Animation?) -> some View {
-        opacity(isShown ? 1 : 0).allowsHitTesting(isShown).animation(animation, value: isShown)
+        opacity(isShown ? 1 : 0).allowsHitTesting(isShown)
+            .animation(animation?.delay(isShown ? 0.14 : 0), value: isShown)
     }
 }

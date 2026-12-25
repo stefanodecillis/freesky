@@ -144,8 +144,6 @@ public enum PanelFocusPolicy {
 @MainActor
 @Observable
 public final class AppViewModel {
-    public static let maxVisiblePanelMessages = 3
-
     public var sessionState: SessionState = .idle
     public var messages: [TranscriptItem] = []
     public var currentAction: ActiveAction?

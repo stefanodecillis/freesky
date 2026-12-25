@@ -57,4 +57,28 @@ final class PanelMenuTests: XCTestCase {
         vm.apply(.capturing(screen: true, microphone: false))
         XCTAssertTrue(redrawn, "the test does not notice anything")
     }
+
+    func testMenuKeepsClearOfTheEdgeOfTheScreen() {
+        XCTAssertEqual(MenuAnchor.shift(buttonRight: 1148, screenRight: 1920), 0)
+        XCTAssertEqual(MenuAnchor.shift(buttonRight: 1913, screenRight: 1920), 23)
+    }
+
+    func testBarGivesTheKeyboardBackAndCanTakeItAgain() {
+        _ = NSApplication.shared
+        let panel = FreeSkyNSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered, defer: false
+        )
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        for _ in 0..<2 {
+            panel.allowsKeyFocus = true
+            panel.makeKey()
+            XCTAssertTrue(NSApp.keyWindow === panel)
+            panel.allowsKeyFocus = false
+            panel.giveUpKeyboard()
+            XCTAssertNil(NSApp.keyWindow)
+        }
+    }
 }

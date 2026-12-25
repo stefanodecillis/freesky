@@ -15,23 +15,29 @@ struct InstructionTextField: View {
     let onSend: () -> Void
     let onEscape: () -> Void
     let onToggleVoice: () -> Void
+    let onDragChanged: () -> Void
+    let onDragEnded: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if text.isEmpty {
+            ZStack(alignment: .leading) {
                 Text(hint)
-                    .font(.system(size: 14))
+                    .font(.system(size: 14).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(isHintStrong ? 1 : 0.62))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(hint)
-                    .allowsHitTesting(false)
-                    .id(hint)
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)), removal: .opacity))
+                    // A countdown is one hint, not a new one each second.
+                    .id(hint.filter { !$0.isNumber })
+                    .transition(.swap(from: 5, isAnimated: !reduceMotion && !isStaticPreviewRender))
             }
+            .allowsHitTesting(false)
+            // Gone with the first letter, not after it.
+            .opacity(text.isEmpty ? 1 : 0)
+            .animation(nil, value: text.isEmpty)
             if isStaticPreviewRender {
                 Text(text).font(.system(size: 14)).foregroundStyle(Color.white).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -40,10 +46,11 @@ struct InstructionTextField: View {
                     isFocusAllowed: isFocusAllowed,
                     onSend: onSend,
                     onEscape: onEscape,
-                    onToggleVoice: onToggleVoice
+                    onToggleVoice: onToggleVoice,
+                    onDragChanged: onDragChanged,
+                    onDragEnded: onDragEnded
                 )
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 22, maxHeight: 90)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,6 +68,8 @@ private struct LiveInstructionTextView: NSViewRepresentable {
     let onSend: () -> Void
     let onEscape: () -> Void
     let onToggleVoice: () -> Void
+    let onDragChanged: () -> Void
+    let onDragEnded: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -125,6 +134,8 @@ private struct LiveInstructionTextView: NSViewRepresentable {
         textView.onSend = { coordinator.parent.onSend() }
         textView.onEscape = { coordinator.parent.onEscape() }
         textView.onToggleVoice = { coordinator.parent.onToggleVoice() }
+        textView.onDragChanged = { coordinator.parent.onDragChanged() }
+        textView.onDragEnded = { coordinator.parent.onDragEnded() }
     }
 
     @MainActor
@@ -148,6 +159,54 @@ private final class FreeSkyNSTextView: NSTextView {
     var onSend: (() -> Void)?
     var onEscape: (() -> Void)?
     var onToggleVoice: (() -> Void)?
+    var onDragChanged: (() -> Void)?
+    var onDragEnded: (() -> Void)?
+    private var pressedAt: NSPoint?
+    private var isDragging = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        (window as? FreeSkyNSPanel)?.field = self
+    }
+
+    /// The first click counts, also while another application has the keyboard.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    /// Without text there is nothing to select, and most of the bar is this field: it is moved here.
+    override func mouseDown(with event: NSEvent) {
+        guard string.isEmpty else {
+            super.mouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+        pressedAt = NSEvent.mouseLocation
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressedAt else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let now = NSEvent.mouseLocation
+        if isDragging || hypot(now.x - pressedAt.x, now.y - pressedAt.y) >= 4 {
+            isDragging = true
+            onDragChanged?()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard pressedAt != nil else {
+            super.mouseUp(with: event)
+            return
+        }
+        pressedAt = nil
+        if isDragging {
+            isDragging = false
+            onDragEnded?()
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
