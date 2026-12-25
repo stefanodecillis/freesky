@@ -1,0 +1,4 @@
+module CFreeSky {
+    umbrella header "CFreeSky.h"
+    export *
+}

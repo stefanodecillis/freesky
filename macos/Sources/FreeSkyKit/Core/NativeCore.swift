@@ -1,0 +1,395 @@
+import CFreeSky
+import Foundation
+
+/// Function table mirroring every C symbol declared in `crates/freesky-ffi/include/freesky.h`.
+/// All references to the `freesky_*` C functions live exclusively in this file.
+public struct FreeSkyCInterface: Sendable {
+    public typealias StartFn = @convention(c) (
+        UnsafePointer<CChar>?,
+        UnsafePointer<CChar>?,
+        FreeSkyHost
+    ) -> OpaquePointer?
+    public typealias ShutdownFn = @convention(c) (OpaquePointer?) -> Void
+    public typealias SendFn = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> Bool
+    public typealias ReplyFn = @convention(c) (OpaquePointer?, UInt64, UnsafePointer<CChar>?) -> Void
+    public typealias EmergencyStopFn = @convention(c) (OpaquePointer?) -> Void
+    public typealias PushFrameFn = @convention(c) (
+        OpaquePointer?,
+        UInt32,
+        UInt64,
+        UInt32,
+        UInt32,
+        UInt32,
+        UnsafePointer<UInt8>?,
+        Int,
+        Double,
+        Double
+    ) -> Void
+    public typealias PushAudioFn = @convention(c) (OpaquePointer?, UnsafePointer<Int16>?, Int) -> Void
+    public typealias HumanActivityFn = @convention(c) (OpaquePointer?, Int32) -> Void
+
+    public let start: StartFn
+    public let shutdown: ShutdownFn
+    public let send: SendFn
+    public let reply: ReplyFn
+    public let emergencyStop: EmergencyStopFn
+    public let pushFrame: PushFrameFn
+    public let pushAudio: PushAudioFn
+    public let humanActivity: HumanActivityFn
+
+    public init(
+        start: @escaping StartFn,
+        shutdown: @escaping ShutdownFn,
+        send: @escaping SendFn,
+        reply: @escaping ReplyFn,
+        emergencyStop: @escaping EmergencyStopFn,
+        pushFrame: @escaping PushFrameFn,
+        pushAudio: @escaping PushAudioFn,
+        humanActivity: @escaping HumanActivityFn
+    ) {
+        self.start = start
+        self.shutdown = shutdown
+        self.send = send
+        self.reply = reply
+        self.emergencyStop = emergencyStop
+        self.pushFrame = pushFrame
+        self.pushAudio = pushAudio
+        self.humanActivity = humanActivity
+    }
+
+    #if FREESKY_LINK_CORE
+    public static let linked = FreeSkyCInterface(
+        start: freesky_start,
+        shutdown: freesky_shutdown,
+        send: freesky_send,
+        reply: freesky_reply,
+        emergencyStop: freesky_emergency_stop,
+        pushFrame: freesky_push_frame,
+        pushAudio: freesky_push_audio,
+        humanActivity: freesky_human_activity
+    )
+    #endif
+}
+
+public enum NativeCoreError: Error, Equatable, Sendable {
+    case failedToStart
+}
+
+/// Thread-safe reader/writer lock wrapper so concurrent calls (including `emergencyStop`
+/// from the event tap thread) do not block each other while `shutdown` drains safely.
+private final class RWLock: @unchecked Sendable {
+    private var lock = pthread_rwlock_t()
+
+    init() {
+        pthread_rwlock_init(&lock, nil)
+    }
+
+    deinit {
+        pthread_rwlock_destroy(&lock)
+    }
+
+    func withReadLock<T>(_ body: () -> T) -> T {
+        pthread_rwlock_rdlock(&lock)
+        defer { pthread_rwlock_unlock(&lock) }
+        return body()
+    }
+
+    func withWriteLock<T>(_ body: () -> T) -> T {
+        pthread_rwlock_wrlock(&lock)
+        defer { pthread_rwlock_unlock(&lock) }
+        return body()
+    }
+}
+
+/// Bridges the Swift shell to `libfreesky_ffi` using `FreeSkyHost` C callbacks.
+public final class NativeCore: FreeSkyCore, @unchecked Sendable {
+    private final class CallbackContext: @unchecked Sendable {
+        let host: any HostPlatformBridge
+        let continuation: AsyncStream<Event>.Continuation
+        let replyHandler: @Sendable (UInt64, HostReplyPayload) -> Void
+
+        init(
+            host: any HostPlatformBridge,
+            continuation: AsyncStream<Event>.Continuation,
+            replyHandler: @escaping @Sendable (UInt64, HostReplyPayload) -> Void
+        ) {
+            self.host = host
+            self.continuation = continuation
+            self.replyHandler = replyHandler
+        }
+    }
+
+    private final class HandleState: @unchecked Sendable {
+        let rwLock = RWLock()
+        let pendingLock = NSLock()
+        var handle: OpaquePointer?
+        var isStarting = true
+        var pendingReplies: [(UInt64, HostReplyPayload)] = []
+    }
+
+    public let events: AsyncStream<Event>
+
+    private let interface: FreeSkyCInterface
+    private let state = HandleState()
+    private let continuation: AsyncStream<Event>.Continuation
+    private let retainedContext: Unmanaged<CallbackContext>
+    private let shutdownLock = NSLock()
+    private var didShutdown = false
+
+    public init(
+        configDir: String,
+        capabilities: Capabilities,
+        host: any HostPlatformBridge,
+        interface: FreeSkyCInterface
+    ) throws {
+        var streamContinuation: AsyncStream<Event>.Continuation!
+        let stream = AsyncStream<Event> { continuation in
+            streamContinuation = continuation
+        }
+        self.events = stream
+        self.continuation = streamContinuation
+        self.interface = interface
+
+        let stateBox = self.state
+        let cInterface = interface
+        let replyHandler: @Sendable (UInt64, HostReplyPayload) -> Void = { id, payload in
+            let deferred: Bool = stateBox.pendingLock.withLock {
+                if stateBox.isStarting {
+                    stateBox.pendingReplies.append((id, payload))
+                    return true
+                }
+                return false
+            }
+            if deferred {
+                return
+            }
+            stateBox.rwLock.withReadLock {
+                guard let handle = stateBox.handle else { return }
+                payload.json.withCString { cString in
+                    cInterface.reply(handle, id, cString)
+                }
+            }
+        }
+
+        let context = CallbackContext(
+            host: host,
+            continuation: streamContinuation,
+            replyHandler: replyHandler
+        )
+        let retained = Unmanaged.passRetained(context)
+        self.retainedContext = retained
+
+        let hostCallbacks = FreeSkyHost(
+            context: retained.toOpaque(),
+            event: NativeCore.onEvent,
+            request: NativeCore.onRequest,
+            input: NativeCore.onInput,
+            release_all: NativeCore.onReleaseAll,
+            play: NativeCore.onPlay
+        )
+
+        let capabilitiesJSON = FreeSkyJSON.encodeString(capabilities)
+        let startedHandle: OpaquePointer? = configDir.withCString { dirPtr in
+            capabilitiesJSON.withCString { capPtr in
+                interface.start(dirPtr, capPtr, hostCallbacks)
+            }
+        }
+
+        guard let startedHandle else {
+            stateBox.pendingLock.withLock {
+                stateBox.isStarting = false
+                stateBox.pendingReplies.removeAll()
+            }
+            streamContinuation.finish()
+            retained.release()
+            throw NativeCoreError.failedToStart
+        }
+
+        let queuedReplies: [(UInt64, HostReplyPayload)] = stateBox.rwLock.withWriteLock {
+            stateBox.handle = startedHandle
+            return stateBox.pendingLock.withLock {
+                stateBox.isStarting = false
+                let queued = stateBox.pendingReplies
+                stateBox.pendingReplies.removeAll()
+                return queued
+            }
+        }
+
+        for (id, payload) in queuedReplies {
+            replyHandler(id, payload)
+        }
+    }
+
+    #if FREESKY_LINK_CORE
+    public convenience init(
+        configDir: String,
+        capabilities: Capabilities = .currentMacOS(),
+        host: any HostPlatformBridge
+    ) throws {
+        try self.init(
+            configDir: configDir,
+            capabilities: capabilities,
+            host: host,
+            interface: .linked
+        )
+    }
+    #endif
+
+    deinit {
+        shutdown()
+    }
+
+    @discardableResult
+    public func send(_ command: Command) -> Bool {
+        let json = FreeSkyJSON.encodeString(command)
+        return state.rwLock.withReadLock {
+            guard let handle = state.handle else { return false }
+            return json.withCString { cString in
+                interface.send(handle, cString)
+            }
+        }
+    }
+
+    public func emergencyStop() {
+        state.rwLock.withReadLock {
+            guard let handle = state.handle else { return }
+            interface.emergencyStop(handle)
+        }
+    }
+
+    public func pushFrame(_ frame: CapturedFrame) {
+        let cursorX = frame.cursor?.x ?? .nan
+        let cursorY = frame.cursor?.y ?? .nan
+        state.rwLock.withReadLock {
+            guard let handle = state.handle else { return }
+            frame.pixels.withUnsafeBytes { rawBuffer in
+                guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return }
+                interface.pushFrame(
+                    handle,
+                    frame.display,
+                    frame.seq,
+                    frame.width,
+                    frame.height,
+                    frame.stride,
+                    base,
+                    frame.pixels.count,
+                    cursorX,
+                    cursorY
+                )
+            }
+        }
+    }
+
+    public func pushAudio(_ samples: [Int16]) {
+        guard !samples.isEmpty else { return }
+        state.rwLock.withReadLock {
+            guard let handle = state.handle else { return }
+            samples.withUnsafeBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                interface.pushAudio(handle, base, buffer.count)
+            }
+        }
+    }
+
+    public func reportHumanActivity(_ activity: HumanActivity) {
+        let rawKind: Int32
+        switch activity {
+        case .pointer:
+            rawKind = Int32(FREESKY_POINTER)
+        case .keyboard:
+            rawKind = Int32(FREESKY_KEYBOARD)
+        case .emergencyStop:
+            rawKind = Int32(FREESKY_EMERGENCY_STOP)
+        }
+        state.rwLock.withReadLock {
+            guard let handle = state.handle else { return }
+            interface.humanActivity(handle, rawKind)
+        }
+    }
+
+    public func shutdown() {
+        let shouldShutdown: Bool = shutdownLock.withLock {
+            if didShutdown { return false }
+            didShutdown = true
+            return true
+        }
+        guard shouldShutdown else { return }
+
+        // Ask the core to deactivate before invalidating the handle so StopCapture/StopInput
+        // host requests can still send replies safely before freesky_shutdown frees the box.
+        _ = send(.deactivate)
+
+        // Drain concurrent callers and clear handle before invoking freesky_shutdown
+        // without holding rwLock so final C callbacks cannot deadlock or use-after-free.
+        let handleToClose: OpaquePointer? = state.rwLock.withWriteLock {
+            let current = state.handle
+            state.handle = nil
+            return current
+        }
+
+        if let handleToClose {
+            interface.shutdown(handleToClose)
+        }
+        continuation.finish()
+        retainedContext.release()
+    }
+
+    // MARK: - C Trampolines
+
+    private static let onEvent: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = {
+        rawContext, rawJSON in
+        guard let rawContext, let rawJSON else { return }
+        let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
+        let json = String(cString: rawJSON)
+        if let event = try? FreeSkyJSON.decode(Event.self, from: json) {
+            context.continuation.yield(event)
+        }
+    }
+
+    private static let onRequest: @convention(c) (UnsafeMutableRawPointer?, UInt64, UnsafePointer<CChar>?) -> Void = {
+        rawContext, id, rawJSON in
+        guard let rawContext, let rawJSON else { return }
+        let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
+        let json = String(cString: rawJSON)
+        guard let request = try? FreeSkyJSON.decode(HostRequest.self, from: json) else {
+            context.replyHandler(id, .error(.failed(message: "Core sent a malformed host request")))
+            return
+        }
+        Task.detached(priority: .userInitiated) {
+            let reply = await context.host.handleRequest(request)
+            context.replyHandler(id, reply)
+        }
+    }
+
+    private static let onInput: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Int32 = {
+        rawContext, rawJSON in
+        guard let rawContext, let rawJSON else { return Int32(FREESKY_INPUT_FAILED) }
+        let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
+        let json = String(cString: rawJSON)
+        guard let event = try? FreeSkyJSON.decode(InputEvent.self, from: json) else {
+            return Int32(FREESKY_INPUT_FAILED)
+        }
+        switch context.host.performInput(event) {
+        case .ok:
+            return Int32(FREESKY_INPUT_OK)
+        case .notPermitted:
+            return Int32(FREESKY_INPUT_NOT_PERMITTED)
+        case .failed:
+            return Int32(FREESKY_INPUT_FAILED)
+        }
+    }
+
+    private static let onReleaseAll: @convention(c) (UnsafeMutableRawPointer?) -> Void = { rawContext in
+        guard let rawContext else { return }
+        let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
+        context.host.releaseAll()
+    }
+
+    private static let onPlay: @convention(c) (UnsafeMutableRawPointer?, UInt32, UnsafePointer<Int16>?, Int) -> Void = {
+        rawContext, rate, rawSamples, count in
+        guard let rawContext, let rawSamples, count > 0 else { return }
+        let context = Unmanaged<CallbackContext>.fromOpaque(rawContext).takeUnretainedValue()
+        let buffer = Array(UnsafeBufferPointer(start: rawSamples, count: count))
+        context.host.playAudio(rate: rate, samples: buffer)
+    }
+}
