@@ -62,7 +62,7 @@ keyring. Then:
 | Open or hide | Super+Shift+Space on Linux, Control+Space on macOS |
 | Send, or correct a running task | Enter |
 | Voice or typing | Ctrl+D, Command+D |
-| Stop | the Stop button, Escape twice, the stop shortcut, or `freesky stop` on Linux |
+| Stop | the Stop button or the stop shortcut; Escape twice on macOS; `freesky stop` on Linux |
 
 Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
 the two lines for your configuration.
