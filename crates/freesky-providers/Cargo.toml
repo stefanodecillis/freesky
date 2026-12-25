@@ -1,0 +1,32 @@
+[package]
+name = "freesky-providers"
+description = "Model provider adapters for FreeSky"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.23"
+bytes = "1"
+freesky-api = { path = "../freesky-api" }
+futures-util.workspace = true
+httpdate = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "multipart", "http2", "charset", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
+tokio-util.workspace = true
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }
+wiremock = "0.6"
+
+[lints]
+workspace = true
