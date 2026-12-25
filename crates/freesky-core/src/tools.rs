@@ -19,6 +19,7 @@ pub(crate) enum Step {
     Remember(String),
     Finish {
         summary: String,
+        answer: Option<String>,
         /// What the model itself says is still to be done.
         left: Option<String>,
     },
@@ -179,7 +180,7 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
         tool(
             "finish",
             "End the task once the screen shows that it is done, or that it cannot be done.",
-            &["left", "summary"],
+            &["left", "answer", "summary"],
             fields(&[
                 (
                     "left",
@@ -188,7 +189,16 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
                          yet. Leave empty if nothing is left",
                     ),
                 ),
-                ("summary", text("What was achieved, in a sentence or two, for the user")),
+                (
+                    "answer",
+                    text(
+                        "If the user wanted to know something: the whole answer, in their language, as they would like to \
+                         read it on a card on their screen. Several things go on lines of their own that begin with \"- \". \
+                         Only what you have really seen, with its source if it is from a page. Leave empty if they only \
+                         wanted something done",
+                    ),
+                ),
+                ("summary", text("What was achieved, in a sentence or two, for the user. Do not repeat the answer")),
             ]),
             Kind::Other,
         ),
@@ -274,13 +284,14 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "ask_user" => return args.text("question").map(Step::Ask),
         "remember" => return args.text("note").map(Step::Remember),
         "finish" => {
-            let nothing = |left: &String| {
-                let left = left.trim().trim_end_matches('.').to_lowercase();
-                !["", "-", "none", "nothing", "n/a", "empty", "niente", "nulla"].contains(&left.as_str())
+            let something = |text: &String| {
+                let text = text.trim().trim_end_matches('.').to_lowercase();
+                !["", "-", "none", "nothing", "n/a", "empty", "niente", "nulla"].contains(&text.as_str())
             };
             return Ok(Step::Finish {
                 summary: args.optional_text("summary").unwrap_or_default(),
-                left: args.optional_text("left").filter(nothing),
+                left: args.optional_text("left").filter(something),
+                answer: args.optional_text("answer").filter(something),
             });
         }
         other => return Err(format!("There is no tool called {other:?}.")),
@@ -405,6 +416,8 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
         "\nEnding\n\
          - \"Open this and do that\" is two things. Before you finish, read the user's request again from its beginning and go \
          on with whatever is not done yet.\n\
+         - If they want to know something, read enough to give a real answer: open the page, scroll, look at several items. It \
+         goes into answer, and FreeSky shows it on their screen.\n\
          - Call finish only when a screenshot taken after your last action shows the result. If something is missing or \
          uncertain, say so in the summary. If you need a decision, use ask_user.\n",
     );

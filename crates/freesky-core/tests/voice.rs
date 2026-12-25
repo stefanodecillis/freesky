@@ -75,7 +75,7 @@ fn sound(ms: usize, level: f64) -> Vec<Vec<i16>> {
 
 async fn speak(rig: &Rig) {
     let microphone = rig.audio.microphone.lock().unwrap().clone().expect("the microphone is off");
-    for chunk in sound(300, 0.001).into_iter().chain(sound(800, 0.3)).chain(sound(900, 0.001)) {
+    for chunk in sound(300, 0.001).into_iter().chain(sound(800, 0.3)).chain(sound(1600, 0.001)) {
         // A recognised stop turns it off in the middle of this.
         let _ = microphone.send(chunk).await;
         sleep(Duration::from_millis(40)).await;
@@ -362,6 +362,10 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     })
     .await;
     rig.state(SessionState::Executing).await;
+    // Whatever is said in the room from now on is not another instruction.
+    rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
+    rig.core.send(Command::SetMicrophone { on: true });
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
     speak(&rig).await;
     rig.state(SessionState::Idle).await;
     rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;

@@ -606,8 +606,11 @@ struct SpeechDetector {
     /// The utterance, or while nothing is said the last moment before one.
     heard: Vec<i16>,
     speaking: bool,
-    /// Samples of speech, and of silence since then.
-    voiced: usize,
+    /// Samples of sound without a break, now and at most. A vowel lasts, a key on a keyboard
+    /// does not, however many there are.
+    unbroken: usize,
+    longest: usize,
+    /// Samples of silence since then.
     silent: usize,
 }
 
@@ -617,12 +620,13 @@ impl SpeechDetector {
     const LOUDEST_NOISE: f32 = 0.05;
 
     fn new(rate: u32) -> Self {
-        Self { rate: rate as usize, noise: 0.004, heard: vec![], speaking: false, voiced: 0, silent: 0 }
+        Self { rate: rate as usize, noise: 0.004, heard: vec![], speaking: false, unbroken: 0, longest: 0, silent: 0 }
     }
 
     fn feed(&mut self, chunk: &[i16]) -> Option<Vec<i16>> {
         let ms = |ms: usize| self.rate * ms / 1000;
-        let (lead, pause, longest) = (ms(300), ms(600), ms(30_000));
+        // People stop to think in the middle of a sentence. "Open the browser ... and tell me the news" is one.
+        let (lead, pause, longest) = (ms(300), ms(1300), ms(60_000));
         let level = loudness(chunk);
         let loud = level > (self.noise * 3.0).max(Self::LEAST_LEVEL);
         if !loud {
@@ -631,9 +635,11 @@ impl SpeechDetector {
         self.heard.extend_from_slice(chunk);
         if loud {
             self.speaking = true;
-            self.voiced += chunk.len();
+            self.unbroken += chunk.len();
+            self.longest = self.longest.max(self.unbroken);
             self.silent = 0;
         } else if self.speaking {
+            self.unbroken = 0;
             self.silent += chunk.len();
         } else {
             let old = self.heard.len().saturating_sub(lead);
@@ -642,7 +648,7 @@ impl SpeechDetector {
         if !self.speaking || (self.silent < pause && self.heard.len() < longest) {
             return None;
         }
-        // Half a minute without a pause is a noise that has come to stay.
+        // A minute without a pause is a noise that has come to stay.
         if self.silent < pause {
             self.noise = level.min(Self::LOUDEST_NOISE);
         }
@@ -652,8 +658,8 @@ impl SpeechDetector {
     /// Whatever has been said so far is all there is.
     fn finish(&mut self) -> Option<Vec<i16>> {
         let speech = std::mem::take(&mut self.heard);
-        let enough = self.speaking && self.voiced >= self.rate * 120 / 1000;
-        (self.speaking, self.voiced, self.silent) = (false, 0, 0);
+        let enough = self.speaking && self.longest >= self.rate * 160 / 1000;
+        (self.speaking, self.unbroken, self.longest, self.silent) = (false, 0, 0, 0);
         enough.then_some(speech)
     }
 }
@@ -789,10 +795,13 @@ mod tests {
 
     #[test]
     fn speech_is_cut_out_of_silence_with_its_beginning() {
-        let found = utterances(&[(2000, 0.001), (1000, 0.2), (300, 0.001), (500, 0.2), (2000, 0.001)]);
-        assert_eq!(found.len(), 1, "a short pause does not split a sentence");
-        assert!((2300..=2800).contains(&found[0]), "{found:?}");
+        let found = utterances(&[(2000, 0.001), (1000, 0.2), (1000, 0.001), (500, 0.2), (2000, 0.001)]);
+        assert_eq!(found.len(), 1, "a pause to think does not split a sentence");
+        assert!((3600..=4200).contains(&found[0]), "{found:?}");
+        assert_eq!(utterances(&[(1000, 0.2), (1500, 0.001), (1000, 0.2), (1500, 0.001)]).len(), 2);
         assert_eq!(utterances(&[(1000, 0.001), (40, 0.5), (2000, 0.001)]), [0usize; 0], "a click is not speech");
+        let typing = [(35, 0.3), (120, 0.001)].repeat(3);
+        assert_eq!(utterances(&[typing, vec![(2000, 0.001)]].concat()), [0usize; 0], "nor are a few keys");
         assert_eq!(utterances(&[(10_000, 0.004)]), [0usize; 0]);
     }
 }

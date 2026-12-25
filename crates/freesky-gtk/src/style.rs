@@ -301,6 +301,10 @@ button.freesky-capture-stop {
     padding: 18px 20px;
 }
 
+.freesky-confirm-card.answer {
+    border-color: color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+}
+
 .freesky-confirm-card.high-risk {
     border-color: var(--error-color);
 }

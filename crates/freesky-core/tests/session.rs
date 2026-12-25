@@ -137,6 +137,26 @@ async fn touching_the_mouse_takes_over_and_letting_go_gives_back() {
     assert!(rig.told().contains("user had control"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_answer_is_handed_over_apart_from_the_summary() {
+    let answered =
+        |answer: &str| Say::Call("finish", json!({"left": "", "answer": answer, "summary": "I looked it up."}));
+    let mut rig = Rig::new([vec![answered("- One\n- Two")], vec![answered("None.")], vec![Say::Text(LONG)]]);
+    for wanted in [Some("- One\n- Two"), None, Some(LONG)] {
+        rig.begin("what is new?");
+        let answer = |e: &Event| match e {
+            Event::TaskFinished { answer, .. } => Some(answer.clone()),
+            _ => None,
+        };
+        assert_eq!(rig.until("the end", answer).await.as_deref(), wanted);
+    }
+}
+
+/// More than a remark.
+const LONG: &str = "Here is everything I found on the page. The first story is about the weather in the north, where it has \
+    snowed for three days and several roads are closed. The second one is about the elections, with first results expected \
+    late in the evening. The third one is about football, and there is a short piece on the new museum as well.";
+
 /// "Open that and do this": small models like to stop after the first half.
 #[tokio::test(start_paused = true)]
 async fn a_task_is_not_over_while_the_model_says_that_something_is_left() {

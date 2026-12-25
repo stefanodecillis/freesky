@@ -365,6 +365,7 @@ impl DemoState {
                     let _ = tx.send(Event::Overlays { items: Vec::new() });
                     let _ = tx.send(Event::TaskFinished {
                         summary: "Finished after resume.".into(),
+                        answer: None,
                         usage: Usage::default(),
                     });
                     let _ = tx.send(Event::Capturing { screen: false, microphone: false });
@@ -549,6 +550,7 @@ impl DemoState {
             let _ = tx.send(Event::Overlays { items: Vec::new() });
             let _ = tx.send(Event::TaskFinished {
                 summary: "Demo task finished.".into(),
+                answer: None,
                 usage: Usage { input_tokens: 1420, cached_input_tokens: 600, output_tokens: 94 },
             });
             let _ = tx.send(Event::Capturing { screen: false, microphone: false });

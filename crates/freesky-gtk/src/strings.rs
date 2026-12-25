@@ -108,6 +108,10 @@ pub fn outcome_refused(message: &str) -> String {
 pub const OUTCOME_CANCELLED: &str = "Stopped";
 
 // Confirmation card
+pub const ANSWER_TITLE: &str = "FreeSky answer";
+pub const ANSWER_COPY: &str = "Copy";
+pub const ANSWER_CLOSE: &str = "Close";
+
 pub const CONFIRM_TITLE: &str = "Approval required";
 pub const CONFIRM_DENY: &str = "Don't allow";
 pub const CONFIRM_ALLOW_ONCE: &str = "Allow once";

@@ -441,9 +441,11 @@ impl Session {
         let next = match end {
             // Whoever cancelled it has set the state.
             End::Cancelled => return,
-            End::Finished { summary, usage } => {
-                self.tell_voice(Note::Result(format!("The task has ended: {summary}")));
-                self.shared.events.emit(Event::TaskFinished { summary, usage });
+            End::Finished { summary, answer, usage } => {
+                let answer_too =
+                    answer.as_ref().map_or(String::new(), |answer| format!(" The answer, on the screen: {answer}"));
+                self.tell_voice(Note::Result(format!("The task has ended: {summary}{answer_too}")));
+                self.shared.events.emit(Event::TaskFinished { summary, answer, usage });
                 SessionState::Listening
             }
             End::Asked(text) => {
@@ -475,7 +477,13 @@ impl Session {
 
     fn heard(&mut self, heard: Heard) {
         match heard {
-            Heard::Speech(text) => self.instruct(text),
+            Heard::Speech(text) => {
+                // Nobody decides here what is meant for us: a voice model would. So it is one
+                // request each time the microphone is switched on, and what is said or heard while
+                // the agent works does not become another.
+                self.set_microphone(false);
+                self.instruct(text);
+            }
             Heard::Call { call, instruction } => {
                 let busy = matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation);
                 let (result, begins) = match (call.name.as_str(), instruction) {

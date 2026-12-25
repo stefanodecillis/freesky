@@ -153,6 +153,10 @@ pub enum Event {
     },
     TaskFinished {
         summary: String,
+        /// What the user wanted to know, for them to read at their leisure: shown large, and
+        /// kept until they close it. `None` if there was nothing to tell.
+        #[serde(default)]
+        answer: Option<String>,
         usage: Usage,
     },
     Permission {

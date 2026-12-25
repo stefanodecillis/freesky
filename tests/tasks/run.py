@@ -112,7 +112,7 @@ base_url = "{base}/v1beta"
 key_env = "FREESKY_TEST_KEY"
 [transcriber]
 provider = "ears"
-model = "gemini-3.5-flash-lite"
+model = "gemini-3-flash"
 ''' if live else ""))
 
 

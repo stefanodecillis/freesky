@@ -64,6 +64,13 @@ pub struct PendingConfirmation {
     pub opened_at_ms: u64,
 }
 
+/// Something the user wanted to know, for the card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub question: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderTestResult {
     pub provider: String,
@@ -111,6 +118,7 @@ pub struct ViewState {
     pub messages: Vec<PanelMessage>,
     pub current_action: Option<RunningAction>,
     pub last_task_summary: Option<String>,
+    pub answer: Option<Answer>,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
     pub confirmation: Option<PendingConfirmation>,
@@ -154,6 +162,7 @@ impl ViewState {
             messages: Vec::new(),
             current_action: None,
             last_task_summary: None,
+            answer: None,
             overlays: Vec::new(),
             agent_cursor: None,
             confirmation: None,
@@ -192,6 +201,7 @@ impl ViewState {
                 if state == SessionState::Executing {
                     // About something earlier. What is still wrong will be said again.
                     self.problem = None;
+                    self.answer = None;
                 }
                 match state {
                     SessionState::HumanControl => {
@@ -269,8 +279,12 @@ impl ViewState {
             Event::MicrophoneLevel { level } => {
                 self.mic_level = level.clamp(0.0, 1.0);
             }
-            Event::TaskFinished { summary, .. } => {
+            Event::TaskFinished { summary, answer, .. } => {
                 self.last_task_summary = Some(summary);
+                self.answer = answer.map(|text| {
+                    let asked = self.messages.iter().rev().find(|message| message.speaker == Speaker::User);
+                    Answer { question: asked.map_or(String::new(), |message| message.text.clone()), text }
+                });
                 self.agent_cursor = None;
                 effects.cursor_changed = true;
             }
@@ -746,7 +760,8 @@ mod tests {
         let mut s = ViewState::new(true, false);
         s.apply_event(Event::AgentCursor { at: Point::new(100.0, 200.0) }, 10);
         assert!(s.agent_cursor.is_some());
-        let effects = s.apply_event(Event::TaskFinished { summary: "Done".into(), usage: Usage::default() }, 20);
+        let effects =
+            s.apply_event(Event::TaskFinished { summary: "Done".into(), answer: None, usage: Usage::default() }, 20);
         assert!(effects.cursor_changed);
         assert!(s.agent_cursor.is_none());
     }

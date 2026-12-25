@@ -78,8 +78,8 @@ async fn main() {
                     core.send(Command::Answer { id, approve });
                 }
                 Event::Problem { message, hint } => say(json!({"problem": message, "hint": hint})),
-                Event::TaskFinished { summary, usage } => {
-                    say(json!({"finished": summary, "usage": usage}));
+                Event::TaskFinished { summary, answer, usage } => {
+                    say(json!({"finished": summary, "answer": answer, "usage": usage}));
                     if correction.is_none() {
                         outcome = "finished";
                         return;
@@ -91,8 +91,8 @@ async fn main() {
                     // Refused by the user, or waiting for an answer nobody will give.
                     if worked && state == SessionState::Listening && correction.is_none() {
                         while let Ok(Some(event)) = timeout(Duration::from_millis(300), events.recv()).await {
-                            if let Event::TaskFinished { summary, usage } = event {
-                                say(json!({"finished": summary, "usage": usage}));
+                            if let Event::TaskFinished { summary, answer, usage } = event {
+                                say(json!({"finished": summary, "answer": answer, "usage": usage}));
                             }
                         }
                         outcome = "ended";

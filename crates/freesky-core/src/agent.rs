@@ -52,6 +52,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// A provider that falls silent twice in a row is not going to answer the third time.
 const MAX_SILENCES: u32 = 2;
 const STUCK_AFTER: u32 = 3;
+/// Characters. More than this is no remark but something to read.
+const LONG_REPLY: usize = 280;
 /// How long the focus may take to follow a Tab, and how long we wait to see whether Enter moves it.
 const FOCUS_LIMIT: Duration = Duration::from_millis(500);
 const FOCUS_POLL: Duration = Duration::from_millis(40);
@@ -79,6 +81,7 @@ pub(crate) enum Report {
 pub(crate) enum End {
     Finished {
         summary: String,
+        answer: Option<String>,
         usage: Usage,
     },
     /// The agent needs the user to say something.
@@ -241,7 +244,10 @@ impl Run {
                 return End::Cancelled;
             }
             let error = match reply.error {
-                None if answered && waiting => return End::Finished { summary: text, usage: history.usage },
+                None if answered && waiting => {
+                    let answer = (text.chars().count() > LONG_REPLY).then(|| text.clone());
+                    return End::Finished { summary: text, answer, usage: history.usage };
+                }
                 None if answered => None,
                 None => Some(ModelError::Server("it gave an empty answer".into())),
                 error => error,
@@ -487,8 +493,8 @@ impl Run {
                      and say why in the summary."
                 ));
             }
-            Step::Finish { summary, .. } => {
-                acted.end = Some(End::Finished { summary, usage: Usage::default() });
+            Step::Finish { summary, answer, .. } => {
+                acted.end = Some(End::Finished { summary, answer, usage: Usage::default() });
                 return Ok("The task has ended.".into());
             }
         };

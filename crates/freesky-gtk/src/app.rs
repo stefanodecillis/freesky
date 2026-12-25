@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
     time::{Duration, Instant},
 };
 
@@ -17,6 +17,7 @@ use crate::{
     state::ViewState,
     strings, style,
     ui::{
+        answer::AnswerCard,
         confirmation::ConfirmationCard,
         indicator::CaptureIndicator,
         layer_shell_supported,
@@ -33,6 +34,7 @@ struct AppRuntime {
     panel: Rc<PanelWindow>,
     indicator: Rc<CaptureIndicator>,
     confirmation: Rc<ConfirmationCard>,
+    answer: Rc<AnswerCard>,
     overlays: Rc<OverlayManager>,
     settings: Rc<SettingsWindow>,
     onboarding: Rc<OnboardingWindow>,
@@ -116,6 +118,7 @@ impl AppRuntime {
         self.panel.render(&snapshot);
         self.indicator.render(&snapshot);
         self.confirmation.render(snapshot.confirmation.as_ref());
+        self.answer.render(snapshot.answer.as_ref());
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);
         self.onboarding.render(&snapshot);
@@ -130,6 +133,9 @@ impl AppRuntime {
             rects.push(r);
         }
         if let Some(r) = self.confirmation.desktop_rect() {
+            rects.push(r);
+        }
+        if let Some(r) = self.answer.desktop_rect() {
             rects.push(r);
         }
         // Settings and setup are ordinary windows, and Wayland does not say where those are.
@@ -366,6 +372,26 @@ fn init_runtime(
         )
     };
 
+    let answer = {
+        let state = state.clone();
+        let geom = report_geom.clone();
+        let card: Rc<RefCell<Weak<AnswerCard>>> = Rc::default();
+        let itself = card.clone();
+        let new = AnswerCard::new(
+            app,
+            layer_shell,
+            move || {
+                state.borrow_mut().answer = None;
+                if let Some(card) = itself.borrow().upgrade() {
+                    card.render(None);
+                }
+            },
+            move || geom(),
+        );
+        *card.borrow_mut() = Rc::downgrade(&new);
+        new
+    };
+
     // Per-monitor click-through overlays
     let overlays = {
         let backend = backend.clone();
@@ -452,6 +478,7 @@ fn init_runtime(
         panel,
         indicator,
         confirmation,
+        answer,
         overlays,
         settings,
         onboarding,
