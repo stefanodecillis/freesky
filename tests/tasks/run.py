@@ -82,6 +82,7 @@ def config(directory, model, speed, live):
 onboarded = true
 [control]
 action_speed = "{speed}"
+model_speed = "{options.model_speed}"
 [agent]
 provider = "test"
 model = "{model}"
@@ -203,6 +204,7 @@ def run(name, model, speed, results):
 parser = argparse.ArgumentParser()
 parser.add_argument("--model", default="claude-haiku-5-5")
 parser.add_argument("--speed", default="balanced")
+parser.add_argument("--model-speed", default="default", help="default or fastest")
 parser.add_argument("--results")
 parser.add_argument("tasks", nargs="*", default=[])
 options = parser.parse_args()
