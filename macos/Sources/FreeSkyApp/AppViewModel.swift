@@ -267,7 +267,7 @@ public final class AppViewModel {
         case .idle:
             return Strings.Status.ready
         case .listening:
-            return Strings.Status.listening
+            return capturingMicrophone ? Strings.Status.listening : Strings.Status.ready
         case .executing:
             if let action = currentAction, !action.summary.isEmpty {
                 return Strings.Status.workingOn(action.summary)
@@ -471,6 +471,9 @@ public final class AppViewModel {
                 latencyMs: error == nil ? latencyMs : nil
             )
 
+        case .memoryCleared:
+            memoryResetNoticeVisible = true
+
         case .problem(let message, let hint):
             problem = ProblemBanner(message: message, hint: hint)
         }
@@ -621,8 +624,8 @@ public final class AppViewModel {
     }
 
     public func resetMemory() {
+        memoryResetNoticeVisible = false
         _ = core.send(.resetMemory)
-        memoryResetNoticeVisible = true
     }
 
     public func reportOwnWindows(_ rects: [Rect]) {

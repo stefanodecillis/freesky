@@ -132,7 +132,7 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             lock.withLock { permissions[permission] = .granted }
             emit(.permission(permission: permission, status: .granted))
         case .resetMemory:
-            break
+            emit(.memoryCleared)
         }
         return true
     }
@@ -149,16 +149,18 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         case .emergencyStop:
             handleStop()
         case .pointer, .keyboard:
-            let shouldPause = lock.withLock { () -> UInt32? in
-                guard sessionState == .executing || sessionState == .humanControl else { return nil }
+            let outcome = lock.withLock { () -> (paused: Bool, resumeSecs: UInt32?) in
+                guard sessionState == .executing || sessionState == .humanControl else { return (false, nil) }
                 sessionState = .humanControl
                 runningTask?.cancel()
                 runningTask = nil
-                return config.control.resumeAfterSecs
+                return (true, config.control.resumeAfterSecs)
             }
-            guard let resumeSecs = shouldPause else { return }
+            guard outcome.paused else { return }
             emit(.state(state: .humanControl))
-            scheduleAutoResume(after: resumeSecs)
+            if let resumeSecs = outcome.resumeSecs, resumeSecs > 0 {
+                scheduleAutoResume(after: resumeSecs)
+            }
         }
     }
 

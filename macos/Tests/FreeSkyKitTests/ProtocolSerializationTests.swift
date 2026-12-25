@@ -59,6 +59,10 @@ final class ProtocolSerializationTests: XCTestCase {
             try canonicalJSONString(#"{"type":"state","state":"human_control"}"#)
         )
 
+        let memoryCleared = try decodeJSON(Event.self, #"{"type":"memory_cleared"}"#)
+        XCTAssertEqual(memoryCleared, .memoryCleared)
+        XCTAssertEqual(FreeSkyJSON.encodeString(memoryCleared), #"{"type":"memory_cleared"}"#)
+
         // Omitted defaulted fields `button` and `modifiers` on Action::Click.
         let click = try decodeJSON(Action.self, #"{"type":"click","at":{"x":1,"y":2},"count":1}"#)
         XCTAssertEqual(click, .click(at: Point(x: 1, y: 2), button: .left, count: 1, modifiers: []))
@@ -98,6 +102,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .configChanged(config: Config()),
             .keyStatus(provider: "openai", present: true),
             .providerTested(provider: "openai", model: "gpt-6.1-terra", error: nil, latencyMs: 118),
+            .memoryCleared,
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]
         for event in allEvents {
@@ -181,9 +186,20 @@ final class ProtocolSerializationTests: XCTestCase {
         XCTAssertFalse(partial.control.keepFocus)
         XCTAssertEqual(partial.control.resumeAfterSecs, 3)
 
-        // Explicit null for resume_after_secs overrides the default 3.
-        let manualResume = try decodeJSON(Config.self, #"{"control":{"resume_after_secs":null}}"#)
-        XCTAssertNil(manualResume.control.resumeAfterSecs)
+        // Both 0 and null for resume_after_secs mean "never resume automatically", and encoding writes 0.
+        let manualZero = try decodeJSON(Config.self, #"{"control":{"resume_after_secs":0}}"#)
+        XCTAssertNil(manualZero.control.resumeAfterSecs)
+        let encodedZeroControl = try canonicalJSON(manualZero.control)
+        XCTAssertEqual(encodedZeroControl["resume_after_secs"] as? Int, 0)
+
+        let manualNull = try decodeJSON(Config.self, #"{"control":{"resume_after_secs":null}}"#)
+        XCTAssertNil(manualNull.control.resumeAfterSecs)
+        let encodedNullControl = try canonicalJSON(manualNull.control)
+        XCTAssertEqual(encodedNullControl["resume_after_secs"] as? Int, 0)
+
+        let normalizedInit = Control(resumeAfterSecs: 0)
+        XCTAssertNil(normalizedInit.resumeAfterSecs)
+        XCTAssertEqual(try canonicalJSON(normalizedInit)["resume_after_secs"] as? Int, 0)
 
         // CoordinateSpace::Normalized1000 serialises as "normalized1000".
         let ref = ModelRef(provider: "gemini", model: "gemini-3.5-flash-lite", coordinates: .normalized1000)
