@@ -29,7 +29,7 @@ on your own machine.
 | Highlights, arrows and notes on screen | yes | yes | notes in the panel | built, not yet tried live |
 | Pauses when you use the mouse | at once | at once | within about 0.3 s | built, not yet tried live |
 | Escape twice stops everything | with access to `/dev/input` | same | same | built, not yet tried live |
-| Stop shortcut | bind `freesky stop` | yes | yes | yes |
+| Stop shortcut | bind `freesky stop` | yes | yes | built, not yet tried live |
 | Excluded applications | blanked | blanked | capture pauses | left out |
 
 X11 is not supported.
@@ -44,9 +44,10 @@ everything it needs:
     install -Dm755 target/release/freesky ~/.local/bin/freesky
     install -Dm644 crates/freesky-gtk/data/io.github.freesky.FreeSky.desktop \
       ~/.local/share/applications/io.github.freesky.FreeSky.desktop
+    cp -r crates/freesky-gtk/data/icons ~/.local/share/
 
-It needs GTK 4, libadwaita, gtk4-layer-shell, PipeWire and librsvg at run time. On
-macOS, with Xcode and Rust installed: `./macos/build-app.sh`, then open
+It needs GTK 4.16, libadwaita 1.7, gtk4-layer-shell, PipeWire and librsvg at run time, and
+is built on Debian 13, so it runs there and on newer systems. On macOS, with Xcode and Rust installed: `./macos/build-app.sh`, then open
 `macos/.build/FreeSky.app`.
 
 `freesky --demo` (on macOS, `open macos/.build/FreeSky.app --args --demo`) shows the
