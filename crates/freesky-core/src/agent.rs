@@ -38,7 +38,7 @@ use crate::{
     session::Msg,
     store::Trouble,
     tools::{self, PromptParts, Step},
-    trouble,
+    trouble, used_up,
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 8192;
@@ -248,9 +248,10 @@ impl Run {
                 self.suspend();
                 failures += 1;
                 silences = if reply.silent { silences + 1 } else { 0 };
-                if !error.is_transient() || failures > MAX_RETRIES || silences >= MAX_SILENCES {
+                let transient = error.is_transient() && used_up(&error).is_none();
+                if !transient || failures > MAX_RETRIES || silences >= MAX_SILENCES {
                     let trouble = trouble(&error, &config.agent.provider);
-                    return End::Failed { trouble, resumable: error.is_transient() };
+                    return End::Failed { trouble, resumable: transient };
                 }
                 let wait = match error {
                     ModelError::RateLimited { retry_after: Some(wait) } => wait,
