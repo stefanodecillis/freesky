@@ -22,6 +22,8 @@ final class PanelMenuTests: XCTestCase {
         var opened = 0
         vm.onShowSettings = { opened += 1 }
         let menu = PanelMenu.make(for: vm)
+        // It is the application that sends the action.
+        _ = NSApplication.shared
         menu.performActionForItem(at: try XCTUnwrap(titles(menu).firstIndex(of: Strings.Panel.openSettings)))
         XCTAssertEqual(opened, 1)
     }

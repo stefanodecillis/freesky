@@ -13,7 +13,7 @@ enum PanelMenu {
             self.run = run
         }
 
-        @MainActor @objc func perform() {
+        @MainActor @objc func choose() {
             run()
         }
     }
@@ -23,7 +23,7 @@ enum PanelMenu {
         menu.autoenablesItems = false
         func add(_ title: String, _ run: @escaping @MainActor () -> Void) {
             let action = Action(run)
-            let item = NSMenuItem(title: title, action: #selector(Action.perform), keyEquivalent: "")
+            let item = NSMenuItem(title: title, action: #selector(Action.choose), keyEquivalent: "")
             item.target = action
             // The target alone would not be kept.
             item.representedObject = action
