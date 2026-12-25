@@ -96,6 +96,8 @@ pub enum Risk {
     Edit,
     /// Sends something to someone else.
     Communicate,
+    /// Accepts terms or tracking, signs, or declares something in the user's name.
+    Agree,
     /// Destroys data that cannot be brought back.
     Delete,
     Purchase,

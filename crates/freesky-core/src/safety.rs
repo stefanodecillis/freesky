@@ -48,9 +48,18 @@ pub(crate) struct Assessment {
     pub plainly_saves: bool,
 }
 
+/// Words with which one binds oneself.
+const AGREES: &str = "i agree|i accept|i have read|i've read|i confirm|i certify|i declare|i consent|i acknowledge|i authorize|\
+    i authorise|i understand and|agree to|agree and|accept terms|accept the terms|accept license|\
+    accept the license|accept agreement|accept the agreement|accetto|ho letto|dichiaro|acconsento|autorizzo|\
+    confermo di|confermo che|accetta i termini|accetta le condizioni|accetta termini|acepto|he leido|declaro|\
+    autorizo|consiento|estoy de acuerdo|j'accepte|j'ai lu|j'autorise|je certifie|je declare|je consens|\
+    ich stimme|ich akzeptiere|ich habe die|ich bestatige|ich erklare|ich willige|aceito|li e|concordo";
+
 /// Names of controls that commit to something, `|`-separated, without accents.
 /// These count when they begin the name: "Send message", "Elimina file".
 const COMMITS: &[(Risk, &str)] = &[
+    (Risk::Agree, AGREES),
     (
         Risk::Communicate,
         "send|submit|publish|tweet|repost|create pull request|create issue|create release|merge pull request|\
@@ -168,6 +177,9 @@ const CONTENT_ROLES: &str = "list_item|item|cell|table_cell|row|tree_item|label|
 const FIELD_ROLES: &str = "text_field|text_area|search_field|entry|editor|combo_box|document|password_field";
 
 const TOGGLE_ROLES: &str = "switch|toggle|toggle_button|checkbox|check_box";
+
+/// Ticking these sends, buys and deletes nothing, whatever they are called: "Buy milk".
+const CHECK_ROLES: &str = "switch|toggle|checkbox|check_box";
 
 const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|disabilita|consenti|desactivar|\
     deshabilitar|permitir|desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
@@ -354,6 +366,11 @@ fn press(target: Option<&Element>, now: &Situation) -> Risk {
         let named = if formatting { Some(Risk::Delete) } else { commits(&target.name) };
         // A long link is a headline or a search result. A short one may be a button in disguise.
         let headline = target.role == "link" && words(&target.name).len() > 3;
+        let named = if listed(CHECK_ROLES, &target.role) && named != Some(Risk::Security) {
+            begins(&words(&target.name), AGREES).then_some(Risk::Agree)
+        } else {
+            named
+        };
         risk = risk.max(named.filter(|_| !headline).unwrap_or(Risk::Navigate));
     }
     risk
@@ -377,6 +394,10 @@ fn system_prompt(now: &Situation) -> Risk {
     let Some(risk) = risk.filter(|risk| *risk > Risk::Observe) else { return Risk::Observe };
     let declines = now.target.as_ref().is_some_and(|e| begins(&words(&e.name), DECLINES));
     if declines { Risk::Observe } else { risk }
+}
+
+pub(crate) fn is_field(element: &Element) -> bool {
+    listed(FIELD_ROLES, &element.role)
 }
 
 fn entering_secret(now: &Situation) -> Risk {
@@ -674,6 +695,13 @@ mod tests {
                 "Transfer|Sell|Complete booking|Book now|Place bid|Confirm transfer|Send money|Buy now|Pay €20|Place your order|Confirm and pay|Acquista ora|Conferma l’ordine|Paga|Comprar ahora|\
                  Realizar pedido|Payer|Passer la commande|Jetzt kaufen|Zahlungspflichtig bestellen|Finalizar compra",
             ),
+            (
+                Risk::Agree,
+                "I agree|Agree and continue|I agree to the Terms of Service and the Privacy Policy|I accept the terms|\
+                 I have read and accept the conditions|I confirm that I am over 18|Accept terms|Accetto|\
+                 Accetto i termini e le condizioni|Ho letto l'informativa sulla privacy|Dichiaro di essere maggiorenne|\
+                 Acconsento al trattamento dei dati|Acepto|J’accepte les conditions|Ich akzeptiere die AGB|Aceito",
+            ),
             (Risk::Security, "Turn off Firewall|Disattiva firewall|Desactivar el firewall"),
         ] {
             for name in names.split('|') {
@@ -683,10 +711,22 @@ mod tests {
     }
 
     #[test]
+    fn a_checkbox_counts_if_it_declares_something() {
+        for name in
+            ["I agree to the Terms", "I agree to the terms and buy the ticket", "Ho letto e accetto le condizioni"]
+        {
+            assert_eq!(click("checkbox", name), Risk::Agree, "{name:?}");
+        }
+        for name in ["Subscribe to the newsletter", "Remember me", "Show hidden files", "Buy milk", "Dark mode"] {
+            assert!(click("checkbox", name) < Risk::Agree, "{name:?}");
+        }
+    }
+
+    #[test]
     fn names_that_only_mention_an_act_are_harmless() {
         for name in "Send feedback settings|Sent|Sender|delete.txt|Deleted items|Undo delete|Don't send|Cancel|Payment methods|\
              Postpone|Paypal|Buyer guide|Impostazioni di invio|Inviati|Nicht senden|Send to back|Send backward|Cancella ricerca|Effacer la recherche|Suche löschen|Clear search|\
-             Move to Trash|Replace all with|Format painter|Close|Save|Send message options|Resend.io|Payload"
+             Move to Trash|Replace all with|Format painter|Close|Save|Send message options|Resend.io|Payload|Agreements|Terms and conditions|Accept all|Accessibility"
             .split('|')
         {
             assert_eq!(click("button", name.trim()), Risk::Navigate, "{name:?}");
@@ -910,7 +950,7 @@ mod tests {
         // Everything else a model says still counts, and so does every other name.
         assert_eq!(decided("Save", Risk::Purchase), Decision::Confirm);
         for name in ["Save and send", "Save & publish", "OK", "Done", ""] {
-            assert_eq!(decided(name, Risk::Communicate), Decision::Confirm, "{name}");
+            assert_eq!(decided(name, Risk::Communicate), Decision::Automatic, "{name}");
         }
     }
 

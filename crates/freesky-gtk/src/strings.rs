@@ -124,6 +124,7 @@ pub fn risk_title(risk: Risk) -> &'static str {
         Risk::Navigate => "Navigation",
         Risk::Edit => "Edit",
         Risk::Communicate => "Communication — confirmation required",
+        Risk::Agree => "Agreement — confirmation required",
         Risk::Delete => "Delete action — high risk",
         Risk::Purchase => "Purchase — high risk",
         Risk::Credential => "Credentials — high risk",
@@ -138,6 +139,7 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
         Risk::Navigate => "Counts as navigating windows. You decide this in Settings, Safety.",
         Risk::Edit => "Counts as editing content. You decide this in Settings, Safety.",
         Risk::Communicate => "Counts as sending or posting. You decide this in Settings, Safety.",
+        Risk::Agree => "Counts as agreeing in your name. You decide this in Settings, Safety.",
         Risk::Delete => "Counts as deleting. You decide this in Settings, Safety.",
         Risk::Purchase => "Counts as buying or committing money. You decide this in Settings, Safety.",
         Risk::Credential => "Counts as passwords or payment details. You decide this in Settings, Safety.",
@@ -278,10 +280,13 @@ pub const PRIVACY_MEMORY_CLEARED: &str = "Saved memory has been cleared.";
 // Settings -> Safety
 pub const SAFETY_LEGEND_GROUP: &str = "Policy levels";
 pub const SAFETY_LEGEND_ALLOW: &str = "Allow: the agent performs the action without asking.";
+pub const SAFETY_LEGEND_AUTOMATIC: &str =
+    "Automatic: the agent goes ahead with what you asked for in your own words, and asks about everything else.";
 pub const SAFETY_LEGEND_ASK: &str = "Ask: the agent pauses and waits for your approval.";
 pub const SAFETY_LEGEND_DENY: &str = "Deny: the agent is blocked from performing the action.";
 pub const SAFETY_ACTIONS_GROUP: &str = "Actions requiring approval";
 pub const SAFETY_COMMUNICATE: &str = "Send messages or emails";
+pub const SAFETY_AGREE: &str = "Accept terms, sign or give consent";
 pub const SAFETY_DELETE: &str = "Delete files or data";
 pub const SAFETY_PURCHASE: &str = "Make purchases";
 pub const SAFETY_CREDENTIAL: &str = "Enter passwords or read secrets";
@@ -294,6 +299,7 @@ pub fn decision_label(decision: Decision) -> &'static str {
     match decision {
         Decision::Deny => "Deny",
         Decision::Confirm => "Ask",
+        Decision::Automatic => "Automatic",
         Decision::Allow => "Allow",
     }
 }
@@ -425,6 +431,7 @@ mod tests {
             MODELS_ROLES_DESC,
             SAFETY_LEGEND_ALLOW,
             SAFETY_LEGEND_ASK,
+            SAFETY_LEGEND_AUTOMATIC,
             SAFETY_LEGEND_DENY,
             SHORTCUTS_WM_DESC,
             INSTRUCTIONS_DESC,
@@ -446,6 +453,7 @@ mod tests {
             Risk::Navigate,
             Risk::Edit,
             Risk::Communicate,
+            Risk::Agree,
             Risk::Delete,
             Risk::Purchase,
             Risk::Credential,

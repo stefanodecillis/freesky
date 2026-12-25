@@ -36,6 +36,8 @@ public enum ModelSpeed: String, Codable, Equatable, Hashable, CaseIterable, Send
 
 public enum Decision: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
     case allow
+    /// Go ahead if the user has asked for exactly this, and ask them otherwise.
+    case automatic
     case confirm
     case deny
 }
@@ -209,6 +211,7 @@ public struct Privacy: Codable, Equatable, Hashable, Sendable {
 
 public struct Safety: Codable, Equatable, Hashable, Sendable {
     public var communicate: Decision
+    public var agree: Decision
     public var delete: Decision
     public var purchase: Decision
     public var credential: Decision
@@ -217,7 +220,8 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
     public var confirmUnknownTargets: Bool
 
     public init(
-        communicate: Decision = .confirm,
+        communicate: Decision = .automatic,
+        agree: Decision = .automatic,
         delete: Decision = .confirm,
         purchase: Decision = .confirm,
         credential: Decision = .deny,
@@ -226,6 +230,7 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
         confirmUnknownTargets: Bool = false
     ) {
         self.communicate = communicate
+        self.agree = agree
         self.delete = delete
         self.purchase = purchase
         self.credential = credential
@@ -236,6 +241,7 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case communicate
+        case agree
         case delete
         case purchase
         case credential
@@ -248,6 +254,7 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
         let defaults = Safety()
         let container = try decoder.container(keyedBy: CodingKeys.self)
         communicate = try container.decodeIfPresent(Decision.self, forKey: .communicate) ?? defaults.communicate
+        agree = try container.decodeIfPresent(Decision.self, forKey: .agree) ?? defaults.agree
         delete = try container.decodeIfPresent(Decision.self, forKey: .delete) ?? defaults.delete
         purchase = try container.decodeIfPresent(Decision.self, forKey: .purchase) ?? defaults.purchase
         credential = try container.decodeIfPresent(Decision.self, forKey: .credential) ?? defaults.credential
@@ -263,6 +270,8 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
             return .allow
         case .communicate:
             return communicate
+        case .agree:
+            return agree
         case .delete:
             return delete
         case .purchase:

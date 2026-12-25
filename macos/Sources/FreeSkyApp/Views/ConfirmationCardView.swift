@@ -159,7 +159,7 @@ public struct ConfirmationCardView: View {
         switch risk {
         case .observe, .navigate, .edit:
             return Color.accentColor
-        case .communicate, .purchase:
+        case .communicate, .agree, .purchase:
             return palette.warning
         case .delete, .credential, .security, .privileged:
             return palette.danger
@@ -172,6 +172,8 @@ public struct ConfirmationCardView: View {
             return "info.circle.fill"
         case .communicate:
             return "paperplane.fill"
+        case .agree:
+            return "signature"
         case .purchase:
             return "creditcard.fill"
         case .delete:

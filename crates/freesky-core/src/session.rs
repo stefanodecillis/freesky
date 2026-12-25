@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Shared,
     agent::{Access, End, Report, Run, Start},
+    consent::Talk,
     gate::Closure,
     history::History,
     perception::Perception,
@@ -68,6 +69,7 @@ struct Session {
     state: SessionState,
     run: Option<Active>,
     history: Arc<tokio::sync::Mutex<History>>,
+    talk: Arc<Mutex<Talk>>,
     /// An instruction that arrived while the user was taking over.
     pending: Option<Start>,
     /// After a takeover the agent may continue by itself, after a pause it may not.
@@ -76,6 +78,8 @@ struct Session {
     capture_turn: Arc<tokio::sync::Mutex<()>>,
     voice: Option<Voice>,
     voice_turn: Arc<tokio::sync::Mutex<()>>,
+    /// The microphone is off only until the task has ended.
+    listen_again: bool,
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Msg>) {
@@ -88,12 +92,14 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         state: SessionState::Idle,
         run: None,
         history: Arc::default(),
+        talk: Arc::default(),
         pending: None,
         may_resume: false,
         perception: None,
         capture_turn: Arc::default(),
         voice: None,
         voice_turn: Arc::default(),
+        listen_again: false,
     };
     session.announce();
     loop {
@@ -204,7 +210,7 @@ impl Session {
         match command {
             Command::Activate => self.activate(),
             // The gate is closed and the session idle by now, see `CoreHandle::send`.
-            Command::Deactivate => self.history = Arc::default(),
+            Command::Deactivate => (self.history, self.talk) = (Arc::default(), Arc::default()),
             Command::Stop => self.shared.emergency_stop(),
             Command::Instruct { text } => {
                 self.allow_hand();
@@ -216,7 +222,10 @@ impl Session {
                 self.resume();
             }
             Command::Answer { id, approve } => self.answer(id, approve),
-            Command::SetMicrophone { on } => self.set_microphone(on),
+            Command::SetMicrophone { on } => {
+                self.listen_again = false;
+                self.set_microphone(on);
+            }
             Command::SetConfig { config } => self.set_config(*config).await,
             Command::SetKey { .. } if self.state == SessionState::Executing => self.refuse_while_working(),
             Command::SetKey { provider, key } => self.set_key(provider, key),
@@ -288,6 +297,7 @@ impl Session {
         self.shared.executor.forget_lines();
         self.pending = None;
         self.voice = None;
+        self.listen_again = false;
         if let Some(perception) = self.perception.take() {
             perception.stop();
         }
@@ -327,6 +337,8 @@ impl Session {
             shared: self.shared.clone(),
             id,
             history: self.history.clone(),
+            talk: self.talk.clone(),
+            checked: Mutex::default(),
             perception,
             cancel: cancel.clone(),
             access: Mutex::new(Access::Open(ticket)),
@@ -467,6 +479,9 @@ impl Session {
         self.shared.gate.close();
         self.may_resume = false;
         self.set_state(next);
+        if std::mem::take(&mut self.listen_again) {
+            self.set_microphone(true);
+        }
     }
 
     fn tell_voice(&self, note: Note) {
@@ -478,10 +493,10 @@ impl Session {
     fn heard(&mut self, heard: Heard) {
         match heard {
             Heard::Speech(text) => {
-                // Nobody decides here what is meant for us: a voice model would. So it is one
-                // request each time the microphone is switched on, and what is said or heard while
-                // the agent works does not become another.
+                // Nobody decides here what is meant for us: a voice model would. So what is said or
+                // heard while the agent works does not become another request.
                 self.set_microphone(false);
+                self.listen_again = true;
                 self.instruct(text);
             }
             Heard::Call { call, instruction } => {
@@ -526,6 +541,10 @@ impl Session {
         if self.state == SessionState::Idle {
             let hint = "Open FreeSky first, then turn the microphone on.";
             return self.shared.events.problem(("FreeSky is not active.".into(), Some(hint.into())));
+        }
+        // The voice model has its turn again once it has rested, but not in the middle of a sentence.
+        if self.voice.as_ref().is_some_and(|voice| !voice.microphone_on()) && self.shared.voice_has_rested() {
+            self.voice = None;
         }
         if self.voice.is_none() {
             let config = self.shared.config();

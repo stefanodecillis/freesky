@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared,
+    consent::{self, Talk, as_typed, consequence, on_one_line, readable},
     executor::{self, OWN_WINDOW},
     gate::{Closure, Ticket},
     history::History,
@@ -97,6 +98,9 @@ pub(crate) struct Run {
     pub shared: Arc<Shared>,
     pub id: u64,
     pub history: Arc<tokio::sync::Mutex<History>>,
+    pub talk: Arc<Mutex<Talk>>,
+    /// Tokens spent on finding out whether the user has to be asked.
+    pub checked: Mutex<Usage>,
     pub perception: Arc<Perception>,
     pub cancel: CancellationToken,
     pub access: Mutex<Access>,
@@ -149,6 +153,10 @@ struct Acted {
 impl Run {
     pub async fn run(self, start: Start) {
         let end = self.work(start).await;
+        match &end {
+            End::Finished { summary: text, .. } | End::Asked(text) => self.talk.lock().unwrap().freesky(text),
+            End::Failed { .. } | End::Cancelled => {}
+        }
         self.report(Report::End(end));
     }
 
@@ -164,6 +172,7 @@ impl Run {
                 (history.steps, history.usage) = (0, Usage::default());
                 // Without it, a model takes the news of today for those of yesterday.
                 let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M");
+                self.talk.lock().unwrap().user(&text);
                 history.tell(format!("[It is {now}.]\nThe user says: {text}"));
             }
             Start::Resume => history.tell(
@@ -227,6 +236,7 @@ impl Run {
                 self.act_on(calls, &screens, asked.space, &halt)
             );
             add(&mut history.usage, reply.usage);
+            add(&mut history.usage, std::mem::take(&mut *self.checked.lock().unwrap()));
             let answered = !(reply.calls.is_empty() && reply.text.is_empty());
             let waiting = reply.calls.is_empty();
             let text = reply.text.clone();
@@ -315,9 +325,9 @@ impl Run {
         let window = timeout(Duration::from_millis(150), self.shared.platform.active_window()).await.ok().flatten();
         // Even the title of an excluded application stays here.
         let excluded = &self.shared.config().privacy.excluded_apps;
-        let window = window
-            .filter(|w| !safety::is_excluded(w, excluded))
-            .map_or(String::new(), |w| format!(" Active window: {:?} of {:?}.", w.title, safety::app(&w)));
+        let window = window.filter(|w| !safety::is_excluded(w, excluded)).map_or(String::new(), |w| {
+            format!(" Active window: \"{}\" of \"{}\".", readable(&w.title), readable(safety::app(&w)))
+        });
         let when = if after { "after your last reply" } else { "now" };
         let mut parts = vec![Part::Text(format!("[The screen {when}.{window}]"))];
         for (n, screen) in screens.iter().enumerate() {
@@ -586,7 +596,7 @@ impl Run {
         let detail = seen.target.as_ref().map_or("Done.".into(), |name| format!("Done, on {name}."));
         // A Tab or Enter inside a text moves on, so what follows is judged where it will land.
         let pieces = pieces(action);
-        let mut place = seen.now.clone();
+        let (mut place, mut risk) = (seen.now.clone(), seen.risk);
         for (n, piece) in pieces.iter().enumerate() {
             let so_far = |(outcome, to_model): (ActionOutcome, String)| {
                 let to_model = match &outcome {
@@ -604,13 +614,16 @@ impl Run {
                     return so_far((ActionOutcome::Failed { message }, to_model));
                 }
                 match self.judge(piece, None, None, Some(&seen), halt).await {
-                    Ok(seen) => place = seen.now,
+                    Ok(seen) => (place, risk) = (seen.now, seen.risk),
                     Err(verdict) => return so_far(verdict.outcome(acted)),
                 }
             }
             let outcome = self.perform(piece.clone(), screens, acted).await;
             if outcome != ActionOutcome::Done {
                 return if n > 0 { so_far((outcome, String::new())) } else { (outcome, String::new()) };
+            }
+            if risk != Risk::Credential {
+                self.note_typing(piece, &place);
             }
         }
         (ActionOutcome::Done, detail)
@@ -692,8 +705,7 @@ impl Run {
         let config = self.shared.config();
         let own = safety::assess(action, why, &now);
         let (risk, decision) = safety::decide(&config.safety, own, declared);
-        let named =
-            |e: &Element| (!e.name.trim().is_empty()).then(|| format!("{} {:?}", e.role.replace('_', " "), e.name));
+        let named = |e: &Element| label(e).map(|name| format!("{} {name}", e.role.replace('_', " ")));
         let target = now.target.as_ref().and_then(named);
         let seen = |asked, now: Situation| {
             // Only what is carried out changes the line.
@@ -715,16 +727,22 @@ impl Run {
                     ),
                 });
             }
-            Decision::Confirm => {}
+            Decision::Confirm | Decision::Automatic => {}
         }
         if covered.is_some_and(|seen| seen.covers(risk, own.unseen_command, &now)) {
             return seen(true, now);
         }
-        let focused = now.focused.as_ref().and_then(named);
-        let what = question(action, risk, &now, target.as_deref(), focused.as_deref());
+        let what = {
+            let talk = self.talk.lock().unwrap();
+            question(action, risk, &now, talk.typed_there(app_id(&now), now.focused.as_ref()))
+        };
         // Only something that can be told apart may be asked about just once.
         let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
-        let known = if typing { focused.is_some() && !own.unseen_command } else { target.is_some() };
+        let known = if typing {
+            now.focused.as_ref().and_then(label).is_some() && !own.unseen_command
+        } else {
+            target.is_some()
+        };
         let key = known.then(|| format!("{what}{:?}", title(&now)));
         if key.as_ref().is_some_and(|key| self.use_grant(key, risk)) {
             return seen(true, now);
@@ -741,9 +759,15 @@ impl Run {
             message.push_str(&format!("\n{}", consequence(risk)));
         }
         if let Some(why) = why {
-            message.push_str(&format!("\nThe agent's reason: \"{}\"", shortened(why, 200)));
+            message.push_str(&format!("\nThe agent says: {}", on_one_line(why, 200)));
         }
-        self.confirm(message, risk, halt).await?;
+        // Nobody can tell what a command does that nobody has seen.
+        let spared = decision == Decision::Automatic
+            && !own.unseen_command
+            && self.is_asked_for(&what, risk, &now, why, halt).await?;
+        if !spared {
+            self.confirm(message, risk, halt).await?;
+        }
         // The screen went on living while the user was deciding, and our own window has to
         // give the keyboard back first.
         let answered = Instant::now();
@@ -758,6 +782,41 @@ impl Run {
             }
             sleep(FOCUS_POLL).await;
         }
+    }
+
+    /// Whether the user's own words ask for this already.
+    async fn is_asked_for(
+        &self,
+        what: &str,
+        risk: Risk,
+        now: &Situation,
+        why: Option<&str>,
+        halt: &CancellationToken,
+    ) -> Result<bool, Verdict> {
+        let window = now.window.as_ref().map_or("", |w| &w.title);
+        let question = self.talk.lock().unwrap().question(what, risk, window, why);
+        let mut usage = Usage::default();
+        let config = self.shared.config();
+        let answer = async {
+            let Ok(model) = self.shared.vision_model(&config.agent).await else { return false };
+            consent::is_asked_for(model.as_ref(), question, halt.child_token(), &mut usage).await
+        };
+        let answer = tokio::select! {
+            biased;
+            () = halt.cancelled() => Err(Verdict::Interrupted),
+            answer = answer => Ok(answer),
+        };
+        add(&mut self.checked.lock().unwrap(), usage);
+        answer
+    }
+
+    fn note_typing(&self, piece: &Action, place: &Situation) {
+        let text = match piece {
+            Action::Type { text } => text.as_str(),
+            Action::Keypress { keys } if keys.iter().any(|key| key == "enter") => "\n",
+            _ => return,
+        };
+        self.talk.lock().unwrap().typed(app_id(place), place.focused.as_ref(), text);
     }
 
     fn permitted(&self, action: &Action, now: &Situation) -> Result<(), Verdict> {
@@ -970,36 +1029,45 @@ fn title(now: &Situation) -> Option<String> {
     Some(title.chars().filter(|c| !c.is_ascii_digit()).collect())
 }
 
-fn question(action: &Action, risk: Risk, now: &Situation, target: Option<&str>, focused: Option<&str>) -> String {
-    let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", safety::app(w)));
-    let target = target.unwrap_or("something without a name");
-    let into = |word: &str| focused.map_or(String::new(), |field| format!(" {word} {field}"));
+fn app_id(now: &Situation) -> &str {
+    now.window.as_ref().map_or("", |w| &w.app_id)
+}
+
+fn label(element: &Element) -> Option<String> {
+    Some(readable(&element.name)).filter(|name| !name.is_empty()).map(|name| format!("\"{name}\""))
+}
+
+/// `typed`: what we have written into the field with the focus and not sent yet.
+fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>) -> String {
+    let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", readable(safety::app(w))));
+    let named = |e: &Option<Element>| e.as_ref().and_then(label);
+    let target = named(&now.target).unwrap_or("something without a name".into());
+    let into = |word: &str| named(&now.focused).map_or(String::new(), |field| format!(" {word} {field}"));
+    let quoted = |text: &str| format!("\"{}\"", shortened(&as_typed(text), 400));
+    let line = now.line.text.trim();
+    // Enter on a button presses it, and in a shell it runs something.
+    let sends = risk == Risk::Communicate && line.is_empty() && now.focused.as_ref().is_none_or(safety::is_field);
     let what = match action {
         // The secret itself does not belong in a dialog.
         Action::Type { .. } if risk == Risk::Credential => format!("type a secret{}", into("into")),
-        Action::Type { text } => format!("type \"{}\"{}", shortened(text, 400), into("into")),
-        Action::Keypress { keys } if !now.line.text.trim().is_empty() && keys.iter().any(|key| key == "enter") => {
-            format!("run \"{}\"", shortened(now.line.text.trim(), 400))
+        Action::Type { text } if sends && !text.trim().is_empty() => {
+            format!("send {}", quoted(&format!("{}{text}", typed.unwrap_or_default())))
         }
+        Action::Type { text } => format!("type {}{}", quoted(text), into("into")),
+        Action::Keypress { keys } if !line.is_empty() && keys.iter().any(|key| key == "enter") => {
+            format!("run {}", quoted(line))
+        }
+        Action::Keypress { .. } if sends => match (typed, named(&now.focused)) {
+            (Some(typed), _) => format!("send {}", quoted(typed)),
+            (None, Some(field)) => format!("send what is written in {field}"),
+            (None, None) => "send what is written there".into(),
+        },
         Action::Keypress { keys } => format!("press {}{}", keys.join("+"), into("on")),
         Action::Click { .. } => format!("click {target}"),
         Action::Drag { .. } => format!("drag {target}"),
         other => summary(other, None),
     };
     format!("FreeSky wants to {what}{place}.")
-}
-
-fn consequence(risk: Risk) -> &'static str {
-    match risk {
-        Risk::Observe | Risk::Navigate => "This looks harmless.",
-        Risk::Edit => "This changes something.",
-        Risk::Communicate => "This may send something to someone else.",
-        Risk::Delete => "This may delete something for good.",
-        Risk::Purchase => "This may spend money.",
-        Risk::Credential => "This handles a password or another secret.",
-        Risk::Security => "This may weaken the computer's security.",
-        Risk::Privileged => "This runs something as an administrator.",
-    }
 }
 
 fn summary(action: &Action, why: Option<&str>) -> String {

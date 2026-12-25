@@ -34,6 +34,17 @@ struct SafetySettingsView: View {
                     Divider().overlay(palette.separator)
 
                     safetyRow(
+                        title: Strings.Settings.Safety.agreeTitle,
+                        detail: Strings.Settings.Safety.agreeDetail,
+                        selection: Binding(
+                            get: { viewModel.config.safety.agree },
+                            set: { next in viewModel.updateConfig { $0.safety.agree = next } }
+                        ),
+                        palette: palette
+                    )
+                    Divider().overlay(palette.separator)
+
+                    safetyRow(
                         title: Strings.Settings.Safety.deleteTitle,
                         detail: Strings.Settings.Safety.deleteDetail,
                         selection: Binding(
@@ -130,13 +141,14 @@ struct SafetySettingsView: View {
             AdaptiveSegmentedControl(
                 options: [
                     (Decision.allow, Strings.Settings.Safety.allow),
+                    (Decision.automatic, Strings.Settings.Safety.automatic),
                     (Decision.confirm, Strings.Settings.Safety.confirm),
                     (Decision.deny, Strings.Settings.Safety.deny),
                 ],
                 selection: selection,
                 accessibilityLabel: title
             )
-            .frame(width: 174)
+            .frame(width: 252)
         }
     }
 }

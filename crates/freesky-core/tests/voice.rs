@@ -335,6 +335,22 @@ async fn a_transcriber_stands_in_while_the_voice_model_is_used_up() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_voice_model_comes_back_without_a_new_session() {
+    let mut rig = Rig::with(both(), [vec![finish()]]);
+    rig.models.used_up_secs.store(3600, SeqCst);
+    rig.models.transcripts.lock().unwrap().push_back("open the mail");
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    sleep(Duration::from_secs(3700)).await;
+    rig.models.used_up_secs.store(0, SeqCst);
+    let asked = rig.models.setups.lock().unwrap().len();
+    speak(&rig).await;
+    rig.until("the instruction", instruction("open the mail")).await;
+    rig.until("the end", |e| matches!(e, Event::TaskFinished { .. }).then_some(())).await;
+    rig.eventually("a second conversation", |r| r.models.setups.lock().unwrap().len() == asked + 1).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_limit_reached_in_the_middle_of_a_conversation_does_not_end_it() {
     let rig = Rig::with(both(), [vec![Say::Hang]]);
     rig.models.transcripts.lock().unwrap().push_back("open the mail");
@@ -370,6 +386,29 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     rig.state(SessionState::Idle).await;
     rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
     assert!(rig.requests() <= 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_listens_again_when_the_task_has_ended() {
+    let mut rig = Rig::with(speech_config(false), [vec![finish()], vec![finish()], vec![Say::Pause(10_000), finish()]]);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "close it", "open it"]);
+    let on = |r: &Rig| r.audio.microphone.lock().unwrap().is_some();
+    rig.core.send(Command::Activate);
+    for request in ["open the mail", "close it"] {
+        rig.eventually("the microphone", on).await;
+        speak(&rig).await;
+        rig.until("the instruction", instruction(request)).await;
+        rig.until("the end", |e| matches!(e, Event::TaskFinished { .. }).then_some(())).await;
+    }
+    rig.eventually("the microphone", on).await;
+
+    // Unless the user has switched it off.
+    speak(&rig).await;
+    rig.until("the instruction", instruction("open it")).await;
+    rig.core.send(Command::SetMicrophone { on: false });
+    rig.until("the end", |e| matches!(e, Event::TaskFinished { .. }).then_some(())).await;
+    sleep(Duration::from_secs(5)).await;
+    assert!(!on(&rig));
 }
 
 /// The first part is still being written down when the user goes on.

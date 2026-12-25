@@ -30,7 +30,7 @@ const SETTINGS_HEIGHT: i32 = 580;
 
 const RESUME_OPTIONS: &[Option<u32>] = &[None, Some(1), Some(2), Some(3), Some(5), Some(10)];
 const API_STYLES: &[ApiStyle] = &[ApiStyle::OpenaiChat, ApiStyle::Openai, ApiStyle::Anthropic, ApiStyle::Gemini];
-const DECISIONS: &[Decision] = &[Decision::Deny, Decision::Confirm, Decision::Allow];
+const DECISIONS: &[Decision] = &[Decision::Deny, Decision::Confirm, Decision::Automatic, Decision::Allow];
 
 pub struct SettingsCallbacks {
     pub on_config_changed: Box<dyn Fn(Config)>,
@@ -87,6 +87,7 @@ pub struct SettingsWindow {
 
     // Safety page
     safety_communicate: libadwaita::ComboRow,
+    safety_agree: libadwaita::ComboRow,
     safety_delete: libadwaita::ComboRow,
     safety_purchase: libadwaita::ComboRow,
     safety_credential: libadwaita::ComboRow,
@@ -137,6 +138,7 @@ impl SettingsWindow {
         let (
             safety_page,
             safety_communicate,
+            safety_agree,
             safety_delete,
             safety_purchase,
             safety_credential,
@@ -286,6 +288,7 @@ impl SettingsWindow {
             memory_status_label,
             times_forgotten: Cell::new(0),
             safety_communicate,
+            safety_agree,
             safety_delete,
             safety_purchase,
             safety_credential,
@@ -374,6 +377,7 @@ impl SettingsWindow {
 
         // Safety
         self.safety_communicate.set_selected(decision_index(state.config.safety.communicate));
+        self.safety_agree.set_selected(decision_index(state.config.safety.agree));
         self.safety_delete.set_selected(decision_index(state.config.safety.delete));
         self.safety_purchase.set_selected(decision_index(state.config.safety.purchase));
         self.safety_credential.set_selected(decision_index(state.config.safety.credential));
@@ -1269,15 +1273,21 @@ fn build_safety_page(
     libadwaita::ComboRow,
     libadwaita::ComboRow,
     libadwaita::ComboRow,
+    libadwaita::ComboRow,
     libadwaita::SwitchRow,
 ) {
     let page = libadwaita::PreferencesPage::new();
 
-    // One-line explanation of Deny / Ask / Allow
+    // One line about each decision
     let legend_group = libadwaita::PreferencesGroup::builder().title(strings::SAFETY_LEGEND_GROUP).build();
     let legend_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
     legend_box.add_css_class("freesky-legend-box");
-    for line in [strings::SAFETY_LEGEND_DENY, strings::SAFETY_LEGEND_ASK, strings::SAFETY_LEGEND_ALLOW] {
+    for line in [
+        strings::SAFETY_LEGEND_DENY,
+        strings::SAFETY_LEGEND_ASK,
+        strings::SAFETY_LEGEND_AUTOMATIC,
+        strings::SAFETY_LEGEND_ALLOW,
+    ] {
         let lbl = gtk4::Label::new(Some(line));
         lbl.set_xalign(0.0);
         lbl.set_wrap(true);
@@ -1309,6 +1319,7 @@ fn build_safety_page(
     };
 
     let communicate = make_row(strings::SAFETY_COMMUNICATE, |c, d| c.safety.communicate = d);
+    let agree = make_row(strings::SAFETY_AGREE, |c, d| c.safety.agree = d);
     let delete = make_row(strings::SAFETY_DELETE, |c, d| c.safety.delete = d);
     let purchase = make_row(strings::SAFETY_PURCHASE, |c, d| c.safety.purchase = d);
     let credential = make_row(strings::SAFETY_CREDENTIAL, |c, d| c.safety.credential = d);
@@ -1335,7 +1346,7 @@ fn build_safety_page(
     group.add(&confirm_unknown_row);
 
     page.add(&group);
-    (page, communicate, delete, purchase, credential, security, privileged, confirm_unknown_row)
+    (page, communicate, agree, delete, purchase, credential, security, privileged, confirm_unknown_row)
 }
 
 fn build_shortcuts_page(

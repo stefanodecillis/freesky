@@ -5,6 +5,7 @@
 
 mod agent;
 mod commands;
+mod consent;
 mod executor;
 mod gate;
 mod history;
@@ -139,6 +140,11 @@ struct Shared {
 }
 
 impl Shared {
+    /// True once, when the time is over for which a transcriber stands in.
+    fn voice_has_rested(&self) -> bool {
+        self.voice_rests.lock().unwrap().take_if(|(_, until)| *until <= Instant::now()).is_some()
+    }
+
     fn new(parts: Parts, events: mpsc::UnboundedSender<Event>, inbox: mpsc::WeakUnboundedSender<Msg>) -> Self {
         let events = Events(Arc::new(EventsInner {
             sender: events,

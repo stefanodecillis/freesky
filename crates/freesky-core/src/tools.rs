@@ -25,11 +25,12 @@ pub(crate) enum Step {
     },
 }
 
-const RISKS: [(&str, Risk); 9] = [
+const RISKS: [(&str, Risk); 10] = [
     ("observe", Risk::Observe),
     ("navigate", Risk::Navigate),
     ("edit", Risk::Edit),
     ("communicate", Risk::Communicate),
+    ("agree", Risk::Agree),
     ("delete", Risk::Delete),
     ("purchase", Risk::Purchase),
     ("credential", Risk::Credential),
@@ -53,7 +54,8 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
             properties.insert("why".into(), text("The purpose, in a few words"));
             let names: Vec<_> = RISKS.iter().map(|(name, _)| *name).collect();
             let what = "Leave out for ordinary clicks, typing and saving. communicate: sends or publishes something to \
-                        other people. delete: destroys something for good. purchase: spends money. credential: enters or \
+                        other people. agree: accepts terms, a contract, consent or tracking, signs, or declares something \
+                        in the user's name; other checkboxes do not count. delete: destroys something for good. purchase: spends money. credential: enters or \
                         shows a secret. security: changes a security setting. privileged: acts as administrator";
             properties.insert("risk".into(), json!({"type": "string", "enum": names, "description": what}));
         }
@@ -394,8 +396,8 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
          - Click a field before typing into it, unless it is already focused.\n\
          - The user's words may come from speech recognition. If a name makes no sense, take what sounds like it and is there: \
          open_app names similar applications.\n\
-         - Set risk when an action sends, deletes, buys, or handles a secret or a security setting. FreeSky then asks the \
-         user; do not ask as well. Never try to get around a refusal.\n\
+         - Set risk when an action sends, agrees to something, deletes, buys, or handles a secret or a security setting. \
+         FreeSky then asks the user if that is needed; do not ask as well. Never try to get around a refusal.\n\
          - Never touch FreeSky's own windows.\n\
          {keys}\
          - Write to the user briefly, in their language. Say nothing when the action speaks for itself.\n\

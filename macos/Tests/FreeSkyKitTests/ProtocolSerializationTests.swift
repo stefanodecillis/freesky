@@ -226,7 +226,9 @@ final class ProtocolSerializationTests: XCTestCase {
         XCTAssertEqual(max(Risk.delete, Risk.observe), .delete)
 
         let safety = Safety()
-        for risk in [Risk.communicate, .delete, .purchase, .credential, .security, .privileged] {
+        XCTAssertEqual(safety.decide(.communicate), .automatic)
+        XCTAssertEqual(safety.decide(.agree), .automatic)
+        for risk in [Risk.communicate, .agree, .delete, .purchase, .credential, .security, .privileged] {
             XCTAssertNotEqual(safety.decide(risk), .allow)
         }
         XCTAssertEqual(safety.decide(.observe), .allow)

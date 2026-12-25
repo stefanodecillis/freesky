@@ -105,6 +105,15 @@ from the control's accessible name, the active application, the keys and the tex
 and uses whichever is more severe. A model can raise a risk, never lower it. (One claim
 is ignored: that a control named plainly "Save" sends something.)
 
+The settings say for each kind of step whether it is allowed, asked about, blocked, or
+"automatic", which is what sending and agreeing start with. Automatic means: if the user
+has asked for exactly this step, asking again adds nothing. The agent does not decide that,
+because it has read the screen and a page may have talked it into something. A second,
+short request goes to the same model with the user's own words, the step as the core sees
+it, and what the agent has typed, but no picture. Only a plain "GO" spares the question.
+Anything else, an error or ten seconds without an answer means that the user is asked
+(`consent.rs`). A checkbox counts as agreeing only if it says so ("I accept the terms").
+
 While a confirmation is open the gate is closed, and FreeSky's own windows are
 never valid targets, so the agent cannot approve itself.
 

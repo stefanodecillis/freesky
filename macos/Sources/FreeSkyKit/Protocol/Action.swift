@@ -165,6 +165,7 @@ public enum Risk: String, Codable, Equatable, Hashable, Comparable, CaseIterable
     case navigate
     case edit
     case communicate
+    case agree
     case delete
     case purchase
     case credential
@@ -177,11 +178,12 @@ public enum Risk: String, Codable, Equatable, Hashable, Comparable, CaseIterable
         case .navigate: return 1
         case .edit: return 2
         case .communicate: return 3
-        case .delete: return 4
-        case .purchase: return 5
-        case .credential: return 6
-        case .security: return 7
-        case .privileged: return 8
+        case .agree: return 4
+        case .delete: return 5
+        case .purchase: return 6
+        case .credential: return 7
+        case .security: return 8
+        case .privileged: return 9
         }
     }
 

@@ -7,7 +7,7 @@ use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 use common::*;
 use freesky_api::{
     Action, Command, Event, Point, Rect, SessionState,
-    model::{CoordinateSpace, ModelError, Turn},
+    model::{CoordinateSpace, ModelError, Part, Turn},
     platform::{HumanActivity, WindowInfo},
     protocol::ActionOutcome,
 };
@@ -224,7 +224,7 @@ async fn an_approved_step_is_carried_out() {
     rig.desktop.under_pointer("button", "Send");
     rig.begin("send it");
     let (id, message) = rig.confirmation().await;
-    for part in ["button \"Send\"", "org.example.Editor", "The agent's reason: \"Send the mail\""] {
+    for part in ["click \"Send\"", "org.example.Editor", "The agent says: Send the mail"] {
         assert!(message.contains(part), "{message}");
     }
     rig.state(SessionState::AwaitingConfirmation).await;
@@ -242,6 +242,79 @@ async fn an_approved_step_is_carried_out() {
     rig.finished().await;
     assert_eq!(rig.desktop.clicks().len(), 1);
     assert!(!rig.seen.contains(&Event::State { state: SessionState::HumanControl }));
+}
+
+/// In a chat, with "Automatic" as the policy. The other model answers `verdict`.
+fn chat(verdict: &'static str, script: Vec<Vec<Say>>) -> Rig {
+    let mut config = common::config();
+    config.safety.communicate = freesky_api::config::Decision::Automatic;
+    let rig = Rig::with(config, script);
+    *rig.models.verdict.lock().unwrap() = verdict;
+    *rig.desktop.window.lock().unwrap() = Some(window("net.whatsapp.WhatsApp"));
+    rig.desktop.focus("text_area", "\u{200e}Compose message");
+    rig
+}
+
+fn questions(rig: &Rig) -> usize {
+    rig.seen.iter().filter(|e| matches!(e, Event::ConfirmationNeeded { .. })).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_user_has_asked_for_is_not_asked_again() {
+    let send = Say::Call("press_keys", json!({"keys": ["enter"], "why": "Send it to Ada"}));
+    let mut rig = chat("GO", vec![vec![type_text("I love you ❤️")], vec![send], vec![finish()]]);
+    rig.begin("write Ada that I love her");
+    rig.finished().await;
+    assert_eq!((questions(&rig), rig.desktop.typed().as_str()), (0, "I love you ❤️"));
+    // It has not seen the screen, only what the user said and the facts.
+    let checks = rig.models.checks.lock().unwrap();
+    assert_eq!(checks.len(), 1);
+    assert!(checks[0].tools.is_empty() && checks[0].turns.len() == 1);
+    let Turn::User(parts) = &checks[0].turns[0] else { panic!("{:?}", checks[0].turns) };
+    let [Part::Text(asked)] = &parts[..] else { panic!("{parts:?}") };
+    for part in [
+        "User: write Ada that I love her",
+        "wants to send \"I love you ❤️\" in",
+        "- \"I love you ❤️\" into \"Compose message\"",
+        "Send it to Ada",
+    ] {
+        assert!(asked.contains(part), "{part} is not in {asked}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_user_has_not_asked_for_is_asked() {
+    for verdict in ["ASK", "", "I think GO is fine"] {
+        let mut rig = chat(verdict, vec![vec![type_text("hello\n")], vec![finish()]]);
+        rig.begin("read me the last message");
+        let (id, message) = rig.confirmation().await;
+        assert!(message.starts_with("FreeSky wants to send \"hello\" in "), "{message}");
+        assert!(rig.desktop.inputs().is_empty(), "{verdict}");
+        rig.core.send(Command::Answer { id, approve: true });
+        rig.finished().await;
+        assert_eq!(questions(&rig), 1, "one text is one question");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_does_not_wait_for_the_check() {
+    let mut rig = chat("GO", vec![vec![type_text("hello\n")]]);
+    rig.begin("say hello");
+    rig.eventually("the check", |r| !r.models.checks.lock().unwrap().is_empty()).await;
+    rig.core.send(Command::Stop);
+    rig.state(SessionState::Idle).await;
+    sleep(Duration::from_secs(10)).await;
+    assert!(rig.desktop.inputs().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_go_is_for_the_place_it_was_given_for() {
+    let mut rig = chat("GO", vec![vec![type_text("hello\n")], vec![finish()]]);
+    rig.begin("say hello to Ada");
+    rig.eventually("the check", |r| !r.models.checks.lock().unwrap().is_empty()).await;
+    rig.desktop.focus("text_area", "Message everyone");
+    rig.finished().await;
+    assert!(rig.desktop.inputs().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -291,7 +364,7 @@ async fn approval_is_for_what_was_shown() {
     assert!(rig.desktop.inputs().is_empty());
     // Someone else is asked about again.
     let (id, message) = rig.confirmation().await;
-    assert!(message.contains("press enter on text area \"Message everyone\""), "{message}");
+    assert!(message.contains("send what is written in \"Message everyone\""), "{message}");
     rig.core.send(Command::Answer { id, approve: true });
     rig.finished().await;
     assert_eq!(rig.desktop.inputs().len(), 2);
@@ -1138,7 +1211,7 @@ async fn a_text_of_several_lines_is_asked_about_once() {
     rig.desktop.focus("text_area", "Message Ada");
     rig.begin("tell Ada");
     let (id, message) = rig.confirmation().await;
-    assert!(message.contains("one\ntwo"), "{message}");
+    assert!(message.contains("send \"one ⏎ two\""), "{message}");
     rig.core.send(Command::Answer { id, approve: true });
     rig.finished().await;
     assert_eq!(rig.desktop.typed(), "onetwo");

@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use freesky_api::{
     Command, Config, DisplayInfo, Event, Frame, PixelFormat, Point, Rect, SessionState,
     audio::AudioIo,
-    config::{ActionSpeed, ApiStyle, ModelRef, ModelSpeed, Provider},
+    config::{ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
     model::*,
     platform::*,
 };
@@ -353,6 +353,9 @@ pub struct Models {
     /// One entry per request. When it runs out, the model finishes.
     pub script: Mutex<VecDeque<Vec<Say>>>,
     pub requests: Mutex<Vec<ModelRequest>>,
+    /// The questions whether the user has asked for a step, and the answer to all of them.
+    pub checks: Mutex<Vec<ModelRequest>>,
+    pub verdict: Mutex<&'static str>,
     pub keys: Mutex<Vec<Option<String>>>,
     pub cancelled: Arc<AtomicU32>,
     pub transcripts: Mutex<VecDeque<&'static str>>,
@@ -394,8 +397,13 @@ impl VisionModel for Handle {
         1000
     }
     async fn stream(&self, request: ModelRequest, _: CancellationToken) -> Result<ModelStream, ModelError> {
-        self.0.requests.lock().unwrap().push(request);
-        let script = self.0.script.lock().unwrap().pop_front().unwrap_or_else(|| vec![finish()]);
+        let script = if request.system.contains("GO or ASK") {
+            self.0.checks.lock().unwrap().push(request);
+            vec![Say::Pause(1000), Say::Text(*self.0.verdict.lock().unwrap())]
+        } else {
+            self.0.requests.lock().unwrap().push(request);
+            self.0.script.lock().unwrap().pop_front().unwrap_or_else(|| vec![finish()])
+        };
         let models = self.0.clone();
         let guard = CountOnDrop(models.cancelled.clone(), false);
         let state = (VecDeque::from(script), models, guard);
@@ -514,6 +522,8 @@ pub fn config() -> Config {
     });
     config.agent = ModelRef { provider: "mock".into(), model: "eyes".into(), coordinates: None };
     config.control.action_speed = ActionSpeed::Fast;
+    // Most tests are about the question itself.
+    config.safety.communicate = Decision::Confirm;
     config
 }
 

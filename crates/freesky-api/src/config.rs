@@ -151,6 +151,8 @@ impl Default for Privacy {
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     Allow,
+    /// Go ahead if the user has asked for exactly this, and ask them otherwise.
+    Automatic,
     Confirm,
     Deny,
 }
@@ -159,6 +161,7 @@ pub enum Decision {
 #[serde(default)]
 pub struct Safety {
     pub communicate: Decision,
+    pub agree: Decision,
     pub delete: Decision,
     pub purchase: Decision,
     pub credential: Decision,
@@ -171,7 +174,8 @@ pub struct Safety {
 impl Default for Safety {
     fn default() -> Self {
         Self {
-            communicate: Decision::Confirm,
+            communicate: Decision::Automatic,
+            agree: Decision::Automatic,
             delete: Decision::Confirm,
             purchase: Decision::Confirm,
             credential: Decision::Deny,
@@ -187,6 +191,7 @@ impl Safety {
         match risk {
             Risk::Observe | Risk::Navigate | Risk::Edit => Decision::Allow,
             Risk::Communicate => self.communicate,
+            Risk::Agree => self.agree,
             Risk::Delete => self.delete,
             Risk::Purchase => self.purchase,
             Risk::Credential => self.credential,
