@@ -90,7 +90,13 @@ fn directory() -> CString {
     static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
     let base = DIR.get_or_init(|| tempfile::tempdir().unwrap()).path();
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    CString::new(base.join(NEXT.fetch_add(1, SeqCst).to_string()).to_str().unwrap()).unwrap()
+    let directory = base.join(NEXT.fetch_add(1, SeqCst).to_string());
+    std::fs::create_dir(&directory).unwrap();
+    // A model that nobody has to answer for: the screen is looked at before the first request.
+    let config = "[agent]\nprovider = \"none\"\nmodel = \"none\"\n[[providers]]\nid = \"none\"\nstyle = \"openai\"\n\
+                  base_url = \"http://127.0.0.1:9/v1\"\nkeyless = true\n";
+    std::fs::write(directory.join("config.toml"), config).unwrap();
+    CString::new(directory.to_str().unwrap()).unwrap()
 }
 
 fn begin() -> (&'static Shell, *mut FreeSky) {
@@ -118,6 +124,8 @@ fn a_session_opens_stops_and_shuts_down() {
     let (shell, core) = begin();
     assert!(unsafe { freesky_send(core, c"{\"type\":\"activate\"}".as_ptr()) });
     eventually("listening", || saw(shell, r#""state":"listening""#));
+    assert!(!shell.capturing.load(SeqCst), "nobody needs a picture yet");
+    assert!(unsafe { freesky_send(core, c"{\"type\":\"instruct\",\"text\":\"go\"}".as_ptr()) });
     eventually("capture", || shell.capturing.load(SeqCst));
     let pixels = [0u8; 64 * 64 * 4];
     unsafe {
@@ -139,7 +147,10 @@ fn a_session_opens_stops_and_shuts_down() {
 #[test]
 fn shutting_down_in_the_middle_lets_go_of_the_screen() {
     let (shell, core) = begin();
-    unsafe { freesky_send(core, c"{\"type\":\"activate\"}".as_ptr()) };
+    unsafe {
+        freesky_send(core, c"{\"type\":\"activate\"}".as_ptr());
+        freesky_send(core, c"{\"type\":\"instruct\",\"text\":\"go\"}".as_ptr());
+    }
     eventually("capture", || shell.capturing.load(SeqCst));
     let begun = Instant::now();
     unsafe { freesky_shutdown(core) };

@@ -41,7 +41,7 @@ what arrived there. It runs inside the session scripts next to it:
       scripts/dev.sh --image kde tests/desktop/kde.sh tests/desktop/check.py displays
 
 Suites: `input`, `capture`, `takeover`, `displays`, `access`, `names`, `popups`, `apps`,
-`typing`, `still`, `lost` (portals only), `audio`, `services`. `FREESKY_TEST_LOAD=3` keeps
+`typing`, `still`, `pause`, `lost` (portals only), `audio`, `services`. `FREESKY_TEST_LOAD=3` keeps
 three processors busy meanwhile, `FREESKY_TEST_TRANSFORM=90` turns the display. Plasma and Hyprland need a GPU at
 `/dev/dri/renderD128`. A checkout that changes the Dockerfile should set
 `FREESKY_IMAGE=some-name`, or it replaces the images of every other checkout.

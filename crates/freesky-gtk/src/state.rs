@@ -503,10 +503,9 @@ impl ViewState {
         self.capturing_screen || self.capturing_mic
     }
 
-    /// Separate floating capture pill appears only when the panel is minimised,
-    /// keeping capture status and Stop reachable at all times.
+    /// While the bar is closed: that something is recorded, and a way to stop what still runs.
     pub fn show_floating_capture_pill(&self) -> bool {
-        self.is_capturing() && !self.panel_visible
+        (self.is_capturing() || self.is_task_active()) && !self.panel_visible
     }
 
     /// Capture indicator label (always accompanied by an icon; never colour alone).
@@ -515,7 +514,7 @@ impl ViewState {
             (true, true) => strings::CAPTURING_BOTH,
             (true, false) => strings::CAPTURING_SCREEN,
             (false, true) => strings::CAPTURING_MIC,
-            (false, false) => "",
+            (false, false) => strings::NOT_CAPTURING,
         }
     }
 

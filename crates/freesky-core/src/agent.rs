@@ -34,7 +34,7 @@ use crate::{
     executor::{self, OWN_WINDOW},
     gate::{Closure, Ticket},
     history::History,
-    perception::{self, NoScreen, Perception, Screen},
+    perception::{self, NoScreen, Perception, Screen, Watch},
     safety::{self, Situation},
     session::Msg,
     store::Trouble,
@@ -103,6 +103,8 @@ pub(crate) struct Run {
     /// Tokens spent on finding out whether the user has to be asked.
     pub checked: Mutex<Usage>,
     pub perception: Arc<Perception>,
+    /// The screen is recorded while there is one.
+    pub watching: Mutex<Option<Watch>>,
     pub cancel: CancellationToken,
     pub access: Mutex<Access>,
     /// Where a click was held back because something else had come there. The new picture shows
@@ -210,6 +212,7 @@ impl Run {
                     Err(end) => return end,
                 },
             };
+            self.look_away();
             let mut now = self.show(&screens, since.is_some()).await;
             let unchanged = before.as_ref().is_some_and(|(old, _)| !perception::differs(old, &screens));
             if let Some((_, inputs)) = &before
@@ -266,6 +269,7 @@ impl Run {
                 error => error,
             };
             if let Some(error) = error {
+                self.look_away();
                 self.suspend();
                 failures += 1;
                 silences = if reply.silent { silences + 1 } else { 0 };
@@ -295,7 +299,28 @@ impl Run {
         }
     }
 
+    fn watch(&self) {
+        self.watching.lock().unwrap().get_or_insert_with(|| self.perception.watch());
+    }
+
+    fn look_away(&self) {
+        *self.watching.lock().unwrap() = None;
+    }
+
+    /// Whether there is a picture of now from each of these displays.
+    async fn sees(&self, screens: &[Screen]) -> Result<(), ActionOutcome> {
+        self.watch();
+        let seen = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err(ActionOutcome::Cancelled),
+            seen = self.perception.is_current(screens) => seen,
+        };
+        let message = "The screen could not be seen just now, so nothing was done.";
+        if seen { Ok(()) } else { Err(ActionOutcome::Failed { message: message.into() }) }
+    }
+
     async fn look(&self, since: Option<(Instant, bool)>, max_edge: u32) -> Result<Vec<Screen>, End> {
+        self.watch();
         let mut told = false;
         loop {
             if let Some((since, after_input)) = since {
@@ -452,7 +477,7 @@ impl Run {
         halt: &CancellationToken,
     ) -> Acted {
         let mut acted = Acted::default();
-        while let Some(call) = calls.recv().await {
+        while let Some(call) = self.next_call(&mut calls, &acted).await {
             let result = if self.cancel.is_cancelled() {
                 Err("Not done: cancelled by the user.".to_string())
             } else if halt.is_cancelled() {
@@ -475,6 +500,18 @@ impl Run {
             acted.results.push(ToolResult { call_id: call.id, name: call.name, text, is_error });
         }
         acted
+    }
+
+    /// Looks away once the last input has had its effect, if the model is still writing.
+    async fn next_call(&self, calls: &mut mpsc::UnboundedReceiver<ToolCall>, acted: &Acted) -> Option<ToolCall> {
+        if let Some(since) = acted.input_at {
+            tokio::select! {
+                biased;
+                call = calls.recv() => return call,
+                () = self.perception.settle(since, true) => self.look_away(),
+            }
+        }
+        calls.recv().await
     }
 
     async fn step(
@@ -583,7 +620,12 @@ impl Run {
         }
 
         if !action.is_input() {
+            self.look_away();
             return (self.perform(action, screens, acted).await, "Done.".into());
+        }
+        // Only a picture of now tells whether the place is still the same.
+        if let Err(outcome) = self.sees(screens).await {
+            return (outcome, String::new());
         }
         if let Some(at) = self.has_moved(&action, screens, acted).await {
             *self.moved.lock().unwrap() = Some(at);
@@ -620,7 +662,11 @@ impl Run {
                     Err(verdict) => return so_far(verdict.outcome(acted)),
                 }
             }
-            let outcome = self.perform(piece.clone(), screens, acted).await;
+            // The picture of how it was before tells what the input has changed.
+            let outcome = match self.sees(screens).await {
+                Ok(()) => self.perform(piece.clone(), screens, acted).await,
+                Err(outcome) => outcome,
+            };
             if outcome != ActionOutcome::Done {
                 return if n > 0 { so_far((outcome, String::new())) } else { (outcome, String::new()) };
             }
@@ -763,6 +809,8 @@ impl Run {
         if let Some(why) = why {
             message.push_str(&format!("\nThe agent says: {}", on_one_line(why, 200)));
         }
+        // Neither the check nor the user needs a picture for the answer.
+        self.look_away();
         // Nobody can tell what a command does that nobody has seen.
         let spared = decision == Decision::Automatic
             && !own.unseen_command
@@ -770,6 +818,7 @@ impl Run {
         if !spared {
             self.confirm(message, risk, halt).await?;
         }
+        self.watch();
         // The screen went on living while the user was deciding, and our own window has to
         // give the keyboard back first.
         let answered = Instant::now();

@@ -1,4 +1,8 @@
 //! Watches the screen, decides when it has settled, and prepares it for a model.
+//!
+//! The screen is recorded only while somebody holds a [`Watch`]. The agent takes one when the
+//! model begins to ask for a step and lets go of it with the next picture in hand, so there is
+//! no recording while the model thinks, the user is asked, or nothing is going on at all.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -19,7 +23,7 @@ use freesky_api::{
     platform::{CaptureOptions, Platform, PlatformError},
 };
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::{Notify, mpsc, watch},
     task::spawn_blocking,
     time::{Instant, timeout, timeout_at},
 };
@@ -51,6 +55,8 @@ const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
 const MOST_CHANGES: usize = 64;
 const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(60);
 const OTHER_DISPLAYS_LIMIT: Duration = Duration::from_millis(300);
+/// The first picture after a pause. By then the user has long agreed to the recording.
+const CURRENT_FRAME_LIMIT: Duration = Duration::from_secs(3);
 const EXCLUSION_POLL: Duration = Duration::from_millis(150);
 const JPEG_QUALITY: u8 = 82;
 
@@ -85,16 +91,16 @@ pub(crate) enum NoScreen {
     Failed(PlatformError),
 }
 
-struct Seen {
-    frame: Frame,
-    motion: Motion,
-}
-
 /// How often each tile changed lately.
 #[derive(Default)]
 struct Motion(BTreeMap<usize, (u8, Instant)>);
 
 impl Motion {
+    /// While nobody looked no time has passed for it. A caret blinks on where it was.
+    fn skip(&mut self, pause: Duration) {
+        self.0.values_mut().for_each(|(_, at)| *at += pause);
+    }
+
     fn is_meaningful(&mut self, changed: &[usize], now: Instant) -> bool {
         self.0.retain(|_, (_, at)| now - *at < RESTLESS_MEMORY);
         let mut fresh = changed.len() > SMALL_AREA;
@@ -114,7 +120,11 @@ enum Status {
 }
 
 struct State {
-    seen: BTreeMap<DisplayId, Seen>,
+    /// Only from the present recording: what is older says nothing about now.
+    seen: BTreeMap<DisplayId, Frame>,
+    motion: BTreeMap<DisplayId, Motion>,
+    /// When the last recording ended.
+    paused: Option<Instant>,
     /// When something meaningful changed, the latest last.
     changes: VecDeque<Instant>,
     /// How long the last inputs took to show.
@@ -131,9 +141,26 @@ struct Inner {
     /// How many pictures in a row were taken without knowing which application was in front.
     unknown_in_front: AtomicU32,
     restart: Notify,
+    watchers: watch::Sender<Watchers>,
 }
 
-/// Capture runs until [`Perception::stop`], or until this is dropped.
+#[derive(Clone, Copy, Default)]
+struct Watchers {
+    count: usize,
+    /// Goes up whenever somebody watches again after nobody did.
+    period: u64,
+}
+
+/// The screen is recorded for as long as one of these exists.
+pub(crate) struct Watch(Arc<Inner>);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.watchers.send_modify(|watchers| watchers.count -= 1);
+    }
+}
+
+/// Ready to record until [`Perception::stop`], or until this is dropped.
 pub(crate) struct Perception {
     inner: Arc<Inner>,
     running: CancellationToken,
@@ -157,6 +184,8 @@ impl Perception {
             platform,
             state: Mutex::new(State {
                 seen: BTreeMap::new(),
+                motion: BTreeMap::new(),
+                paused: None,
                 changes: VecDeque::new(),
                 pace: VecDeque::from([FIRST_GUESS]),
                 status: Status::Running,
@@ -166,25 +195,20 @@ impl Perception {
             excluded: Mutex::new(excluded),
             unknown_in_front: AtomicU32::new(0),
             restart: Notify::new(),
+            watchers: watch::Sender::default(),
         });
         let cancel = CancellationToken::new();
         let task = inner.clone();
         let stop = cancel.clone();
         tokio::spawn(async move {
             let _turn = turn.lock().await;
-            let error = tokio::select! {
+            tokio::select! {
                 biased;
-                () = stop.cancelled() => None,
-                error = task.watch() => Some(error),
-            };
+                () = stop.cancelled() => {}
+                () = task.run() => {}
+            }
             task.platform.stop_capture().await;
             task.events.capturing(Some(false), None);
-            if let Some(error) = error {
-                task.update(|state| {
-                    state.seen.clear();
-                    state.status = Status::Failed(error);
-                });
-            }
         });
         Self { inner, running: cancel }
     }
@@ -193,11 +217,49 @@ impl Perception {
         self.running.cancel();
     }
 
+    pub fn watch(&self) -> Watch {
+        let mut is_first = false;
+        self.inner.watchers.send_modify(|watchers| {
+            is_first = watchers.count == 0;
+            watchers.count += 1;
+            watchers.period += u64::from(is_first);
+        });
+        if is_first {
+            // What went wrong before is no answer to whoever looks now.
+            self.inner.update(|state| state.status = Status::Running);
+        }
+        Watch(self.inner.clone())
+    }
+
+    /// Waits for a picture of now from each of these displays. An input may only follow it: its
+    /// effect is told by the difference. `false` if there is none.
+    pub async fn is_current(&self, screens: &[Screen]) -> bool {
+        let deadline = Instant::now() + CURRENT_FRAME_LIMIT;
+        loop {
+            let news = self.inner.news.notified();
+            {
+                let state = self.inner.state.lock().unwrap();
+                if screens.iter().all(|screen| state.seen.contains_key(&screen.display.id)) {
+                    return true;
+                }
+                // Nothing will come, and what the agent may do there is decided elsewhere.
+                if !matches!(state.status, Status::Running) {
+                    return matches!(state.status, Status::Excluded(_));
+                }
+            }
+            if timeout_at(deadline, news).await.is_err() {
+                return false;
+            }
+        }
+    }
+
     /// Pictures taken under the old list are dropped, and capture starts again.
     pub fn exclude(&self, apps: Vec<String>) {
         *self.inner.excluded.lock().unwrap() = apps;
         self.inner.update(|state| state.seen.clear());
-        self.inner.restart.notify_one();
+        if self.inner.watchers.borrow().count > 0 {
+            self.inner.restart.notify_one();
+        }
     }
 
     /// Waits until nothing meaningful has changed for a moment. After an input, that moment
@@ -241,25 +303,25 @@ impl Perception {
             return Err(NoScreen::Excluded(app));
         }
         self.inner.warn_if_blind();
-        let mut screens = Vec::new();
-        for display in displays {
-            let Some(frame) = frames.get(&display.id).cloned() else { continue };
+        let screens = displays.into_iter().filter_map(|display| {
+            let frame = frames.get(&display.id)?.clone();
             let picture = frame.clone();
-            let image = spawn_blocking(move || encode(&picture, max_edge)).await.ok().flatten();
-            let Some(image) = image else {
-                return Err(NoScreen::Failed(PlatformError::Failed {
-                    message: "A captured picture was unusable.".into(),
-                }));
-            };
-            screens.push(Screen { display, image, frame });
-        }
-        Ok(screens)
+            let encoding = spawn_blocking(move || encode(&picture, max_edge));
+            Some(async move {
+                let image = encoding.await.ok().flatten().ok_or_else(|| {
+                    NoScreen::Failed(PlatformError::Failed { message: "A captured picture was unusable.".into() })
+                })?;
+                Ok(Screen { display, image, frame })
+            })
+        });
+        futures_util::future::try_join_all(screens).await
     }
 
-    /// Whether this place still looks as it does in the picture the model has seen.
+    /// Whether this place still looks as it does in the picture the model has seen. Without a
+    /// picture of now, see [`Perception::is_current`], there is nothing to say.
     pub fn is_unchanged(&self, seen: &Screen, at: Point) -> bool {
         let state = self.inner.state.lock().unwrap();
-        let now = state.seen.get(&seen.display.id).map(|now| now.frame.clone());
+        let now = state.seen.get(&seen.display.id).cloned();
         drop(state);
         now.is_none_or(|now| same_place(&seen.frame, &now, &seen.display, at))
     }
@@ -288,10 +350,8 @@ impl Perception {
                     Status::Failed(error) => return Err(NoScreen::Failed(error.clone())),
                     Status::Running => {}
                 }
-                let frames: BTreeMap<_, _> = displays
-                    .iter()
-                    .filter_map(|d| state.seen.get(&d.id).map(|seen| (d.id, seen.frame.clone())))
-                    .collect();
+                let frames: BTreeMap<_, _> =
+                    displays.iter().filter_map(|d| state.seen.get(&d.id).map(|frame| (d.id, frame.clone()))).collect();
                 if !frames.is_empty() && (frames.len() == displays.len() || Instant::now() >= deadline) {
                     return Ok(frames);
                 }
@@ -315,12 +375,42 @@ impl Inner {
         self.news.notify_waiters();
     }
 
+    /// Records whenever somebody watches, until this is dropped.
+    async fn run(&self) {
+        let mut watchers = self.watchers.subscribe();
+        loop {
+            // The sender lives in `self`, so no wait can fail.
+            let period = watchers.wait_for(|now| now.count > 0).await.map_or(0, |now| now.period);
+            self.update(|state| state.status = Status::Running);
+            let error = tokio::select! {
+                biased;
+                _ = watchers.wait_for(|now| now.count == 0) => None,
+                error = self.record() => Some(error),
+            };
+            let failed = error.is_some();
+            // First of all: whoever watches again while this is still ending has to wait for new ones.
+            self.update(|state| {
+                state.seen.clear();
+                state.paused.get_or_insert_with(Instant::now);
+                if let Some(error) = error {
+                    state.status = Status::Failed(error);
+                }
+            });
+            self.platform.pause_capture().await;
+            self.events.capturing(Some(false), None);
+            if failed {
+                // Whoever watches next may have more luck.
+                let _ = watchers.wait_for(|now| now.period != period).await;
+            }
+        }
+    }
+
     /// Runs until capture fails. The desktop either blanks excluded applications for
     /// us, or capture ends for as long as one of them is in front.
-    async fn watch(&self) -> PlatformError {
+    async fn record(&self) -> PlatformError {
         loop {
             if let Some(app) = self.excluded_in_front().await {
-                self.platform.stop_capture().await;
+                self.platform.pause_capture().await;
                 self.events.capturing(Some(false), None);
                 self.update(|state| {
                     state.seen.clear();
@@ -377,22 +467,26 @@ impl Inner {
     }
 
     async fn look(&self, frame: Frame) {
-        let before = self.state.lock().unwrap().seen.get(&frame.display).map(|seen| seen.frame.clone());
+        let before = self.state.lock().unwrap().seen.get(&frame.display).cloned();
         let after = frame.clone();
         let changed = match before {
             Some(before) => spawn_blocking(move || changed_tiles(&before, &after)).await.unwrap_or_default(),
-            None => None,
+            // The first picture is what later ones are compared with, not a change.
+            None => Some(vec![]),
         };
         let now = Instant::now();
         self.update(|state| {
-            let mut motion = state.seen.remove(&frame.display).map(|seen| seen.motion).unwrap_or_default();
+            if let Some(paused) = state.paused.take() {
+                state.motion.values_mut().for_each(|motion| motion.skip(now - paused));
+            }
+            let motion = state.motion.entry(frame.display).or_default();
             if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
                 if state.changes.len() == MOST_CHANGES {
                     state.changes.pop_front();
                 }
                 state.changes.push_back(now);
             }
-            state.seen.insert(frame.display, Seen { frame, motion });
+            state.seen.insert(frame.display, frame);
         });
     }
 
@@ -681,6 +775,13 @@ mod tests {
         let page: Vec<usize> = (0..300).collect();
         assert!((62..80).all(|n| motion.is_meaningful(&page, at(n))), "a large animation is worth waiting for");
         assert!(!motion.is_meaningful(&[], at(81)));
+
+        // After a pause the caret is still a caret.
+        let (mut motion, caret) = (Motion::default(), [40]);
+        let counted = (0..6).filter(|n| motion.is_meaningful(&caret, at(n * 18))).count();
+        assert_eq!(counted, usize::from(RESTLESS_AFTER));
+        motion.skip(Duration::from_secs(60));
+        assert!(!motion.is_meaningful(&caret, at(6 * 18) + Duration::from_secs(60)));
     }
 
     /// `cargo test --release -p freesky-core -- --ignored --nocapture cost`

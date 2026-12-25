@@ -377,6 +377,16 @@ impl Platform for LinuxPlatform {
         }
     }
 
+    async fn pause_capture(&self) {
+        match &self.backend {
+            Backend::Wlroots { capture, .. } => {
+                let capture = capture.lock().unwrap().take();
+                let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
+            }
+            Backend::Portal(portal) => portal.pause().await,
+        }
+    }
+
     async fn input(&self, event: InputEvent) -> Result<()> {
         match &self.backend {
             Backend::Wlroots { input, .. } => input.perform(event).await,

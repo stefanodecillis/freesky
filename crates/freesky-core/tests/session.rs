@@ -34,12 +34,11 @@ async fn a_task_runs_from_instruction_to_result() {
     let told = rig.told();
     assert!(told.contains("The user says: say hello") && told.contains("Done.") && told.contains("On it."), "{told}");
     rig.models.requests.lock().unwrap().iter().for_each(assert_well_formed);
-    let capturing = Event::Capturing { screen: true, microphone: false };
-    assert!(rig.seen.contains(&capturing));
+    let capturing = |screen| Event::Capturing { screen, microphone: false };
+    assert!(rig.seen.contains(&capturing(true)) && rig.seen.contains(&capturing(false)));
 
     rig.core.send(Command::Deactivate);
     rig.state(SessionState::Idle).await;
-    rig.until("the indicator goes out", |e| matches!(e, Event::Capturing { screen: false, .. }).then_some(())).await;
     assert!(!rig.desktop.capturing.load(SeqCst));
 }
 
@@ -803,7 +802,6 @@ async fn notes_reach_the_next_task_unless_memory_is_off() {
 async fn settings_are_checked_saved_and_applied() {
     let mut rig = Rig::new([]);
     rig.core.send(Command::Activate);
-    rig.eventually("capture", |r| r.desktop.captures.lock().unwrap().len() == 1).await;
     let mut bad = config();
     bad.providers.push(bad.providers[0].clone());
     rig.core.send(Command::SetConfig { config: Box::new(bad) });
@@ -818,8 +816,9 @@ async fn settings_are_checked_saved_and_applied() {
         .await;
     let saved = std::fs::read_to_string(rig.dir.path().join("config.toml")).unwrap();
     assert_eq!(toml::from_str::<freesky_api::Config>(&saved).unwrap(), good);
+    rig.instruct("go");
     rig.eventually("capture under the new list", |r| {
-        r.desktop.captures.lock().unwrap().last().unwrap().excluded_apps == ["org.example.Diary"]
+        r.desktop.captures.lock().unwrap().last().is_some_and(|options| options.excluded_apps == ["org.example.Diary"])
     })
     .await;
 }
@@ -930,6 +929,7 @@ fn rig_typed(event: &Event) -> bool {
 #[tokio::test(start_paused = true)]
 async fn the_core_ends_with_its_last_handle() {
     let Rig { core, mut events, desktop, dir: _dir, .. } = Rig::new([vec![Say::Hang]]);
+    desktop.no_frames.store(true, SeqCst);
     core.send(Command::Activate);
     core.send(Command::Instruct { text: "go".into() });
     sleep(Duration::from_secs(1)).await;

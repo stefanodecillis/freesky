@@ -91,12 +91,12 @@ Two models share the work, because none is good at both:
 
 ## What leaves your computer
 
-While a session is open, pictures of your screen go to the provider of the agent model,
+While FreeSky works, pictures of your screen go to the provider of the agent model,
 and with voice on, your speech goes to the provider of the voice model, or of the
 transcription model where that stands in. With a local
 model, nothing leaves. FreeSky has no server and no telemetry. Pictures, sound and
-conversations are kept in memory only. Outside a session nothing is captured, and a red
-sign is visible whenever something is.
+conversations are kept in memory only. The screen is captured only while FreeSky works, and
+only when it needs a picture. A red sign is lit whenever something is recorded.
 
 ## What it cannot protect you from
 

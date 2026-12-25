@@ -9,7 +9,7 @@
 
 const COMMANDS: &str = "\
   info | displays | active | focused | elements [N] | at X Y | situation X Y
-  capture [FPS [EXCLUDED_APP...]] | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
+  capture [FPS [EXCLUDED_APP...]] | pause | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
   watch | activity | open NAME | wait MS
@@ -218,6 +218,7 @@ mod linux {
                     });
                 }
                 "stop" => platform.stop_capture().await,
+                "pause" => platform.pause_capture().await,
                 "rate" => {
                     let before = self.frames.lock().unwrap().count.clone();
                     let start = Instant::now();

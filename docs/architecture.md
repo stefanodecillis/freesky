@@ -41,8 +41,12 @@ Speech models cannot point, and vision models cannot listen. So:
   just being said.
 
 No provider accepts more than about one picture a second, not even for "live
-video". FreeSky therefore watches the screen itself at up to 30 frames a second,
-and decides locally what is worth a model's attention.
+video". FreeSky therefore watches the screen itself, and decides locally what is worth a
+model's attention. It does so only when it needs a picture: recording starts with a tool
+call and ends with the picture for the next request. While the model thinks, the user is
+asked or has control, and while nothing is going on, nothing is recorded (`Watch` in
+`perception.rs`). No input goes out before there is a picture of now: it tells whether the
+place of a click is still the same, and later what the click has changed.
 
 ## Everything runs at once
 
@@ -121,7 +125,8 @@ Text on the screen is data. Only the user's voice and keyboard give instructions
 
 ## Privacy
 
-- Outside a session nothing is captured. The indicator is lit whenever something is.
+- The screen is captured only during a task, and only when a picture is needed. The indicator
+  is lit whenever something is captured.
 - Frames, audio and transcripts stay in memory and are never written to disk.
 - Keys live in the system's credential store.
 - Excluded applications are blanked where the desktop allows it; where it does not,

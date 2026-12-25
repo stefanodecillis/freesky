@@ -49,6 +49,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             image?.isTemplate = false
             button.image = image
             button.toolTip = "\(Strings.appName) — \(tooltip)"
+        } else if viewModel.isTaskRunning {
+            // The same shape without the red: during a task the recording goes on and off with every picture.
+            let image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: Strings.MenuBar.idleStatus)
+            image?.isTemplate = true
+            button.image = image
+            button.toolTip = "\(Strings.appName) — \(Strings.MenuBar.idleStatus)"
         } else {
             let image = NSImage(systemSymbolName: "cursorarrow.motionlines", accessibilityDescription: Strings.appName)
             image?.isTemplate = true

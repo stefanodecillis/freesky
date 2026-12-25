@@ -47,6 +47,16 @@ pub struct Desktop {
     pub under: Mutex<Option<WindowInfo>>,
     pub captures: Mutex<Vec<CaptureOptions>>,
     pub capturing: AtomicBool,
+    pub pauses: AtomicU32,
+    pub stops: AtomicU32,
+    /// When `Some`, `start_capture` returns this error instead of starting.
+    pub fail_capture: Mutex<Option<PlatformError>>,
+    /// When set, `start_capture` never answers (simulating a hung desktop/dialog).
+    pub hang_capture: AtomicBool,
+    /// When set, `start_capture` returns a channel without sending an initial frame.
+    pub no_frames: AtomicBool,
+    capture_started: Mutex<Option<tokio::time::Instant>>,
+    pub capture_time: Mutex<Duration>,
     frames: Mutex<Option<mpsc::Sender<Frame>>>,
     seq: AtomicU64,
     /// While set, any input that starts is an offence.
@@ -87,6 +97,13 @@ impl Desktop {
             busy_lookups: AtomicU64::new(0),
             captures: Mutex::default(),
             capturing: AtomicBool::new(false),
+            pauses: AtomicU32::new(0),
+            stops: AtomicU32::new(0),
+            fail_capture: Mutex::default(),
+            hang_capture: AtomicBool::new(false),
+            no_frames: AtomicBool::new(false),
+            capture_started: Mutex::default(),
+            capture_time: Mutex::default(),
             frames: Mutex::default(),
             seq: AtomicU64::new(1),
             forbidden: AtomicBool::new(false),
@@ -97,14 +114,42 @@ impl Desktop {
         })
     }
 
-    pub fn paint(&self) {
-        let shade = self.seq.fetch_add(1, SeqCst);
+    /// Sends the current screen contents to the active capture stream without mutating them.
+    pub fn deliver(&self) {
+        let shade = self.seq.load(SeqCst);
         let written = self.rewrites.load(SeqCst);
         for display in self.displays.lock().unwrap().iter() {
             if let Some(frames) = &*self.frames.lock().unwrap() {
                 let _ = frames.try_send(frame(display.id, shade, written));
             }
         }
+    }
+
+    /// Changes the screen contents, and delivers a new frame if capture is running.
+    pub fn paint(&self) {
+        self.seq.fetch_add(1, SeqCst);
+        self.deliver();
+    }
+
+    /// Closes the active frame stream without calling `stop_capture` (simulates a lost stream).
+    pub fn drop_frames(&self) {
+        *self.frames.lock().unwrap() = None;
+    }
+
+    pub fn recorded(&self) -> Duration {
+        let mut total = *self.capture_time.lock().unwrap();
+        if let Some(since) = *self.capture_started.lock().unwrap() {
+            total += since.elapsed();
+        }
+        total
+    }
+
+    fn finish_capture(&self) {
+        if let Some(since) = self.capture_started.lock().unwrap().take() {
+            *self.capture_time.lock().unwrap() += since.elapsed();
+        }
+        self.capturing.store(false, SeqCst);
+        *self.frames.lock().unwrap() = None;
     }
 
     pub fn inputs(&self) -> Vec<InputEvent> {
@@ -186,17 +231,30 @@ impl Platform for Desktop {
         Ok(self.displays.lock().unwrap().clone())
     }
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>, PlatformError> {
+        if self.hang_capture.load(SeqCst) {
+            std::future::pending::<()>().await;
+        }
         tokio::time::sleep(Duration::from_millis(self.dialog_ms.load(SeqCst))).await;
+        if let Some(error) = self.fail_capture.lock().unwrap().clone() {
+            return Err(error);
+        }
         let (sender, receiver) = mpsc::channel(8);
         self.captures.lock().unwrap().push(options);
         *self.frames.lock().unwrap() = Some(sender);
         self.capturing.store(true, SeqCst);
-        self.paint();
+        self.capture_started.lock().unwrap().get_or_insert_with(tokio::time::Instant::now);
+        if !self.no_frames.load(SeqCst) {
+            self.deliver();
+        }
         Ok(receiver)
     }
+    async fn pause_capture(&self) {
+        self.pauses.fetch_add(1, SeqCst);
+        self.finish_capture();
+    }
     async fn stop_capture(&self) {
-        self.capturing.store(false, SeqCst);
-        *self.frames.lock().unwrap() = None;
+        self.stops.fetch_add(1, SeqCst);
+        self.finish_capture();
     }
     async fn input(&self, event: InputEvent) -> Result<(), PlatformError> {
         self.started.fetch_add(1, SeqCst);

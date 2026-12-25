@@ -550,6 +550,37 @@ def check_lost(probe, target):
     until("pictures again", lambda: colours(probe))
 
 
+def check_pause(probe, target):
+    """a pause keeps the session, asks nobody again, and does not bring back a closed one"""
+    waits = []
+    for n in range(5):
+        probe("pause")
+        until("the pictures to end", lambda: probe("rate 0.1")["ended"])
+        probe(f"move {100 + n} 100")
+        begun = time.monotonic()
+        probe("capture 30")
+        until("a picture", lambda: colours(probe))
+        waits.append(round((time.monotonic() - begun) * 1000))
+    note(f"a new start takes {waits} ms")
+    assert sorted(waits)[2] < 1000, waits
+    if DESKTOP not in ("kde", "gnome"):
+        return
+    target.close()
+    probe("pause")
+    closed = lambda: "ended" in probe.ask("move 100 100").get("error", "")  # noqa: E731
+    for _ in range(3):
+        if not closed():
+            getattr(approve, f"{DESKTOP}_stop")()
+            time.sleep(1)
+    assert closed()
+    answer = probe.ask("capture 30")
+    assert "the desktop session ended" in answer.get("error", ""), answer
+    # Asked for by the user again, and not by a task that goes on.
+    agree()
+    probe("capture 30")
+    until("pictures again", lambda: colours(probe))
+
+
 def sound_server():
     """A speaker that goes nowhere, whose sound is the microphone."""
     if not os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], "pipewire-0")):
@@ -821,6 +852,7 @@ SUITES |= {
     "apps": [check_open, check_excluded],
     "typing": [check_clipboard, check_layout],
     "lost": [check_lost],
+    "pause": [check_pause],
 }
 
 

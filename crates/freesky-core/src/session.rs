@@ -340,6 +340,7 @@ impl Session {
             talk: self.talk.clone(),
             checked: Mutex::default(),
             perception,
+            watching: Mutex::default(),
             cancel: cancel.clone(),
             access: Mutex::new(Access::Open(ticket)),
             grant: Mutex::default(),

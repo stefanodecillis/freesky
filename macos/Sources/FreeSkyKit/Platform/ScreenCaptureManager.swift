@@ -150,17 +150,24 @@ public actor ScreenCaptureManager {
         }
         guard sessionID == mySession else { return }
 
-        for display in displayList {
-            do {
-                try await startStreamForDisplay(display, options: options, excluded: excluded, session: mySession)
-            } catch {
-                // Roll back every stream already started in this session when any display fails.
-                if sessionID == mySession {
-                    await stopCapture()
+        // Side by side: somebody waits for the first picture of all of them.
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for display in displayList {
+                    group.addTask {
+                        try await self.startStreamForDisplay(
+                            display, options: options, excluded: excluded, session: mySession
+                        )
+                    }
                 }
-                throw error
+                try await group.waitForAll()
             }
-            guard sessionID == mySession else { return }
+        } catch {
+            // Roll back every stream already started in this session when any display fails.
+            if sessionID == mySession {
+                await stopCapture()
+            }
+            throw error
         }
     }
 
@@ -263,8 +270,10 @@ public actor ScreenCaptureManager {
         restartTasks.removeAll()
         let handles = activeStreams.values.map(\.handle)
         activeStreams.removeAll()
-        for handle in handles {
-            await handle.stop()
+        await withTaskGroup(of: Void.self) { group in
+            for handle in handles {
+                group.addTask { await handle.stop() }
+            }
         }
     }
 
@@ -497,6 +506,69 @@ private final class SequenceCounter: @unchecked Sendable {
     }
 }
 
+/// What ScreenCaptureKit knows of displays and applications. Asking takes a tenth of a second, so
+/// the answer is kept for as long as it is certainly still right.
+private actor ShareableContents {
+    private struct Known {
+        let content: SCShareableContent
+        /// The excluded applications that ran, and how the displays were laid out.
+        let excluded: Set<pid_t>
+        let layout: [CGRect]
+    }
+
+    private var known: Known?
+    private var asking: (excluded: Set<pid_t>, layout: [CGRect], task: Task<SCShareableContent, Error>)?
+
+    /// Everything on the display but the excluded applications, and which of those it knows.
+    func filter(for display: DisplayInfo, excluding bundleIDs: Set<String>) async throws -> (SCContentFilter, Set<String>) {
+        let content = try await content(excluding: bundleIDs)
+        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else {
+            known = nil
+            throw PlatformError.failed(message: "Display \(display.id) is no longer connected.")
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let excludedApps = content.applications.filter { app in
+            app.processID == ownPID || bundleIDs.contains(app.bundleIdentifier)
+        }
+        let covered = Set(excludedApps.map(\.bundleIdentifier).filter { !$0.isEmpty })
+        return (SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: []), covered)
+    }
+
+    private func content(excluding bundleIDs: Set<String>) async throws -> SCShareableContent {
+        // An excluded application that was started meanwhile is not in the old answer, and
+        // ScreenCaptureKit would show it.
+        let excluded = Set(NSWorkspace.shared.runningApplications.filter { app in
+            app.bundleIdentifier.map(bundleIDs.contains) ?? false
+        }.map(\.processIdentifier))
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &count)
+        let layout = ids.prefix(Int(count)).map(CGDisplayBounds)
+
+        if let known, known.excluded == excluded, known.layout == layout {
+            return known.content
+        }
+        // The streams of all displays start side by side and need the same answer.
+        let task: Task<SCShareableContent, Error>
+        if let asking, asking.excluded == excluded, asking.layout == layout {
+            task = asking.task
+        } else {
+            // `onScreenWindowsOnly: false`, or minimised and hidden applications would be missing.
+            task = Task { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
+            asking = (excluded, layout, task)
+        }
+        defer { asking = nil }
+        let content = try await task.value
+        // An application is listed only once it has a window. As long as one that must not be in a
+        // picture is missing, FreeSky itself or an excluded one, the next answer may be another.
+        let listed = Set(content.applications.map(\.processID))
+        if listed.contains(ProcessInfo.processInfo.processIdentifier), excluded.isSubset(of: listed) {
+            known = Known(content: content, excluded: excluded, layout: layout)
+        }
+        return content
+    }
+}
+
 /// Real ScreenCaptureKit backend (macOS 14+). Compiled here; not executed in unit tests.
 public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendable {
     private final class StreamBox: NSObject, DisplayStreamHandle, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -580,24 +652,28 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         }
     }
 
+    private let contents = ShareableContents()
+
     public init() {}
 
+    /// Asked for with every picture, so not from ScreenCaptureKit, which takes a tenth of a second.
     public func displays() async throws -> [DisplayInfo] {
         guard CGPreflightScreenCaptureAccess() else {
             throw PlatformError.permissionDenied(permission: .screenCapture)
         }
-        let content: SCShareableContent
-        do {
-            // Include hidden/minimised apps so exclusion filters stay consistent with running apps.
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        } catch {
-            throw PlatformError.failed(message: "Could not list displays: \(error.localizedDescription)")
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &ids, &count)
+        let awake = ids.prefix(Int(count)).filter { CGDisplayIsAsleep($0) == 0 }
+        // ScreenCaptureKit would start, say that all is well, and never send a picture.
+        guard !awake.isEmpty else {
+            throw PlatformError.failed(message: "No display is on.")
         }
 
         let mainID = CGMainDisplayID()
         let screenMeta = await MainActor.run { Self.screenMetadataByDisplayID() }
-        return content.displays.map { scDisplay in
-            let id = scDisplay.displayID
+        return awake.map { id in
             let cgBounds = CGDisplayBounds(id)
             let bounds = Rect(
                 x: Double(cgBounds.origin.x),
@@ -628,13 +704,7 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         guard CGPreflightScreenCaptureAccess() else {
             throw PlatformError.permissionDenied(permission: .screenCapture)
         }
-        // `onScreenWindowsOnly: false` ensures minimised or hidden excluded apps are already in the filter.
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else {
-            throw PlatformError.failed(message: "Display \(display.id) is no longer connected.")
-        }
-
-        let (filter, covered) = makeFilter(content: content, display: scDisplay, excludedBundleIDs: excludedBundleIDs)
+        let (filter, covered) = try await contents.filter(for: display, excluding: excludedBundleIDs)
         let config = SCStreamConfiguration()
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.width = max(1, Int((display.bounds.w * display.scale).rounded()))
@@ -664,25 +734,9 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         excludedBundleIDs: Set<String>
     ) async throws -> Set<String> {
         guard let box = stream as? StreamBox, let activeStream = box.stream else { return [] }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == display.id }) else { return [] }
-        let (filter, covered) = makeFilter(content: content, display: scDisplay, excludedBundleIDs: excludedBundleIDs)
+        let (filter, covered) = try await contents.filter(for: display, excluding: excludedBundleIDs)
         try await activeStream.updateContentFilter(filter)
         return covered
-    }
-
-    private func makeFilter(
-        content: SCShareableContent,
-        display: SCDisplay,
-        excludedBundleIDs: Set<String>
-    ) -> (SCContentFilter, Set<String>) {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let excludedApps = content.applications.filter { app in
-            app.processID == ownPID || excludedBundleIDs.contains(app.bundleIdentifier)
-        }
-        let covered = Set(excludedApps.map(\.bundleIdentifier).filter { !$0.isEmpty })
-        let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
-        return (filter, covered)
     }
 
     @MainActor

@@ -541,7 +541,9 @@ impl PanelWindow {
             set_class(&self.hint, "new-a", odd);
             set_class(&self.hint, "new-b", !odd);
         }
-        self.live_dot.set_visible(state.is_capturing());
+        // It keeps its place during a task, or the text would jump with every picture.
+        self.live_dot.set_visible(state.is_capturing() || state.is_task_active());
+        set_class(&self.live_dot, "lit", state.is_capturing());
         let recorded = state.capture_indicator_label();
         self.live_dot.set_tooltip_text(Some(recorded));
         self.live_dot.update_property(&[gtk4::accessible::Property::Label(recorded)]);

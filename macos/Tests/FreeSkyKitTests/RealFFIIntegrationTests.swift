@@ -61,11 +61,27 @@ final class RealFFIIntegrationTests: XCTestCase {
         func playAudio(rate: UInt32, samples: [Int16]) {}
     }
 
+    private func writeLocalConfig(to dir: URL) throws {
+        let toml = """
+        [agent]
+        provider = "local"
+        model = "test"
+
+        [[providers]]
+        id = "local"
+        style = "openai"
+        base_url = "http://127.0.0.1:1/v1"
+        keyless = true
+        """
+        try toml.write(to: dir.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+    }
+
     func testRealRustCoreActivatePushFrameStopAndShutdown() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("freesky-swift-ffi-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
+        try writeLocalConfig(to: tempDir)
 
         let host = FakeHostBridge()
         let core = try NativeCore(
@@ -98,14 +114,22 @@ final class RealFFIIntegrationTests: XCTestCase {
 
         XCTAssertTrue(core.send(.activate))
 
-        let deadline = Date().addingTimeInterval(5.0)
-        while Date() < deadline {
-            let isListening = bucket.contains { $0 == .state(state: .listening) }
-            let isCapturing = host.lock.withLock { host.capturing }
-            if isListening && isCapturing { break }
+        let listeningDeadline = Date().addingTimeInterval(5.0)
+        while Date() < listeningDeadline {
+            if bucket.contains({ $0 == .state(state: .listening) }) { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertTrue(bucket.contains { $0 == .state(state: .listening) })
+        // Listening alone must not start screen capture.
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(host.lock.withLock { host.capturing })
+
+        XCTAssertTrue(core.send(.instruct(text: "look")))
+        let captureDeadline = Date().addingTimeInterval(5.0)
+        while Date() < captureDeadline {
+            if host.lock.withLock({ host.capturing }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertTrue(host.lock.withLock { host.capturing })
 
         // Push a BGRA frame with NaN (unknown) cursor and trigger emergency stop.
@@ -146,6 +170,7 @@ final class RealFFIIntegrationTests: XCTestCase {
             .appendingPathComponent("freesky-swift-ffi-midstop-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
+        try writeLocalConfig(to: tempDir)
 
         let host = FakeHostBridge()
         let core = try NativeCore(
@@ -155,6 +180,7 @@ final class RealFFIIntegrationTests: XCTestCase {
         )
 
         XCTAssertTrue(core.send(.activate))
+        XCTAssertTrue(core.send(.instruct(text: "look")))
         let deadline = Date().addingTimeInterval(5.0)
         while Date() < deadline {
             if host.lock.withLock({ host.capturing }) { break }

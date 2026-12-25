@@ -87,10 +87,11 @@ struct FloatingPanelView: View {
         let isRecording = viewModel.capturingScreen || viewModel.capturingMicrophone
         // With several lines of text the buttons stay in the lower corner.
         return HStack(alignment: .bottom, spacing: 8) {
-            // Lit whenever the screen or the microphone is being recorded.
-            if isRecording {
+            // Lit whenever the screen or the microphone is being recorded. During a task that goes on
+            // and off with every picture, so there it keeps its place, or the text would jump.
+            if isRecording || viewModel.isTaskRunning {
                 Circle()
-                    .fill(BarStyle.red)
+                    .fill(isRecording ? BarStyle.red : Color.white.opacity(0.28))
                     .frame(width: 7, height: 7)
                     .help(recorded)
                     .accessibilityLabel(recorded)
@@ -146,7 +147,8 @@ struct FloatingPanelView: View {
         switch (viewModel.capturingScreen, viewModel.capturingMicrophone) {
         case (true, true): Strings.MenuBar.capturingBoth
         case (false, true): Strings.MenuBar.capturingMic
-        default: Strings.MenuBar.capturingScreen
+        case (true, false): Strings.MenuBar.capturingScreen
+        case (false, false): Strings.MenuBar.idleStatus
         }
     }
 

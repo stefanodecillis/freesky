@@ -188,6 +188,12 @@ pub trait Platform: Send + Sync {
     /// [`Platform::stop_capture`] returns. A slow reader loses old frames, not new ones.
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>, PlatformError>;
     async fn stop_capture(&self);
+    /// Nothing is recorded any more, but [`Platform::start_capture`] will follow within the same
+    /// task and should be quick. Whatever the user has agreed to stays. If they take it back
+    /// meanwhile, the next start fails instead of asking them again.
+    async fn pause_capture(&self) {
+        self.stop_capture().await;
+    }
 
     /// Performs one event and returns once the OS has accepted it.
     async fn input(&self, event: InputEvent) -> Result<(), PlatformError>;

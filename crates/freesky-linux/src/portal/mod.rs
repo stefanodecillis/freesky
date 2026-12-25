@@ -70,6 +70,8 @@ struct State {
     /// Why the last session ended, if it was not our doing. Stays until the user starts
     /// something again: nothing in here reopens a session they have closed.
     lost: Option<String>,
+    /// The pictures have stopped for a moment, and the user has not started anything new since.
+    paused: bool,
 }
 
 impl Portal {
@@ -125,7 +127,10 @@ impl Portal {
     }
 
     pub async fn start_capture(&self, scene: impl Scene, max_fps: u32) -> Result<mpsc::Receiver<Frame>> {
-        self.request().await?;
+        // After a pause a session the user has closed stays closed.
+        if !std::mem::take(&mut self.shared.state.lock().unwrap().paused) {
+            self.request().await?;
+        }
         let session = self.session().await?;
         let fd = session.pipewire().await?;
         let (sink, receiver) = FrameSink::channel();
@@ -136,10 +141,21 @@ impl Portal {
         Ok(receiver)
     }
 
+    /// Only the pictures stop. The session stays, and with it the right to type and click.
+    pub async fn pause(&self) {
+        let reader = {
+            let mut state = self.shared.state.lock().unwrap();
+            state.paused = true;
+            state.reader.take()
+        };
+        let _ = tokio::task::spawn_blocking(move || drop(reader)).await;
+    }
+
     /// Ends the whole session, so that the desktop's own "being controlled" sign goes out.
     pub async fn stop(&self) {
         let (session, reader) = {
             let mut state = self.shared.state.lock().unwrap();
+            state.paused = false;
             (state.session.take(), state.reader.take())
         };
         if let Some(reader) = reader {

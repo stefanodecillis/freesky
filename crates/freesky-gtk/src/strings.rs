@@ -90,6 +90,7 @@ pub const GNOME_OVERLAY_NOTICE: &str =
 pub const CAPTURING_SCREEN: &str = "Screen shared";
 pub const CAPTURING_MIC: &str = "Microphone on";
 pub const CAPTURING_BOTH: &str = "Screen and microphone";
+pub const NOT_CAPTURING: &str = "Nothing is recorded";
 
 // Action outcomes
 pub fn outcome_failed(message: &str) -> String {

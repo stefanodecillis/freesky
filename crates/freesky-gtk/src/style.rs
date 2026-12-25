@@ -49,7 +49,14 @@ window.freesky-canvas-window {
     to { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 8px 2px rgba(167, 139, 250, 0.45); }
 }
 
-.bar-live { min-width: 7px; min-height: 7px; border-radius: 999px; background-color: #ff6159; }
+.bar-live {
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.28);
+    transition: background-color 180ms ease-out;
+}
+.bar-live.lit { background-color: #ff6159; }
 .bar-input, .bar-input text { background: transparent; color: #ffffff; caret-color: #c4a5ff; font-size: 14px; }
 scrolledwindow.bar-scroll,
 scrolledwindow.bar-scroll > scrollbar.vertical,
@@ -132,7 +139,14 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 .freesky-capture-pill button { color: #ffffff; background: transparent; }
-.freesky-live-dot { min-width: 7px; min-height: 7px; border-radius: 999px; background-color: #ff6159; }
+.freesky-live-dot {
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.28);
+    transition: background-color 180ms ease-out;
+}
+.freesky-live-dot.lit { background-color: #ff6159; }
 .freesky-capture-label { font-size: 13px; }
 button.freesky-capture-stop {
     padding: 2px 10px;

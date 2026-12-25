@@ -19,6 +19,7 @@ pub const INDICATOR_MARGIN_TOP: i32 = 0;
 pub struct CaptureIndicator {
     window: gtk4::Window,
     layer_shell: bool,
+    live_dot: gtk4::Box,
     screen_icon: gtk4::Image,
     mic_icon: gtk4::Image,
     label: gtk4::Label,
@@ -107,7 +108,7 @@ impl CaptureIndicator {
             window.connect_unmap(move |_| cb());
         }
 
-        Rc::new(Self { window, layer_shell, screen_icon, mic_icon, label })
+        Rc::new(Self { window, layer_shell, live_dot, screen_icon, mic_icon, label })
     }
 
     pub fn render(&self, state: &ViewState) {
@@ -119,9 +120,16 @@ impl CaptureIndicator {
             return;
         }
 
-        self.screen_icon.set_visible(state.capturing_screen);
+        self.screen_icon.set_visible(state.capturing_screen && !state.is_task_active());
         self.mic_icon.set_visible(state.capturing_mic);
-        self.label.set_text(state.capture_indicator_label());
+        if state.is_capturing() {
+            self.live_dot.add_css_class("lit");
+        } else {
+            self.live_dot.remove_css_class("lit");
+        }
+        // One word while it works: the rest would change with every picture.
+        let label = if state.is_task_active() { strings::STATUS_WORKING } else { state.capture_indicator_label() };
+        self.label.set_text(label);
         if !self.window.is_visible() {
             self.window.set_visible(true);
         }
