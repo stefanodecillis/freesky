@@ -41,6 +41,11 @@ public enum Strings {
         public static let dragHandleLabel = "Drag panel between top corners"
     }
 
+    public enum Takeover {
+        public static let unavailable =
+            "FreeSky cannot notice when you use the mouse or press Escape twice. Use Stop, or restart FreeSky."
+    }
+
     public enum Confirmation {
         public static let title = "Confirm action"
         public static let dontAllow = "Don't Allow"

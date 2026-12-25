@@ -1,6 +1,31 @@
 import AppKit
+import ApplicationServices
+import CoreGraphics
 import FreeSkyKit
 import Observation
+
+/// Routes global shortcut presses so `emergencyStop` closes the input gate directly on the
+/// calling thread without waiting for the MainActor queue.
+public enum HotKeyActionRouter {
+    public static func handle(
+        slot: HotKeySlot,
+        core: any FreeSkyCore,
+        onTogglePanel: @escaping @MainActor () -> Void,
+        onStopUI: @escaping @MainActor () -> Void
+    ) {
+        switch slot {
+        case .togglePanel:
+            Task { @MainActor in
+                onTogglePanel()
+            }
+        case .emergencyStop:
+            core.emergencyStop()
+            Task { @MainActor in
+                onStopUI()
+            }
+        }
+    }
+}
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -17,7 +42,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let layoutProvider = SystemKeyboardLayoutProvider()
     private var captureManager: ScreenCaptureManager?
     private var captureObserver: SystemCaptureEnvironmentObserver?
-    private var takeoverMonitor: SystemTakeoverMonitor?
+    private var takeoverCoordinator: TakeoverCoordinator?
     private var hotKeyController: HotKeyController?
     private var permissionCoordinator: PermissionCoordinator?
     private var isShuttingDown = false
@@ -56,7 +81,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             onAudio: { samples in activeCore.pushAudio(samples) }
         )
 
-        let vm = AppViewModel(core: activeCore)
+        let checkInputGranted: @Sendable () -> Bool = {
+            AXIsProcessTrusted() || CGPreflightPostEventAccess()
+        }
+
+        final class WeakViewModelBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private weak var _vm: AppViewModel?
+            var vm: AppViewModel? {
+                get { lock.withLock { _vm } }
+                set { lock.withLock { _vm = newValue } }
+            }
+        }
+        let vmBox = WeakViewModelBox()
+        let coordinator = TakeoverCoordinator(
+            monitor: SystemTakeoverMonitor(),
+            onActivity: { activity in
+                activeCore.reportHumanActivity(activity)
+                Task { @MainActor in
+                    vmBox.vm?.noteLocalHumanActivity()
+                }
+            },
+            onEmergencyStop: {
+                activeCore.emergencyStop()
+            }
+        )
+        self.takeoverCoordinator = coordinator
+
+        let vm = AppViewModel(
+            core: activeCore,
+            takeover: coordinator,
+            isInputControlPermitted: checkInputGranted
+        )
+        vmBox.vm = vm
         self.viewModel = vm
 
         let windowTracker = OwnWindowTracker { [weak vm] rects in
@@ -78,6 +135,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settingsController = settings
         self.firstRunController = firstRun
 
+        let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
+        hotKeys.setHandler { [weak vm] slot in
+            HotKeyActionRouter.handle(
+                slot: slot,
+                core: activeCore,
+                onTogglePanel: { vm?.togglePanel() },
+                onStopUI: { vm?.stopTask() }
+            )
+        }
+        self.hotKeyController = hotKeys
+
         vm.onShowSettings = { [weak settings] in settings?.show() }
         vm.onShowFirstRun = { [weak firstRun] in firstRun?.show() }
         vm.onRequestPanelVisibility = { [weak panel] visible in panel?.setVisible(visible) }
@@ -89,53 +157,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         vm.onOpenPermissionSettings = { [weak permissions] permission in
             Task { await permissions?.openSystemSettings(for: permission) }
         }
+        vm.onPollPermissions = { [weak permissions, weak vm] in
+            guard let permissions, let vm else { return }
+            let statuses = await permissions.refreshAll()
+            for (permission, status) in statuses {
+                vm.apply(.permission(permission: permission, status: status))
+            }
+        }
         vm.onQuit = {
             NSApp.terminate(nil)
         }
 
-        let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
-        hotKeys.setHandler { [weak self] slot in
-            Task { @MainActor in
-                switch slot {
-                case .togglePanel:
-                    self?.viewModel?.togglePanel()
-                case .emergencyStop:
-                    self?.core?.emergencyStop()
-                    self?.viewModel?.stopTask()
-                }
+        // Wait for the core's first `config_changed` before registering shortcuts or deciding
+        // between First Run and the floating panel so saved user settings take effect once.
+        vm.onInitialConfigReceived = { [weak self, weak firstRun, weak vm, weak capture] initialConfig in
+            self?.registerGlobalShortcuts(initialConfig.general)
+            Task { await capture?.updateExcludedApps(initialConfig.privacy.excludedApps) }
+            if !initialConfig.general.onboarded {
+                firstRun?.show()
+            } else {
+                vm?.showPanel()
             }
         }
-        self.hotKeyController = hotKeys
-        registerGlobalShortcuts(vm.config.general)
 
-        let monitor = SystemTakeoverMonitor()
-        self.takeoverMonitor = monitor
-        try? monitor.start(
-            onActivity: { [weak vm] activity in
-                activeCore.reportHumanActivity(activity)
-                Task { @MainActor in
-                    vm?.noteLocalHumanActivity()
-                }
-            },
-            onEmergencyStop: {
-                activeCore.emergencyStop()
-            }
-        )
+        // Attempt to start takeover monitoring at launch; if Accessibility is not granted yet,
+        // it retries automatically when Accessibility becomes granted and before every activate.
+        _ = coordinator.ensureRunning(inputControlGranted: checkInputGranted())
 
         vm.startListeningToCore()
         observeViewModel()
-
-        if !vm.config.general.onboarded {
-            firstRun.show()
-        } else {
-            vm.showPanel()
-        }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
         hotKeyController?.unregisterAll()
-        takeoverMonitor?.stop()
+        takeoverCoordinator?.stop()
         captureObserver?.stop()
         overlayController?.stop()
         layoutProvider.stopObserving()

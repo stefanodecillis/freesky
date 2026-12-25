@@ -23,6 +23,7 @@ public struct FirstRunView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
     public init(
         viewModel: AppViewModel,
@@ -63,6 +64,13 @@ public struct FirstRunView: View {
         .onAppear {
             if !viewModel.config.agent.model.isEmpty {
                 modelName = viewModel.config.agent.model
+            }
+        }
+        .task(id: step) {
+            guard !isStaticPreviewRender, step == .permissions else { return }
+            while !Task.isCancelled {
+                await viewModel.onPollPermissions?()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
     }

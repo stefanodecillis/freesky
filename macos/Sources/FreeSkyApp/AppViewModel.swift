@@ -182,24 +182,33 @@ public final class AppViewModel {
 
     public var onShowSettings: (() -> Void)?
     public var onShowFirstRun: (() -> Void)?
+    public var onInitialConfigReceived: ((Config) -> Void)?
     public var onRequestPanelVisibility: ((Bool) -> Void)?
     public var onRequestCornerChange: ((TopCorner) -> Void)?
     public var onShortcutsChanged: ((General) -> Void)?
     public var onExcludedAppsChanged: (([String]) -> Void)?
     public var onOpenPermissionSettings: ((Permission) -> Void)?
+    public var onPollPermissions: (() async -> Void)?
     public var onQuit: (() -> Void)?
 
     private let core: any FreeSkyCore
+    private let takeover: (any TakeoverControlling)?
+    private let isInputControlPermitted: @Sendable () -> Bool
     private let clock: @Sendable () -> TimeInterval
+    private var hasReceivedInitialConfig = false
     private var eventTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var confirmationUnlockTask: Task<Void, Never>?
 
     public init(
         core: any FreeSkyCore,
+        takeover: (any TakeoverControlling)? = nil,
+        isInputControlPermitted: @escaping @Sendable () -> Bool = { false },
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.core = core
+        self.takeover = takeover
+        self.isInputControlPermitted = isInputControlPermitted
         self.clock = clock
     }
 
@@ -396,21 +405,33 @@ public final class AppViewModel {
             currentAction = nil
 
         case .permission(let permission, let status):
+            let previous = permissions[permission]
             permissions[permission] = status
+            if (permission == .accessibility || permission == .inputControl)
+                && status == .granted
+                && previous != .granted {
+                _ = ensureTakeoverRunningForSession()
+            }
 
         case .capabilities(let caps):
             capabilities = caps
 
         case .configChanged(let newConfig):
-            let oldGeneral = config.general
-            let oldExcluded = config.privacy.excludedApps
-            config = newConfig
-            if oldGeneral.shortcut != newConfig.general.shortcut
-                || oldGeneral.stopShortcut != newConfig.general.stopShortcut {
-                onShortcutsChanged?(newConfig.general)
-            }
-            if oldExcluded != newConfig.privacy.excludedApps {
-                onExcludedAppsChanged?(newConfig.privacy.excludedApps)
+            if !hasReceivedInitialConfig {
+                hasReceivedInitialConfig = true
+                config = newConfig
+                onInitialConfigReceived?(newConfig)
+            } else {
+                let oldGeneral = config.general
+                let oldExcluded = config.privacy.excludedApps
+                config = newConfig
+                if oldGeneral.shortcut != newConfig.general.shortcut
+                    || oldGeneral.stopShortcut != newConfig.general.stopShortcut {
+                    onShortcutsChanged?(newConfig.general)
+                }
+                if oldExcluded != newConfig.privacy.excludedApps {
+                    onExcludedAppsChanged?(newConfig.privacy.excludedApps)
+                }
             }
 
         case .keyStatus(let provider, let present):
@@ -444,14 +465,14 @@ public final class AppViewModel {
     public func showPanel() {
         isPanelVisible = true
         if sessionState == .idle {
-            _ = core.send(.activate)
+            _ = activateSessionIfAllowed()
         }
         onRequestPanelVisibility?(true)
     }
 
     public func minimisePanel() {
         isPanelVisible = false
-        if !isTaskRunning && sessionState == .listening {
+        if sessionState == .listening && !isTaskRunning && !capturingMicrophone {
             _ = core.send(.deactivate)
         }
         onRequestPanelVisibility?(false)
@@ -460,6 +481,7 @@ public final class AppViewModel {
     public func submitDraft() {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard activateSessionIfAllowed() else { return }
         problem = nil
         draftText = ""
         _ = core.send(.instruct(text: trimmed))
@@ -468,8 +490,43 @@ public final class AppViewModel {
     public func submitInstruction(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard activateSessionIfAllowed() else { return }
         problem = nil
         _ = core.send(.instruct(text: trimmed))
+    }
+
+    /// Ensures takeover & double-Escape monitoring is active before opening or instructing a session.
+    /// If input control is granted but the event tap still cannot start, surfaces the panel notice
+    /// and refuses to open a session that could act without takeover protection.
+    @discardableResult
+    public func activateSessionIfAllowed() -> Bool {
+        guard ensureTakeoverRunningForSession() else {
+            return false
+        }
+        _ = core.send(.activate)
+        return true
+    }
+
+    @discardableResult
+    private func ensureTakeoverRunningForSession() -> Bool {
+        guard let takeover else { return true }
+        let inputGranted = permissions[.accessibility] == .granted
+            || permissions[.inputControl] == .granted
+            || isInputControlPermitted()
+        let monitorState = takeover.ensureRunning(inputControlGranted: inputGranted)
+        switch monitorState {
+        case .running:
+            if problem?.message == Strings.Takeover.unavailable {
+                problem = nil
+            }
+            return true
+        case .failed:
+            problem = ProblemBanner(message: Strings.Takeover.unavailable, hint: nil)
+            return false
+        case .waitingForPermission, .idle:
+            // Input control is not granted yet so the agent cannot act; allow opening the panel.
+            return true
+        }
     }
 
     public func stopTask() {
