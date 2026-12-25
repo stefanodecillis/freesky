@@ -10,6 +10,7 @@ function report() {
     const windows = workspace.stackingOrder.filter(w => !w.desktopWindow && !w.dock && !w.deleted).map(w => ({
         id: String(w.internalId), app: String(w.desktopFileName || w.resourceClass || ""), title: String(w.caption),
         pid: w.pid, outer: box(w.frameGeometry), content: box(w.clientGeometry), focused: w.active, visible: shown(w),
+        popup: Boolean(w.popupWindow || w.tooltip || w.dropdownMenu || w.popupMenu || w.comboBox),
     }));
     const first = workspace.screenOrder && workspace.screenOrder.length ? workspace.screenOrder[0].name : null;
     callDBus("SERVICE", "/windows", "org.freesky.Windows", "Update", JSON.stringify({ windows: windows, primary: first }));

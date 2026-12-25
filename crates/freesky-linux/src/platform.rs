@@ -411,19 +411,19 @@ impl Platform for LinuxPlatform {
         let _urgent = self.accessibility.hurry();
         // The whole answer has to come in time, not just the last step of it.
         let look = async {
-            let (front, origin) = match self.list_windows() {
+            let (front, origin, covered) = match self.list_windows() {
                 Some(windows) => {
-                    let window = windows::at(&windows, at)?;
+                    let (window, covered) = windows::at(&windows, at)?;
                     let origin = Point::new(window.content.x, window.content.y);
-                    (self.accessibility.window(window).await?, origin)
+                    (self.accessibility.window(window).await?, origin, covered)
                 }
                 None => {
                     let (front, origin) = self.front().await?;
                     let (origin, (w, h)) = (origin?, front.size);
-                    Rect::new(origin.x, origin.y, w, h).contains(at).then_some((front, origin))?
+                    Rect::new(origin.x, origin.y, w, h).contains(at).then_some((front, origin, false))?
                 }
             };
-            let found = self.accessibility.at(&front, origin, at).await;
+            let found = self.accessibility.at(&front, origin, at, covered).await;
             if found.is_none() {
                 self.accessibility.forget(&front).await;
             }

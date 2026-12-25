@@ -93,6 +93,7 @@ fn windows(clients: &Value, monitors: &Value) -> Vec<Window> {
                 outer: Rect::new(x, y, w, h),
                 focused: recent == 0,
                 visible: client["hidden"] != true && pinned_or_shown,
+                popup: false,
             };
             (layer, window)
         })

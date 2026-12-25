@@ -144,12 +144,13 @@ impl Accessibility {
     /// The control at a place inside a window. `origin` is where the window's content
     /// starts on the desktop. `None` whenever it is not certain what is on top there.
     /// Takes as long as the application does: the caller has to set the limit.
-    pub async fn at(&self, window: &Front, origin: Point, at: Point) -> Option<Element> {
+    /// `covered` is what the compositor knows about a popup being there.
+    pub async fn at(&self, window: &Front, origin: Point, at: Point, covered: bool) -> Option<Element> {
         let tree = self.tree().await?;
         let app = window.node.name_as_str()?;
         loop {
             let before = tree.news.of(app).await?;
-            let found = tree.element_at(window, &before, origin, at).await;
+            let found = tree.element_at(window, &before, origin, at, covered).await;
             // An application says that something opened before it answers a later
             // question, so without news in between, the answer still holds.
             if tree.news.of(app).await?.count == before.count {
@@ -559,7 +560,14 @@ impl Tree {
         false
     }
 
-    async fn element_at(&self, window: &Front, news: &AppNews, origin: Point, at: Point) -> Option<Element> {
+    async fn element_at(
+        &self,
+        window: &Front,
+        news: &AppNews,
+        origin: Point,
+        at: Point,
+        covered: bool,
+    ) -> Option<Element> {
         let local = Point::new(at.x - origin.x, at.y - origin.y);
         let toolkit = self.toolkit(window.node.name_as_str()?).await?;
         // Most of the time nothing is open, so the window is asked right away.
@@ -577,6 +585,9 @@ impl Tree {
                     break;
                 }
             }
+            if covered && inside.is_none() {
+                return None;
+            }
             match inside {
                 Some(popup) => {
                     let node = self.hit_in_popup(popup, local).await;
@@ -585,6 +596,8 @@ impl Tree {
                 }
                 None => behind?,
             }
+        } else if covered {
+            return None;
         } else {
             let in_menu = async {
                 let chain = match &news.focus {
@@ -1124,6 +1137,7 @@ mod popups {
             outer: Rect::new(0.0, 0.0, w, 100.0),
             focused: true,
             visible: true,
+            popup: false,
         };
         let open = [front("Untitled", 300.0), front("Untitled", 500.0), front("Save?", 200.0)];
         let size = |title, w| which(&open, &window(title, w)).map(|front| front.size.0);

@@ -33,7 +33,8 @@ seen = []
 def ready_once(places, row):
     """Says so when nothing has moved since the last time. Returns whether to look again."""
     seen.append(places)
-    done = len(seen) > 3 and seen[-1] == seen[-2] == seen[-3]
+    # Opened at its own size first, by most desktops.
+    done = len(seen) > 4 and seen[-1] == seen[-4] and max(x for x, _ in places.values()) > 1000
     if done:
         write("ready", places=places, row=row)
     return not done

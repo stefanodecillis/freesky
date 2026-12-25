@@ -131,6 +131,8 @@ fn window(node: &Value) -> Window {
         outer: Rect::new(outer.x, outer.y - title_bar, outer.w, outer.h + title_bar),
         focused: node["focused"] == true,
         visible: node["visible"] == true,
+        // Sway keeps quiet about these.
+        popup: false,
     }
 }
 
