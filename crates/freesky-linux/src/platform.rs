@@ -312,6 +312,9 @@ impl Platform for LinuxPlatform {
     }
 
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>> {
+        // So that the first answers before a click come as quickly as the later ones.
+        let accessibility = self.accessibility.clone();
+        tokio::spawn(async move { accessibility.warm().await });
         let apps = self.apps();
         let blind = self.windows.is_none() && !options.excluded_apps.is_empty();
         let guard =
@@ -405,6 +408,7 @@ impl Platform for LinuxPlatform {
     }
 
     async fn element_at(&self, at: Point) -> Option<Element> {
+        let _urgent = self.accessibility.hurry();
         // The whole answer has to come in time, not just the last step of it.
         let look = async {
             let (front, origin) = match self.list_windows() {
@@ -419,13 +423,18 @@ impl Platform for LinuxPlatform {
                     Rect::new(origin.x, origin.y, w, h).contains(at).then_some((front, origin))?
                 }
             };
-            self.accessibility.at(&front, origin, at).await
+            let found = self.accessibility.at(&front, origin, at).await;
+            if found.is_none() {
+                self.accessibility.forget(&front).await;
+            }
+            found
         };
         tokio::time::timeout(Duration::from_millis(48), look).await.ok()?
     }
 
     async fn focused_element(&self) -> Option<Element> {
-        self.accessibility.focused(&[self.front().await?]).await
+        let (front, origin) = self.front().await?;
+        self.accessibility.focused(&front, origin).await
     }
 
     async fn elements(&self, limit: usize) -> Vec<Element> {

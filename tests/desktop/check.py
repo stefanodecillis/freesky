@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import traceback
+from collections import Counter
 
 from PIL import Image, ImageChops
 
@@ -26,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
 DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
 TMP = tempfile.mkdtemp(prefix="freesky-check-")
+load = []
 TEXT = "Perché 100€? 你好 🙂"
 
 
@@ -701,7 +703,113 @@ def check_still(probe, target):
     assert not late, late
 
 
+class Program:
+    """A test program that is not the usual target."""
+
+    def __init__(self, script, *args):
+        self.log = os.path.join(TMP, f"program-{time.monotonic_ns()}.log")
+        open(self.log, "w").close()
+        self.process = subprocess.Popen([sys.executable, os.path.join(HERE, script), self.log, *args],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.ready = until("the program", lambda: [e for e in self.events() if e["event"] == "ready"], 25)[-1]
+
+    def events(self):
+        with open(self.log) as log:
+            return [json.loads(line) for line in log if line.endswith("\n")]
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+        time.sleep(0.4)
+
+
+def name_at(probe, x, y):
+    found = probe(f"situation {x} {y}")["target"]
+    return found and (found["name"] or f"({found['role']})")
+
+
+def check_popups(probe, _):
+    """what is open on top is found, and never what is behind it"""
+    gtk3 = os.path.exists("/usr/lib/x86_64-linux-gnu/girepository-1.0/Gtk-3.0.typelib")
+    cases = [("4", kind) for kind in ("dropdown", "popover", "inside", "menu", "entry")]
+    cases += [("3", kind) for kind in ("dropdown", "menu", "entry")] if gtk3 else []
+    expected = {"dropdown": {"Free", "Team", "Business"}, "popover": {"Copy link", "Mark as read"},
+                "inside": {"Rename"}, "menu": {"First", "Second", "More"}, "entry": {"Insert Emoji"}}
+    problems = []
+    for version, kind in cases:
+        program = Program("popups.py", *(["--gtk3"] if version == "3" else []))
+        try:
+            # The pointer changes what it is over, so it is there before the first picture.
+            x, y = program.ready["places"][kind]
+            probe(f"move {x} {y}")
+            time.sleep(0.8)
+            closed, _ = probe.picture()
+            probe(f"click {x} {y} {'right' if kind == 'entry' else 'left'}")
+            time.sleep(1.2)
+            opened, _ = probe.picture()
+            # Below the row of openers: a pressed button changes as well.
+            row = int(program.ready["row"]) + 8
+            box = ImageChops.difference(closed, opened).crop((0, row, *opened.size)).getbbox()
+            assert box, f"GTK {version} {kind}: nothing opened"
+            left, top, right, bottom = box[0] + 14, box[1] + row + 14, box[2] - 14, box[3] + row - 14
+            inside = [name_at(probe, left + (right - left) * i / 5, top + (bottom - top) * j / 9)
+                      for i in range(6) for j in range(10)]
+            outside = [name_at(probe, x, y) for x in (30, 400, 800, 1250) for y in (300, 520, 760)
+                       if not (left - 30 < x < right + 30 and top - 30 < y < bottom + 30)]
+            wrong = [name for name in inside if name and name.startswith("Delete ")]
+            note(f"GTK {version} {kind}: inside {sorted({str(n) for n in inside})}, "
+                 f"beside it {sum(n is None for n in outside)} of {len(outside)} unknown")
+            if wrong:
+                problems.append(f"GTK {version} {kind}: {len(wrong)} of {len(inside)} were behind it, {set(wrong)}")
+            if version == "4" and not expected[kind] <= set(inside):
+                problems.append(f"GTK {version} {kind}: {expected[kind] - set(inside)} not found")
+            # One may miss the deadline on a busy machine. None may be something else.
+            known = [name for name in outside if name]
+            if version == "4" and (len(known) < len(outside) - 1 or not all(n.startswith("Delete ") for n in known)):
+                problems.append(f"GTK {version} {kind}: beside it {outside}")
+        finally:
+            program.close()
+    assert not problems, "; ".join(problems)
+
+
+def check_names(probe, _):
+    """every control has its name, asked as the core asks, before and after typing"""
+    rounds = int(os.environ.get("FREESKY_TEST_ROUNDS", 12))
+    program = Program("../tasks/form.py")
+    try:
+        time.sleep(1)
+        controls = [e for e in probe("elements 50") if e["role"] in ("button", "check_box", "text_field")]
+        assert len(controls) == 6, controls
+        middle = lambda e: (e["bounds"]["x"] + e["bounds"]["w"] / 2, e["bounds"]["y"] + e["bounds"]["h"] / 2)  # noqa: E731
+        city = next(e for e in controls if e["name"] == "City")
+        unknown, wrong, times = Counter(), [], []
+        for phase in ("before typing", "right after typing", "three seconds later"):
+            if phase == "right after typing":
+                probe("click {} {}".format(*middle(city)))
+                probe("type Roma")
+            elif phase == "three seconds later":
+                time.sleep(3)
+            for _ in range(rounds):
+                for control in controls:
+                    answer = probe("situation {} {}".format(*middle(control)))
+                    times.append(answer["target_ms"])
+                    if not answer["target"]:
+                        unknown[phase, control["name"]] += 1
+                    elif answer["target"]["name"] != control["name"]:
+                        wrong.append((control["name"], answer["target"]))
+        times.sort()
+        note(f"{sum(unknown.values())} of {len(times)} unknown, median {times[len(times) // 2]:.1f} ms, "
+             f"p95 {times[int(len(times) * 0.95)]:.1f} ms, slowest {times[-1]:.1f} ms")
+        assert not wrong, wrong
+        # The deadline stays, so a starved machine may miss it now and then.
+        assert sum(unknown.values()) <= (0.06 if load else 0.01) * len(times), unknown
+    finally:
+        program.close()
+
+
 SUITES |= {
+    "popups": [check_popups],
+    "names": [check_names],
     "still": [check_still],
     "audio": [check_no_sound, check_speaker, check_microphone],
     "services": [check_keyring, check_shortcuts],
@@ -733,10 +841,10 @@ def main():
     if not {"audio"} >= set(sys.argv[1:]):
         agree()
         probe("capture 30")
-    target = Target() if not {"displays", "audio", "services"} >= set(sys.argv[1:]) else None
+    target = Target() if not {"displays", "audio", "services", "popups", "names"} >= set(sys.argv[1:]) else None
     time.sleep(0.5)
     busy = [sys.executable, "-c", "while True: pass"]
-    load = [subprocess.Popen(busy) for _ in range(int(os.environ.get("FREESKY_TEST_LOAD", 0)))]
+    load.extend(subprocess.Popen(busy) for _ in range(int(os.environ.get("FREESKY_TEST_LOAD", 0))))
     for name in sys.argv[1:]:
         for check in SUITES[name]:
             try:
