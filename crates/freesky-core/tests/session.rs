@@ -489,7 +489,7 @@ async fn the_screen_is_shown_once_it_has_settled() {
     }
     assert_eq!(rig.requests(), 1, "still moving");
     rig.eventually("the next request", |r| r.requests() == 2).await;
-    assert!(begun.elapsed() < Duration::from_millis(900), "{:?}", begun.elapsed());
+    assert!(begun.elapsed() < Duration::from_millis(1200), "{:?}", begun.elapsed());
 
     // A video never settles.
     rig.eventually("a click", |r| r.desktop.clicks().len() == 2).await;

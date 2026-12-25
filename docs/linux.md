@@ -116,6 +116,6 @@ application is running, every picture is checked: it passes only if that applica
 no window and the active window is known to be another one. A program that hides from
 accessibility while another one is active is not noticed.
 
-**Shortcuts on GNOME.** `super+shift+space` and `ctrl+alt+escape`, the defaults, belong to
-GNOME itself (previous input source, cycle panels). It accepts them without an error and
-never reports a press. `super+alt+space` and `super+alt+escape` work.
+**Shortcuts on GNOME.** Some combinations belong to GNOME itself, such as
+`super+shift+space` (previous input source) and `ctrl+alt+escape` (cycle panels). It accepts
+them without an error and never reports a press. The defaults avoid them.

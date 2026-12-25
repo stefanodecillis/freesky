@@ -35,8 +35,9 @@ pub struct General {
 impl Default for General {
     fn default() -> Self {
         Self {
-            shortcut: if cfg!(target_os = "macos") { "ctrl+space" } else { "super+shift+space" }.into(),
-            stop_shortcut: "ctrl+alt+escape".into(),
+            // On Linux: GNOME keeps super+shift+space and ctrl+alt+escape for itself.
+            shortcut: if cfg!(target_os = "macos") { "ctrl+space" } else { "super+alt+space" }.into(),
+            stop_shortcut: if cfg!(target_os = "macos") { "ctrl+alt+escape" } else { "super+alt+escape" }.into(),
             custom_instructions: String::new(),
             launch_at_login: false,
             onboarded: false,

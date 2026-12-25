@@ -44,6 +44,8 @@ pub(crate) struct Assessment {
     pub unknown_target: bool,
     /// Enter would run a command that is not, or not only, what we typed.
     pub unseen_command: bool,
+    /// A control that says it saves, and nothing else.
+    pub plainly_saves: bool,
 }
 
 /// Names of controls that commit to something, `|`-separated, without accents.
@@ -129,6 +131,10 @@ const COMMITS_EXACT: &[(Risk, &str)] = &[
          nao salvar|nao guardar",
     ),
 ];
+
+/// Whole names. "Save and send" is not among them.
+const SAVES: &str = "save|save changes|save as|save file|save draft|salva|salva modifiche|salva con nome|guardar|\
+    guardar cambios|guardar como|enregistrer|enregistrer sous|speichern|sichern|speichern unter|salvar|salvar como";
 
 /// "Send feedback settings" opens a page about sending.
 const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|shortcut|shortcuts|impostazioni|\
@@ -223,6 +229,9 @@ const SEARCH: &str = "search|find|address|url|cerca|trova|indirizzo|buscar|busca
     adresse|suche|suchen|pesquisar|endereco|filter|filtra|jump";
 
 pub(crate) fn decide(policy: &Safety, assessment: Assessment, declared: Option<Risk>) -> (Risk, Decision) {
+    // The one claim of a model that does not count. Small models take every "Save" in a form
+    // for sending it, and people who are asked about that stop reading the questions.
+    let declared = declared.filter(|declared| !(assessment.plainly_saves && *declared == Risk::Communicate));
     let risk = declared.map_or(assessment.risk, |declared| declared.max(assessment.risk));
     let decision = policy.decide(risk);
     let blind = assessment.unseen_command || (assessment.unknown_target && policy.confirm_unknown_targets);
@@ -230,12 +239,13 @@ pub(crate) fn decide(policy: &Safety, assessment: Assessment, declared: Option<R
 }
 
 pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Assessment {
-    let (mut unknown_target, mut unseen_command) = (false, false);
+    let (mut unknown_target, mut unseen_command, mut plainly_saves) = (false, false, false);
     let risk = match action {
         Action::Move { .. } | Action::Scroll { .. } => Risk::Navigate,
         Action::Click { .. } => {
             let named = now.target.as_ref().is_some_and(|e| !e.name.trim().is_empty());
             unknown_target = !named;
+            plainly_saves = now.target.as_ref().is_some_and(|e| listed(SAVES, &words(&e.name).join(" ")));
             let stated = if named { None } else { why.and_then(commits) };
             press(now.target.as_ref(), now).max(stated.unwrap_or(Risk::Navigate))
         }
@@ -273,7 +283,7 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
         | Action::Annotate { .. }
         | Action::ClearOverlays => Risk::Observe,
     };
-    Assessment { risk, unknown_target, unseen_command }
+    Assessment { risk, unknown_target, unseen_command, plainly_saves }
 }
 
 /// Whether the model may touch this at all, before any question of risk.
@@ -860,9 +870,28 @@ mod tests {
 
     #[test]
     fn a_model_can_raise_a_risk_but_not_lower_it() {
-        let own = Assessment { risk: Risk::Delete, unknown_target: false, unseen_command: false };
+        let own = Assessment { risk: Risk::Delete, unknown_target: false, unseen_command: false, plainly_saves: false };
         assert_eq!(decide(&Safety::default(), own, Some(Risk::Observe)), (Risk::Delete, Decision::Confirm));
         assert_eq!(decide(&Safety::default(), own, Some(Risk::Privileged)), (Risk::Privileged, Decision::Deny));
+    }
+
+    #[test]
+    fn saving_is_not_sending_whatever_the_model_says() {
+        let policy = Safety::default();
+        let click = Action::Click { at: Point::new(1.0, 1.0), button: Default::default(), count: 1, modifiers: vec![] };
+        let decided = |name: &str, declared| {
+            let target = Element { role: "button".into(), name: name.into(), ..Default::default() };
+            let now = Situation { target: Some(target), ..Default::default() };
+            decide(&policy, assess(&click, None, &now), Some(declared)).1
+        };
+        for name in ["Save", "Salva modifiche", "Save as…", "Speichern"] {
+            assert_eq!(decided(name, Risk::Communicate), Decision::Allow, "{name}");
+        }
+        // Everything else a model says still counts, and so does every other name.
+        assert_eq!(decided("Save", Risk::Purchase), Decision::Confirm);
+        for name in ["Save and send", "Save & publish", "OK", "Done", ""] {
+            assert_eq!(decided(name, Risk::Communicate), Decision::Confirm, "{name}");
+        }
     }
 
     #[test]

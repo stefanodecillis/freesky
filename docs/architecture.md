@@ -73,7 +73,8 @@ were doing.
 
 A model reports how risky it thinks an action is. The core forms its own opinion
 from the control's accessible name, the active application, the keys and the text,
-and uses whichever is more severe. A model can raise a risk, never lower it.
+and uses whichever is more severe. A model can raise a risk, never lower it. (One claim
+is ignored: that a control named plainly "Save" sends something.)
 
 While a confirmation is open the gate is closed, and FreeSky's own windows are
 never valid targets, so the agent cannot approve itself.

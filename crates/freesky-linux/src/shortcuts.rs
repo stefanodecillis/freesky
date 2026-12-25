@@ -178,8 +178,8 @@ mod tests {
     #[test]
     fn shortcuts_are_translated_for_the_portal() {
         let general = freesky_api::config::General::default();
-        assert_eq!(trigger(&general.shortcut).unwrap(), "LOGO+SHIFT+space");
-        assert_eq!(trigger(&general.stop_shortcut).unwrap(), "CTRL+ALT+Escape");
+        assert_eq!(trigger(&general.shortcut).unwrap(), "LOGO+ALT+space");
+        assert_eq!(trigger(&general.stop_shortcut).unwrap(), "LOGO+ALT+Escape");
         assert_eq!(trigger("ctrl + F".to_lowercase().as_str()).unwrap(), "CTRL+f");
         assert_eq!(trigger("super+f11").unwrap(), "LOGO+F11");
         assert_eq!(trigger("ctrl+.").unwrap(), "CTRL+period");
