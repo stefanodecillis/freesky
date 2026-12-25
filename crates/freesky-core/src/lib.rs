@@ -4,6 +4,7 @@
 //! models, sends [`Command`]s and draws what the [`Event`]s say.
 
 mod agent;
+mod commands;
 mod executor;
 mod gate;
 mod history;
@@ -39,7 +40,7 @@ use tokio::{
 use crate::{
     executor::Executor,
     gate::Gate,
-    safety::Situation,
+    safety::{Line, Situation},
     session::Msg,
     store::{Store, Trouble},
 };
@@ -230,14 +231,23 @@ impl Shared {
                 None => None::<Element>,
             }
         };
-        let (target, drop_target, focused, window) = tokio::join!(
+        let window_at = |at: Option<Point>| async move {
+            match at {
+                Some(at) => soon(self.platform.window_at(at)).await,
+                None => None,
+            }
+        };
+        let (target, drop_target, focused, window, under, drop_under) = tokio::join!(
             element(target),
             element(drop_target),
             soon(self.platform.focused_element()),
             soon(self.platform.active_window()),
+            window_at(target),
+            window_at(drop_target),
         );
-        let typed = self.executor.typed_line(window.as_ref().map(|w| w.app_id.as_str()));
-        Situation { target, drop_target, focused, window, typed }
+        let mut now = Situation { target, drop_target, focused, window, under, drop_under, line: Line::default() };
+        now.line = self.executor.line(safety::shell_name(&now));
+        now
     }
 
     fn draw(&self, shape: OverlayShape) {
@@ -295,6 +305,7 @@ fn trouble(error: &ModelError, provider: &str) -> Trouble {
     let hint = match error {
         ModelError::Unauthorized => format!("Check the key for {provider} in the settings."),
         ModelError::UnknownModel(_) => "Choose another model in the settings.".into(),
+        ModelError::NoCredit(_) => "Add credit with the provider, or choose another provider or model.".into(),
         ModelError::RateLimited { .. } => "Wait a little, or choose another model.".into(),
         ModelError::Network(_) => "Check the internet connection and the provider's address.".into(),
         ModelError::Server(_) => "Try again in a moment.".into(),

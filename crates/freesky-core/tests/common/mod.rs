@@ -39,6 +39,10 @@ pub struct Desktop {
     pub dialog_ms: AtomicU64,
     pub element: Mutex<Option<Element>>,
     pub focused: Mutex<Option<Element>>,
+    /// Where the focus goes with each Tab.
+    pub tab_order: Mutex<VecDeque<Element>>,
+    /// The window under the pointer, wherever that is.
+    pub under: Mutex<Option<WindowInfo>>,
     pub captures: Mutex<Vec<CaptureOptions>>,
     pub capturing: AtomicBool,
     frames: Mutex<Option<mpsc::Sender<Frame>>>,
@@ -74,6 +78,8 @@ impl Desktop {
             dialog_ms: AtomicU64::new(0),
             element: Mutex::default(),
             focused: Mutex::default(),
+            tab_order: Mutex::default(),
+            under: Mutex::default(),
             captures: Mutex::default(),
             capturing: AtomicBool::new(false),
             frames: Mutex::default(),
@@ -198,6 +204,11 @@ impl Platform for Desktop {
                 held.push(what);
             }
         }
+        if event == (InputEvent::Key { key: "tab".into(), down: true })
+            && let Some(next) = self.tab_order.lock().unwrap().pop_front()
+        {
+            *self.focused.lock().unwrap() = Some(next);
+        }
         self.inputs.lock().unwrap().push(event);
         if self.reacts.load(SeqCst) {
             self.paint();
@@ -210,6 +221,9 @@ impl Platform for Desktop {
     }
     fn human_activity(&self) -> broadcast::Receiver<HumanActivity> {
         self.human.subscribe()
+    }
+    async fn window_at(&self, _: Point) -> Option<WindowInfo> {
+        self.under.lock().unwrap().clone()
     }
     async fn active_window(&self) -> Option<WindowInfo> {
         self.window.lock().unwrap().clone()
@@ -290,6 +304,10 @@ pub fn click(x: i32, y: i32) -> Say {
     Say::Call("click", json!({"x": x, "y": y}))
 }
 
+pub fn keys(keys: &[&str]) -> Say {
+    Say::Call("press_keys", json!({ "keys": keys }))
+}
+
 pub fn type_text(text: &str) -> Say {
     Say::Call("type_text", json!({"text": text}))
 }
@@ -310,6 +328,8 @@ pub struct Models {
     pub setups: Mutex<Vec<LiveSetup>>,
     /// How many of the next attempts to open a conversation fail.
     pub unreachable: AtomicU32,
+    /// The server takes the connection and then says nothing.
+    pub deaf: AtomicBool,
     calls: AtomicU64,
 }
 
@@ -395,6 +415,9 @@ impl LiveModel for Handle {
     }
     async fn connect(&self, setup: LiveSetup, _: CancellationToken) -> Result<LiveSession, ModelError> {
         self.0.setups.lock().unwrap().push(setup);
+        if self.0.deaf.load(SeqCst) {
+            std::future::pending::<()>().await;
+        }
         let failing = self.0.unreachable.load(SeqCst);
         if failing > 0 {
             self.0.unreachable.store(failing - 1, SeqCst);

@@ -289,6 +289,8 @@ impl ViewState {
             Event::ProviderTested { provider, model, error, latency_ms } => {
                 self.provider_test = Some(ProviderTestResult { provider, model, error, latency_ms });
             }
+            // The settings window claims it by itself for now.
+            Event::MemoryCleared => {}
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });
             }

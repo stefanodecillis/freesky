@@ -198,6 +198,10 @@ pub trait Platform: Send + Sync {
     fn human_activity(&self) -> broadcast::Receiver<HumanActivity>;
 
     async fn active_window(&self) -> Option<WindowInfo>;
+    /// The topmost window at a position. `None` if there is none or the desktop does not say.
+    async fn window_at(&self, _at: Point) -> Option<WindowInfo> {
+        None
+    }
     /// Must answer within 50 ms or return `None`: it runs before a click.
     async fn element_at(&self, at: Point) -> Option<Element>;
     async fn focused_element(&self) -> Option<Element>;

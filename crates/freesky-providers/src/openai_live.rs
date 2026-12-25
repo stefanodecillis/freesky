@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     http::{data_url, ensure_rustls_provider, map_stream_error_payload, resolve_key, validate_model_name},
-    ws::{base64_to_pcm16, http_base_to_ws_url, map_ws_error, pcm16_to_base64},
+    ws::{base64_to_pcm16, http_base_to_ws_url, map_ws_error, news, open_in_time, pcm16_to_base64},
 };
 
 const SAMPLE_RATE: u32 = 24_000;
@@ -68,7 +68,8 @@ impl OpenaiLive {
         summary: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<WsStream, ModelError> {
-        open_and_configure_ws(&self.ws_url, &self.model, self.key.as_deref(), setup, summary, cancel).await
+        open_in_time(open_and_configure_ws(&self.ws_url, &self.model, self.key.as_deref(), setup, summary, cancel))
+            .await
     }
 }
 
@@ -404,14 +405,14 @@ impl SessionRunner {
         tracing::debug!("reconnecting OpenAI Realtime session");
         let _ = ws.close(None).await;
         let summary = self.build_summary();
-        let new_ws = open_and_configure_ws(
+        let new_ws = open_in_time(open_and_configure_ws(
             &self.ws_url,
             &self.model,
             self.key.as_deref(),
             &self.setup,
             summary.as_deref(),
             &self.cancel,
-        )
+        ))
         .await?;
         *ws = new_ws;
         self.response_active = false;
@@ -514,8 +515,8 @@ impl SessionRunner {
                 let item = if self.open_calls.remove(&result.call_id) {
                     json!({ "type": "function_call_output", "call_id": result.call_id, "output": output })
                 } else {
-                    // Asked before a reconnection: this session never saw the call.
-                    let text = format!("Result of the earlier {} call: {output}", result.name);
+                    // Answered already, or asked before a reconnection.
+                    let text = news(&result.name, &output);
                     json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": text }] })
                 };
                 let msg = json!({ "type": "conversation.item.create", "item": item });

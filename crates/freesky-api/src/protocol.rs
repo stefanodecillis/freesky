@@ -175,6 +175,8 @@ pub enum Event {
         error: Option<String>,
         latency_ms: u32,
     },
+    /// The notes really are gone, after [`Command::ResetMemory`].
+    MemoryCleared,
     /// `hint` says what the user can do about it.
     Problem {
         message: String,

@@ -25,7 +25,7 @@ tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["full"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
 wiremock = "0.6"
 
 [lints]

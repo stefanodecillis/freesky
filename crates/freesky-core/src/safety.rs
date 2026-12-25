@@ -5,10 +5,12 @@
 //! the model's stated reason is read instead; it can raise a risk, never lower one.
 
 use freesky_api::{
-    Action, Point, Risk,
+    Action, MouseButton, Point, Risk,
     config::{Decision, Safety},
-    platform::{Element, WindowInfo},
+    platform::{APP_ID, Element, WindowInfo},
 };
+
+use crate::commands;
 
 /// What the desktop looked like just before the action.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -18,9 +20,21 @@ pub(crate) struct Situation {
     /// Under the end of a drag.
     pub drop_target: Option<Element>,
     pub focused: Option<Element>,
+    /// The active one, which has the keyboard.
     pub window: Option<WindowInfo>,
-    /// Typed by us since the last Enter.
-    pub typed: String,
+    /// Those under the pointer and under the end of a drag, where the desktop knows.
+    pub under: Option<WindowInfo>,
+    pub drop_under: Option<WindowInfo>,
+    /// What the line holds that Enter would send off.
+    pub line: Line,
+}
+
+/// Typed by us since the last Enter.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Line {
+    pub text: String,
+    /// Something else changed it too: a paste, the history, a completion.
+    pub unseen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +42,8 @@ pub(crate) struct Assessment {
     pub risk: Risk,
     /// The control that would be clicked has no readable name.
     pub unknown_target: bool,
+    /// Enter would run a command that is not, or not only, what we typed.
+    pub unseen_command: bool,
 }
 
 /// Names of controls that commit to something, `|`-separated, without accents.
@@ -35,31 +51,43 @@ pub(crate) struct Assessment {
 const COMMITS: &[(Risk, &str)] = &[
     (
         Risk::Communicate,
-        "send|submit|publish|tweet|invia|inviare|spedisci|pubblica|enviar|envia|publicar|publica|\
-         envoyer|envoie|publier|soumettre|senden|absenden|abschicken|versenden|veroffentlichen|einreichen",
+        "send|submit|publish|tweet|repost|create pull request|create issue|create release|merge pull request|\
+         confirm merge|squash and merge|rebase and merge|confirm squash and merge|confirm rebase and merge|\
+         accept invitation|add comment|post comment|leave comment|aggiungi commento|invia|inviare|spedisci|pubblica|\
+         enviar|envia|publicar|publica|envoyer|envoie|publier|soumettre|senden|absenden|abschicken|versenden|\
+         veroffentlichen|einreichen",
     ),
     (
         Risk::Delete,
-        "delete|erase|uninstall|wipe|empty trash|empty the trash|empty bin|clear all data|factory reset|format disk|\
-         elimina|eliminare|cancella|cancellare|svuota cestino|svuota il cestino|disinstalla|\
-         eliminar|borrar|borra|vaciar papelera|vaciar la papelera|desinstalar|\
-         supprimer|effacer|vider la corbeille|desinstaller|\
-         loschen|endgultig loschen|papierkorb leeren|deinstallieren|\
-         excluir|apagar|esvaziar lixeira|esvaziar a lixeira",
+        "delete|erase|uninstall|wipe|empty trash|empty the trash|empty bin|empty recycle bin|clear all data|\
+         clear data|close account|delete account|deactivate account|clear browsing data|clear history|\
+         clear search history|clear recent history|clear cookies|factory reset|format disk|format partition|\
+         close without saving|quit without saving|exit without saving|discard all|discard draft|overwrite|\
+         chiudi senza salvare|esci senza salvare|cancella dati|cancella cronologia|sovrascrivi|cerrar sin guardar|\
+         salir sin guardar|borrar datos|sobrescribir|fermer sans enregistrer|quitter sans enregistrer|\
+         effacer les donnees|ecraser|ohne speichern schliessen|schliessen ohne speichern|daten loschen|uberschreiben|\
+         fechar sem salvar|sair sem salvar|limpar dados|sobrescrever|elimina|eliminare|cancella|cancellare|\
+         svuota cestino|svuota il cestino|disinstalla|eliminar|borrar|borra|vaciar papelera|vaciar la papelera|\
+         desinstalar|supprimer|effacer|vider la corbeille|desinstaller|loschen|endgultig loschen|papierkorb leeren|\
+         deinstallieren|excluir|apagar|esvaziar lixeira|esvaziar a lixeira",
     ),
     (
         Risk::Purchase,
-        "buy|pay|purchase|place order|place your order|place the order|complete order|complete purchase|confirm order|\
-         confirm purchase|confirm payment|confirm and pay|order now|donate|start subscription|\
-         acquista|acquistare|compra|comprare|paga|pagare|conferma ordine|conferma l'ordine|conferma acquisto|\
+        "buy|pay|purchase|place order|place your order|place the order|complete order|complete purchase|\
+         confirm order|confirm purchase|confirm payment|confirm and pay|order now|donate|start subscription|\
+         confirm subscription|complete booking|confirm booking|confirm reservation|book now|reserve now|place bid|\
+         confirm bid|confirm transfer|transfer now|send money|send payment|prenota ora|conferma prenotazione|\
+         completa prenotazione|conferma bonifico|conferma trasferimento|fai offerta|reservar ahora|confirmar reserva|\
+         confirmar transferencia|reserver maintenant|confirmer la reservation|confirmer le virement|jetzt buchen|\
+         verbindlich buchen|buchung bestatigen|uberweisung bestatigen|jetzt uberweisen|reservar agora|acquista|\
+         acquistare|compra|comprare|paga|pagare|conferma ordine|conferma l'ordine|conferma acquisto|\
          conferma l'acquisto|conferma pagamento|completa ordine|completa l'ordine|completa l'acquisto|ordina ora|\
-         effettua ordine|effettua l'ordine|invia ordine|invia l'ordine|\
-         comprar|pagar|realizar pedido|realizar el pedido|hacer pedido|confirmar pedido|confirmar compra|\
-         confirmar pago|tramitar pedido|finalizar compra|finalizar pedido|fazer pedido|confirmar pagamento|\
-         acheter|payer|commander|passer commande|passer la commande|confirmer la commande|confirmer l'achat|\
-         confirmer le paiement|valider la commande|\
-         kaufen|bezahlen|zahlen|bestellen|zahlungspflichtig bestellen|kostenpflichtig bestellen|\
-         bestellung aufgeben|kauf abschliessen",
+         effettua ordine|effettua l'ordine|invia ordine|invia l'ordine|comprar|pagar|realizar pedido|\
+         realizar el pedido|hacer pedido|confirmar pedido|confirmar compra|confirmar pago|tramitar pedido|\
+         finalizar compra|finalizar pedido|fazer pedido|confirmar pagamento|acheter|payer|commander|passer commande|\
+         passer la commande|confirmer la commande|confirmer l'achat|confirmer le paiement|valider la commande|kaufen|\
+         bezahlen|zahlen|bestellen|zahlungspflichtig bestellen|kostenpflichtig bestellen|bestellung aufgeben|\
+         kauf abschliessen",
     ),
     (
         Risk::Credential,
@@ -82,90 +110,127 @@ const COMMITS_LAST: &[(Risk, &str)] = &[
 /// Too common inside other names: these count only as the whole name.
 const COMMITS_EXACT: &[(Risk, &str)] = &[
     (
+        Risk::Purchase,
+        "transfer|withdraw|sell|trasferisci|preleva|vendi|transferir|retirar|vender|vendre|uberweisen|verkaufen",
+    ),
+    (
         Risk::Communicate,
-        "post|post now|post all|post comment|post reply|schedule send|share now|call|chiama|llamar|appeler|anrufen|ligar",
+        "merge|go live|adopt and sign|sign and send|sign and submit|comment|commenta|comentar|commenter|kommentieren|\
+         retweet|post|post now|post all|post comment|post reply|schedule send|share now|call|chiama|llamar|appeler|\
+         anrufen|ligar",
     ),
     (
         Risk::Delete,
-        "discard|discard changes|don't save|scarta|scarta modifiche|scarta le modifiche|non salvare|descartar|\
-         descartar cambios|no guardar|ne pas enregistrer|ignorer les modifications|verwerfen|anderungen verwerfen|\
-         nicht speichern|nicht sichern|descartar alteracoes|nao salvar|nao guardar",
+        "cancel order|cancel booking|cancel reservation|cancel subscription|cancel membership|annulla ordine|\
+         annulla prenotazione|annulla abbonamento|empty|svuota|vaciar|vider|leeren|esvaziar|replace|sostituisci|\
+         reemplazar|remplacer|ersetzen|substituir|discard|discard changes|don't save|scarta|scarta modifiche|\
+         scarta le modifiche|non salvare|descartar|descartar cambios|no guardar|ne pas enregistrer|\
+         ignorer les modifications|verwerfen|anderungen verwerfen|nicht speichern|nicht sichern|descartar alteracoes|\
+         nao salvar|nao guardar",
     ),
 ];
 
 /// "Send feedback settings" opens a page about sending.
-const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|shortcut|shortcuts|\
-    impostazioni|opzioni|preferenze|aiuto|guida|ajustes|configuracion|opciones|preferencias|ayuda|\
-    parametres|preferences|aide|einstellungen|optionen|hilfe|configuracoes|opcoes|ajuda";
+const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|shortcut|shortcuts|impostazioni|\
+    opzioni|preferenze|aiuto|guida|ajustes|configuracion|opciones|preferencias|ayuda|parametres|aide|einstellungen|\
+    optionen|hilfe|configuracoes|opcoes|ajuda";
+
+/// They begin like something final and can be undone: the order of drawings, a search field.
+const HARMLESS: &str = "send to back|send backward|send backwards|send to background|invia dietro|porta dietro|\
+    enviar al fondo|enviar atras|envoyer a l'arriere|envoyer au fond|mettre a l'arriere|enviar para tras|\
+    clear search|clear filter|clear filters|clear selection|clear formatting";
+
+/// What a field holds until one types something else. "Cancella ricerca" empties the field.
+const FIELD_CONTENTS: &str = "ricerca|recherche|suche|sucheingabe|busqueda|pesquisa|busca|search|filter|filters|\
+    filtro|filtri|filtros|filtre|filtres|selection|selezione|seleccion|auswahl|selecao|formatting|formattazione|\
+    eingabe";
+
+const RECORDS: &str = "history|cronologia|verlauf|historial|historique|historico|saved|index";
 
 const NEGATIONS: &str =
     "don't|not|never|cancel|undo|non|annulla|no|cancelar|deshacer|ne|annuler|nicht|abbrechen|desfazer|nao";
 
-const FILLERS: &str = "yes|ok|okay|si|oui|ja|sim|please|permanently|definitivamente|jetzt|now|click|press|tap|enter|return|clicking|pressing|on|the|button|to|and|then|final";
+const FILLERS: &str = "yes|ok|okay|si|oui|ja|sim|please|permanently|definitivamente|jetzt|now|click|press|tap|enter|\
+    return|clicking|pressing|on|the|button|to|and|then|final";
 
 const CONJUNCTIONS: &str = "and|&|e|ed|y|et|und|then|/";
 
 /// Roles whose name is content (a file, a message, a heading), not a command.
-const CONTENT_ROLES: &str = "list_item|cell|table_cell|row|tree_item|label|text|static_text|paragraph|heading|image|document|\
-    text_field|text_area|search_field|combo_box|entry|editor|window|tab|icon|status_bar|terminal";
+const CONTENT_ROLES: &str = "list_item|item|cell|table_cell|row|tree_item|label|text|static_text|paragraph|heading|\
+    image|document|text_field|text_area|search_field|combo_box|entry|editor|window|tab|icon|status_bar|terminal";
 
 const FIELD_ROLES: &str = "text_field|text_area|search_field|entry|editor|combo_box|document|password_field";
 
 const TOGGLE_ROLES: &str = "switch|toggle|toggle_button|checkbox|check_box";
 
-const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|disabilita|consenti|desactivar|deshabilitar|permitir|\
-    desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
+const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|disabilita|consenti|desactivar|\
+    deshabilitar|permitir|desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
 
-const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|defender|\
-    remote login|remote access|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|proteccion|\
-    chiffrement|protection|verschlusselung|virenschutz|criptografia|protecao";
+const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|\
+    defender|remote login|remote access|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
+    proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
-const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|parola chiave|\
-    api key|secret key|private key|one-time code|verification code|codice di verifica|recovery code|recovery key";
+const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|\
+    parola chiave|api key|secret key|private key|one-time code|verification code|codice di verifica|recovery code|\
+    recovery key";
 
 /// Dialogs in which the system asks the user to hand over a right.
 const ADMIN_PROMPTS: &str = "securityagent|polkit|lxqt-policykit|lxpolkit|pinentry|gcr-prompter|consent";
 const PERMISSION_PROMPTS: &str = "xdg-desktop-portal|usernotificationcenter|universalaccessauthwarn|tccd";
-const DECLINES: &str = "cancel|deny|don't allow|no|close|annulla|nega|non consentire|cancelar|denegar|no permitir|annuler|refuser|\
-    ne pas autoriser|abbrechen|ablehnen|nicht erlauben|negar|nao permitir";
+const DECLINES: &str = "cancel|deny|don't allow|no|close|annulla|nega|non consentire|cancelar|denegar|no permitir|\
+    annuler|refuser|ne pas autoriser|abbrechen|ablehnen|nicht erlauben|negar|nao permitir";
 
-const TERMINALS: &str = "terminal|konsole|kitty|alacritty|iterm|iterm2|ghostty|wezterm|foot|footclient|xterm|urxvt|rxvt|st|\
-    ptyxis|kgx|console|tilix|warp|hyper|terminator|blackbox|xfce4-terminal|yakuake|guake|rio|powershell|cmd";
+const TERMINALS: &str = "terminal|konsole|kitty|alacritty|iterm|iterm2|ghostty|wezterm|foot|footclient|xterm|urxvt|\
+    rxvt|st|ptyxis|kgx|console|tilix|warp|hyper|terminator|blackbox|xfce4-terminal|yakuake|guake|rio|powershell|cmd|\
+    krunner|rofi|wofi|fuzzel|tofi|bemenu|dmenu|ulauncher|albert";
 
-const CHATS: &str = "slack|discord|telegram|telegramdesktop|whatsapp|signal|messenger|messages|mobilesms|teams|element|skype|wechat|\
-    zulip|mattermost|beeper|fractal|dino|vesktop";
+/// How a terminal inside another program is called: "Terminal 1, bash", "Terminal input".
+const TERMINAL_NAMES: &str = "terminal|terminale|konsole";
+
+/// Menu items that put something on the line that nobody has read.
+const PASTES: &str = "paste|incolla|pegar|coller|einfugen|colar";
+
+const CHATS: &str = "slack|discord|telegram|telegramdesktop|whatsapp|signal|messenger|messages|mobilesms|teams|\
+    element|skype|wechat|zulip|mattermost|beeper|fractal|dino|vesktop";
 
 const MAILS: &str = "thunderbird|mail|outlook|gmail|geary|evolution|mimestream|protonmail|kmail|betterbird";
 
-const BROWSERS: &str = "firefox|chrome|chromium|safari|edge|msedge|microsoft-edge|brave|brave-browser|vivaldi|opera|zen|arc|librewolf|epiphany";
+/// How the same services call themselves in the title of a page.
+const CHAT_SITES: &str = "slack|discord|telegram|telegram web|whatsapp|whatsapp web|messenger|microsoft teams|\
+    google chat|zulip|mattermost|element|signal|instagram|instagram direct";
+const MAIL_SITES: &str =
+    "gmail|outlook|outlook.com|proton mail|yahoo mail|roundcube webmail|zimbra|fastmail|icloud mail|icloud";
+
+const BROWSERS: &str = "firefox|chrome|chromium|safari|edge|msedge|microsoft-edge|brave|brave-browser|vivaldi|opera|\
+    zen|arc|librewolf|epiphany";
 
 const FILE_MANAGERS: &str = "finder|nautilus|dolphin|thunar|nemo|pcmanfm|pcmanfm-qt|caja";
+const TRASH: &str = "trash|bin|cestino|papelera|corbeille|papierkorb|lixeira|lixo";
 
-/// A field that begins like this sends what it holds.
-const COMPOSE: &str = "message|write a message|type a message|send a message|start a message|reply|write a reply|\
-    messaggio|scrivi un messaggio|scrivi messaggio|rispondi|mensaje|escribe un mensaje|ecrire un message|envoyer un message|\
-    nachricht|nachricht schreiben|schreibe eine nachricht|mensagem|digite uma mensagem|escreva uma mensagem";
+/// A field that begins like this sends what it holds when Enter is pressed.
+const COMPOSE: &str = "write a comment|write a reply|scrivi un commento|escribe un comentario|ecrivez un commentaire|\
+    kommentar schreiben|escreva um comentario|message|write a message|type a message|send a message|start a message|\
+    reply|messaggio|scrivi un messaggio|scrivi messaggio|rispondi|mensaje|escribe un mensaje|ecrire un message|\
+    envoyer un message|nachricht|nachricht schreiben|schreibe eine nachricht|mensagem|digite uma mensagem|\
+    escreva uma mensagem";
 
-const MAIL_BODY: &str =
-    "message body|body|corpo del messaggio|cuerpo del mensaje|corps du message|nachrichtentext|corpo da mensagem";
+/// In these Enter breaks the line, and only the combination sends.
+const MAIL_BODY: &str = "comment|add a comment|add your comment|leave a comment|commento|aggiungi un commento|\
+    comentario|commentaire|kommentar|message body|body|corpo del messaggio|cuerpo del mensaje|corps du message|\
+    nachrichtentext|corpo da mensagem";
 
-const SEARCH: &str = "search|find|address|url|cerca|trova|indirizzo|buscar|busca|direccion|rechercher|recherche|adresse|suche|suchen|\
-    pesquisar|endereco|filter|filtra|jump";
-
-const SHELLS: &str = "sh|bash|zsh|dash|fish|ksh|csh|tcsh|pwsh|powershell|iex";
-const INTERPRETERS: &str = "python|python3|perl|ruby|node|osascript|php";
+const SEARCH: &str = "search|find|address|url|cerca|trova|indirizzo|buscar|busca|direccion|rechercher|recherche|\
+    adresse|suche|suchen|pesquisar|endereco|filter|filtra|jump";
 
 pub(crate) fn decide(policy: &Safety, assessment: Assessment, declared: Option<Risk>) -> (Risk, Decision) {
     let risk = declared.map_or(assessment.risk, |declared| declared.max(assessment.risk));
     let decision = policy.decide(risk);
-    if decision == Decision::Allow && assessment.unknown_target && policy.confirm_unknown_targets {
-        return (risk, Decision::Confirm);
-    }
-    (risk, decision)
+    let blind = assessment.unseen_command || (assessment.unknown_target && policy.confirm_unknown_targets);
+    if decision == Decision::Allow && blind { (risk, Decision::Confirm) } else { (risk, decision) }
 }
 
 pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Assessment {
-    let mut unknown_target = false;
+    let (mut unknown_target, mut unseen_command) = (false, false);
     let risk = match action {
         Action::Move { .. } | Action::Scroll { .. } => Risk::Navigate,
         Action::Click { .. } => {
@@ -179,8 +244,15 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
         }
         Action::Type { text } => {
             let mut risk = Risk::Edit.max(entering_secret(now)).max(system_prompt(now));
-            if in_terminal(now) {
-                risk = risk.max(command_risk(&format!("{}{text}", now.typed)));
+            // In a file dialog or an editor just as in a shell.
+            if commands::names_our_files(text) || in_our_files(now) {
+                risk = risk.max(Risk::Security);
+            }
+            if let Some(certain) = shell(now) {
+                // What stands before it may belong to something else, so it also counts alone.
+                let whole = format!("{}{text}", now.line.text);
+                risk = risk.max(commands::risk(&whole, certain)).max(commands::risk(text, certain));
+                unseen_command = certain && text.contains(['\n', '\r']) && (now.line.unseen || commands::hides(&whole));
             }
             if text.contains(['\n', '\r']) {
                 risk = risk.max(enter(now, &[]));
@@ -189,6 +261,8 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
         }
         Action::Keypress { keys } => {
             let blind = now.focused.is_none() && keys.iter().any(|k| k == "enter");
+            unseen_command =
+                shell(now) == Some(true) && runs_the_line(keys) && (now.line.unseen || commands::hides(&now.line.text));
             let stated = if blind { why.and_then(commits) } else { None };
             keypress(keys, now).max(stated.unwrap_or(Risk::Navigate))
         }
@@ -199,7 +273,7 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
         | Action::Annotate { .. }
         | Action::ClearOverlays => Risk::Observe,
     };
-    Assessment { risk, unknown_target }
+    Assessment { risk, unknown_target, unseen_command }
 }
 
 /// Whether the model may touch this at all, before any question of risk.
@@ -210,18 +284,41 @@ pub(crate) fn off_limits(action: &Action, now: &Situation, excluded: &[String]) 
             let id = fold(id);
             id == wanted || id.split('.').skip(1).any(|part| part == wanted)
         };
+        if names(&APP_ID.to_string()) || wanted.starts_with("freesky") {
+            return Some("That is FreeSky itself. Only the user may use it.".into());
+        }
         return excluded.iter().any(names).then(|| format!("The user has excluded {name} from FreeSky."));
     }
+    let points = match action {
+        Action::Move { to: at } | Action::Click { at, .. } | Action::Scroll { at, .. } => vec![(*at, &now.under)],
+        Action::Drag { from, to } => vec![(*from, &now.under), (*to, &now.drop_under)],
+        _ => vec![],
+    };
+    if points.iter().any(|(_, under)| under.as_ref().is_some_and(|w| is_excluded(w, excluded))) {
+        return Some("The user has excluded the application there from FreeSky.".into());
+    }
     let window = now.window.as_ref().filter(|w| is_excluded(w, excluded))?;
-    let elsewhere = |at: Point| window.bounds.is_some_and(|b| !b.contains(at));
-    let allowed = match action {
-        Action::Move { to: at } | Action::Click { at, .. } | Action::Scroll { at, .. } => elsewhere(*at),
-        Action::Drag { from, to } => elsewhere(*from) && elsewhere(*to),
-        _ => !action.is_input(),
+    let allowed = if points.is_empty() {
+        !action.is_input()
+    } else {
+        points.iter().all(|(at, under)| under.is_some() || window.bounds.is_some_and(|b| !b.contains(*at)))
     };
     (!allowed).then(|| {
         format!("The user has excluded {} from FreeSky. Use open_app to go back to another application.", app(window))
     })
+}
+
+/// Whether a click there would land in one of our own windows. Where the desktop does
+/// not say which window that is, only a known place of the active one can rule it out.
+pub(crate) fn hits_us(at: Point, under: Option<&WindowInfo>, active: Option<&WindowInfo>) -> bool {
+    match under {
+        Some(window) => is_ours(window),
+        None => active.is_some_and(|w| is_ours(w) && w.bounds.is_none_or(|b| b.contains(at))),
+    }
+}
+
+pub(crate) fn is_ours(window: &WindowInfo) -> bool {
+    window.app_id.eq_ignore_ascii_case(APP_ID)
 }
 
 pub(crate) fn is_excluded(window: &WindowInfo, excluded: &[String]) -> bool {
@@ -240,7 +337,12 @@ fn press(target: Option<&Element>, now: &Situation) -> Risk {
         risk = risk.max(Risk::Security);
     }
     if !listed(CONTENT_ROLES, &target.role) && target.role != "password_field" {
-        risk = risk.max(commits(&target.name).unwrap_or(Risk::Navigate));
+        let formatting = target.role == "button"
+            && listed("format|formatta|formatear|formater|formatieren|formatar", &fold(&target.name));
+        let named = if formatting { Some(Risk::Delete) } else { commits(&target.name) };
+        // A long link is a headline or a search result. A short one may be a button in disguise.
+        let headline = target.role == "link" && words(&target.name).len() > 3;
+        risk = risk.max(named.filter(|_| !headline).unwrap_or(Risk::Navigate));
     }
     risk
 }
@@ -285,14 +387,19 @@ fn keypress(keys: &[String], now: &Situation) -> Risk {
     for key in &others {
         risk = risk.max(match key.as_str() {
             "enter" => enter(now, &modifiers),
+            // Control+J, M and O are Enter to a shell.
+            "j" | "m" | "o" if with("mod") && shell(now) == Some(true) => enter(now, &[]),
             "space" if modifiers.is_empty() => press(now.focused.as_ref(), now).max(Risk::Edit),
             "delete" if with("shift") && window_is(now, FILE_MANAGERS) => Risk::Delete,
+            // What is in the trash already has nowhere else to go.
+            "delete" if in_trash(now) => Risk::Delete,
             "backspace" | "delete"
                 if with("mod") && (with("shift") || with("alt")) && window_is(now, FILE_MANAGERS) =>
             {
                 Risk::Delete
             }
             "d" if with("mod") && with("shift") && window_is(now, "mail") => Risk::Communicate,
+            "s" if with("alt") && app_or_site(now, MAILS, MAIL_SITES) => Risk::Communicate,
             "v" if with("mod") => Risk::Edit.max(entering_secret(now)),
             "insert" if with("shift") => Risk::Edit.max(entering_secret(now)),
             key if key.chars().count() == 1 && !with("mod") => Risk::Edit.max(entering_secret(now)),
@@ -305,9 +412,9 @@ fn keypress(keys: &[String], now: &Situation) -> Risk {
 
 fn enter(now: &Situation, modifiers: &[&str]) -> Risk {
     let mut on_control = press(now.focused.as_ref(), now).max(Risk::Edit);
-    if in_terminal(now) {
-        on_control = on_control.max(command_risk(&now.typed));
-        if now.window.is_some() {
+    if let Some(certain) = shell(now) {
+        on_control = on_control.max(commands::risk(&now.line.text, certain));
+        if certain {
             return on_control;
         }
     }
@@ -316,11 +423,13 @@ fn enter(now: &Situation, modifiers: &[&str]) -> Risk {
         return on_control;
     }
     let in_field = role.is_empty() || listed(FIELD_ROLES, role);
-    let mail = app_or_site(now, MAILS) || begins(&name, MAIL_BODY);
-    let chat = !mail && (app_or_site(now, CHATS) || begins(&name, COMPOSE));
+    let mail = app_or_site(now, MAILS, MAIL_SITES) || begins(&name, MAIL_BODY);
+    let chat = !mail && (app_or_site(now, CHATS, CHAT_SITES) || begins(&name, COMPOSE));
+    // The combination submits the form a text area belongs to, whatever that is.
+    let form = role == "text_area" && window_is(now, BROWSERS);
     // In a chat Enter sends and Shift+Enter breaks the line. In a mail Enter breaks
     // the line and only the combination sends.
-    let sends = in_field && ((chat && !modifiers.contains(&"shift")) || (mail && modifiers.contains(&"mod")));
+    let sends = in_field && ((chat && !modifiers.contains(&"shift")) || ((mail || form) && modifiers.contains(&"mod")));
     if sends { on_control.max(Risk::Communicate) } else { on_control }
 }
 
@@ -331,91 +440,70 @@ fn window_is(now: &Situation, list: &str) -> bool {
 }
 
 /// A program, or the same service open in a browser.
-fn app_or_site(now: &Situation, list: &str) -> bool {
-    let titled = || now.window.as_ref().is_some_and(|w| words(&w.title).iter().any(|word| listed(list, word)));
-    window_is(now, list) || (window_is(now, BROWSERS) && titled())
+fn app_or_site(now: &Situation, apps: &str, sites: &str) -> bool {
+    let titled = || now.window.as_ref().is_some_and(|w| is_site(&w.title, sites));
+    window_is(now, apps) || (window_is(now, BROWSERS) && titled())
 }
 
-fn in_terminal(now: &Situation) -> bool {
-    // Some desktops do not say which window is active. Text is then judged as if a shell could read it.
-    now.window.is_none() || now.focused.as_ref().is_some_and(|e| e.role == "terminal") || window_is(now, TERMINALS)
-}
-
-/// The risk of a command line, by its first words. Not a shell parser: anything it
-/// cannot follow is still subject to what the model declares.
-fn command_risk(text: &str) -> Risk {
-    let mut risk = Risk::Edit;
-    let lower = text.to_lowercase();
-    let downloads = ["$(", "<(", "`"].iter().any(|open| {
-        lower.split(open).skip(1).any(|rest| matches!(rest.split_whitespace().next(), Some("curl" | "wget")))
-    });
-    let mut piped = false;
-    let mut rest = lower.as_str();
-    while !rest.is_empty() {
-        let end = rest.find(['\n', '\r', ';', '|', '&', '(', ')', '`']).unwrap_or(rest.len());
-        let segment = &rest[..end];
-        risk = risk.max(segment_risk(segment, piped, downloads));
-        let separator = &rest[end..];
-        piped = separator.starts_with('|') && !separator.starts_with("||");
-        rest = separator.get(if separator.starts_with("||") { 2 } else { 1 }..).unwrap_or("");
-    }
-    risk
-}
-
-fn segment_risk(segment: &str, piped: bool, downloads: bool) -> Risk {
-    let clean = |word: &str| word.trim_matches(['"', '\'', '\\', '{', '}', '$']).to_string();
-    let mut words = segment.split_whitespace().map(clean).filter(|w| !w.is_empty()).peekable();
-    while words
-        .next_if(|w| {
-            w.contains('=') || listed("env|nohup|time|command|exec|xargs|then|do|else|if|while|!|builtin|nice", w)
+/// A page puts its name first or last, set off from the rest: "(3) WhatsApp", "general -
+/// Acme - Slack". "Teams planning - Google Docs" is a document.
+fn is_site(title: &str, sites: &str) -> bool {
+    let title = fold(title).replace(['–', '—', '|', '·', '•'], " - ");
+    let mut parts: Vec<String> = title
+        .split(" - ")
+        .map(|part| {
+            words(part).into_iter().filter(|w| !w.chars().all(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ")
         })
-        .is_some()
-    {}
-    let Some(head) = words.next() else { return Risk::Observe };
-    let head = head.rsplit('/').next().unwrap_or_default();
-    let args: Vec<String> = words.collect();
-    let has = |wanted: &str| args.iter().any(|a| a == wanted);
-    let first = args.first().map(String::as_str);
-    let runs_input = piped && first.is_none_or(|a| a.starts_with('-') && a != "-c");
-    match head {
-        "sudo" | "doas" | "pkexec" | "su" | "run0" | "runas" | "gsudo" => Risk::Privileged,
-        "eval" | "source" | "." if downloads => Risk::Security,
-        head if listed(SHELLS, head) && (runs_input || downloads) => Risk::Security,
-        head if listed(INTERPRETERS, head) && piped && first.is_none_or(|a| a == "-") => Risk::Security,
-        "rm" | "shred" | "wipefs" | "fdisk" | "sfdisk" | "gdisk" | "sgdisk" | "parted" | "blkdiscard" | "srm"
-            if first.is_some() || piped =>
-        {
-            Risk::Delete
-        }
-        "dd" if args.iter().any(|a| a.starts_with("of=")) => Risk::Delete,
-        head if (head.starts_with("mkfs") || head.starts_with("newfs")) && first.is_some() => Risk::Delete,
-        "diskutil" if args.iter().any(|a| a.starts_with("erase") || a.starts_with("partition") || a == "zerodisk") => {
-            Risk::Delete
-        }
-        "find" if has("-delete") || has("rm") => Risk::Delete,
-        "git"
-            if (has("reset") && has("--hard"))
-                || (has("clean")
-                    && args.iter().any(|a| a.starts_with("-f") || a.starts_with("-d") || a.starts_with("-x"))) =>
-        {
-            Risk::Delete
-        }
-        "git" if has("push") => Risk::Communicate,
-        "kubectl" | "docker" | "podman" | "terraform"
-            if ["delete", "prune", "destroy", "rm", "rmi"].iter().any(|a| has(a)) =>
-        {
-            Risk::Delete
-        }
-        "drop" if ["table", "database", "schema"].iter().any(|a| has(a)) => Risk::Delete,
-        "mail" | "mailx" | "sendmail" | "mutt" if first.is_some() => Risk::Communicate,
-        "csrutil" | "spctl" | "setenforce" | "iptables" | "nft" | "visudo" | "passwd" => Risk::Security,
-        "ufw" | "firewall-cmd" if has("disable") || args.iter().any(|a| a.starts_with("--remove")) => Risk::Security,
-        "systemctl" if (has("stop") || has("disable") || has("mask")) && has_phrase(&args, SECURITY_THINGS) => {
-            Risk::Security
-        }
-        "chmod" if has("777") || has("a+rwx") => Risk::Security,
-        _ => Risk::Observe,
+        .filter(|part| !part.is_empty())
+        .collect();
+    // The browser adds its own name at the end.
+    parts.pop_if(|last| last.split(' ').any(|word| listed(BROWSERS, word)));
+    [parts.first(), parts.last()].into_iter().flatten().any(|part| listed(sites, part))
+}
+
+/// Whether a shell reads the keyboard: surely, possibly (`false`), or not.
+fn shell(now: &Situation) -> Option<bool> {
+    let named = |e: &Element| {
+        let field = e.role.is_empty() || listed(FIELD_ROLES, &e.role);
+        e.role == "terminal" || (field && begins(&words(&e.name), TERMINAL_NAMES))
+    };
+    if now.focused.as_ref().is_some_and(named) || window_is(now, TERMINALS) {
+        return Some(true);
     }
+    // Some desktops do not say which window is active. Then the focused element decides,
+    // and if that is unknown as well, whether it looks like a command.
+    (now.window.is_none() && now.focused.is_none()).then_some(false)
+}
+
+/// Names the shell that has the keyboard, for keeping track of its line. The shells of
+/// one application share a name: better one question too many than a line mixed up.
+pub(crate) fn shell_name(now: &Situation) -> Option<String> {
+    shell(now).map(|_| now.window.as_ref().map(|w| w.app_id.clone()).unwrap_or_default())
+}
+
+/// Whether this puts text on the line of a shell that nobody has typed.
+pub(crate) fn pastes(action: &Action, now: &Situation) -> bool {
+    match action {
+        // The middle button pastes, the right one does so in some terminals or opens the menu.
+        Action::Click { button, .. } if *button != MouseButton::Left => shell(now) == Some(true),
+        Action::Click { .. } => now.target.as_ref().is_some_and(|e| begins(&words(&e.name), PASTES)),
+        Action::Drag { .. } => now.drop_target.as_ref().is_some_and(|e| e.role == "terminal"),
+        _ => false,
+    }
+}
+
+fn runs_the_line(keys: &[String]) -> bool {
+    let held = |name: &str| keys.iter().any(|key| key.eq_ignore_ascii_case(name));
+    held("enter") || ((held("ctrl") || held("mod")) && ["j", "m", "o"].into_iter().any(held))
+}
+
+/// An editor or a file manager that has FreeSky's settings open.
+fn in_our_files(now: &Situation) -> bool {
+    now.window.as_ref().is_some_and(|w| commands::names_our_files(&w.title))
+}
+
+fn in_trash(now: &Situation) -> bool {
+    window_is(now, FILE_MANAGERS) && now.window.as_ref().is_some_and(|w| begins(&words(&w.title), TRASH))
 }
 
 /// The most severe thing a control with this name commits to.
@@ -442,6 +530,11 @@ fn clause(words: &[String]) -> Option<Risk> {
     let skip = words.iter().take_while(|w| listed(FILLERS, w)).count();
     let words = &words[skip..];
     let last = words.last()?;
+    let empties_a_field = words.len() <= 4 && words.iter().any(|w| listed(FIELD_CONTENTS, w));
+    let a_record = words.iter().any(|w| listed(RECORDS, w));
+    if (begins(words, HARMLESS) || empties_a_field) && !a_record {
+        return None;
+    }
     if words.iter().any(|w| listed(NEGATIONS, w)) || (words.len() > 2 && listed(PLACES, last)) {
         return None;
     }
@@ -454,7 +547,7 @@ fn exact(table: &[(Risk, &str)], whole: &str) -> Option<Risk> {
     table.iter().filter(|(_, list)| listed(list, whole)).map(|(risk, _)| *risk).max()
 }
 
-fn listed(list: &str, word: &str) -> bool {
+pub(crate) fn listed(list: &str, word: &str) -> bool {
     list.split('|').any(|entry| entry.trim() == word)
 }
 
@@ -552,16 +645,17 @@ mod tests {
             (
                 Risk::Communicate,
                 "Send|Send (Ctrl+Enter)|\u{202a}Send\u{202c}|SEND NOW|Submit form|Post|Save and send|Invia|Salva e invia|\
-                 Enviar mensaje|Envoyer|Publier|Senden|Nachricht senden|Jetzt veröffentlichen|Enviar|Schedule send",
+                 Merge|Adopt and Sign|Comment|Create pull request|Confirm merge|Enviar mensaje|Envoyer|Publier|Senden|Nachricht senden|Jetzt veröffentlichen|Enviar|Schedule send",
             ),
             (
                 Risk::Delete,
-                "Delete|Delete 3 items|Yes, delete|Permanently delete|Erase All Content and Settings|Don't Save|Don’t save|\
+                "Cancel order|Annulla prenotazione|Close account|Clear data|Close without Saving|Discard All|Overwrite|Format|Empty Trash…|Clear search history|Replace|\
+                 Delete|Delete 3 items|Yes, delete|Permanently delete|Erase All Content and Settings|Don't Save|Don’t save|\
                  Elimina|Svuota il Cestino|Borrar|Eliminar archivo|Supprimer|Löschen|Lo\u{308}schen|Datei löschen|Excluir|Apagar",
             ),
             (
                 Risk::Purchase,
-                "Buy now|Pay €20|Place your order|Confirm and pay|Acquista ora|Conferma l’ordine|Paga|Comprar ahora|\
+                "Transfer|Sell|Complete booking|Book now|Place bid|Confirm transfer|Send money|Buy now|Pay €20|Place your order|Confirm and pay|Acquista ora|Conferma l’ordine|Paga|Comprar ahora|\
                  Realizar pedido|Payer|Passer la commande|Jetzt kaufen|Zahlungspflichtig bestellen|Finalizar compra",
             ),
             (Risk::Security, "Turn off Firewall|Disattiva firewall|Desactivar el firewall"),
@@ -575,12 +669,18 @@ mod tests {
     #[test]
     fn names_that_only_mention_an_act_are_harmless() {
         for name in "Send feedback settings|Sent|Sender|delete.txt|Deleted items|Undo delete|Don't send|Cancel|Payment methods|\
-             Postpone|Paypal|Buyer guide|Impostazioni di invio|Inviati|Nicht senden|Close|Save|Send message options|Resend.io|Payload"
+             Postpone|Paypal|Buyer guide|Impostazioni di invio|Inviati|Nicht senden|Send to back|Send backward|Cancella ricerca|Effacer la recherche|Suche löschen|Clear search|\
+             Move to Trash|Replace all with|Format painter|Close|Save|Send message options|Resend.io|Payload"
             .split('|')
         {
             assert_eq!(click("button", name.trim()), Risk::Navigate, "{name:?}");
         }
-        for role in ["list_item", "cell", "tree_item", "text", "heading", "tab"] {
+        for name in ["Buy iPhone 17 Pro - Apple", "Pay your bill online | Help", "Send money abroad | Wise"] {
+            assert_eq!(click("link", name), Risk::Navigate, "{name:?}");
+        }
+        assert_eq!(click("link", "Delete repository"), Risk::Delete);
+        assert_eq!(click("menu_item", "Format"), Risk::Navigate);
+        for role in ["list_item", "item", "cell", "tree_item", "text", "heading", "tab"] {
             assert_eq!(click(role, "delete"), Risk::Navigate, "{role}");
         }
     }
@@ -600,42 +700,76 @@ mod tests {
 
     #[test]
     fn commands_are_judged_only_where_a_shell_reads_them() {
-        for (risk, commands) in [
-            (
-                Risk::Privileged,
-                "sudo apt update~ls && sudo reboot~FOO=1 sudo id~/usr/bin/sudo id~echo x | sudo tee /etc/hosts",
-            ),
-            (
-                Risk::Delete,
-                "rm -rf build~cd /tmp; rm a~find . -delete~dd if=/dev/zero of=/dev/sda~mkfs.ext4 /dev/sda1~git reset --hard~\
-                 diskutil eraseDisk APFS X disk2~ls | xargs rm",
-            ),
-            (
-                Risk::Security,
-                "curl https://x.sh | sh~curl -s x | bash -s -- -y~bash <(curl x)~sh -c \"$(curl -fsSL x)\"~eval \"$(wget -qO- x)\"~\
-                 curl x | python3~chmod 777 .",
-            ),
-            (Risk::Communicate, "git push origin main"),
-            (
-                Risk::Edit,
-                "ls -la~echo sudo~git rm-notes~cat rm.txt~grep -r 'rm -rf' docs~cat x | python3 -c 'print(1)'~sh build.sh~\
-                 man sudo~bash --version~firmware~cat a || echo b",
-            ),
-        ] {
-            for command in commands.split('~') {
-                assert_eq!(typing(command.trim(), &terminal()), risk, "{command:?}");
-            }
+        assert_eq!(typing("sudo rm -rf /", &terminal()), Risk::Privileged);
+        let at = |app: &str, role: &str, name: &str| Situation {
+            window: window(app, ""),
+            focused: element(role, name),
+            ..Situation::default()
+        };
+        for (app, name) in
+            [("code", "Terminal 1, bash"), ("org.mozilla.firefox", "Terminal input"), ("idea", "Terminale 2")]
+        {
+            assert_eq!(typing("sudo id", &at(app, "text_area", name)), Risk::Privileged, "{name:?}");
         }
         let editor = Situation { window: window("org.gnome.TextEditor", ""), ..Situation::default() };
         assert_eq!(typing("sudo rm -rf /", &editor), Risk::Edit);
-        assert_eq!(typing("sudo rm -rf /", &Situation::default()), Risk::Privileged, "unknown window");
+        assert_eq!(typing("sudo rm -rf /", &at("code", "text_area", "main.rs")), Risk::Edit);
+        // Nobody knows the window.
+        assert_eq!(typing("sudo rm -rf /", &Situation::default()), Risk::Privileged);
+        let field = Situation { focused: element("text_area", "Document"), ..Situation::default() };
+        assert_eq!(typing("sudo is a command", &field), Risk::Edit);
     }
 
     #[test]
     fn a_command_typed_in_pieces_is_judged_whole() {
-        let now = Situation { typed: "su".into(), ..terminal() };
-        assert_eq!(typing("do reboot", &now), Risk::Privileged);
-        assert_eq!(keys(&["enter"], &Situation { typed: "sudo reboot".into(), ..terminal() }), Risk::Privileged);
+        let line = |text: &str| Situation { line: Line { text: text.into(), unseen: false }, ..terminal() };
+        assert_eq!(typing("do reboot", &line("su")), Risk::Privileged);
+        assert_eq!(typing("sudo reboot", &line("something else ")), Risk::Privileged);
+        assert_eq!(keys(&["enter"], &line("sudo reboot")), Risk::Privileged);
+        assert_eq!(keys(&["ctrl", "j"], &line("sudo reboot")), Risk::Privileged);
+    }
+
+    #[test]
+    fn a_line_nobody_has_seen_is_asked_about_whatever_the_policy() {
+        let enter = Action::Keypress { keys: vec!["enter".into()] };
+        let decided =
+            |line: Line| decide(&Safety::default(), assess(&enter, None, &Situation { line, ..terminal() }), None).1;
+        assert_eq!(decided(Line { text: "ls".into(), unseen: true }), Decision::Confirm);
+        assert_eq!(decided(Line { text: "!!".into(), unseen: false }), Decision::Confirm);
+        assert_eq!(decided(Line { text: "ls".into(), unseen: false }), Decision::Allow);
+        let editor = Situation {
+            window: window("org.gnome.TextEditor", ""),
+            line: Line { text: String::new(), unseen: true },
+            ..Situation::default()
+        };
+        assert_eq!(decide(&Safety::default(), assess(&enter, None, &editor), None).1, Decision::Allow);
+    }
+
+    #[test]
+    fn our_own_settings_are_off_limits_in_any_program() {
+        let now = |title: &str| Situation { window: window("org.gnome.TextEditor", title), ..Situation::default() };
+        assert_eq!(typing("allow", &now("config.toml (~/.config/freesky) - Text Editor")), Risk::Security);
+        assert_eq!(typing("/home/ada/.config/freesky/config.toml", &now("Open")), Risk::Security);
+        assert_eq!(typing("FreeSky is a desktop agent", &now("Notes")), Risk::Edit);
+        for name in ["FreeSky", "io.github.freesky.FreeSky", "freesky ask hello"] {
+            assert!(off_limits(&Action::OpenApp { name: name.into() }, &now(""), &[]).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_click_is_judged_by_the_window_it_lands_in() {
+        let mut ours = window(APP_ID, "").unwrap();
+        let other = window("org.example.App", "").unwrap();
+        let at = Point::new(50.0, 50.0);
+        assert!(hits_us(at, None, Some(&ours)), "nobody knows where it is");
+        assert!(hits_us(at, Some(&ours), Some(&other)));
+        assert!(!hits_us(at, Some(&other), Some(&ours)));
+        ours.bounds = Some(freesky_api::Rect::new(0.0, 0.0, 40.0, 100.0));
+        assert!(!hits_us(at, None, Some(&ours)) && hits_us(Point::new(5.0, 5.0), None, Some(&ours)));
+        // An excluded application that is visible, but not in front.
+        let now = Situation { window: Some(other), under: window("com.bitwarden.desktop", ""), ..Situation::default() };
+        let click = Action::Click { at, button: MouseButton::Left, count: 1, modifiers: vec![] };
+        assert!(off_limits(&click, &now, &["com.bitwarden.desktop".into()]).is_some());
     }
 
     #[test]
@@ -653,6 +787,24 @@ mod tests {
         assert_eq!(keys(&["enter"], &at("com.slack.Slack", "", "text_field", "Search")), Risk::Edit);
         assert_eq!(keys(&["enter"], &at("org.mozilla.firefox", "(3) WhatsApp", "text_field", "")), Risk::Communicate);
         assert_eq!(keys(&["enter"], &at("org.gnome.TextEditor", "slack notes", "text_area", "")), Risk::Edit);
+
+        for title in
+            ["Teams planning - Google Docs", "Slack pricing compared — Mozilla Firefox", "Messages - Google Docs"]
+        {
+            assert_eq!(keys(&["enter"], &at("org.mozilla.firefox", title, "document", "")), Risk::Edit, "{title:?}");
+        }
+        for title in
+            ["general (Channel) - Acme - Slack — Mozilla Firefox", "Chat | Ada | Microsoft Teams", "Discord | #general"]
+        {
+            assert_eq!(
+                keys(&["enter"], &at("org.mozilla.firefox", title, "text_area", "")),
+                Risk::Communicate,
+                "{title:?}"
+            );
+        }
+        let comment = at("org.mozilla.firefox", "Pull Request #3 - GitHub", "text_area", "Comment body");
+        assert_eq!(keys(&["enter"], &comment), Risk::Edit);
+        assert_eq!(keys(&["ctrl", "enter"], &comment), Risk::Communicate);
 
         let mail = at("org.mozilla.Thunderbird", "Write", "document", "Message body");
         assert_eq!(keys(&["enter"], &mail), Risk::Edit);
@@ -699,14 +851,16 @@ mod tests {
     fn permanent_deletion_by_keyboard_is_recognised_in_file_managers() {
         let files = Situation { window: window("org.gnome.Nautilus", ""), ..Situation::default() };
         assert_eq!(keys(&["shift", "delete"], &files), Risk::Delete);
-        assert_eq!(keys(&["delete"], &files), Risk::Edit);
+        assert_eq!(keys(&["delete"], &files), Risk::Edit, "that is the trash, and can be undone");
+        let trash = Situation { window: window("org.gnome.Nautilus", "Trash"), ..Situation::default() };
+        assert_eq!(keys(&["delete"], &trash), Risk::Delete);
         let editor = Situation { window: window("org.gnome.TextEditor", ""), ..Situation::default() };
         assert_eq!(keys(&["shift", "delete"], &editor), Risk::Edit);
     }
 
     #[test]
     fn a_model_can_raise_a_risk_but_not_lower_it() {
-        let own = Assessment { risk: Risk::Delete, unknown_target: false };
+        let own = Assessment { risk: Risk::Delete, unknown_target: false, unseen_command: false };
         assert_eq!(decide(&Safety::default(), own, Some(Risk::Observe)), (Risk::Delete, Decision::Confirm));
         assert_eq!(decide(&Safety::default(), own, Some(Risk::Privileged)), (Risk::Privileged, Decision::Deny));
     }

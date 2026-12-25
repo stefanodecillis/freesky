@@ -115,22 +115,62 @@ async fn the_live_model_pauses_resumes_and_stops() {
     talk.rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
 }
 
+/// "With voice on, your speech goes to the provider of the voice model", says the README.
 #[tokio::test(start_paused = true)]
-async fn sound_and_pictures_reach_the_live_model() {
+async fn only_sound_reaches_the_voice_provider() {
     let mut talk = Conversation::new([]).await;
     speak(&talk.rig).await;
-    let (mut samples, mut pictures) = (0, 0);
-    while samples < 16 * 2000 || pictures == 0 {
-        match tokio::time::timeout(Duration::from_secs(20), talk.ends.input.recv()).await.unwrap().unwrap() {
-            LiveInput::Audio(chunk) => samples += chunk.len(),
-            LiveInput::Image(_) => pictures += 1,
-            other => panic!("{other:?}"),
+    talk.rig.until("a level", |e| matches!(e, Event::MicrophoneLevel { level } if *level > 0.3).then_some(())).await;
+    let mut samples = 0;
+    for on in [true, false] {
+        talk.rig.core.send(Command::SetMicrophone { on });
+        for _ in 0..30 {
+            talk.rig.desktop.paint();
+            sleep(Duration::from_secs(1)).await;
+            while let Ok(input) = talk.ends.input.try_recv() {
+                match input {
+                    LiveInput::Audio(chunk) => samples += chunk.len(),
+                    other => panic!("{other:?}"),
+                }
+            }
         }
     }
-    talk.rig.until("a level", |e| matches!(e, Event::MicrophoneLevel { level } if *level > 0.3).then_some(())).await;
-    // A still screen is not sent again.
-    sleep(Duration::from_secs(30)).await;
-    assert!(talk.ends.input.try_recv().is_err());
+    assert!(samples >= 16 * 2000);
+    let setup = talk.rig.models.setups.lock().unwrap()[0].instructions.clone();
+    assert!(setup.contains("cannot see the screen"));
+}
+
+/// The provider ends an utterance at a pause, and with the microphone off no more sound comes.
+#[tokio::test(start_paused = true)]
+async fn switching_off_ends_the_utterance_for_the_live_model() {
+    let mut talk = Conversation::new([]).await;
+    let microphone = talk.rig.audio.microphone.lock().unwrap().clone().unwrap();
+    for chunk in sound(400, 0.3) {
+        microphone.send(chunk).await.unwrap();
+    }
+    talk.rig.core.send(Command::SetMicrophone { on: false });
+    sleep(Duration::from_secs(5)).await;
+    let mut heard = Vec::new();
+    while let Ok(LiveInput::Audio(chunk)) = talk.ends.input.try_recv() {
+        heard.extend(chunk);
+    }
+    let spoken = heard.iter().rposition(|sample| *sample != 0).expect("nothing was heard") + 1;
+    assert!((16 * 390..=16 * 400).contains(&spoken), "{spoken} samples of speech");
+    assert!(heard.len() - spoken >= 16 * 3900, "and then silence");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_that_never_opens_is_reported() {
+    let mut rig = Rig::with(speech_config(true), []);
+    rig.models.deaf.store(true, SeqCst);
+    rig.core.send(Command::Activate);
+    let begun = tokio::time::Instant::now();
+    assert!(rig.problem().await.contains("did not open"));
+    assert!(begun.elapsed() < Duration::from_secs(25), "{:?}", begun.elapsed());
+    sleep(Duration::from_secs(300)).await;
+    while let Ok(event) = rig.events.try_recv() {
+        assert!(!matches!(event, Event::Problem { .. }), "once is enough");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -222,7 +262,9 @@ async fn a_lost_conversation_is_taken_up_again_while_the_agent_works_on() {
     }
     talk.rig.finished().await;
     assert_eq!((talk.rig.models.cancelled.load(SeqCst), talk.rig.desktop.clicks().len()), (0, 1));
-    assert!(!talk.rig.seen.iter().any(|e| matches!(e, Event::Problem { .. })), "a hiccup is not worth a word");
+    // The silence of the agent's model is another matter.
+    let about_voice = |e: &Event| matches!(e, Event::Problem { message, .. } if !message.contains("Still waiting"));
+    assert!(!talk.rig.seen.iter().any(about_voice), "a hiccup is not worth a word");
     assert!(talk.rig.audio.microphone.lock().unwrap().is_some());
 }
 
@@ -260,6 +302,29 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     rig.state(SessionState::Idle).await;
     rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
     assert!(rig.requests() <= 1);
+}
+
+/// Push, speak, push: the detector still waits for the silence after the sentence.
+#[tokio::test(start_paused = true)]
+async fn what_was_said_just_before_switching_off_is_understood() {
+    let mut rig = Rig::with(speech_config(false), [vec![Say::Hang]]);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "again"]);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    let microphone = rig.audio.microphone.lock().unwrap().clone().unwrap();
+    for chunk in sound(1500, 0.3) {
+        microphone.send(chunk).await.unwrap();
+        sleep(Duration::from_millis(40)).await;
+    }
+    rig.core.send(Command::SetMicrophone { on: false });
+    let said = |e: &Event| match e {
+        Event::Message { speaker: Speaker::User, text, .. } => Some(text.clone()),
+        _ => None,
+    };
+    assert_eq!(rig.until("the instruction", said).await, "open the mail");
+    // Nothing of it is left to be glued to what is said next.
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(rig.models.transcripts.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

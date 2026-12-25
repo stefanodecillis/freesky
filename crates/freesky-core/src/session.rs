@@ -2,7 +2,7 @@
 //! commands take effect at once; the gate does not even wait for that.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -52,7 +52,8 @@ struct Human {
 fn guarded(config: &Config) -> impl PartialEq {
     let Config { general, control, privacy, safety, agent, live, transcriber, providers, .. } = config.clone();
     let models = (agent, live, transcriber, providers);
-    (safety, privacy, models, general.custom_instructions, control.max_turns)
+    let rules = (general.custom_instructions, control.max_turns, general.shortcut, general.stop_shortcut);
+    (safety, privacy, models, rules)
 }
 
 struct Active {
@@ -241,11 +242,13 @@ impl Session {
                     }
                 });
             }
-            Command::ResetMemory => {
-                if let Err(error) = self.shared.store.forget_notes() {
+            Command::ResetMemory if self.state == SessionState::Executing => self.refuse_while_working(),
+            Command::ResetMemory => match self.shared.store.forget_notes() {
+                Ok(()) => self.shared.events.emit(Event::MemoryCleared),
+                Err(error) => {
                     self.shared.events.problem((format!("The memory could not be deleted: {error}."), None));
                 }
-            }
+            },
         }
     }
 
@@ -282,7 +285,7 @@ impl Session {
         self.end_run();
         self.shared.gate.close();
         self.shared.executor.release();
-        self.shared.executor.forget_typed();
+        self.shared.executor.forget_lines();
         self.pending = None;
         self.voice = None;
         if let Some(perception) = self.perception.take() {
@@ -328,6 +331,7 @@ impl Session {
             cancel: cancel.clone(),
             access: Mutex::new(Access::Open(ticket)),
             grant: Mutex::default(),
+            told_waiting: AtomicBool::new(false),
         };
         self.run = Some(Active { id, cancel, confirmation: None });
         let shared = self.shared.clone();
@@ -513,15 +517,13 @@ impl Session {
             let hint = "Open FreeSky first, then turn the microphone on.";
             return self.shared.events.problem(("FreeSky is not active.".into(), Some(hint.into())));
         }
-        if self.voice.is_none()
-            && let Some(perception) = &self.perception
-        {
+        if self.voice.is_none() {
             let config = self.shared.config();
             if config.live.is_none() && config.transcriber.is_none() {
                 let hint = "Choose a live model or a transcriber in the settings.";
                 return self.shared.events.problem(("No model is set up for speech.".into(), Some(hint.into())));
             }
-            self.voice = Some(Voice::start(self.shared.clone(), perception.clone(), self.voice_turn.clone()));
+            self.voice = Some(Voice::start(self.shared.clone(), self.voice_turn.clone()));
         }
         if let Some(voice) = &self.voice {
             voice.set_microphone(true);
@@ -573,7 +575,7 @@ impl Session {
     /// While the agent has the mouse, a click in the settings may be its own.
     fn refuse_while_working(&self) {
         let hint = "Take over or press Stop, then change it.";
-        let message = "This setting cannot be changed while the agent is working.";
+        let message = "This cannot be changed while the agent is working.";
         self.shared.events.problem((message.into(), Some(hint.into())));
     }
 

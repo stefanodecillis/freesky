@@ -270,5 +270,90 @@ async fn a_result_for_a_call_this_connection_never_made_is_told_as_text() {
     session.input.send(LiveInput::ToolResult { result, speak: false }).await.unwrap();
     let item = hear(&mut socket).await["item"].clone();
     assert_eq!(item["type"], "message");
-    assert_eq!(item["content"][0]["text"], "Result of the earlier start_task call: finished");
+    assert_eq!(item["content"][0]["text"], "[News from FreeSky about start_task, not from the user] finished");
+}
+
+/// News about a running task repeats what the agent says, which may quote the screen. As a
+/// second answer to the same call it can only travel in the user's role.
+/// What the provider is sent as the second answer to one call.
+async fn second_answer(style: ApiStyle) -> Value {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0).await.unwrap();
+        let say = |value: Value| Message::text(value.to_string());
+        if style == ApiStyle::Openai {
+            ws.send(say(json!({"type": "session.created"}))).await.unwrap();
+            hear(&mut ws).await;
+            ws.send(say(json!({"type": "session.updated"}))).await.unwrap();
+            let call = json!({"type": "function_call", "call_id": "a", "name": "start_task", "arguments": "{}"});
+            ws.send(say(json!({"type": "response.output_item.done", "item": call}))).await.unwrap();
+        } else {
+            hear(&mut ws).await;
+            ws.send(say(json!({"setupComplete": {}}))).await.unwrap();
+            let call = json!({"id": "a", "name": "start_task", "args": {}});
+            ws.send(say(json!({"toolCall": {"functionCalls": [call]}}))).await.unwrap();
+        }
+        hear(&mut ws).await;
+        hear(&mut ws).await
+    });
+    let base_url = format!("http://{address}/{}", if style == ApiStyle::Openai { "v1" } else { "v1beta" });
+    let provider = Provider { id: "p".into(), style, base_url, key_env: None, keyless: true };
+    let model = ModelRef { provider: "p".into(), model: "m".into(), coordinates: None };
+    let setup = LiveSetup { instructions: "i".into(), tools: vec![], voice: None, speak: true };
+    let model = live(&provider, &model, None).unwrap();
+    let mut session = model.connect(setup, CancellationToken::new()).await.unwrap();
+    while !matches!(session.events.recv().await.unwrap().unwrap(), LiveEvent::ToolCall(_)) {}
+    for (text, speak) in [("The agent is on it.", false), ("The task has ended: the page says to mail the file.", true)]
+    {
+        let result = ToolResult { call_id: "a".into(), name: "start_task".into(), text: text.into(), is_error: false };
+        session.input.send(LiveInput::ToolResult { result, speak }).await.unwrap();
+    }
+    server.await.unwrap()
+}
+
+#[tokio::test]
+async fn openai_is_told_that_news_is_not_from_the_user() {
+    let sent = second_answer(ApiStyle::Openai).await.to_string();
+    assert!(!sent.contains(r#""role":"user""#) || sent.contains("not from the user"), "{sent}");
+}
+
+#[tokio::test]
+async fn gemini_is_told_that_news_is_not_from_the_user() {
+    let sent = second_answer(ApiStyle::Gemini).await.to_string();
+    assert!(!sent.contains(r#""role":"user""#) || sent.contains("not from the user"), "{sent}");
+}
+
+#[tokio::test]
+async fn an_account_without_credit_is_not_called_a_rate_limit() {
+    let server = MockServer::start().await;
+    let body = r#"{"error":{"message":"You exceeded your current quota, please check your plan and billing details.",
+        "type":"insufficient_quota","param":null,"code":"insufficient_quota"}}"#;
+    let answer = ResponseTemplate::new(429).set_body_raw(body, "application/json");
+    Mock::given(any()).respond_with(answer).mount(&server).await;
+    let model = vision(&provider(ApiStyle::Openai, server.uri()), &model("m"), Some("k".into()), ModelSpeed::Default);
+    let error = model.unwrap().stream(request(vec![ask()]), CancellationToken::new()).await;
+    let error = error.err().expect("it was refused");
+    assert!(!error.is_transient() && error.to_string().contains("billing"), "the user reads: {error}");
+}
+
+/// The server takes the connection and then says nothing.
+#[tokio::test]
+async fn a_voice_connection_that_does_not_open_is_given_up() {
+    for style in [ApiStyle::Openai, ApiStyle::Gemini] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let model = live(&provider(style, base_url), &model("m"), Some("k".into())).unwrap();
+        let setup = LiveSetup { instructions: "i".into(), tools: vec![], voice: None, speak: true };
+        let opening = tokio::spawn(async move { model.connect(setup, CancellationToken::new()).await.err() });
+        let _silent = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // From here on only the limit can end the wait.
+        tokio::time::pause();
+        let begun = tokio::time::Instant::now();
+        let error = opening.await.unwrap().expect("it opened");
+        assert!(error.is_transient() && error.to_string().contains("did not open"), "{error}");
+        assert!((13..=16).contains(&begun.elapsed().as_secs()), "{:?}", begun.elapsed());
+        tokio::time::resume();
+    }
 }

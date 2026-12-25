@@ -15,6 +15,20 @@ fn config_survives_toml() {
 }
 
 #[test]
+fn waiting_for_resume_is_written_as_zero() {
+    let mut config = Config::default();
+    config.control.resume_after_secs = None;
+    let (toml, json) = (toml::to_string(&config).unwrap(), serde_json::to_string(&config).unwrap());
+    assert!(toml.contains("resume_after_secs = 0") && json.contains(r#""resume_after_secs":0"#));
+    assert_eq!(toml::from_str::<Config>(&toml).unwrap(), config);
+    assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+    let null: Config = serde_json::from_str(r#"{"control":{"resume_after_secs":null}}"#).unwrap();
+    assert_eq!(null.control.resume_after_secs, None);
+    let some: Config = serde_json::from_str(r#"{"control":{"resume_after_secs":7}}"#).unwrap();
+    assert_eq!(some.control.resume_after_secs, Some(7));
+}
+
+#[test]
 fn a_partial_section_keeps_the_other_defaults() {
     let config: Config = toml::from_str("[control]\nmax_turns = 5\n").unwrap();
     assert_eq!(config.control.max_turns, 5);

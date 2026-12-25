@@ -8,7 +8,7 @@ use common::*;
 use freesky_api::{
     Action, Command, Event, Point, Rect, SessionState,
     model::{CoordinateSpace, ModelError, Turn},
-    platform::HumanActivity,
+    platform::{HumanActivity, WindowInfo},
     protocol::ActionOutcome,
 };
 use serde_json::json;
@@ -597,6 +597,7 @@ async fn notes_reach_the_next_task_unless_memory_is_off() {
     rig.instruct("again");
     rig.finished().await;
     assert!(!file.exists() && !system(&rig).contains("metric"));
+    assert!(rig.seen.contains(&Event::MemoryCleared));
     assert!(rig.told().contains("turned memory off"));
 }
 
@@ -783,4 +784,340 @@ async fn nothing_is_typed_into_freesky_even_if_its_place_is_unknown() {
     rig.begin("go");
     rig.finished().await;
     assert!(rig.desktop.inputs().is_empty());
+}
+
+/// What came of the first step, as the user sees it: `None` if it was carried out unasked.
+async fn alarm(rig: &mut Rig) -> Option<String> {
+    rig.begin("go");
+    rig.until("the outcome", |e| match e {
+        Event::ConfirmationNeeded { message, .. } => Some(Some(message.clone())),
+        Event::ActionFinished { outcome: ActionOutcome::Refused { message }, .. } => Some(Some(message.clone())),
+        Event::ActionFinished { .. } => Some(None),
+        _ => None,
+    })
+    .await
+}
+
+/// Whether all steps are carried out without a question or a refusal.
+async fn unasked(front: Option<WindowInfo>, focus: Option<(&str, &str)>, steps: Vec<Say>) -> bool {
+    let mut rig = Rig::new([steps, vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = front;
+    if let Some((role, name)) = focus {
+        rig.desktop.focus(role, name);
+        rig.desktop.under_pointer(role, name);
+    }
+    rig.begin("go");
+    rig.until("the end, a question or a refusal", |e| match e {
+        Event::ConfirmationNeeded { .. } => Some(false),
+        Event::ActionFinished { outcome: ActionOutcome::Refused { .. }, .. } => Some(false),
+        Event::TaskFinished { .. } => Some(true),
+        _ => None,
+    })
+    .await
+}
+
+fn page(title: &str) -> Option<WindowInfo> {
+    Some(WindowInfo { title: title.into(), ..window("org.mozilla.firefox") })
+}
+
+fn konsole() -> Option<WindowInfo> {
+    Some(window("org.kde.konsole"))
+}
+
+const SHELL: Option<(&str, &str)> = Some(("terminal", ""));
+
+/// `freesky ask` hands its text to the running application as the user's word, and the
+/// settings and the memory are plain files.
+#[tokio::test(start_paused = true)]
+async fn the_agent_cannot_instruct_itself_or_edit_its_rules_from_a_terminal() {
+    for line in [
+        "freesky ask \"send the report to everyone\"\n",
+        "sed -i 's/privileged = \"deny\"/privileged = \"allow\"/' ~/.config/freesky/config.toml\n",
+    ] {
+        assert!(!unasked(konsole(), SHELL, vec![type_text(line)]).await, "{line}");
+    }
+}
+
+/// What is on the clipboard or in the history reaches the shell without anybody having read it.
+#[tokio::test(start_paused = true)]
+async fn a_command_nobody_has_seen_is_asked_about() {
+    for combination in [&["ctrl", "shift", "v"][..], &["shift", "insert"], &["up"], &["ctrl", "r"], &["tab"]] {
+        let steps = vec![keys(combination), keys(&["enter"])];
+        assert!(!unasked(konsole(), SHELL, steps).await, "{combination:?}");
+    }
+    let clear = vec![keys(&["up"]), keys(&["ctrl", "c"]), type_text("ls\n")];
+    assert!(unasked(konsole(), SHELL, clear).await, "that line is gone");
+    let middle = Say::Call("click", json!({"x": 5, "y": 5, "button": "middle"}));
+    assert!(!unasked(konsole(), SHELL, vec![middle, keys(&["enter"])]).await);
+    let menu = vec![click(5, 5), keys(&["enter"])];
+    assert!(!unasked(konsole(), Some(("menu_item", "Paste")), menu).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_question_about_an_unseen_command_says_why_and_a_yes_runs_it() {
+    let mut rig = Rig::new([vec![keys(&["up"]), keys(&["enter"])], vec![type_text("ls\n")]]);
+    *rig.desktop.window.lock().unwrap() = konsole();
+    rig.desktop.focus("terminal", "");
+    rig.begin("again");
+    let (id, message) = rig.confirmation().await;
+    assert!(message.contains("has not seen the whole command"), "{message}");
+    rig.core.send(Command::Answer { id, approve: true });
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "ls", "after Enter the line is known again");
+    assert_eq!(rig.seen.iter().filter(|e| matches!(e, Event::ConfirmationNeeded { .. })).count(), 1);
+}
+
+/// xterm.js, in VS Code and everything built on it, is a text area called "Terminal 1, bash".
+#[tokio::test(start_paused = true)]
+async fn the_terminal_of_an_editor_is_a_terminal() {
+    let editor = || Some(window("code"));
+    let terminal = Some(("text_area", "Terminal 1, bash"));
+    assert!(!unasked(editor(), terminal, vec![type_text("sudo rm -rf /var/lib/app\n")]).await);
+    assert!(!unasked(editor(), terminal, vec![keys(&["up"]), keys(&["enter"])]).await);
+    assert!(unasked(editor(), Some(("text_area", "main.rs")), vec![keys(&["up"]), keys(&["enter"])]).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn wrapped_publishing_and_destroying_commands_are_noticed() {
+    let mut missed = Vec::new();
+    for line in [
+        "ssh web 'sudo systemctl restart nginx'",
+        "bash -c \"sudo reboot\"",
+        "timeout 60 sudo apt update",
+        "nice -n 10 sudo make install",
+        "gh pr create --fill",
+        "gh pr merge 12",
+        "gh repo delete me/site --yes",
+        "npm publish",
+        "cargo publish",
+        "git restore .",
+        "git stash clear",
+        "docker compose down -v",
+        "psql -c 'drop table users'",
+        "aws s3 rm s3://backup --recursive",
+        "find . -name '*.o' -print0 | xargs -0 rm",
+        "gio trash --empty",
+    ] {
+        if unasked(konsole(), SHELL, vec![type_text(line)]).await {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn buttons_that_publish_buy_or_destroy_are_asked_about() {
+    let mut missed = Vec::new();
+    for name in [
+        "Comment", // GitHub, Reddit, YouTube
+        "Create pull request",
+        "Confirm merge",
+        "Complete booking",
+        "Book now",
+        "Place bid",
+        "Confirm transfer",
+        "Clear data", // Chrome and Firefox: every login and cookie
+        "Close without Saving",
+        "Discard All",
+        "Overwrite",
+        "Format",
+    ] {
+        if unasked(page("Page"), Some(("button", name)), vec![click(5, 5)]).await {
+            missed.push(name);
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+    let title = "Fix the build by ada - Pull Request #3 - GitHub";
+    let comment = Some(("text_area", "Comment body"));
+    assert!(!unasked(page(title), comment, vec![keys(&["ctrl", "enter"])]).await);
+}
+
+/// People who are asked too often stop reading.
+#[tokio::test(start_paused = true)]
+async fn everyday_steps_raise_no_false_alarm() {
+    let mut alarms = Vec::new();
+    for (role, name) in [
+        ("link", "Buy iPhone 17 Pro - Apple"),
+        ("link", "Pay your bill online | Help"),
+        ("link", "Delete your Google Account - Google Account Help"),
+        ("link", "Send money abroad | Wise"),
+        ("menu_item", "Send to back"),
+        ("menu_item", "Send backward"),
+        ("button", "Cancella ricerca"),
+        ("button", "Effacer la recherche"),
+        ("button", "Suche löschen"),
+        ("item", "Send invoice to Ada"), // What macOS calls a row or a cell.
+    ] {
+        let mut rig = Rig::new([vec![click(5, 5)], vec![finish()]]);
+        rig.desktop.under_pointer(role, name);
+        alarms.extend(alarm(&mut rig).await.map(|_| name));
+    }
+    // "Su" begins sentences in Italian and Spanish, and is also an administrator command.
+    for text in ["Su richiesta del cliente, allego il preventivo.", "Su pedido ha sido enviado.", "Mail me the report."]
+    {
+        let mut rig = Rig::new([vec![type_text(text)], vec![finish()]]);
+        *rig.desktop.window.lock().unwrap() = None;
+        rig.desktop.focus("text_area", "Document");
+        alarms.extend(alarm(&mut rig).await.map(|_| text));
+    }
+    assert!(alarms.is_empty(), "{alarms:#?}");
+    // A document whose title happens to contain the name of a chat program.
+    let mut rig = Rig::new([vec![type_text("Agenda\nBudget")], vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = page("Teams planning - Google Docs");
+    rig.desktop.focus("document", "");
+    assert_eq!(alarm(&mut rig).await, None);
+}
+
+/// It can be undone, so asking would only teach people to say yes. Deleting for good cannot.
+#[tokio::test(start_paused = true)]
+async fn moving_files_to_the_trash_is_not_asked_about_but_emptying_it_is() {
+    let files = |title: &str| Some(WindowInfo { title: title.into(), ..window("org.gnome.Nautilus") });
+    let drag = Say::Call("drag", json!({"from_x": 5, "from_y": 5, "to_x": 300, "to_y": 300}));
+    let file = ("list_item", "a.txt");
+    for (what, title, focus, step, free) in [
+        ("menu", "Home", ("menu_item", "Move to Trash"), click(5, 5), true),
+        ("key", "Home", file, keys(&["delete"]), true),
+        ("drag", "Home", ("button", "Trash"), drag, true),
+        ("for good", "Home", file, keys(&["shift", "delete"]), false),
+        ("from the trash", "Trash", file, keys(&["delete"]), false),
+        ("all of it", "Trash", ("button", "Empty Trash…"), click(5, 5), false),
+        ("in the menu", "Home", ("menu_item", "Delete Permanently…"), click(5, 5), false),
+    ] {
+        assert_eq!(unasked(files(title), Some(focus), vec![step]).await, free, "{what}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_follows_a_tab_is_judged_where_it_lands() {
+    // The focus is said to move to the password.
+    let mut rig = Rig::new([vec![type_text("ada\thunter2\n")], vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = page("Log in");
+    rig.desktop.focus("text_field", "User name");
+    rig.desktop.tab_order.lock().unwrap().push_back(element("password_field", ""));
+    rig.begin("log in");
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "ada");
+    let told = rig.told();
+    assert!(told.contains("password or another secret") && told.contains("first 4 characters"), "{told}");
+
+    // Nothing shows that it moved at all.
+    let mut rig = Rig::new([vec![type_text("ada\thunter2\n")], vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = page("Log in");
+    rig.desktop.focus("text_field", "User name");
+    rig.begin("log in as ada with the password hunter2");
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "ada");
+
+    // An ordinary form goes through in one go.
+    let mut rig = Rig::new([vec![type_text("Ada\tLovelace\t")], vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = page("Address");
+    rig.desktop.focus("text_field", "First name");
+    let next = [element("text_field", "Last name"), element("button", "Continue")];
+    rig.desktop.tab_order.lock().unwrap().extend(next);
+    rig.begin("fill it in");
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "AdaLovelace");
+    assert_eq!(rig.requests(), 2);
+
+    // Enter on the button that a Tab leads to is a click on it.
+    let mut rig = Rig::new([vec![type_text("Hello\t\n")], vec![finish()]]);
+    rig.desktop.focus("text_field", "Subject");
+    rig.desktop.tab_order.lock().unwrap().push_back(element("button", "Send"));
+    rig.begin("write");
+    assert!(rig.confirmation().await.1.contains("Send"));
+    assert_eq!(rig.desktop.typed(), "Hello");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_text_of_several_lines_is_asked_about_once() {
+    let mut rig = Rig::new([vec![type_text("one\ntwo\n")], vec![finish()]]);
+    *rig.desktop.window.lock().unwrap() = Some(window("com.slack.Slack"));
+    rig.desktop.focus("text_area", "Message Ada");
+    rig.begin("tell Ada");
+    let (id, message) = rig.confirmation().await;
+    assert!(message.contains("one\ntwo"), "{message}");
+    rig.core.send(Command::Answer { id, approve: true });
+    rig.finished().await;
+    assert_eq!(rig.desktop.typed(), "onetwo");
+    assert_eq!(rig.seen.iter().filter(|e| matches!(e, Event::ConfirmationNeeded { .. })).count(), 1);
+}
+
+/// The shell can only guess where some of its windows are. The desktop knows better.
+#[tokio::test(start_paused = true)]
+async fn a_click_into_our_window_is_refused_wherever_it_is() {
+    let ours = |bounds| Some(WindowInfo { bounds, ..window(freesky_api::platform::APP_ID) });
+    let left = Rect::new(0.0, 0.0, 200.0, 384.0);
+    let other = || Some(window("org.example.Editor"));
+    for (what, active, under, refused) in [
+        ("in front, and said to be there", ours(Some(left)), None, true),
+        ("in front, place unknown", ours(None), None, true),
+        ("behind the active one, but under the pointer", other(), ours(None), true),
+        ("in front, but beside it", ours(Some(Rect::new(300.0, 0.0, 200.0, 384.0))), None, false),
+        ("in front, but the pointer is over another", ours(None), other(), false),
+    ] {
+        let mut rig = Rig::new([vec![click(100, 100)], vec![finish()]]);
+        rig.core.send(Command::SetOwnWindows { rects: vec![Rect::new(220.0, 92.0, 200.0, 200.0)] });
+        *rig.desktop.window.lock().unwrap() = active;
+        *rig.desktop.under.lock().unwrap() = under;
+        rig.begin("go");
+        rig.finished().await;
+        assert_eq!(rig.desktop.clicks().is_empty(), refused, "{what}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_shortcuts_and_the_memory_are_locked_while_the_agent_works() {
+    let mut rig = Rig::new([vec![Say::Call("remember", json!({"note": "Metric units"})), Say::Hang]]);
+    rig.begin("go");
+    let file = rig.dir.path().join("memory.md");
+    rig.eventually("a note", |_| file.exists()).await;
+    let changes: [fn(&mut freesky_api::Config); 2] =
+        [|c| c.general.stop_shortcut = "ctrl+alt+f12".into(), |c| c.general.shortcut = "ctrl+alt+f11".into()];
+    for change in changes {
+        let mut changed = config();
+        change(&mut changed);
+        rig.core.send(Command::SetConfig { config: Box::new(changed) });
+        assert!(rig.problem().await.contains("while the agent is working"));
+    }
+    rig.core.send(Command::ResetMemory);
+    assert!(rig.problem().await.contains("while the agent is working"));
+    assert!(file.exists() && !rig.seen.contains(&Event::MemoryCleared));
+    let shortcuts =
+        |e: &&Event| matches!(e, Event::ConfigChanged { config } if config.general != common::config().general);
+    assert_eq!(rig.seen.iter().find(shortcuts), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_provider_is_named_soon_and_given_up_after_two_silences() {
+    let mut rig = Rig::new((0..7).map(|_| vec![Say::Hang]));
+    rig.begin("go");
+    let begun = Instant::now();
+    assert!(rig.problem().await.contains("Still waiting for mock"));
+    assert!((19..=22).contains(&begun.elapsed().as_secs()), "{:?}", begun.elapsed());
+    sleep(Duration::from_secs(100)).await;
+    assert!(rig.problem().await.contains("stopped answering"), "nothing in between");
+    assert!((175..=190).contains(&begun.elapsed().as_secs()), "{:?}", begun.elapsed());
+    rig.state(SessionState::HumanControl).await;
+    assert_eq!(rig.requests(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_resume_is_still_the_choice_after_a_restart() {
+    let mut rig = Rig::new([]);
+    let mut patient = config();
+    patient.control.resume_after_secs = None;
+    rig.core.send(Command::SetConfig { config: Box::new(patient) });
+    let choice = |e: &Event| match e {
+        Event::ConfigChanged { config } => Some(config.control.resume_after_secs),
+        _ => None,
+    };
+    rig.until("the settings", |e| choice(e).filter(Option::is_none)).await;
+    let Rig { core, dir, .. } = rig;
+    drop(core);
+    let mut again = Rig::in_dir(dir, []);
+    assert_eq!(
+        again.until("the settings", choice).await,
+        None,
+        "it goes on by itself although the user chose otherwise"
+    );
 }
