@@ -1156,3 +1156,13 @@ async fn waiting_for_resume_is_still_the_choice_after_a_restart() {
         "it goes on by itself although the user chose otherwise"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_control_that_did_not_answer_at_once_is_asked_again() {
+    let mut rig = Rig::new([vec![click(1, 1)]]);
+    rig.desktop.under_pointer("button", "Delete account");
+    rig.desktop.busy_lookups.store(2, SeqCst);
+    rig.begin("go");
+    let (_, message) = rig.confirmation().await;
+    assert!(message.contains("Delete account"), "{message}");
+}

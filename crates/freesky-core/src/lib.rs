@@ -116,6 +116,8 @@ impl CoreHandle {
     }
 }
 
+const ASK_FOR_NAME: usize = 3;
+
 struct Shared {
     platform: Arc<dyn Platform>,
     audio: Arc<dyn AudioIo>,
@@ -225,11 +227,16 @@ impl Shared {
         async fn soon<T>(answer: impl Future<Output = Option<T>>) -> Option<T> {
             timeout(LIMIT, answer).await.ok().flatten()
         }
+        // Most of the time goes into getting to know the application, and the first question
+        // does that. Everything is judged by the name, so it is worth asking again.
         let element = |at: Option<Point>| async move {
-            match at {
-                Some(at) => soon(self.platform.element_at(at)).await,
-                None => None::<Element>,
+            for _ in 0..ASK_FOR_NAME {
+                let found = soon(self.platform.element_at(at?)).await;
+                if found.is_some() {
+                    return found;
+                }
             }
+            None::<Element>
         };
         let window_at = |at: Option<Point>| async move {
             match at {

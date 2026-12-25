@@ -31,6 +31,7 @@ sleep 3; shot 1-working
 asked=no
 if python3 /src/tests/desktop/atspi_helper.py wait-text --text "Allow once" --timeout 45 >/dev/null 2>&1; then
   asked=yes; sleep 0.7; shot 2-asking
+  python3 /src/tests/desktop/atspi_helper.py dump-texts 2>/dev/null | grep -m1 -o "FreeSky wants to[^|]*" | head -1
   wtype -k Return   # The focus is on "Don't allow".
   sleep 1; shot 3-refused
 fi

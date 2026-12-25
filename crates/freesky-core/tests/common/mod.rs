@@ -38,6 +38,8 @@ pub struct Desktop {
     /// How long the user takes to answer the desktop's question about the screen.
     pub dialog_ms: AtomicU64,
     pub element: Mutex<Option<Element>>,
+    /// How many questions about a control the application is too busy to answer in time.
+    pub busy_lookups: AtomicU64,
     pub focused: Mutex<Option<Element>>,
     /// Where the focus goes with each Tab.
     pub tab_order: Mutex<VecDeque<Element>>,
@@ -80,6 +82,7 @@ impl Desktop {
             focused: Mutex::default(),
             tab_order: Mutex::default(),
             under: Mutex::default(),
+            busy_lookups: AtomicU64::new(0),
             captures: Mutex::default(),
             capturing: AtomicBool::new(false),
             frames: Mutex::default(),
@@ -229,6 +232,10 @@ impl Platform for Desktop {
         self.window.lock().unwrap().clone()
     }
     async fn element_at(&self, _: Point) -> Option<Element> {
+        if self.busy_lookups.load(SeqCst) > 0 {
+            self.busy_lookups.fetch_sub(1, SeqCst);
+            return None;
+        }
         self.element.lock().unwrap().clone()
     }
     async fn focused_element(&self) -> Option<Element> {
