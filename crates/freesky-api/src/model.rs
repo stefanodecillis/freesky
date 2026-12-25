@@ -22,6 +22,9 @@ pub enum ModelError {
     UnknownModel(String),
     #[error("the provider is rate limiting requests")]
     RateLimited { retry_after: Option<Duration> },
+    /// Waiting does not help: there is no credit, or the quota is used up.
+    #[error("the account has no credit or quota left: {0}")]
+    NoCredit(String),
     #[error("the provider is overloaded or failed: {0}")]
     Server(String),
     #[error("the request was refused: {0}")]

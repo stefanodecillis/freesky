@@ -70,10 +70,24 @@ pub struct Control {
     /// Leave the keyboard in FreeSky while the agent works. There is one keyboard focus, so
     /// the agent then has to click into a field before it can type.
     pub keep_focus: bool,
-    /// Seconds without manual input before the agent continues. `None` waits for Resume.
+    /// Seconds without manual input before the agent continues. `None` waits for Resume,
+    /// and is written as 0, because TOML would leave it out and the default would return.
+    #[serde(with = "zero_is_none")]
     pub resume_after_secs: Option<u32>,
     /// A task that needs more model turns than this stops and asks.
     pub max_turns: u32,
+}
+
+mod zero_is_none {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Option<u32>, to: S) -> Result<S::Ok, S::Error> {
+        value.unwrap_or(0).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+        Ok(Option::<u32>::deserialize(from)?.filter(|secs| *secs > 0))
+    }
 }
 
 impl Default for Control {
