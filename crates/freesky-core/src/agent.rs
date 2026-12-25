@@ -363,6 +363,7 @@ impl Run {
                         reply.calls.push(call.clone());
                         let _ = calls.send(call);
                     }
+                    // Cumulative, and sent before the calls it covers.
                     ModelEvent::ProviderState(state) => reply.state = Some(state),
                     ModelEvent::Usage(usage) => reply.usage = usage,
                     ModelEvent::Done => return Ok(()),
@@ -387,7 +388,7 @@ impl Run {
         let mut acted = Acted::default();
         while let Some(call) = calls.recv().await {
             let result = if self.cancel.is_cancelled() {
-                Err("Not done: the user interrupted.".to_string())
+                Err("Not done: cancelled by the user.".to_string())
             } else if halt.is_cancelled() {
                 Err("Not done: the connection to the model was lost.".into())
             } else if acted.end.is_some() {
@@ -451,7 +452,12 @@ impl Run {
             ActionOutcome::Done => Ok(detail),
             ActionOutcome::Failed { message } => Err(format!("Failed: {message}")),
             ActionOutcome::Refused { message } => Err(format!("Refused: {message}")),
-            ActionOutcome::Cancelled => Err("Interrupted. It may have been carried out in part.".into()),
+            ActionOutcome::Cancelled => {
+                let lost = halt.is_cancelled() && !self.cancel.is_cancelled();
+                let why =
+                    if lost { "Interrupted: the connection to the model was lost" } else { "Cancelled by the user" };
+                Err(format!("{why}. It may have been carried out in part."))
+            }
         }
     }
 
@@ -561,8 +567,13 @@ impl Run {
             }
             Decision::Confirm => {}
         }
-        let what = question(action, &now, target.as_deref());
-        if self.use_grant(&what, risk) {
+        let focused = now.focused.as_ref().and_then(named);
+        let what = question(action, &now, target.as_deref(), focused.as_deref());
+        // Only something that can be told apart may be asked about just once.
+        let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
+        let known = if typing { focused.is_some() } else { target.is_some() };
+        let key = known.then(|| format!("{what}{:?}", title(&now)));
+        if key.as_ref().is_some_and(|key| self.use_grant(key, risk)) {
             return Ok(target);
         }
         let message = if own.unknown_target && risk < Risk::Communicate {
@@ -574,7 +585,7 @@ impl Run {
         // The screen went on living while the user was deciding.
         let after = self.shared.situation(points.0, points.1).await;
         if self.permitted(action, &after).is_err() || !same_place(action, &now, &after) {
-            *self.grant.lock().unwrap() = Some((what, risk, Instant::now()));
+            *self.grant.lock().unwrap() = key.map(|key| (key, risk, Instant::now()));
             return Err(Verdict::Moved);
         }
         Ok(target)
@@ -595,9 +606,9 @@ impl Run {
         Ok(())
     }
 
-    fn use_grant(&self, what: &str, risk: Risk) -> bool {
+    fn use_grant(&self, key: &str, risk: Risk) -> bool {
         let grant = self.grant.lock().unwrap().take();
-        grant.is_some_and(|(granted, up_to, at)| granted == what && risk <= up_to && at.elapsed() < GRANT_LIFETIME)
+        grant.is_some_and(|(granted, up_to, at)| granted == key && risk <= up_to && at.elapsed() < GRANT_LIFETIME)
     }
 
     async fn confirm(&self, message: String, risk: Risk, halt: &CancellationToken) -> Result<(), Verdict> {
@@ -661,22 +672,31 @@ fn same_place(action: &Action, before: &Situation, after: &Situation) -> bool {
         && element(&before.drop_target) == element(&after.drop_target);
     match action {
         Action::Type { .. } | Action::Keypress { .. } => {
-            app(before) == app(after) && element(&before.focused) == element(&after.focused)
+            app(before) == app(after)
+                && title(before) == title(after)
+                && element(&before.focused) == element(&after.focused)
         }
         _ => pointed,
     }
 }
 
-fn question(action: &Action, now: &Situation, target: Option<&str>) -> String {
+/// Without the unread count, which changes by itself: "(3) Ada".
+fn title(now: &Situation) -> Option<String> {
+    let title = &now.window.as_ref()?.title;
+    Some(title.chars().filter(|c| !c.is_ascii_digit()).collect())
+}
+
+fn question(action: &Action, now: &Situation, target: Option<&str>, focused: Option<&str>) -> String {
     let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", safety::app(w)));
     let target = target.unwrap_or("something without a name");
+    let into = |word: &str| focused.map_or(String::new(), |field| format!(" {word} {field}"));
     let what = match action {
         // The secret itself does not belong in a dialog.
         Action::Type { .. } if now.focused.as_ref().is_some_and(|e| e.role == "password_field") => {
             "type a password".into()
         }
-        Action::Type { text } => format!("type \"{}\"", shortened(text, 400)),
-        Action::Keypress { keys } => format!("press {}", keys.join("+")),
+        Action::Type { text } => format!("type \"{}\"{}", shortened(text, 400), into("into")),
+        Action::Keypress { keys } => format!("press {}{}", keys.join("+"), into("on")),
         Action::Click { .. } => format!("click {target}"),
         Action::Drag { .. } => format!("drag {target}"),
         other => summary(other, None),

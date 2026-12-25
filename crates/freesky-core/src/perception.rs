@@ -71,7 +71,24 @@ pub(crate) enum NoScreen {
 
 struct Seen {
     frame: Frame,
-    tiles: BTreeMap<usize, (u8, Instant)>,
+    motion: Motion,
+}
+
+/// How often each tile changed lately.
+#[derive(Default)]
+struct Motion(BTreeMap<usize, (u8, Instant)>);
+
+impl Motion {
+    fn is_meaningful(&mut self, changed: &[usize], now: Instant) -> bool {
+        self.0.retain(|_, (_, at)| now - *at < RESTLESS_MEMORY);
+        let mut fresh = changed.len() > SMALL_AREA;
+        for tile in changed {
+            let (count, at) = self.0.entry(*tile).or_insert((0, now));
+            (*count, *at) = (count.saturating_add(1), now);
+            fresh |= *count <= RESTLESS_AFTER;
+        }
+        fresh
+    }
 }
 
 enum Status {
@@ -312,25 +329,11 @@ impl Inner {
         };
         let now = Instant::now();
         self.update(|state| {
-            let mut tiles = state.seen.remove(&frame.display).map(|seen| seen.tiles).unwrap_or_default();
-            tiles.retain(|_, (_, at)| now - *at < RESTLESS_MEMORY);
-            let meaningful = match &changed {
-                None => true,
-                Some(changed) if changed.len() > SMALL_AREA => true,
-                Some(changed) => {
-                    let mut fresh = false;
-                    for tile in changed {
-                        let (count, at) = tiles.entry(*tile).or_insert((0, now));
-                        (*count, *at) = (count.saturating_add(1), now);
-                        fresh |= *count <= RESTLESS_AFTER;
-                    }
-                    fresh
-                }
-            };
-            if meaningful {
+            let mut motion = state.seen.remove(&frame.display).map(|seen| seen.motion).unwrap_or_default();
+            if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
                 state.last_change = now;
             }
-            state.seen.insert(frame.display, Seen { frame, tiles });
+            state.seen.insert(frame.display, Seen { frame, motion });
         });
     }
 
@@ -499,6 +502,19 @@ mod tests {
         assert_eq!(&small.data[..2], [0xFF, 0xD8]);
         let same = encode(&picture, 4000).unwrap();
         assert_eq!((same.width, same.height), (400, 200));
+    }
+
+    #[test]
+    fn a_spinner_stops_counting_but_the_page_around_it_does_not() {
+        let (mut motion, begun) = (Motion::default(), Instant::now());
+        let at = |frame: u32| begun + Duration::from_millis(33) * frame;
+        let spinner = [40, 41, 60, 61];
+        let counted = (0..60).filter(|n| motion.is_meaningful(&spinner, at(*n))).count();
+        assert_eq!(counted, usize::from(RESTLESS_AFTER));
+        assert!(motion.is_meaningful(&[40, 41, 60, 61, 200], at(61)), "something appeared elsewhere");
+        let page: Vec<usize> = (0..300).collect();
+        assert!((62..80).all(|n| motion.is_meaningful(&page, at(n))), "a large animation is worth waiting for");
+        assert!(!motion.is_meaningful(&[], at(81)));
     }
 
     /// `cargo test --release -p freesky-core -- --ignored --nocapture cost`
