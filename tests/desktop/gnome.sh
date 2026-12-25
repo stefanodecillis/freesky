@@ -14,7 +14,9 @@ dbus-daemon --config-file=/tmp/sys/bus.conf --fork --nopidfile
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/sys/bus
 exec dbus-run-session -- bash -c '
   exec 3>&1 4>&2 >/tmp/session.log 2>&1
-  pipewire & wireplumber &
+  pipewire &
+  for _ in $(seq 100); do [[ -S $XDG_RUNTIME_DIR/pipewire-0 ]] && break; sleep 0.05; done
+  wireplumber &
   monitors=() layout=(--primary)
   for ((n = 0; n < ${FREESKY_TEST_OUTPUTS:-1}; n++)); do
     monitors+=(--virtual-monitor "${FREESKY_TEST_SIZE:-1280x800}")
