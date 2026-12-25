@@ -694,4 +694,21 @@ final class AppViewModelTests: XCTestCase {
         setup.apply(to: &config)
         XCTAssertEqual(config.providers.map(\.baseUrl), [ProviderPreset.anthropic.defaultBaseUrl])
     }
+
+    func testAnswerIsShownUntilItIsClosedOrSomethingElseIsAsked() {
+        let vm = AppViewModel(core: RecordingCore())
+        vm.apply(.message(id: 1, speaker: .user, text: "What is new?", done: true))
+        vm.apply(.taskFinished(summary: "Looked it up.", answer: "- One\n- Two", usage: Usage()))
+        XCTAssertEqual(vm.answer, Answer(question: "What is new?", text: "- One\n- Two"))
+        vm.dismissAnswer()
+        XCTAssertNil(vm.answer)
+
+        vm.apply(.taskFinished(summary: "Looked it up.", answer: "Three", usage: Usage()))
+        vm.apply(.state(state: .listening))
+        XCTAssertNotNil(vm.answer, "The end of the task is when it is read")
+        vm.apply(.state(state: .executing))
+        XCTAssertNil(vm.answer)
+        vm.apply(.taskFinished(summary: "Done.", usage: Usage()))
+        XCTAssertNil(vm.answer)
+    }
 }

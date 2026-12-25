@@ -48,6 +48,12 @@ public enum Strings {
             "FreeSky cannot notice when you use the mouse or press Escape twice. Use Stop, or restart FreeSky."
     }
 
+    public enum Answer {
+        public static let windowTitle = "FreeSky answer"
+        public static let copy = "Copy"
+        public static let close = "Close"
+    }
+
     public enum Confirmation {
         public static let title = "Confirm action"
         public static let dontAllow = "Don't Allow"

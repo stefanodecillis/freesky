@@ -78,6 +78,22 @@ final class ScreenshotRenderTests: XCTestCase {
                 scheme: scheme
             )
 
+            try renderFloatingCard(
+                AnswerCardView(answer: Answer(
+                    question: "Apri il browser, vai su ANSA e dimmi le notizie più importanti della giornata.",
+                    text: """
+                    **Le notizie principali su ansa.it:**
+                    - Neve al Nord, diverse strade chiuse e treni in ritardo
+                    - Elezioni, i primi risultati attesi in serata
+                    - Apre il nuovo museo, ingresso gratuito per una settimana
+
+                    Fonte: ansa.it, pagina iniziale
+                    """
+                )),
+                name: "answer-card-\(suffix).png",
+                scheme: scheme
+            )
+
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
             try renderOverlay(name: "overlay-\(suffix).png", scheme: scheme)
 

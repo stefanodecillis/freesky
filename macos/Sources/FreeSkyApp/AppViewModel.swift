@@ -140,6 +140,17 @@ public enum PanelFocusPolicy {
     }
 }
 
+/// Something the user wanted to know, for the card.
+public struct Answer: Equatable, Sendable {
+    public let question: String
+    public let text: String
+
+    public init(question: String, text: String) {
+        self.question = question
+        self.text = text
+    }
+}
+
 @MainActor
 @Observable
 public final class AppViewModel {
@@ -151,6 +162,7 @@ public final class AppViewModel {
     public var lastActionOutcome: ActionOutcome?
     public var refusedNotice: String?
     public var lastTaskSummary: String?
+    public var answer: Answer?
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
     public var agentCursor: Point? {
@@ -375,6 +387,9 @@ public final class AppViewModel {
                 takeoverReason = nil
                 pauseRequested = false
             }
+            if newState == .executing {
+                answer = nil
+            }
             if newState == .idle {
                 currentAction = nil
                 agentCursor = nil
@@ -458,8 +473,10 @@ public final class AppViewModel {
         case .microphoneLevel(let level):
             microphoneLevel = max(0, min(1, level))
 
-        case .taskFinished(let summary, let usage):
+        case .taskFinished(let summary, let answer, let usage):
             lastTaskSummary = summary
+            let question = messages.last { $0.speaker == .user }?.text ?? ""
+            self.answer = answer.map { Answer(question: question, text: $0) }
             lastUsage = usage
             currentAction = nil
 
@@ -624,6 +641,10 @@ public final class AppViewModel {
         }
         _ = core.send(.answer(id: pending.id, approve: approve))
         return true
+    }
+
+    public func dismissAnswer() {
+        answer = nil
     }
 
     public func dismissOverlay(id: UInt64) {
