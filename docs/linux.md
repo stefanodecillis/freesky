@@ -53,8 +53,9 @@ the user: we never create a kernel device. Being in the `input` group is the use
 choice and we do not ask for it. Otherwise:
 
 - wlroots: the compositor reports every input event through `ext-idle-notify` with a
-  timeout of zero, and handles one connection strictly in order. Activity reported
-  while none of our own requests is unconfirmed is somebody else's. This is exact.
+  timeout of one millisecond, and handles one connection strictly in order. Activity reported
+  while none of our own requests is unconfirmed is somebody else's. This is exact. The position
+  of the pointer is not used: Hyprland moves it by itself when it focuses a window.
 - Plasma: the pointer position that comes with every picture, compared with where we put
   it, and the same idle notices for the keyboard.
 - GNOME: the idle time Mutter counts. It cannot separate the user from us within 250 ms

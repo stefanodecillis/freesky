@@ -101,12 +101,13 @@ impl Wayland {
         }
         let notifier: Option<ExtIdleNotifierV1> = watch_activity.then(|| globals.bind(&qh, 1..=2, ()).ok()).flatten();
         if let Some(notifier) = &notifier {
-            // Zero makes it report every single event. Version 2 keeps working while a
-            // video holds the screen on.
+            // With the shortest timeout there is, every single event is reported. Zero
+            // would do on Sway and Plasma, but Hyprland then says nothing. Version 2
+            // keeps working while a video holds the screen on.
             if notifier.version() >= 2 {
-                notifier.get_input_idle_notification(0, &seat, &qh, ());
+                notifier.get_input_idle_notification(1, &seat, &qh, ());
             } else {
-                notifier.get_idle_notification(0, &seat, &qh, ());
+                notifier.get_idle_notification(1, &seat, &qh, ());
             }
         }
         // The first round delivers the objects, the second what they had to say.

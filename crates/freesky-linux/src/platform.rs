@@ -269,7 +269,6 @@ struct View {
     windows: Option<Arc<dyn Windows>>,
     excluded: Vec<String>,
     apps: Arc<Vec<App>>,
-    takeover: Arc<Takeover>,
     guard: Option<Arc<Guard>>,
 }
 
@@ -289,9 +288,8 @@ impl Scene for View {
     }
 
     fn cursor(&self) -> Option<Point> {
-        let at = self.windows.as_ref()?.cursor()?;
-        self.takeover.cursor_seen(at);
-        Some(at)
+        // Not a sign of the user: Hyprland moves the pointer to a window that it focuses.
+        self.windows.as_ref()?.cursor()
     }
 }
 
@@ -346,7 +344,6 @@ impl Platform for LinuxPlatform {
             windows: self.windows.clone(),
             excluded: options.excluded_apps,
             apps,
-            takeover: self.takeover.clone(),
             guard,
         };
         match &self.backend {

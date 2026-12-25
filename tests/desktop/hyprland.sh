@@ -1,37 +1,24 @@
 #!/usr/bin/env bash
-# Starts a headless Hyprland session, runs the given command inside it, then quits.
+# Starts a headless Hyprland session (0.55 or newer, which is configured in Lua), runs the given command inside it, then quits.
 # Needs a GPU, and a headless labwc around it because it cannot start without a screen.
 # Run it with: scripts/dev.sh --image hyprland tests/desktop/hyprland.sh ...
 set -euo pipefail
 export XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_TYPE=wayland
 size=${FREESKY_TEST_SIZE:-1280x800} scale=${FREESKY_TEST_SCALE:-1} outputs=${FREESKY_TEST_OUTPUTS:-1}
-conf=$(mktemp --suffix .conf)
+conf=$(mktemp --suffix .lua)
 for ((n = 0; n < outputs; n++)); do
-  x=$(awk "BEGIN { print int($n * ${size%x*} / $scale) }")
-  echo "monitor = TEST-$((n + 1)), $size@60, ${x}x0, $scale"
+  x=$(awk "BEGIN { print int($n * ${size%x*} / $scale) }") turn=0
+  ((n > 0)) || turn=$((${FREESKY_TEST_TRANSFORM:-0} / 90))
+  echo "hl.monitor({ output = 'TEST-$((n + 1))', mode = '$size@60', position = '${x}x0', scale = $scale, transform = $turn })"
 done > "$conf"
-[[ -z ${FREESKY_TEST_TRANSFORM:-} ]] || echo "monitor = TEST-1, $size@60, 0x0, $scale, transform, $((FREESKY_TEST_TRANSFORM / 90))" >> "$conf"
 cat >> "$conf" <<'X'
-animations { 
-  enabled = false
-}
-decoration { 
-  rounding = 0
-}
-general { 
-  gaps_in = 0
-  gaps_out = 0
-  border_size = 0
-}
-misc { 
-  disable_hyprland_logo = true
-  disable_splash_rendering = true
-  force_default_wallpaper = 0
-}
-ecosystem { 
-  no_update_news = true
-  no_donation_nag = true
-}
+hl.config({
+    general = { gaps_in = 0, gaps_out = 0, border_size = 0 },
+    decoration = { rounding = 0, shadow = { enabled = false }, blur = { enabled = false } },
+    animations = { enabled = false },
+    misc = { force_default_wallpaper = 0, disable_hyprland_logo = true, disable_splash_rendering = true },
+    ecosystem = { no_update_news = true, no_donation_nag = true },
+})
 X
 export conf outputs
 exec dbus-run-session -- bash -c '

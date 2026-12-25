@@ -42,5 +42,7 @@ RUN pacman -Syu --noconfirm --needed hyprland gtk4 python-gobject python-pillow 
       pipewire wireplumber libpulse xkeyboard-config mesa jq procps-ng gnome-calculator gnome-text-editor \
       ttf-dejavu dbus labwc \
  && pacman -Scc --noconfirm
+# As above, for real-time priority.
+RUN setcap -r /usr/bin/labwc
 ENV LANG=C.UTF-8
 WORKDIR /src

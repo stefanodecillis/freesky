@@ -64,6 +64,7 @@ struct Tree {
     links: Arc<Mutex<HashMap<ObjectRefOwned, Link>>>,
     /// What GNOME Shell keeps its windows in.
     window_group: Arc<Mutex<Option<ObjectRefOwned>>>,
+    searching: Arc<Mutex<HashSet<ObjectRefOwned>>>,
     urgent: Arc<AtomicUsize>,
 }
 
@@ -287,6 +288,7 @@ impl Tree {
             toolkits: Arc::default(),
             links: Arc::default(),
             window_group: Arc::default(),
+            searching: Arc::default(),
             urgent,
         };
         tokio::spawn(tree.clone().keep_ready());
@@ -556,6 +558,9 @@ impl Tree {
     /// around the focused control.
     async fn popups(&self, window: &ObjectRefOwned, news: &AppNews) -> Option<Vec<ObjectRefOwned>> {
         let Some(focus) = &news.focus else {
+            if !news.searched {
+                self.search(window);
+            }
             return news.searched.then(Vec::new);
         };
         let chain = self.chain(focus).await?;
@@ -609,6 +614,19 @@ impl Tree {
             }
         }
         None
+    }
+
+    /// Looks for the focus of an application that has not said anything yet: it may have
+    /// started before we did. Too slow for whoever is waiting, but in time for the next.
+    fn search(&self, window: &ObjectRefOwned) {
+        if !self.searching.lock().unwrap().insert(window.clone()) {
+            return;
+        }
+        let (tree, window) = (self.clone(), window.clone());
+        tokio::spawn(async move {
+            let _ = timeout(LIST, tree.search_focus(&window)).await;
+            tree.searching.lock().unwrap().remove(&window);
+        });
     }
 
     async fn is_inside(&self, node: ObjectRefOwned, around: &ObjectRefOwned) -> bool {
@@ -828,8 +846,14 @@ impl Tree {
         {
             return Some(focus.node.clone());
         }
-        // It has not moved since we started, so it has to be looked for, once.
-        let mut level = vec![front.node.clone()];
+        self.search_focus(&front.node).await
+    }
+
+    /// Goes through a whole window, for when the application has not said where it is.
+    async fn search_focus(&self, window: &ObjectRefOwned) -> Option<ObjectRefOwned> {
+        let app = window.name_as_str()?;
+        let news = self.news.of(app).await?;
+        let mut level = vec![window.clone()];
         let mut visited = 0;
         while !level.is_empty() && visited < MOST_VISITED {
             let mut deeper = Vec::new();
