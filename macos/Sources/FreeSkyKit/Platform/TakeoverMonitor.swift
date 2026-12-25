@@ -98,6 +98,67 @@ public protocol TakeoverMonitoring: AnyObject, Sendable {
     func stop()
 }
 
+public enum TakeoverMonitorState: Equatable, Sendable {
+    case idle
+    case running
+    case waitingForPermission
+    case failed
+}
+
+public protocol TakeoverControlling: AnyObject, Sendable {
+    var state: TakeoverMonitorState { get }
+    @discardableResult
+    func ensureRunning(inputControlGranted: Bool) -> TakeoverMonitorState
+    func stop()
+}
+
+/// Manages the lifecycle of a `TakeoverMonitoring` event tap so it can be tried at launch,
+/// retried when Accessibility is granted, and verified before every session activation.
+public final class TakeoverCoordinator: TakeoverControlling, @unchecked Sendable {
+    private let monitor: any TakeoverMonitoring
+    private let onActivity: @Sendable (HumanActivity) -> Void
+    private let onEmergencyStop: @Sendable () -> Void
+    private let lock = NSLock()
+    private var currentState: TakeoverMonitorState = .idle
+
+    public init(
+        monitor: any TakeoverMonitoring,
+        onActivity: @escaping @Sendable (HumanActivity) -> Void,
+        onEmergencyStop: @escaping @Sendable () -> Void
+    ) {
+        self.monitor = monitor
+        self.onActivity = onActivity
+        self.onEmergencyStop = onEmergencyStop
+    }
+
+    public var state: TakeoverMonitorState {
+        lock.withLock { currentState }
+    }
+
+    @discardableResult
+    public func ensureRunning(inputControlGranted: Bool) -> TakeoverMonitorState {
+        lock.withLock {
+            if currentState == .running {
+                return .running
+            }
+            do {
+                try monitor.start(onActivity: onActivity, onEmergencyStop: onEmergencyStop)
+                currentState = .running
+            } catch {
+                currentState = inputControlGranted ? .failed : .waitingForPermission
+            }
+            return currentState
+        }
+    }
+
+    public func stop() {
+        lock.withLock {
+            monitor.stop()
+            currentState = .idle
+        }
+    }
+}
+
 /// Listen-only CGEventTap running on its own thread. Calls `onEmergencyStop` directly
 /// from the tap thread on double Escape and re-enables itself if macOS disables it.
 public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendable {

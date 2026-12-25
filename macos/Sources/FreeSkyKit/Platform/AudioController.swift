@@ -224,6 +224,7 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
     private let engineLock = NSLock()
 
     private var isInputRunning = false
+    private var inputGeneration: UInt64 = 0
     private var accounting = PlaybackAccounting()
 
     public init(
@@ -237,9 +238,19 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
     }
 
     public func startInput(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) async throws {
+        let myGeneration = stateLock.withLock { () -> UInt64 in
+            inputGeneration += 1
+            return inputGeneration
+        }
+
         try await permission.ensureAuthorized()
 
         try engineLock.withLock {
+            // Check generation under lock after the permission await so a stopInput during
+            // the prompt prevents the microphone from starting with no session open.
+            let stillCurrent = stateLock.withLock { inputGeneration == myGeneration }
+            guard stillCurrent else { return }
+
             let wasInputRunning = stateLock.withLock { isInputRunning }
             if wasInputRunning {
                 driver.removeInputTap()
@@ -295,6 +306,11 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
     }
 
     public func stopInput() async {
+        // Invalidate any startInput suspended on the permission prompt before waiting on engineLock.
+        stateLock.withLock {
+            inputGeneration += 1
+        }
+
         engineLock.withLock {
             let wasRunning = stateLock.withLock { () -> Bool in
                 guard isInputRunning else { return false }
