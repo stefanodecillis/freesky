@@ -16,6 +16,7 @@ freesky-app.workspace = true
 freesky-linux.workspace = true
 freesky-providers.workspace = true
 futures-util.workspace = true
+gio = { version = "0.22", features = ["v2_80"] }
 gtk4 = { version = "0.11", features = ["v4_16"] }
 gtk4-layer-shell = "0.9"
 libadwaita = { version = "0.9", features = ["v1_7"] }

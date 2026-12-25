@@ -6,7 +6,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use freesky_api::{
-    Config, Rect,
+    Config,
     config::ModelRef,
     platform::{Permission, PermissionStatus},
 };
@@ -17,7 +17,6 @@ use crate::{
     backend::{preset_to_provider, selectable_presets},
     state::ViewState,
     strings,
-    ui::{monitor_rect_for_window, window_size},
 };
 
 const ONBOARDING_WIDTH: i32 = 520;
@@ -360,15 +359,6 @@ impl OnboardingWindow {
         let input =
             state.permissions.get(&Permission::InputControl).copied().unwrap_or(PermissionStatus::NotDetermined);
         update_permission_widgets(&self.input_status, &self.input_btn, input);
-    }
-
-    pub fn desktop_rect(&self) -> Option<Rect> {
-        if !self.window.is_visible() {
-            return None;
-        }
-        let mon = monitor_rect_for_window(&self.window)?;
-        let (w, h) = window_size(&self.window).unwrap_or((f64::from(ONBOARDING_WIDTH), f64::from(ONBOARDING_HEIGHT)));
-        Some(crate::state::centered_rect(mon, w, h))
     }
 }
 

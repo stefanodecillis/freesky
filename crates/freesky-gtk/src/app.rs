@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use freesky_api::Command;
+use freesky_api::{Command, SessionState};
 use futures_util::StreamExt;
 use gtk4::{gio, glib, prelude::*};
 
@@ -132,12 +132,8 @@ impl AppRuntime {
         if let Some(r) = self.confirmation.desktop_rect() {
             rects.push(r);
         }
-        if let Some(r) = self.settings.desktop_rect() {
-            rects.push(r);
-        }
-        if let Some(r) = self.onboarding.desktop_rect() {
-            rects.push(r);
-        }
+        // Settings and setup are ordinary windows, and Wayland does not say where those are.
+        // The core knows them by the application they belong to.
         if let Ok(mut state) = self.state.try_borrow_mut()
             && let Some(rects) = state.update_own_windows(rects)
         {
@@ -201,6 +197,11 @@ pub fn run() -> glib::ExitCode {
             }
 
             let rt = runtime_slot.borrow().as_ref().expect("runtime initialized").clone();
+            // While the agent has the keyboard, a command typed in a terminal may be its own.
+            if matches!(parsed.action, CliAction::Ask(_)) && rt.state.borrow().session == SessionState::Executing {
+                cmdline.printerr_literal(&format!("{}\n", strings::CLI_ASK_WHILE_WORKING));
+                return glib::ExitCode::FAILURE;
+            }
             dispatch_cli(&rt, parsed.action, parsed.background, !is_initialized);
             glib::ExitCode::SUCCESS
         });
@@ -247,6 +248,7 @@ fn init_runtime(
         let slot_settings = runtime_slot.clone();
         let slot_onboard = runtime_slot.clone();
         let slot_min = runtime_slot.clone();
+        let slot_submit = runtime_slot.clone();
         let slot_quit = runtime_slot.clone();
         let app_quit = app.clone();
         let render = render_now.clone();
@@ -261,6 +263,9 @@ fn init_runtime(
                     let state = state.clone();
                     Box::new(move |text| {
                         state.borrow_mut().draft_text.clear();
+                        if let Some(rt) = slot_submit.borrow().as_ref() {
+                            rt.panel.let_go_of_keyboard();
+                        }
                         instruct(&**backend, text);
                     })
                 },

@@ -136,7 +136,7 @@ impl CaptureIndicator {
         if self.layer_shell {
             Some(crate::state::top_center_layer_rect(mon, f64::from(INDICATOR_MARGIN_TOP), w, h))
         } else {
-            Some(crate::state::top_center_layer_rect(mon, 16.0, w, h))
+            None
         }
     }
 }

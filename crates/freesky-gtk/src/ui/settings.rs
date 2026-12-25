@@ -4,7 +4,7 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 use freesky_api::{
-    Config, Rect,
+    Config,
     config::{ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
 };
 use gtk4::{glib, prelude::*};
@@ -18,7 +18,6 @@ use crate::{
     shortcuts::{hyprland_snippet, sway_snippet},
     state::{ProviderTestResult, ViewState},
     strings,
-    ui::{monitor_rect_for_window, window_size},
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -298,15 +297,6 @@ impl SettingsWindow {
     pub fn present(&self) {
         self.memory_status_label.set_visible(false);
         self.window.present();
-    }
-
-    pub fn desktop_rect(&self) -> Option<Rect> {
-        if !self.window.is_visible() {
-            return None;
-        }
-        let mon = monitor_rect_for_window(&self.window)?;
-        let (w, h) = window_size(&self.window).unwrap_or((f64::from(SETTINGS_WIDTH), f64::from(SETTINGS_HEIGHT)));
-        Some(crate::state::centered_rect(mon, w, h))
     }
 
     /// Reconciles settings widgets with `ViewState` without triggering feedback loops.

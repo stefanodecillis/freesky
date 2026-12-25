@@ -10,7 +10,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::{
     state::{ActionBanner, PanelKeyboardPolicy, ViewState},
     strings,
-    ui::{monitor_rect_for_window, window_size},
+    ui::{keyboard::Keyboard, monitor_rect_for_window, window_size},
 };
 
 pub const PANEL_WIDTH: i32 = 420;
@@ -37,6 +37,7 @@ pub struct PanelCallbacks {
 
 pub struct PanelWindow {
     window: gtk4::ApplicationWindow,
+    keyboard: Rc<Keyboard>,
     layer_shell: bool,
     status_dot: gtk4::Box,
     status_spinner: libadwaita::Spinner,
@@ -97,11 +98,12 @@ impl PanelWindow {
             window.set_anchor(Edge::Right, true);
             window.set_margin(Edge::Top, PANEL_MARGIN_TOP);
             window.set_margin(Edge::Right, PANEL_MARGIN_RIGHT);
-            // Start non-interactive so mapping the bar never steals focus on Sway or KWin;
-            // switch to OnDemand on pointer entry or explicit toggle.
+            // Start non-interactive so mapping the bar never steals focus on Sway or KWin.
             window.set_keyboard_mode(KeyboardMode::None);
             window.set_exclusive_zone(0);
         }
+
+        let keyboard = Keyboard::new(&window);
 
         // Card container
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -112,8 +114,9 @@ impl PanelWindow {
             let motion = gtk4::EventControllerMotion::new();
             let win_motion = window.clone();
             let policy_motion = last_policy.clone();
-            motion.connect_enter(move |_, _, _| {
-                if *policy_motion.borrow() == PanelKeyboardPolicy::OnDemand {
+            motion.connect_motion(move |_, _, _| {
+                let idle = win_motion.keyboard_mode() == KeyboardMode::None;
+                if idle && *policy_motion.borrow() == PanelKeyboardPolicy::OnDemand {
                     win_motion.set_keyboard_mode(KeyboardMode::OnDemand);
                 }
             });
@@ -573,6 +576,7 @@ impl PanelWindow {
 
         Rc::new(Self {
             window,
+            keyboard,
             layer_shell,
             status_dot,
             status_spinner,
@@ -624,12 +628,11 @@ impl PanelWindow {
     /// stealing focus from the user's current application.
     pub fn show(&self, focus_input: bool) {
         if self.layer_shell {
-            let mode = if focus_input && *self.last_policy.borrow() == PanelKeyboardPolicy::OnDemand {
-                KeyboardMode::OnDemand
+            if focus_input && *self.last_policy.borrow() == PanelKeyboardPolicy::OnDemand {
+                self.keyboard.hold();
             } else {
-                KeyboardMode::None
-            };
-            self.window.set_keyboard_mode(mode);
+                self.keyboard.release();
+            }
             self.window.set_visible(true);
             if focus_input {
                 self.text_view.grab_focus();
@@ -647,7 +650,14 @@ impl PanelWindow {
     pub fn hide(&self) {
         self.window.set_visible(false);
         if self.layer_shell {
-            self.window.set_keyboard_mode(KeyboardMode::None);
+            self.keyboard.release();
+        }
+    }
+
+    /// Gives the keyboard back to the window behind, for instance because the user has sent something.
+    pub fn let_go_of_keyboard(&self) {
+        if self.layer_shell {
+            self.keyboard.release();
         }
     }
 
@@ -661,7 +671,7 @@ impl PanelWindow {
             if *self.last_policy.borrow() != policy {
                 *self.last_policy.borrow_mut() = policy;
                 if policy == PanelKeyboardPolicy::None {
-                    self.window.set_keyboard_mode(KeyboardMode::None);
+                    self.keyboard.release();
                 }
             }
         }
@@ -685,7 +695,11 @@ impl PanelWindow {
             SessionState::Listening => {
                 self.status_spinner.set_visible(false);
                 self.status_dot.set_visible(true);
-                self.status_dot.add_css_class("listening");
+                if state.capturing_mic {
+                    self.status_dot.add_css_class("listening");
+                } else {
+                    self.status_label.add_css_class("freesky-status-idle");
+                }
             }
             SessionState::Executing => {
                 self.status_dot.set_visible(false);
@@ -882,7 +896,8 @@ impl PanelWindow {
                 h,
             ))
         } else {
-            Some(crate::state::top_right_layer_rect(mon, 24.0, 24.0, w, h))
+            // Wayland does not tell a window where it is, and a guess would protect the wrong place.
+            None
         }
     }
 }

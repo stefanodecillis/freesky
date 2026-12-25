@@ -374,9 +374,11 @@ pub const DEMO_ACTION_WAIT_TAKEOVER: &str = "open Files";
 pub const DEMO_HIGHLIGHT_LABEL: &str = "Files window";
 pub const DEMO_ARROW_LABEL: &str = "Target folder";
 pub const DEMO_NOTE_TEXT: &str = "Reviewing recent items before organising.";
-pub const DEMO_CONFIRM_DELETE_MSG: &str = "Move 14 screenshots in ~/Pictures/Screenshots to the trash.";
+pub const DEMO_CONFIRM_DELETE_MSG: &str = "FreeSky wants to delete 14 screenshots in ~/Pictures/Screenshots for good.";
 pub const DEMO_CONFIRM_SEND_MSG: &str = "Send the draft message to the project channel.";
 
+pub const CLI_ASK_WHILE_WORKING: &str =
+    "FreeSky is working. Type the correction in its panel, or run \"freesky stop\" first.";
 pub const DESKTOP_UNAVAILABLE_HINT: &str = "FreeSky needs a Wayland session of GNOME, KDE Plasma, Sway or Hyprland.";
 pub const SHORTCUTS_UNAVAILABLE_HINT: &str =
     "You can open FreeSky from the applications menu, or bind \"freesky toggle\" to a key in your desktop's settings.";

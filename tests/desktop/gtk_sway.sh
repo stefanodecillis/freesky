@@ -83,7 +83,7 @@ grep -q "^TEXT:focus-ok$" /tmp/target.log
 echo "[PASS] Sway: keyboard focus remained in target app when FreeSky opened"
 
 # 2. Ask command -> running state, single action label, inline capture badge, no duplicate Stop.
-"$BIN" ask "Open Files and check budget"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
 
@@ -123,7 +123,7 @@ AFTER_NOTE_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
 echo "[PASS] Sway: overlay Note close button dismissed note without leaking click"
 
 # 5. `toggle` hides panel + shows floating capture pill; second `toggle` restores panel + hides pill.
-"$BIN" ask "Open Files and check budget"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
 T0=$(date +%s%3N)
 "$BIN" toggle
@@ -144,7 +144,7 @@ $ATSPI wait-window --name "Capture status indicator" --gone --timeout 5
 echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared overlays"
 
 # 7. Takeover state ("You have control" + "On hold: open Files" + Resume + Earlier toggle).
-"$BIN" ask "pause for takeover demo"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
 python3 - <<'PY'
@@ -160,7 +160,7 @@ $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
 echo "[PASS] Sway: takeover shows 'You have control' + 'On hold: open Files' + Resume + Earlier"
 
 # 8. Confirmation card: neutral category line, On hold in panel, 400ms guard, default Don't allow.
-"$BIN" ask "Delete old screenshots"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
 $ATSPI wait-window --name "Action approval request" --timeout 5
 # Immediately press Return inside 400ms guard window -> must be ignored.
 wtype -k Return
@@ -176,7 +176,7 @@ card = data.get("Action approval request", [])
 assert any("Waiting for your answer" in t for t in panel), f"Missing panel status: {panel}"
 assert any("On hold: remove old screenshots" in t for t in panel), f"Missing panel on-hold line: {panel}"
 assert not any("Working:" in t for t in panel), f"Panel must not say Working during confirm: {panel}"
-assert any("Move 14 screenshots" in t for t in card), f"Missing core message: {card}"
+assert any("delete 14 screenshots" in t for t in card), f"Missing core message: {card}"
 assert any("Counts as deleting. You decide this in Settings, Safety." in t for t in card), f"Missing neutral category line: {card}"
 assert not any("Permanently removes" in t for t in card), f"Contradictory text must be gone: {card}"
 PY
@@ -227,7 +227,7 @@ capture_theme() {
     sleep 0.1
   fi
 
-  "$BIN" ask "Open Files and check budget"
+  "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
   $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
   $ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
   sleep 0.25
@@ -247,7 +247,7 @@ capture_theme() {
   $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
 
   if [[ "$mode" == "light" ]]; then
-    "$BIN" ask "pause for takeover demo"
+    "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
     $ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
     $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
     sleep 0.15
@@ -256,7 +256,7 @@ capture_theme() {
     $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
   fi
 
-  "$BIN" ask "Delete old screenshots"
+  "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
   $ATSPI wait-window --name "Action approval request" --timeout 5
   sleep 0.55
   grim "$SHOTS/sway_${mode}_confirm.png"
@@ -289,12 +289,12 @@ capture_theme dark
 # 150% text scale check via gsettings (GTK4 Wayland honours text-scaling-factor -> 147456 xft-dpi).
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
 start_freesky
-"$BIN" ask "Open Files"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files"
 $ATSPI wait-text --window "FreeSky command bar" --text "Working: opening Files" --timeout 10
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
 
-"$BIN" ask "pause for takeover demo"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
 sleep 0.15
@@ -302,7 +302,7 @@ grim "$SHOTS/sway_light_scale150_takeover.png"
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ready" --timeout 5
 
-"$BIN" ask "Delete old screenshots"
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
 $ATSPI wait-window --name "Action approval request" --timeout 5
 sleep 0.55
 grim "$SHOTS/sway_light_scale150_confirm.png"

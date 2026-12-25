@@ -186,6 +186,10 @@ impl ViewState {
         match event {
             Event::State { state } => {
                 self.session = state;
+                if state == SessionState::Executing {
+                    // About something earlier. What is still wrong will be said again.
+                    self.problem = None;
+                }
                 match state {
                     SessionState::HumanControl => {
                         self.human_control_remaining_secs = self.config.control.resume_after_secs;
@@ -311,7 +315,8 @@ impl ViewState {
     pub fn status_line(&self) -> String {
         match self.session {
             SessionState::Idle => strings::STATUS_READY.to_string(),
-            SessionState::Listening => strings::STATUS_LISTENING.to_string(),
+            SessionState::Listening if self.capturing_mic => strings::STATUS_LISTENING.to_string(),
+            SessionState::Listening => strings::STATUS_READY.to_string(),
             SessionState::Executing => match &self.current_action {
                 Some(action) if action.outcome.is_none() => strings::status_working(&action.summary),
                 _ => strings::STATUS_WORKING.to_string(),
@@ -388,7 +393,7 @@ impl ViewState {
 
     /// Esc minimises the panel only when idle.
     pub fn escape_should_minimise(&self) -> bool {
-        self.session == SessionState::Idle
+        matches!(self.session, SessionState::Idle | SessionState::Listening)
     }
 
     /// Whether screen or microphone capture is currently active.
@@ -533,8 +538,11 @@ mod tests {
         assert!(s.escape_should_minimise());
 
         s.apply_event(Event::State { state: SessionState::Listening }, 100);
+        assert_eq!(s.status_line(), "Ready", "nobody is listening while the microphone is off");
+        assert!(s.escape_should_minimise());
+        s.apply_event(Event::Capturing { screen: true, microphone: true }, 110);
         assert_eq!(s.status_line(), "Listening");
-        assert!(!s.escape_should_minimise());
+        s.apply_event(Event::Capturing { screen: true, microphone: false }, 120);
 
         s.apply_event(Event::State { state: SessionState::Executing }, 200);
         s.apply_event(

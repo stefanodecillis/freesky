@@ -2,6 +2,7 @@
 
 pub mod confirmation;
 pub mod indicator;
+mod keyboard;
 pub mod onboarding;
 pub mod overlay;
 pub mod panel;
