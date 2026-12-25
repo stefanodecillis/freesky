@@ -199,7 +199,11 @@ impl Executor {
             if result.is_err() && action.is_input() {
                 this.platform.release_all().await;
             }
-            result
+            // A desktop that gives up because of a stop has not failed.
+            match result {
+                Err(Halt::Failed(_)) if !this.gate.admits(ticket) => Err(Halt::GateClosed),
+                result => result,
+            }
         });
         match work.await {
             Ok(Ok(())) => ActionOutcome::Done,

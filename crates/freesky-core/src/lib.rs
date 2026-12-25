@@ -321,12 +321,12 @@ fn used_up(error: &ModelError) -> Option<Duration> {
 fn in_words(time: Duration) -> String {
     let many = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
     let minutes = time.as_secs().div_ceil(60);
+    let hours = minutes.div_ceil(60);
     match (minutes / 60, minutes % 60) {
         (0, minutes) => many(minutes, "minute"),
-        (hours @ 1..24, 0) => many(hours, "hour"),
-        (hours @ 1..24, minutes) => format!("{} {}", many(hours, "hour"), many(minutes, "minute")),
-        (hours, _) if hours < 48 => many(hours + 1, "hour"),
-        (hours, _) => many(hours.div_ceil(24), "day"),
+        (full @ 1..24, rest @ 1..) => format!("{} {}", many(full, "hour"), many(rest, "minute")),
+        _ if hours <= 48 => many(hours, "hour"),
+        _ => many(hours.div_ceil(24), "day"),
     }
 }
 
@@ -361,8 +361,16 @@ mod tests {
         let (message, hint) = trouble(&after(10_176), "openai");
         assert_eq!(message, "openai: the usage limit has been reached.");
         assert!(hint.unwrap().starts_with("It can be used again in 2 hours 50 minutes."));
-        for (secs, words) in [(121, "3 minutes"), (3_600, "1 hour"), (110_000, "31 hours"), (300_000, "4 days")] {
-            assert_eq!(in_words(Duration::from_secs(secs)), words);
+        for (minutes, words) in [
+            (3, "3 minutes"),
+            (60, "1 hour"),
+            (61, "1 hour 1 minute"),
+            (24 * 60, "24 hours"),
+            (30 * 60 + 1, "31 hours"),
+            (48 * 60, "48 hours"),
+            (48 * 60 + 30, "3 days"),
+        ] {
+            assert_eq!(in_words(Duration::from_secs(minutes * 60)), words);
         }
         for soon in [after(20), ModelError::RateLimited { retry_after: None }] {
             assert!(used_up(&soon).is_none() && trouble(&soon, "openai").0.contains("rate limiting"));

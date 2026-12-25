@@ -26,7 +26,8 @@ typedef struct {
   // A `HostRequest`. Answer once with freesky_reply, from any thread.
   void (*request)(void *context, uint64_t id, const char *request);
   // One `InputEvent`. Must have been handed to the system when this returns: the
-  // guarantee that nothing happens after a stop depends on it.
+  // guarantee that nothing happens after a stop depends on it. So it must be quick as well: a
+  // stop waits for it only about 100 ms. A wait in here has to end as soon as a stop is asked for.
   int32_t (*input)(void *context, const char *event);
   // Let go of every held button and key before returning.
   void (*release_all)(void *context);

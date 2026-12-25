@@ -71,6 +71,8 @@ were doing.
 
 ## A pointer of its own, on macOS
 
+![FreeSky's violet pointer in a test form](screenshots/macos/own-pointer.png)
+
 On macOS the agent does not borrow your pointer. Its clicks, drags, scrolling and keys are
 sent to one window of one application, and the overlay draws its pointer. You can go on
 working in another application meanwhile.
