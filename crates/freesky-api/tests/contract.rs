@@ -1,0 +1,67 @@
+use freesky_api::{
+    Action, Command, Config, Event, Point, Rect, Risk, SessionState,
+    config::{Decision, Safety},
+};
+
+#[test]
+fn empty_config_is_the_default_config() {
+    assert_eq!(toml::from_str::<Config>("").unwrap(), Config::default());
+}
+
+#[test]
+fn config_survives_toml() {
+    let text = toml::to_string(&Config::default()).unwrap();
+    assert_eq!(toml::from_str::<Config>(&text).unwrap(), Config::default());
+}
+
+#[test]
+fn a_partial_section_keeps_the_other_defaults() {
+    let config: Config = toml::from_str("[control]\nmax_turns = 5\n").unwrap();
+    assert_eq!(config.control.max_turns, 5);
+    assert!(config.control.keep_focus);
+}
+
+#[test]
+fn json_shapes_the_swift_shell_relies_on() {
+    let json = |v: &dyn erased::Json| v.json();
+    assert_eq!(json(&Command::Instruct { text: "hi".into() }), r#"{"type":"instruct","text":"hi"}"#);
+    assert_eq!(json(&Command::Stop), r#"{"type":"stop"}"#);
+    assert_eq!(
+        json(&Event::State { state: SessionState::HumanControl }),
+        r#"{"type":"state","state":"human_control"}"#
+    );
+    let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
+    assert!(click.is_input());
+}
+
+#[test]
+fn risk_only_escalates() {
+    assert!(Risk::Navigate < Risk::Communicate && Risk::Communicate < Risk::Privileged);
+    assert_eq!(Risk::Delete.max(Risk::Observe), Risk::Delete);
+}
+
+#[test]
+fn irreversible_risks_are_never_allowed_by_default() {
+    let safety = Safety::default();
+    for risk in [Risk::Communicate, Risk::Delete, Risk::Purchase, Risk::Credential, Risk::Security, Risk::Privileged] {
+        assert_ne!(safety.decide(risk), Decision::Allow, "{risk:?}");
+    }
+}
+
+#[test]
+fn neighbouring_displays_do_not_share_an_edge() {
+    let (left, right) = (Rect::new(0.0, 0.0, 100.0, 50.0), Rect::new(100.0, 0.0, 100.0, 50.0));
+    let edge = Point::new(100.0, 10.0);
+    assert!(!left.contains(edge) && right.contains(edge));
+}
+
+mod erased {
+    pub trait Json {
+        fn json(&self) -> String;
+    }
+    impl<T: serde::Serialize> Json for T {
+        fn json(&self) -> String {
+            serde_json::to_string(self).unwrap()
+        }
+    }
+}

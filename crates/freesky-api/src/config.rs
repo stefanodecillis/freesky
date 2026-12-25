@@ -1,0 +1,212 @@
+//! User settings, stored as TOML. Every field has a default, unknown fields are
+//! ignored, and keys are never stored here.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{action::Risk, model::CoordinateSpace};
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub control: Control,
+    pub voice: Voice,
+    pub privacy: Privacy,
+    pub safety: Safety,
+    /// The model that sees the screen and acts.
+    pub agent: ModelRef,
+    /// The model that talks. Without one, speech is transcribed for the agent.
+    pub live: Option<ModelRef>,
+    pub transcriber: Option<ModelRef>,
+    pub providers: Vec<Provider>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    /// `ctrl+space` form, names from [`crate::platform::KEY_NAMES`].
+    pub shortcut: String,
+    pub stop_shortcut: String,
+    pub custom_instructions: String,
+    pub launch_at_login: bool,
+    pub onboarded: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            shortcut: if cfg!(target_os = "macos") { "ctrl+space" } else { "super+shift+space" }.into(),
+            stop_shortcut: "ctrl+alt+escape".into(),
+            custom_instructions: String::new(),
+            launch_at_login: false,
+            onboarded: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionSpeed {
+    Deliberate,
+    #[default]
+    Balanced,
+    Fast,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSpeed {
+    #[default]
+    Default,
+    /// Least reasoning and the provider's priority tier, where there is one.
+    Fastest,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Control {
+    pub action_speed: ActionSpeed,
+    pub model_speed: ModelSpeed,
+    /// Keep typing into FreeSky while the agent works elsewhere.
+    pub keep_focus: bool,
+    /// Seconds without manual input before the agent continues. `None` waits for Resume.
+    pub resume_after_secs: Option<u32>,
+    /// A task that needs more model turns than this stops and asks.
+    pub max_turns: u32,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            action_speed: ActionSpeed::default(),
+            model_speed: ModelSpeed::default(),
+            keep_focus: true,
+            resume_after_secs: Some(3),
+            max_turns: 100,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Voice {
+    /// Listen as soon as the panel opens.
+    pub listen_on_open: bool,
+    pub speak_replies: bool,
+    pub voice: Option<String>,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Self { listen_on_open: false, speak_replies: true, voice: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Privacy {
+    /// App ids that are never captured, and never typed into.
+    pub excluded_apps: Vec<String>,
+    pub remember: bool,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        let excluded = [
+            "com.1password.1password",
+            "com.apple.Passwords",
+            "com.bitwarden.desktop",
+            "org.keepassxc.KeePassXC",
+            "org.gnome.seahorse.Application",
+            "org.gnome.World.Secrets",
+        ];
+        Self { excluded_apps: excluded.map(String::from).to_vec(), remember: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Allow,
+    Confirm,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Safety {
+    pub communicate: Decision,
+    pub delete: Decision,
+    pub purchase: Decision,
+    pub credential: Decision,
+    pub security: Decision,
+    pub privileged: Decision,
+    /// Ask before clicking a control whose name cannot be read.
+    pub confirm_unknown_targets: bool,
+}
+
+impl Default for Safety {
+    fn default() -> Self {
+        Self {
+            communicate: Decision::Confirm,
+            delete: Decision::Confirm,
+            purchase: Decision::Confirm,
+            credential: Decision::Deny,
+            security: Decision::Deny,
+            privileged: Decision::Deny,
+            confirm_unknown_targets: false,
+        }
+    }
+}
+
+impl Safety {
+    pub fn decide(&self, risk: Risk) -> Decision {
+        match risk {
+            Risk::Observe | Risk::Navigate | Risk::Edit => Decision::Allow,
+            Risk::Communicate => self.communicate,
+            Risk::Delete => self.delete,
+            Risk::Purchase => self.purchase,
+            Risk::Credential => self.credential,
+            Risk::Security => self.security,
+            Risk::Privileged => self.privileged,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelRef {
+    /// [`Provider::id`].
+    pub provider: String,
+    pub model: String,
+    /// Overrides the guess made from the model's name.
+    pub coordinates: Option<CoordinateSpace>,
+}
+
+/// The wire format, not the company: a proxy or local server picks the one it speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiStyle {
+    /// `/chat/completions`: OpenRouter, Ollama, LM Studio, vLLM and most others.
+    OpenaiChat,
+    /// `/responses`, plus `/realtime` for live voice.
+    Openai,
+    Anthropic,
+    /// `generateContent`, plus the Live API for live voice.
+    Gemini,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Provider {
+    /// Chosen by the user, unique, and the name of its key in the credential store.
+    pub id: String,
+    pub style: ApiStyle,
+    /// Up to and including the version segment, without a trailing slash.
+    pub base_url: String,
+    /// Read the key from this environment variable instead of the credential store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    /// Local servers usually need no key.
+    #[serde(default)]
+    pub keyless: bool,
+}

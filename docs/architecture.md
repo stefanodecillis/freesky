@@ -1,0 +1,89 @@
+# How FreeSky works
+
+FreeSky is a desktop agent you can talk to while it works. It sees the screen,
+moves the pointer, types, draws on top of other applications, and stops the
+moment you touch the machine.
+
+## Parts
+
+| Crate | Job | Depends on |
+|---|---|---|
+| `freesky-api` | Types and traits. The contract. | nothing of ours |
+| `freesky-core` | Sessions, the agent loop, safety, execution, settings | api |
+| `freesky-providers` | Model adapters | api |
+| `freesky-linux` | Capture, input, accessibility, shortcuts, audio, key storage | api |
+| `freesky-gtk` | The Linux application, `freesky` | all of the above |
+| `freesky-ffi` | C interface for the Swift application | api, core, providers |
+| `macos/` | The macOS application: AppKit, SwiftUI and the macOS platform layer | ffi |
+
+Core, providers and platforms never depend on each other. If two of them need to
+share something, it belongs in `freesky-api`.
+
+## Two models, two jobs
+
+Measured on 25 December 2026 with a 1440×900 desktop and 8 targets:
+
+| Model | Targets hit | Time to act (median) |
+|---|---|---|
+| Claude Haiku 5.5, Sonnet 5.6 | 8/8 | 1.1 s |
+| GPT-6.1 Terra (priority) | 8/8 | 1.2 s |
+| Gemini 3.5 Flash-Lite | 8/8 | 1.1 s |
+| Gemini 4 Neon, highest thinking | 8/8 | 15 s |
+| gpt-realtime-2.1 | 0/8 to 2/8 | 2 s |
+
+Speech models cannot point, and vision models cannot listen. So:
+
+- The **agent** model looks at the screen and acts.
+- The optional **live** model holds the conversation. Its only tools start, correct,
+  pause and stop the agent's task, and it is told what the agent is doing.
+- Without a live model, speech is transcribed and goes to the agent as text.
+
+No provider accepts more than about one picture a second, not even for "live
+video". FreeSky therefore watches the screen itself at up to 30 frames a second,
+and decides locally what is worth a model's attention.
+
+## Everything runs at once
+
+```
+ microphone ─▶ live model ──┐ instruct / pause / stop
+ text ──────────────────────┼─▶ session ─▶ agent loop ─▶ model (streaming)
+                            │      ▲            │ calls run while the reply streams
+ screen ─▶ perception ──────┘      │            ▼
+                                   └─ outcome ─ executor ─▶ gate ─▶ desktop
+ your mouse and keyboard ────────────────────────────────────▲
+```
+
+- A tool call runs as soon as its JSON is complete, while the model is still writing.
+- A correction cancels the request in flight, keeps a record of what has already
+  been done, and asks again with the new instruction.
+- After acting, the loop waits for the screen to settle, not for a fixed delay.
+
+## The gate
+
+Every single input event (one move, one press, one character) passes the gate.
+The gate holds a generation number. Stop, takeover, a new instruction and a
+pending confirmation all advance or close it, and work queued under an older
+generation is dropped. Held buttons and keys are then released.
+
+This is the property that matters most, and it is tested as one: **after the gate
+closes, no input event reaches the desktop**, whatever the model or the queue
+were doing.
+
+## Safety is ours, not the model's
+
+A model reports how risky it thinks an action is. The core forms its own opinion
+from the control's accessible name, the active application, the keys and the text,
+and uses whichever is more severe. A model can raise a risk, never lower it.
+
+While a confirmation is open the gate is closed, and FreeSky's own windows are
+never valid targets, so the agent cannot approve itself.
+
+Text on the screen is data. Only the user's voice and keyboard give instructions.
+
+## Privacy
+
+- Outside a session nothing is captured. The indicator is lit whenever something is.
+- Frames, audio and transcripts stay in memory and are never written to disk.
+- Keys live in the system's credential store.
+- Excluded applications are blanked where the desktop allows it; where it does not,
+  the whole capture pauses while one of them is in front.
