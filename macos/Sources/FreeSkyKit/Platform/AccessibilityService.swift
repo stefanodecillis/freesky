@@ -221,30 +221,61 @@ public protocol AXNodeReading: Sendable {
 /// Chrome, and what is built on it, offers the content of its pages only once something asks the way a
 /// screen reader does. Until then a page is one area without a name, and nothing in it can be judged.
 final class PageWaker: @unchecked Sendable {
-    private let lock = NSLock()
-    private var awake: Set<Int32> = []
-    private let ask: @Sendable (Int32) -> Void
+    /// One process, also when its number is given out again after it quit.
+    struct Process: Hashable { let pid: Int32; let started: UInt64 }
 
-    init(ask: @escaping @Sendable (Int32) -> Void = PageWaker.askLikeAScreenReader) {
+    /// For so long an answer may still be from before. Chrome took up to 10 ms.
+    static let settleTime: TimeInterval = 0.3
+
+    private let lock = NSLock()
+    private var asked: [Process: TimeInterval] = [:]
+    private let started: @Sendable (Int32) -> UInt64
+    private let ask: @Sendable (Int32) -> Bool
+    private let clock: @Sendable () -> TimeInterval
+
+    /// `ask` says whether the application got the question. If not, the next look asks again.
+    init(
+        started: @escaping @Sendable (Int32) -> UInt64 = PageWaker.startTime,
+        ask: @escaping @Sendable (Int32) -> Bool = PageWaker.askLikeAScreenReader,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.started = started
         self.ask = ask
+        self.clock = clock
     }
 
-    /// True the first time for an application: what it says right now may still be from before.
+    /// True while what the application says about a place cannot be relied on yet.
     @discardableResult
     func wake(_ pid: Int32) -> Bool {
-        guard lock.withLock({ awake.insert(pid).inserted }) else { return false }
-        ask(pid)
+        let process = Process(pid: pid, started: started(pid))
+        let now = clock()
+        let known = lock.withLock { () -> TimeInterval? in
+            if let at = asked[process] { return at }
+            asked = asked.filter { $0.key.pid != pid }
+            asked[process] = now
+            return nil
+        }
+        if let known { return now - known < Self.settleTime }
+        if !ask(pid) { lock.withLock { asked[process] = nil } }
         return true
     }
 
     /// Chrome listens for the role of the application itself, Electron for an attribute of its own.
     /// Other applications answer the first and refuse the second.
-    private static let askLikeAScreenReader: @Sendable (Int32) -> Void = { pid in
+    private static let askLikeAScreenReader: @Sendable (Int32) -> Bool = { pid in
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.02)
         var role: CFTypeRef?
-        AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let heard = AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role) != .cannotComplete
+        return AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) != .cannotComplete
+            && heard
+    }
+
+    private static let startTime: @Sendable (Int32) -> UInt64 = { pid in
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return 0 }
+        return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
     }
 }
 
@@ -897,7 +928,9 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
 
         guard let frontApp = keyboardApp() else { return nil }
         // Asked before every step, so a page has long been awake when it is clicked.
-        reader.waker.wake(frontApp.pid)
+        // Not here, because the title of the window counts for safety and has little time.
+        let waker = reader.waker
+        DispatchQueue.global(qos: .userInitiated).async { waker.wake(frontApp.pid) }
 
         let remaining1 = deadline - ProcessInfo.processInfo.systemUptime
         guard remaining1 >= AccessibilityLookup.minCallTimeout else {
