@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xdg-desktop-portal xdg-desktop-portal-wlr xdg-utils \
       sway swaybg grim wtype foot wev jq \
       gnome-calculator gnome-text-editor \
-      fonts-dejavu-core fonts-inter adwaita-icon-theme \
+      fonts-dejavu-core fonts-inter adwaita-icon-theme librsvg2-common \
       libgl1-mesa-dri mesa-vulkan-drivers \
       python3 python3-pil python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-atspi-2.0 \
       desktop-file-utils appstream procps \
