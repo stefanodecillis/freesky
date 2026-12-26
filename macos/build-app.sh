@@ -133,7 +133,7 @@ EOF
 
 plutil -lint "${OUTPUT_APP}/Contents/Info.plist" >/dev/null
 
-# The margin that macOS wants around an icon is in the drawing already.
+# The margin that macOS wants around an icon is in the drawing already. The smallest sizes have a simpler one.
 if [[ -f "${REPO_ROOT}/assets/icon-1024.png" ]]; then
     ICON_TMP="$(mktemp -d)"
     trap 'rm -rf "${ICON_TMP}"' EXIT
@@ -142,9 +142,9 @@ if [[ -f "${REPO_ROOT}/assets/icon-1024.png" ]]; then
 
     cp "${REPO_ROOT}/assets/icon-1024.png" "${ICON_TMP}/canvas-1024.png"
 
-    sips -z 16 16     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
-    sips -z 32 32     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
-    sips -z 32 32     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
+    sips -z 16 16     "${REPO_ROOT}/assets/icon-small-64.png" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
+    sips -z 32 32     "${REPO_ROOT}/assets/icon-small-64.png" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null
+    sips -z 32 32     "${REPO_ROOT}/assets/icon-small-64.png" --out "${ICONSET_DIR}/icon_32x32.png" >/dev/null
     sips -z 64 64     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_32x32@2x.png" >/dev/null
     sips -z 128 128   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_128x128.png" >/dev/null
     sips -z 256 256   "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null

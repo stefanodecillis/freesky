@@ -12,8 +12,18 @@ HICOLOR = ROOT / "crates/freesky-gtk/data/icons/hicolor"
 APP = "io.github.freesky.FreeSky"
 
 
+def spaced(svg):
+    """macOS misreads the two flags of an arc if they stand right before the next number, as in "0 014.45"."""
+    number = r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?"
+    one = rf"\s*,?\s*({number})\s*,?\s*({number})\s*,?\s*({number})\s*,?\s*([01])\s*,?\s*([01])\s*,?\s*({number})\s*,?\s*({number})"
+    arcs = re.compile(rf"([aA])((?:{one})+)")
+    paths = re.compile(r'( d=")([^"]*)(")')
+    in_words = lambda arc: arc[1] + " ".join(" ".join(m.groups()) for m in re.finditer(one, arc[2]))
+    return paths.sub(lambda path: path[1] + arcs.sub(in_words, path[2]) + path[3], svg)
+
+
 def draw(svg, out, width):
-    """With librsvg, which GTK brings along."""
+    """With librsvg, which GTK brings along. Returns how much of the square is covered."""
     cairo, rsvg = ctypes.CDLL("libcairo.so.2"), ctypes.CDLL("librsvg-2.so.2")
     pointer = ctypes.c_void_p
     box = (ctypes.c_double * 4)(0, 0, width, width)
@@ -27,14 +37,22 @@ def draw(svg, out, width):
         sys.exit(f"{out.name} cannot be drawn")
     if cairo.cairo_surface_write_to_png(pointer(surface), str(out).encode()):
         sys.exit(f"{out} cannot be written")
+    cairo.cairo_image_surface_get_data.restype = pointer
+    dots = ctypes.string_at(cairo.cairo_image_surface_get_data(pointer(surface)), width * width * 4)
+    return sum(dots[3::4]) / 255 / width**2
 
 
 def swift():
     """As text in the program, so that no file can be missing beside it."""
     icons = sorted((ASSETS / "icons").glob("*.svg"))
-    cases = "\n".join(f'    static let {icon.stem} = #"""\n{icon.read_text().rstrip()}\n"""#' for icon in icons)
     # In Swift the text begins where the closing quotes stand.
-    return f"// Written by scripts/icons.py from assets/icons.\n\nenum IconArt {{\n{cases}\n}}\n"
+    cases = "\n".join(f'    static let {icon.stem} = #"""\n{spaced(icon.read_text().rstrip())}\n"""#' for icon in icons)
+    with tempfile.TemporaryDirectory() as directory:
+        covered = [(icon.stem, draw(icon.read_text(), pathlib.Path(directory, "icon.png"), 192)) for icon in icons]
+    parts = "\n".join(f'        "{name}": {part:.4f},' for name, part in covered)
+    return (f"// Written by scripts/icons.py from assets/icons.\n\nenum IconArt {{\n{cases}\n\n"
+            "    /// How much of its square each one covers, for the test whether macOS draws all of it.\n"
+            f"    static let covers: [String: Double] = [\n{parts}\n    ]\n}}\n")
 
 
 def symbolic():
@@ -47,6 +65,7 @@ def linux():
     return re.sub(r'viewBox="[^"]*"', 'viewBox="68 68 888 888"', (ASSETS / "icon.svg").read_text(), count=1)
 
 
+PICTURES = {"icon.svg": ("icon-1024.png", 1024), "icon-small.svg": ("icon-small-64.png", 64)}
 texts = {
     ROOT / "macos/Sources/FreeSkyApp/IconArt.swift": swift(),
     HICOLOR / f"scalable/apps/{APP}.svg": linux(),
@@ -55,11 +74,12 @@ texts = {
 if "--check" in sys.argv:
     old = [str(path.relative_to(ROOT)) for path, text in texts.items() if not path.exists() or path.read_text() != text]
     with tempfile.TemporaryDirectory() as directory:
-        picture = pathlib.Path(directory, "icon.png")
-        draw((ASSETS / "icon.svg").read_text(), picture, 1024)
-        if picture.read_bytes() != (ASSETS / "icon-1024.png").read_bytes():
-            old.append("assets/icon-1024.png")
+        for drawing, (picture, width) in PICTURES.items():
+            draw((ASSETS / drawing).read_text(), pathlib.Path(directory, picture), width)
+            if pathlib.Path(directory, picture).read_bytes() != (ASSETS / picture).read_bytes():
+                old.append(f"assets/{picture}")
     sys.exit(f"Run scripts/icons.py, these are old: {', '.join(old)}" if old else 0)
 for path, text in texts.items():
     path.write_text(text)
-draw((ASSETS / "icon.svg").read_text(), ASSETS / "icon-1024.png", 1024)
+for drawing, (picture, width) in PICTURES.items():
+    draw((ASSETS / drawing).read_text(), ASSETS / picture, width)

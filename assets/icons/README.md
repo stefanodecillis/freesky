@@ -1,13 +1,13 @@
 # Icons
 
-White on nothing, 24 by 24, lines two wide with round ends. What matters less is half as strong. The
+White on nothing, 24 by 24, lines two wide with round ends. What matters less is fainter. The
 tile behind them comes from the application. `mark` is FreeSky's own pointer, folded like a paper plane;
-`../icon.svg` shows it in the sky.
+`../icon.svg` shows it in the sky, `../icon-small.svg` the same for 32 dots and less.
 
 After a change: `scripts/dev.sh scripts/icons.py`.
 
-In a path, the two flags of an arc need spaces around them: `a5 5 0 0 1 4 3`, not `a5 5 0 014 3`. macOS
-misreads the short form in places and leaves out what follows, without a word.
+The script writes the flags of arcs with spaces around them for macOS, which misreads `a5 5 0 014 3` in places
+and leaves out what follows without a word. A test there compares how much of each icon is drawn.
 
 `claude`, `gemini`, `lmstudio`, `ollama`, `openai` and `openrouter` are the marks of these services, as
 drawn by [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, © LobeHub). They belong to their owners

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="sky" x1=".5" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#2A1A9E"/><stop offset=".42" stop-color="#5B45F0"/><stop offset=".74" stop-color="#9A7BFF"/><stop offset="1" stop-color="#FFB6C9"/></linearGradient>
+<radialGradient id="dawn" cx=".72" cy="1.06" r=".62"><stop offset="0" stop-color="#FFD9A8" stop-opacity=".95"/><stop offset=".5" stop-color="#FF9FC0" stop-opacity=".45"/><stop offset="1" stop-color="#FF9FC0" stop-opacity="0"/></radialGradient>
+<radialGradient id="air" cx=".2" cy=".08" r=".7"><stop offset="0" stop-color="#8FB4FF" stop-opacity=".55"/><stop offset="1" stop-color="#8FB4FF" stop-opacity="0"/></radialGradient>
+<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".35" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity=".35"/></linearGradient>
+<linearGradient id="near" gradientUnits="userSpaceOnUse" x1="280" y1="280" x2="470" y2="760"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#F3F1FF"/></linearGradient>
+<linearGradient id="far" gradientUnits="userSpaceOnUse" x1="280" y1="280" x2="760" y2="450"><stop offset="0" stop-color="#E4E4FF"/><stop offset="1" stop-color="#B9BBFF"/></linearGradient>
+<linearGradient id="trail" gradientUnits="userSpaceOnUse" x1="548" y1="548" x2="940" y2="830"><stop offset="0" stop-color="#fff" stop-opacity=".62"/><stop offset=".45" stop-color="#fff" stop-opacity=".26"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="tile"><path d="M640.59 100.00C722.19 100.00 763.00 100.00 799.79 112.14L806.92 113.89C854.88 131.34 892.66 169.12 910.11 217.08C924.00 261.00 924.00 301.81 924.00 383.41L924.00 640.59C924.00 722.19 924.00 763.00 911.86 799.79L910.11 806.92C892.66 854.88 854.88 892.66 806.92 910.11C763.00 924.00 722.19 924.00 640.59 924.00L383.41 924.00C301.81 924.00 261.00 924.00 224.21 911.86L217.08 910.11C169.12 892.66 131.34 854.88 113.89 806.92C100.00 763.00 100.00 722.19 100.00 640.59L100.00 383.41C100.00 301.81 100.00 261.00 112.14 224.21L113.89 217.08C131.34 169.12 169.12 131.34 217.08 113.89C261.00 100.00 301.81 100.00 383.41 100.00Z"/></clipPath>
+</defs>
+<g clip-path="url(#tile)">
+<rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+<rect x="100" y="100" width="824" height="824" fill="url(#dawn)"/>
+<rect x="100" y="100" width="824" height="824" fill="url(#air)"/>
+</g>
+<path d="M242.37 282.87A32.00 32.00 0 0 1 282.87 242.37L719.29 388.39A38.40 38.40 0 0 1 719.13 461.27L540.53 520.16A32.00 32.00 0 0 0 520.16 540.53L461.27 719.13A38.40 38.40 0 0 1 388.39 719.29Z" fill="#C9CBFF"/>
+<path d="M527.92 527.92A32.00 32.00 0 0 0 520.16 540.53L461.27 719.13A38.40 38.40 0 0 1 388.39 719.29L242.37 282.87A32.00 32.00 0 0 1 250.08 250.08Z" fill="#fff"/>
+</svg>

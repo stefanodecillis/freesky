@@ -7,8 +7,9 @@ final class IconTests: XCTestCase {
     /// macOS leaves out without a word what it cannot draw.
     func testEveryIconIsDrawn() throws {
         for icon in Icon.allCases {
-            let ink = try inked(icon.image(size: 24))
-            XCTAssertTrue((0.05...0.75).contains(ink), "\(icon) covers \(ink)")
+            // Two eyes are enough to notice.
+            let wanted = try XCTUnwrap(IconArt.covers[icon.rawValue])
+            XCTAssertEqual(try inked(icon.image(size: 24)), wanted, accuracy: 0.002, "\(icon)")
             XCTAssertEqual(icon.image().isTemplate, icon != .gemini)
         }
     }
@@ -24,7 +25,7 @@ final class IconTests: XCTestCase {
 
     /// How much of its square an image covers.
     private func inked(_ image: NSImage) throws -> Double {
-        let side = 48
+        let side = 192
         let picture = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0

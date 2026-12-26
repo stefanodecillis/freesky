@@ -50,10 +50,8 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         let image = NSImage(size: NSSize(width: 19, height: 19), flipped: false) { all in
             (colour ?? .black).setFill()
             NSBezierPath(ovalIn: all.insetBy(dx: 0.75, dy: 0.75)).fill()
-            // The pointer leans to its tip, and looks centred a little further down and to the right.
-            let shift: CGFloat = icon == .mark ? 0.6 : 0
             drawing.draw(
-                in: NSRect(x: 3.5 + shift, y: 3.5 - shift, width: 12, height: 12), from: .zero,
+                in: NSRect(x: 3.5, y: 3.5, width: 12, height: 12), from: .zero,
                 operation: colour == nil ? .destinationOut : .sourceOver, fraction: 1
             )
             return true
