@@ -7,6 +7,7 @@ pub enum CliAction {
     Open,
     Toggle,
     Stop,
+    Mute,
     Ask(String),
     Settings,
     Help,
@@ -75,6 +76,7 @@ where
         None => CliAction::Open,
         Some("toggle") if positional.len() == 1 => CliAction::Toggle,
         Some("stop") if positional.len() == 1 => CliAction::Stop,
+        Some("mute") if positional.len() == 1 => CliAction::Mute,
         Some("settings") if positional.len() == 1 => CliAction::Settings,
         Some("ask") => {
             let text = positional[1..].join(" ").trim().to_string();
@@ -103,6 +105,7 @@ mod tests {
     fn parses_subcommands() {
         assert_eq!(parse_args(["freesky", "toggle"]).unwrap().action, CliAction::Toggle);
         assert_eq!(parse_args(["freesky", "stop"]).unwrap().action, CliAction::Stop);
+        assert_eq!(parse_args(["freesky", "mute"]).unwrap().action, CliAction::Mute);
         assert_eq!(parse_args(["freesky", "settings"]).unwrap().action, CliAction::Settings);
         assert_eq!(parse_args(["freesky", "ask", "Open Files"]).unwrap().action, CliAction::Ask("Open Files".into()));
         assert_eq!(

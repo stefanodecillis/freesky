@@ -76,7 +76,8 @@ fn guarded(config: &Config) -> impl PartialEq {
     let Config { general, control, privacy, safety, agent, live, transcriber, providers, .. } = config.clone();
     let models = (agent, live, transcriber, providers);
     let limits = (control.max_turns, control.long_tasks);
-    let rules = (general.custom_instructions, limits, general.shortcut, general.stop_shortcut);
+    let shortcuts = (general.shortcut, general.stop_shortcut, general.mute_shortcut);
+    let rules = (general.custom_instructions, limits, shortcuts);
     (safety, privacy, models, rules)
 }
 

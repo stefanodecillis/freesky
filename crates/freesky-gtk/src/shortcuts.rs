@@ -1,5 +1,7 @@
 //! Generates copy-pasteable global keybinding lines for Sway and Hyprland.
 
+use freesky_api::config::General;
+
 /// Converts a canonical FreeSky shortcut string (e.g. `super+shift+space`) into
 /// Sway's `bindsym` syntax (e.g. `Mod4+Shift+space`).
 pub fn format_sway_binding(shortcut: &str, command: &str) -> String {
@@ -70,19 +72,21 @@ pub fn format_hyprland_binding(shortcut: &str, command: &str) -> String {
     format!("bind = {}, {}, exec, {command}", mods.join(" "), key)
 }
 
-pub fn sway_snippet(toggle_shortcut: &str, stop_shortcut: &str) -> String {
+pub fn sway_snippet(general: &General) -> String {
     format!(
-        "{}\n{}",
-        format_sway_binding(toggle_shortcut, "freesky toggle"),
-        format_sway_binding(stop_shortcut, "freesky stop"),
+        "{}\n{}\n{}",
+        format_sway_binding(&general.shortcut, "freesky toggle"),
+        format_sway_binding(&general.stop_shortcut, "freesky stop"),
+        format_sway_binding(&general.mute_shortcut, "freesky mute"),
     )
 }
 
-pub fn hyprland_snippet(toggle_shortcut: &str, stop_shortcut: &str) -> String {
+pub fn hyprland_snippet(general: &General) -> String {
     format!(
-        "{}\n{}",
-        format_hyprland_binding(toggle_shortcut, "freesky toggle"),
-        format_hyprland_binding(stop_shortcut, "freesky stop"),
+        "{}\n{}\n{}",
+        format_hyprland_binding(&general.shortcut, "freesky toggle"),
+        format_hyprland_binding(&general.stop_shortcut, "freesky stop"),
+        format_hyprland_binding(&general.mute_shortcut, "freesky mute"),
     )
 }
 
@@ -107,6 +111,23 @@ mod tests {
         assert_eq!(
             format_hyprland_binding("ctrl+alt+escape", "freesky stop"),
             "bind = CTRL ALT, ESCAPE, exec, freesky stop"
+        );
+    }
+
+    #[test]
+    fn the_lines_to_copy_hold_every_shortcut() {
+        let general = General::default();
+        assert_eq!(
+            sway_snippet(&general),
+            "bindsym $mod+Mod1+space exec freesky toggle\n\
+             bindsym $mod+Mod1+Escape exec freesky stop\n\
+             bindsym $mod+Mod1+Shift+space exec freesky mute"
+        );
+        assert_eq!(
+            hyprland_snippet(&general),
+            "bind = SUPER ALT, SPACE, exec, freesky toggle\n\
+             bind = SUPER ALT, ESCAPE, exec, freesky stop\n\
+             bind = SUPER ALT SHIFT, SPACE, exec, freesky mute"
         );
     }
 }

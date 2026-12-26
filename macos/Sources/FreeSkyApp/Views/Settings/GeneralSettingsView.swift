@@ -32,6 +32,11 @@ struct GeneralSettingsView: View {
                 LabeledContent(Strings.General.stopShortcut) {
                     ShortcutRecorder(viewModel: viewModel, shortcut: viewModel.binding(\.general.stopShortcut))
                 }
+                LabeledContent {
+                    ShortcutRecorder(viewModel: viewModel, shortcut: viewModel.binding(\.general.muteShortcut))
+                } label: {
+                    RowLabel(Strings.General.muteShortcut, Strings.General.muteShortcutDetail)
+                }
                 if let warning = viewModel.hotKeyWarning {
                     Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }

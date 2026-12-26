@@ -63,6 +63,8 @@ public enum WorkingAnimation: String, Codable, Equatable, Hashable, CaseIterable
 public struct General: Codable, Equatable, Hashable, Sendable {
     public var shortcut: String
     public var stopShortcut: String
+    /// Turns the microphone off and on again while the bar is open.
+    public var muteShortcut: String
     public var customInstructions: String
     public var launchAtLogin: Bool
     public var onboarded: Bool
@@ -71,6 +73,7 @@ public struct General: Codable, Equatable, Hashable, Sendable {
     public init(
         shortcut: String = "ctrl+space",
         stopShortcut: String = "ctrl+alt+escape",
+        muteShortcut: String = "alt+shift+space",
         customInstructions: String = "",
         launchAtLogin: Bool = false,
         onboarded: Bool = false,
@@ -78,6 +81,7 @@ public struct General: Codable, Equatable, Hashable, Sendable {
     ) {
         self.shortcut = shortcut
         self.stopShortcut = stopShortcut
+        self.muteShortcut = muteShortcut
         self.customInstructions = customInstructions
         self.launchAtLogin = launchAtLogin
         self.onboarded = onboarded
@@ -87,6 +91,7 @@ public struct General: Codable, Equatable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case shortcut
         case stopShortcut = "stop_shortcut"
+        case muteShortcut = "mute_shortcut"
         case customInstructions = "custom_instructions"
         case launchAtLogin = "launch_at_login"
         case onboarded
@@ -98,6 +103,7 @@ public struct General: Codable, Equatable, Hashable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         shortcut = try container.decodeIfPresent(String.self, forKey: .shortcut) ?? defaults.shortcut
         stopShortcut = try container.decodeIfPresent(String.self, forKey: .stopShortcut) ?? defaults.stopShortcut
+        muteShortcut = try container.decodeIfPresent(String.self, forKey: .muteShortcut) ?? defaults.muteShortcut
         customInstructions =
             try container.decodeIfPresent(String.self, forKey: .customInstructions) ?? defaults.customInstructions
         launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin

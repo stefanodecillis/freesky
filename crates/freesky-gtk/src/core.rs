@@ -18,7 +18,7 @@ use tokio::{
 };
 
 use crate::{
-    backend::{Backend, EventStream, build_runtime, receiver_to_stream},
+    backend::{Backend, EventStream, Press, build_runtime, receiver_to_stream},
     strings,
 };
 
@@ -32,13 +32,13 @@ enum Link {
 struct Shared {
     link: Mutex<Link>,
     events: UnboundedSender<Event>,
-    toggles: UnboundedSender<()>,
+    presses: UnboundedSender<Press>,
 }
 
 pub struct CoreBackend {
     shared: Arc<Shared>,
     events: Mutex<Option<UnboundedReceiver<Event>>>,
-    toggles: Mutex<Option<UnboundedReceiver<()>>>,
+    presses: Mutex<Option<UnboundedReceiver<Press>>>,
     runtime: Option<Runtime>,
 }
 
@@ -46,14 +46,14 @@ impl CoreBackend {
     pub fn new() -> Self {
         let runtime = build_runtime();
         let (event_sender, events) = mpsc::unbounded_channel();
-        let (toggle_sender, toggles) = mpsc::unbounded_channel();
+        let (press_sender, presses) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             link: Mutex::new(Link::Connecting(Vec::new())),
             events: event_sender,
-            toggles: toggle_sender,
+            presses: press_sender,
         });
         runtime.spawn(shared.clone().run());
-        Self { shared, events: Mutex::new(Some(events)), toggles: Mutex::new(Some(toggles)), runtime: Some(runtime) }
+        Self { shared, events: Mutex::new(Some(events)), presses: Mutex::new(Some(presses)), runtime: Some(runtime) }
     }
 }
 
@@ -95,9 +95,9 @@ impl Backend for CoreBackend {
         receiver_to_stream(self.events.lock().unwrap().take())
     }
 
-    fn toggles(&self) -> BoxStream<'static, ()> {
-        match self.toggles.lock().unwrap().take() {
-            Some(toggles) => Box::pin(stream::unfold(toggles, |mut t| async move { t.recv().await.map(|()| ((), t)) })),
+    fn presses(&self) -> BoxStream<'static, Press> {
+        match self.presses.lock().unwrap().take() {
+            Some(presses) => Box::pin(stream::unfold(presses, |mut p| async move { Some((p.recv().await?, p)) })),
             None => Box::pin(stream::empty()),
         }
     }
@@ -154,14 +154,14 @@ fn unavailable(error: &PlatformError) -> (String, String) {
 /// Keeps the desktop's global shortcuts in step with the settings.
 #[derive(Default)]
 struct Registration {
-    current: Option<(String, String)>,
+    current: Option<(String, String, String)>,
     task: Option<JoinHandle<()>>,
 }
 
 impl Registration {
     fn follow(&mut self, config: &Config, core: &CoreHandle, shared: &Arc<Shared>) {
         let general = &config.general;
-        let wanted = (general.shortcut.clone(), general.stop_shortcut.clone());
+        let wanted = (general.shortcut.clone(), general.stop_shortcut.clone(), general.mute_shortcut.clone());
         // The desktop may ask the user about them, which would be puzzling before setup.
         if !general.onboarded || self.current.as_ref() == Some(&wanted) {
             return;
@@ -172,12 +172,13 @@ impl Registration {
         self.current = Some(wanted.clone());
         let (core, shared) = (core.clone(), shared.clone());
         self.task = Some(tokio::spawn(async move {
-            let (open, stop) = wanted;
-            match Shortcuts::register(APP_ID, &open, &stop).await {
+            let (open, stop, mute) = wanted;
+            match Shortcuts::register(APP_ID, &open, &stop, &mute).await {
                 Ok(mut shortcuts) => {
                     while let Some(shortcut) = shortcuts.next().await {
                         match shortcut {
-                            Shortcut::Open => drop(shared.toggles.send(())),
+                            Shortcut::Open => drop(shared.presses.send(Press::Toggle)),
+                            Shortcut::Mute => drop(shared.presses.send(Press::Mute)),
                             Shortcut::Stop => core.emergency_stop(),
                         }
                     }

@@ -147,8 +147,8 @@ working in another application meanwhile.
 - **Keys go to an application that was looked at.** The window and the focused control must
   both have been judged for the same process. If that is not known, nothing is typed.
 - **Taking over** means clicking, dragging or scrolling in that application, or typing while
-  it is in front. Moving the pointer is not taking over. A place that cannot be told counts
-  as yours. Escape twice always stops.
+  it is in front. Moving the pointer is not taking over, and neither is the shortcut that
+  mutes. A place that cannot be told counts as yours. Escape twice always stops.
 - **What does not take posted clicks** (the menu bar, the Dock, the open and save panels) is
   pressed through Accessibility.
 - **Dragging files** is the exception: macOS lets the real pointer lead such a drag. While

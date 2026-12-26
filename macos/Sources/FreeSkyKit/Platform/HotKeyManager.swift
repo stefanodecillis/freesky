@@ -1,4 +1,5 @@
 import Carbon
+import CoreGraphics
 import Foundation
 
 public struct ShortcutModifiers: OptionSet, Equatable, Hashable, Sendable {
@@ -6,6 +7,14 @@ public struct ShortcutModifiers: OptionSet, Equatable, Hashable, Sendable {
 
     public init(rawValue: UInt32) {
         self.rawValue = rawValue
+    }
+
+    public init(_ flags: CGEventFlags) {
+        self = []
+        if flags.contains(.maskCommand) { insert(.command) }
+        if flags.contains(.maskControl) { insert(.control) }
+        if flags.contains(.maskAlternate) { insert(.option) }
+        if flags.contains(.maskShift) { insert(.shift) }
     }
 
     public static let command = ShortcutModifiers(rawValue: 1 << 0)
@@ -157,6 +166,7 @@ public struct ShortcutSpec: Equatable, Hashable, Sendable {
 public enum HotKeySlot: UInt32, Equatable, Hashable, Sendable {
     case togglePanel = 1
     case emergencyStop = 2
+    case toggleMicrophone = 3
 }
 
 public enum HotKeyRegistrationError: Error, Equatable, LocalizedError, Sendable {
@@ -172,7 +182,7 @@ public enum HotKeyRegistrationError: Error, Equatable, LocalizedError, Sendable 
         case .unmappedKey(let key):
             return "The key \"\(key)\" is not available on the current keyboard layout. Choose another shortcut in Settings, General."
         case .alreadyInUse(let spec):
-            return "The shortcut \(spec.accessibleName) is already used by another app or macOS. Choose a different combination in Settings, General."
+            return "The shortcut \(spec.accessibleName) is already used by FreeSky itself, another app or macOS. Choose a different combination in Settings, General."
         case .systemFailure(let spec, let status):
             return "Could not register \(spec.accessibleName) (system status \(status)). Choose a different combination in Settings, General."
         }
@@ -187,10 +197,15 @@ public protocol HotKeyBackend: AnyObject, Sendable {
 
 /// Manages global shortcuts using `HotKeyBackend` and reports taken combinations clearly.
 public final class HotKeyController: @unchecked Sendable {
+    private struct Keys: Equatable {
+        let keyCode: UInt16
+        let modifiers: ShortcutModifiers
+    }
+
     private let backend: any HotKeyBackend
     private let layout: any KeyboardLayoutProviding
     private let lock = NSLock()
-    private var registered: [HotKeySlot: ShortcutSpec] = [:]
+    private var registered: [HotKeySlot: Keys] = [:]
 
     public init(backend: any HotKeyBackend, layout: any KeyboardLayoutProviding) {
         self.backend = backend
@@ -199,6 +214,44 @@ public final class HotKeyController: @unchecked Sendable {
 
     public func setHandler(_ handler: @escaping @Sendable (HotKeySlot) -> Void) {
         backend.setHandler(handler)
+    }
+
+    /// Takes the keys the settings name, and returns what to tell the owner about those it did not get.
+    public func register(_ general: General, isBarOpen: Bool) -> [String] {
+        // One of them may want keys that another has only until now.
+        unregisterAll()
+        let wanted: [(HotKeySlot, String)] = [
+            (.togglePanel, general.shortcut),
+            (.emergencyStop, general.stopShortcut),
+            (.toggleMicrophone, general.muteShortcut),
+        ]
+        let problems = wanted.compactMap { problem(registering: $0, shortcut: $1) }
+        // Taken all the same, or the settings could not say that another of the three has these keys.
+        if !isBarOpen { unregister(slot: .toggleMicrophone) }
+        return problems
+    }
+
+    /// A closed FreeSky does not listen, so there is nothing to mute, and other apps may have the keys.
+    public func barChanged(isOpen: Bool, _ general: General) -> String? {
+        guard isOpen else {
+            unregister(slot: .toggleMicrophone)
+            return nil
+        }
+        return problem(registering: .toggleMicrophone, shortcut: general.muteShortcut)
+    }
+
+    /// Whether these keys mute or unmute just now.
+    public func isMuteShortcut(keyCode: UInt16, modifiers: ShortcutModifiers) -> Bool {
+        lock.withLock { registered[.toggleMicrophone] == Keys(keyCode: keyCode, modifiers: modifiers) }
+    }
+
+    private func problem(registering slot: HotKeySlot, shortcut: String) -> String? {
+        do {
+            try register(slot: slot, shortcut: shortcut)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     public func register(slot: HotKeySlot, shortcut: String) throws {
@@ -221,7 +274,7 @@ public final class HotKeyController: @unchecked Sendable {
                 carbonModifiers: spec.modifiers.carbonFlags
             )
             lock.withLock {
-                registered[slot] = spec
+                registered[slot] = Keys(keyCode: resolved.keyCode, modifiers: spec.modifiers)
             }
         } catch let error as HotKeyRegistrationError {
             throw error
@@ -230,6 +283,13 @@ public final class HotKeyController: @unchecked Sendable {
                 throw HotKeyRegistrationError.alreadyInUse(spec)
             }
             throw HotKeyRegistrationError.systemFailure(spec, statusError.status)
+        }
+    }
+
+    private func unregister(slot: HotKeySlot) {
+        lock.withLock {
+            backend.unregister(slot: slot)
+            registered.removeValue(forKey: slot)
         }
     }
 

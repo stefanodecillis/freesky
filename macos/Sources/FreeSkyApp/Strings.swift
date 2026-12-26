@@ -223,6 +223,8 @@ public enum Strings {
         public static let shortcuts = "Shortcuts"
         public static let toggleShortcut = "Open or close FreeSky"
         public static let stopShortcut = "Stop at once"
+        public static let muteShortcut = "Mute or unmute"
+        public static let muteShortcutDetail = "While the bar is open."
         public static let pressKeys = "Press the keys"
         public static let recordHelp = "Click, then press the new keys. Escape keeps the old ones."
         public static let escapeTwice =

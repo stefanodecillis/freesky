@@ -28,6 +28,8 @@ pub struct General {
     /// `ctrl+space` form, names from [`crate::platform::KEY_NAMES`].
     pub shortcut: String,
     pub stop_shortcut: String,
+    /// Turns the microphone off and on again while the bar is open.
+    pub mute_shortcut: String,
     pub custom_instructions: String,
     pub launch_at_login: bool,
     pub onboarded: bool,
@@ -41,6 +43,7 @@ impl Default for General {
             // On Linux: GNOME keeps super+shift+space and ctrl+alt+escape for itself.
             shortcut: if cfg!(target_os = "macos") { "ctrl+space" } else { "super+alt+space" }.into(),
             stop_shortcut: if cfg!(target_os = "macos") { "ctrl+alt+escape" } else { "super+alt+escape" }.into(),
+            mute_shortcut: if cfg!(target_os = "macos") { "alt+shift+space" } else { "super+alt+shift+space" }.into(),
             custom_instructions: String::new(),
             launch_at_login: false,
             onboarded: false,

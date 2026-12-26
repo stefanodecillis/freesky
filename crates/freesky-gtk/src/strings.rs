@@ -19,6 +19,7 @@ Usage: freesky [OPTIONS] [COMMAND]
 Commands:
   toggle         Show or hide the floating bar
   stop           Stop the running task
+  mute           Turn the microphone off, or on again, while the bar is open
   ask <TEXT>     Open the bar and run an instruction
   settings       Open settings
 
@@ -29,6 +30,7 @@ Options:
   -V, --version  Show the version
 ";
 pub const CLI_NOT_RUNNING: &str = "FreeSky is not running.";
+pub const CLI_BAR_CLOSED: &str = "The bar is closed, so FreeSky does not listen. Run \"freesky toggle\" to open it.";
 pub const CLI_ASK_MISSING_TEXT: &str = "Provide an instruction after ask, for example: freesky ask \"Open Files\"";
 pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for usage.";
 
@@ -331,6 +333,7 @@ pub fn decision_label(decision: Decision) -> &'static str {
 pub const SHORTCUTS_GROUP: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_TOGGLE: &str = "Toggle bar";
 pub const SHORTCUTS_STOP: &str = "Stop task";
+pub const SHORTCUTS_MUTE: &str = "Mute or unmute while the bar is open";
 pub const SHORTCUTS_LAUNCH_AT_LOGIN: &str = "Start FreeSky at login";
 pub const SHORTCUTS_LAUNCH_AT_LOGIN_SUB: &str = "Run in the background so the shortcut opens instantly";
 pub const SHORTCUTS_WM_GROUP: &str = "Sway and Hyprland bindings";
@@ -449,6 +452,7 @@ mod tests {
         let samples = [
             APP_NAME,
             CLI_NOT_RUNNING,
+            CLI_BAR_CLOSED,
             CLI_ASK_MISSING_TEXT,
             CLI_UNKNOWN_COMMAND,
             HINT_IDLE,

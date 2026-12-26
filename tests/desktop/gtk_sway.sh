@@ -147,6 +147,19 @@ $ATSPI wait-window --name "FreeSky Overlay" --gone --timeout 5
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 5
 echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared overlays"
 
+# `mute` turns the microphone on and off while the bar is open, and says so when it is closed.
+"$BIN" mute
+$ATSPI wait-text --window "FreeSky command bar" --text "Mute the microphone" --timeout 5
+"$BIN" mute
+$ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+"$BIN" mute | grep -q "The bar is closed" || { echo "FAIL: mute did not say that the bar is closed"; exit 1; }
+$ATSPI wait-window --name "Capture status indicator" --gone --timeout 1
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --timeout 5
+echo "[PASS] Sway: mute turns the microphone on and off, and only while the bar is open"
+
 # 7. Takeover state: Resume and Stop, and no countdown.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5

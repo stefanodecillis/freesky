@@ -16,7 +16,7 @@ returns an error that says so.
     LinuxPlatform::connect(app_id).await   // Platform. Asks the user nothing yet
     LinuxAudio::default()                  // AudioIo
     Keyring                                // SecretStore
-    Shortcuts::register(app_id, open, stop).await, then .next().await
+    Shortcuts::register(app_id, open, stop, mute).await, then .next().await
 
 `app_id` is the name of the installed `.desktop` file. Portals show it to the user, and
 GNOME accepts no global shortcuts without it.

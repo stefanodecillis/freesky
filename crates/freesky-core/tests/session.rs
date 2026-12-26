@@ -1518,8 +1518,11 @@ async fn the_shortcuts_and_the_memory_are_locked_while_the_agent_works() {
     rig.begin("go");
     let file = rig.dir.path().join("memory.md");
     rig.eventually("a note", |_| file.exists()).await;
-    let changes: [fn(&mut freesky_api::Config); 2] =
-        [|c| c.general.stop_shortcut = "ctrl+alt+f12".into(), |c| c.general.shortcut = "ctrl+alt+f11".into()];
+    let changes: [fn(&mut freesky_api::Config); 3] = [
+        |c| c.general.stop_shortcut = "ctrl+alt+f12".into(),
+        |c| c.general.shortcut = "ctrl+alt+f11".into(),
+        |c| c.general.mute_shortcut = "ctrl+alt+f10".into(),
+    ];
     for change in changes {
         let mut changed = config();
         change(&mut changed);

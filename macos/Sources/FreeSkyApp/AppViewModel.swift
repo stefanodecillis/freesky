@@ -423,7 +423,8 @@ public final class AppViewModel {
                 config = newConfig
                 configRevision &+= 1
                 if previousConfirmed?.general.shortcut != newConfig.general.shortcut
-                    || previousConfirmed?.general.stopShortcut != newConfig.general.stopShortcut {
+                    || previousConfirmed?.general.stopShortcut != newConfig.general.stopShortcut
+                    || previousConfirmed?.general.muteShortcut != newConfig.general.muteShortcut {
                     onShortcutsChanged?(newConfig.general)
                 }
                 if previousConfirmed?.privacy.excludedApps != newConfig.privacy.excludedApps {
@@ -578,7 +579,9 @@ public final class AppViewModel {
         _ = core.send(.resume)
     }
 
+    /// A press of the shortcut may arrive when the bar has just gone, and a closed bar does not listen.
     public func toggleMicrophone() {
+        guard isPanelVisible else { return }
         _ = core.send(.setMicrophone(on: !capturingMicrophone))
     }
 

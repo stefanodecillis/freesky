@@ -21,12 +21,20 @@ use crate::{ai, strings};
 
 pub type EventStream = BoxStream<'static, Event>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// Open the panel, or hide it.
+    Toggle,
+    /// Turn the microphone off, or on again.
+    Mute,
+}
+
 /// Minimal contract the GTK shell needs from the core.
 pub trait Backend: Send + Sync {
     fn send(&self, command: Command);
     fn events(&self) -> EventStream;
-    /// Presses of the global shortcut that opens and hides the panel.
-    fn toggles(&self) -> BoxStream<'static, ()> {
+    /// Presses of the global shortcuts that are for the panel. Stopping does not wait for it.
+    fn presses(&self) -> BoxStream<'static, Press> {
         Box::pin(stream::empty())
     }
 }

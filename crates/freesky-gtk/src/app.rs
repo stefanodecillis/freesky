@@ -12,7 +12,7 @@ use gtk4::{gio, glib, prelude::*};
 
 use crate::{
     autostart,
-    backend::{Backend, create_backend},
+    backend::{Backend, Press, create_backend},
     cli::{CliAction, parse_args},
     state::ViewState,
     strings, style,
@@ -123,6 +123,12 @@ impl AppRuntime {
             self.show_panel(true);
             self.backend.send(Command::Activate);
         }
+    }
+
+    /// `false` if the panel is closed.
+    fn toggle_microphone(&self) -> bool {
+        let command = self.state.borrow().microphone_toggled();
+        command.map(|command| self.backend.send(command)).is_some()
     }
 
     fn follow_autostart(&self) {
@@ -259,8 +265,8 @@ pub fn run() -> glib::ExitCode {
 
             let is_initialized = runtime_slot.borrow().is_some();
 
-            // `freesky stop` when no primary instance is running exits immediately.
-            if !is_initialized && parsed.action == CliAction::Stop {
+            // `freesky stop` and `freesky mute` exit immediately when no primary instance is running.
+            if !is_initialized && matches!(parsed.action, CliAction::Stop | CliAction::Mute) {
                 println!("{}", strings::CLI_NOT_RUNNING);
                 return glib::ExitCode::SUCCESS;
             }
@@ -275,6 +281,9 @@ pub fn run() -> glib::ExitCode {
             if matches!(parsed.action, CliAction::Ask(_)) && rt.state.borrow().session == SessionState::Executing {
                 cmdline.printerr_literal(&format!("{}\n", strings::CLI_ASK_WHILE_WORKING));
                 return glib::ExitCode::FAILURE;
+            }
+            if parsed.action == CliAction::Mute && !rt.toggle_microphone() {
+                cmdline.print_literal(&format!("{}\n", strings::CLI_BAR_CLOSED));
             }
             dispatch_cli(&rt, parsed.action, parsed.background, !is_initialized);
             glib::ExitCode::SUCCESS
@@ -596,12 +605,15 @@ fn init_runtime(
         }
     });
 
-    let mut toggles = backend.toggles();
+    let mut presses = backend.presses();
     let rt_weak = Rc::downgrade(&rt);
     glib::MainContext::default().spawn_local(async move {
-        while toggles.next().await.is_some() {
+        while let Some(press) = presses.next().await {
             let Some(rt) = rt_weak.upgrade() else { break };
-            rt.toggle();
+            match press {
+                Press::Toggle => rt.toggle(),
+                Press::Mute => drop(rt.toggle_microphone()),
+            }
         }
     });
 
@@ -702,6 +714,7 @@ fn dispatch_cli(rt: &Rc<AppRuntime>, action: CliAction, background: bool, first_
             rt.open_settings();
             rt.report_own_windows();
         }
-        CliAction::Help | CliAction::Version => {}
+        // The caller has done it, because it answers whoever asked.
+        CliAction::Mute | CliAction::Help | CliAction::Version => {}
     }
 }

@@ -22,6 +22,8 @@ public struct TapEvent: Equatable, Sendable {
     public let eventSourceUserData: Int64
     /// The process that made the event; 0 for the hardware.
     public let sourcePID: Int32
+    /// Held while a key goes down.
+    public let modifiers: ShortcutModifiers
     public let location: Point
     public let timestamp: TimeInterval
 
@@ -29,12 +31,14 @@ public struct TapEvent: Equatable, Sendable {
         kind: Kind,
         eventSourceUserData: Int64 = 0,
         sourcePID: Int32 = 0,
+        modifiers: ShortcutModifiers = [],
         location: Point = .zero,
         timestamp: TimeInterval
     ) {
         self.kind = kind
         self.eventSourceUserData = eventSourceUserData
         self.sourcePID = sourcePID
+        self.modifiers = modifiers
         self.location = location
         self.timestamp = timestamp
     }
@@ -48,6 +52,8 @@ public protocol TakeoverSurroundings: Sendable {
     /// The owner types to FreeSky itself, whatever application is in front.
     var ownWindowHasKeyboard: Bool { get }
     func pidUnderPointer(at point: Point) -> Int32?
+    /// Muting is meant for FreeSky, whatever application is in front.
+    func isMuteShortcut(keyCode: UInt16, modifiers: ShortcutModifiers) -> Bool
 }
 
 public enum TakeoverDecision: Equatable, Sendable {
@@ -60,7 +66,8 @@ public enum TakeoverDecision: Equatable, Sendable {
 ///
 /// The agent has a pointer and a keyboard of its own, so the owner only takes over by reaching into
 /// the application it works in: moving the mouse never counts, a click, drag or scroll counts there,
-/// and a key counts while that application is in front. Escape twice stops, whatever is in front.
+/// and a key counts while that application is in front, unless it mutes FreeSky. Escape twice stops,
+/// whatever is in front.
 /// Without surroundings the pointer is shared, and then everything the owner does counts.
 public struct TakeoverDetector: Sendable {
     public static let escapeKeyCode: UInt16 = UInt16(kVK_Escape)
@@ -115,7 +122,8 @@ public struct TakeoverDetector: Sendable {
 
         case .modifierChanged:
             lastEscapeTimestamp = nil
-            return keyboardDecision()
+            // On its own it does nothing to an application, and the agent's keyboard does not feel it.
+            return surroundings == nil ? .activity(.keyboard) : .ignore
 
         case .keyboard(let keyCode, let isKeyDown, let isAutoRepeat):
             guard isKeyDown else {
@@ -135,6 +143,9 @@ public struct TakeoverDetector: Sendable {
                 return keyboardDecision()
             }
             lastEscapeTimestamp = nil
+            if let surroundings, surroundings.isMuteShortcut(keyCode: keyCode, modifiers: event.modifiers) {
+                return .ignore
+            }
             return keyboardDecision()
 
         case .other:
@@ -442,6 +453,7 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
             kind: kind,
             eventSourceUserData: cgEvent.getIntegerValueField(.eventSourceUserData),
             sourcePID: Int32(truncatingIfNeeded: cgEvent.getIntegerValueField(.eventSourceUnixProcessID)),
+            modifiers: ShortcutModifiers(cgEvent.flags),
             location: Point(x: cgEvent.location.x, y: cgEvent.location.y),
             timestamp: now
         )
