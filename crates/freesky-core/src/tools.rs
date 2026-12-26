@@ -200,8 +200,8 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
                          letters across their screen, so it has to be taken in at a glance. The first line says the \
                          essential, or names the subject in a few words. Several things follow on lines of their own that \
                          begin with \"- \", the most important first, about ten words each and at most six, unless they \
-                         want more. Put the words that matter in **bold**. Only what you have really seen, with its \
-                         source at the end if it is from a page. Only for a question they have asked: leave empty if they \
+                         want more. Put the words that matter in **bold**. Only what you have really seen. No \
+                         source, unless they ask for it. Only for a question they have asked: leave empty if they \
                          wanted something done, and never use it to report what you did",
                     ),
                 ),

@@ -374,7 +374,7 @@ pub const DEMO_NOTE_TEXT: &str = "Reviewing recent items before organising.";
 pub const DEMO_CONFIRM_DELETE_MSG: &str = "FreeSky wants to delete 14 screenshots in ~/Pictures/Screenshots for good.";
 pub const DEMO_ANSWER: &str = "This week in your calendar:\n\n- **Monday 10:00**: planning with Ada\n- **Tuesday**: \
     nothing, a good day to write\n- **Wednesday 14:30**: dentist, Via Roma 12\n- **Friday 18:00**: train to Bologna, \
-    platform not known yet\n\nSource: Calendar";
+    platform not known yet";
 pub const DEMO_SHORT_ANSWER: &str = "It is **21 °C** in Milan, and it stays dry until Sunday.";
 pub const DEMO_QUESTION: &str = "There are two files called \"Report\". Do you want the one from today?";
 pub const DEMO_SENT: &str = "The message to Ada is sent.";
