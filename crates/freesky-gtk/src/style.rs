@@ -53,7 +53,7 @@ window.freesky-canvas-window {
     color: #ffffff;
     animation: bar-works 2400ms ease-in-out infinite;
 }
-@keyframes bar-works { 0%, 100% { color: #ffffff; } 50% { color: rgba(255, 255, 255, 0.62); } }
+@keyframes bar-works { from { color: #ffffff; } 50% { color: rgba(255, 255, 255, 0.62); } to { color: #ffffff; } }
 .bar.small button.bar-button { min-width: 22px; min-height: 22px; -gtk-icon-size: 11px; }
 .bar-body { transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
 .bar-body.lifted { transform: translateY(40px); }

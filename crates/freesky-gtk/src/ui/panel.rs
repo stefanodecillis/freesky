@@ -18,7 +18,7 @@ use crate::{
 };
 
 const WIDTH: i32 = 300;
-/// Around the pill, for its glow and for the small button at its corner.
+/// Around the pill, for its shadow and for the small button at its corner.
 const MARGIN: i32 = 14;
 /// So far down goes the bar during a task, to make room for the animation above it. The same as in the
 /// style sheet. The animation reaches a little over the upper edge of the pill.
@@ -570,7 +570,8 @@ impl PanelWindow {
         self.escape_can_minimise.set(state.escape_should_minimise());
         // Honour keep_focus without taking the keyboard from the application the agent works in.
         let policy = state.panel_keyboard_policy();
-        if self.layer_shell && self.last_policy.replace(policy) != policy && policy == PanelKeyboardPolicy::None {
+        let is_new = self.last_policy.replace(policy) != policy;
+        if self.layer_shell && is_new && policy == PanelKeyboardPolicy::None {
             self.keyboard.release();
         }
 

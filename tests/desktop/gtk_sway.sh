@@ -82,6 +82,8 @@ for _ in $(seq 40); do
 done
 grep -q "^TEXT:focus-ok$" /tmp/target.log
 echo "[PASS] Sway: keyboard focus remained in target app when FreeSky opened"
+# GTK only mentions a mistake in the style sheet and goes on without that rule.
+! grep "Theme parser" /tmp/freesky-sway.log || { echo "FAIL: the style sheet has a mistake"; exit 1; }
 
 # 2. Ask command -> running state, one word about it, inline capture badge, no duplicate Stop.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"

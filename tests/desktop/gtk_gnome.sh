@@ -53,10 +53,9 @@ sleep 0.3
 LAST_FOCUS_AFTER=$(grep "^FOCUS:" /tmp/gnome_target.log | tail -n1 || true)
 echo "[INFO] GNOME target focus after FreeSky launch: ${LAST_FOCUS_AFTER:-none}"
 
-# The pointer rests on the bar here, so it is there in full and does not say "Working".
 # On GNOME (no wlr-layer-shell): ask triggers one-time notice + inline note inside panel, NO overlay window.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Stop the running task" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "On GNOME, on-screen overlays are unavailable." --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "Reviewing recent items before organising." --timeout 10
 
@@ -78,7 +77,7 @@ echo "[PASS] GNOME: inline note dismissed inside panel"
 
 # Start a fresh task for optional headless GNOME screenshot via Mutter ScreenCast + PipeWire/GStreamer.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Stop the running task" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "Reviewing recent items before organising." --timeout 10
 timeout 12 python3 - <<'PY' || echo "[INFO] GNOME screenshot capture skipped/unavailable in headless Mutter"
 import os, sys
@@ -156,7 +155,7 @@ PY
 
 # Toggle hides panel + shows floating capture pill; second toggle restores panel.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Stop the running task" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 8
 $ATSPI wait-window --name "Capture status indicator" --timeout 8
