@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Connecting with the real core, from the first setup to the settings. A mock stands in for Ollama.
+# Run via: scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_connect.sh
+set -euo pipefail
+export GTK_A11Y=atspi GDK_BACKEND=wayland
+bin=/src/target/debug/freesky
+atspi="python3 /src/tests/desktop/atspi_helper.py"
+XDG_CONFIG_HOME=$(mktemp -d); export XDG_CONFIG_HOME
+config=$XDG_CONFIG_HOME/freesky/config.toml
+/usr/libexec/at-spi-bus-launcher --launch-immediately >/dev/null 2>&1 &
+wtype -s 90000 "" >/dev/null 2>&1 &
+python3 /src/tests/desktop/mock_models.py /tmp/mock.log &
+trap 'kill $(jobs -p) 2>/dev/null; pkill -f "$bin" || true' EXIT
+sleep 1
+
+window="Set up FreeSky"
+sees() { $atspi wait-text --window "$window" --text "$1" --timeout 8 "${@:2}"; }
+press() { $atspi click-widget --window "$window" --name "$1"; }
+fail() { echo "FAIL: $1"; exit 1; }
+
+"$bin" >/tmp/freesky.log 2>&1 &
+$atspi wait-window --name "$window" --timeout 15
+sees "Connect: Ollama"
+press "Continue"; sleep 0.6; sees "Connect an AI"
+echo "PASS: there is no going on without a model"
+
+press "Connect: LM Studio"
+# This window cannot change its size, so its dialogs are windows of their own.
+window="Connect LM Studio"; sees "LM Studio is not running on this computer."; press "Cancel"
+window="Set up FreeSky"; $atspi wait-window --name "Connect LM Studio" --gone --timeout 5
+press "Connect: Ollama"
+sees "Disconnect: Ollama"; sees "Qwen3 Vl"; sees "Whisper 1"
+sees "Connect: Ollama" --gone
+$atspi wait-window --name "Connect Ollama" --gone --timeout 5
+grep -q 'model = "qwen3-vl"' "$config" || fail "the model is not in the settings"
+echo "PASS: what runs on this computer is connected with one click"
+
+press "Test: Tasks"; sees "Testing…"; sees "<b>out of memory</b> & more"
+echo "PASS: a failed test says why, in the row"
+press "Continue"; sees "Allow screen and input control"
+echo "PASS: with a model it goes on"
+[[ $(grep -c "11434 GET" /tmp/mock.log) == 1 ]] || fail "the list has been asked for more than once"
+
+pkill -f "$bin"; while pgrep -f "$bin" >/dev/null || busctl --user status io.github.freesky.FreeSky >/dev/null 2>&1; do sleep 0.05; done
+: >/tmp/mock.log
+window="FreeSky Settings"
+# The window is there before the settings have been read.
+"$bin" settings >/tmp/freesky.log 2>&1 &
+sees "Disconnect: Ollama"; sees "Qwen3 Vl"; sleep 1
+[[ $(cat /tmp/mock.log) == "11434 GET /v1/models" ]] || fail "asked for: $(cat /tmp/mock.log)"
+echo "PASS: the settings ask for each list once"
+
+press "Connect: Your own server"; sees "Connect a server"; sleep 0.4
+wtype "localhost:8080"; wtype -k Return
+sees "The server wants a key."; sees "Enter the key it was set up with."
+press "Cancel"; sees "The server wants a key." --gone
+echo "PASS: a server that wants a key says so"
+
+press "Disconnect: Ollama"; sees "Disconnect Ollama?"; press "Disconnect"
+sees "Disconnect: Ollama" --gone; sees "Connect: Ollama"
+sleep 0.3; grep -q "qwen3-vl\|11434" "$config" && fail "something of it is left in the settings"
+echo "PASS: disconnecting leaves nothing behind"

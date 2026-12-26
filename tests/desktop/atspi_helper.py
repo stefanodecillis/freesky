@@ -14,7 +14,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi  # noqa: E402
 
 
-def iter_tree(node, depth: int = 0, max_depth: int = 16):
+def iter_tree(node, depth: int = 0, max_depth: int = 40):
     if node is None or depth > max_depth:
         return
     yield node
@@ -193,7 +193,8 @@ def cmd_click_widget(args) -> int:
                 name = (node.get_name() or "").strip()
             except Exception:
                 name = ""
-            if args.name == name:
+            # The text on a button has the same name, and actions of its own that press nothing.
+            if args.name == name and node.get_role() != Atspi.Role.LABEL:
                 action = node.get_action_iface()
                 if action is not None and action.get_n_actions() > 0:
                     action.do_action(0)

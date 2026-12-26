@@ -94,5 +94,9 @@ echo "[PASS] KDE: freesky stop returned to Ready and cleared overlay"
 "$BIN" settings
 $ATSPI wait-window --name "FreeSky Settings" --timeout 20
 echo "[PASS] KDE: freesky settings opened Settings window"
+$ATSPI wait-text --window "FreeSky Settings" --text "Connected" --timeout 8
+$ATSPI click-widget --window "FreeSky Settings" --name "Connect: Gemini"
+$ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --timeout 8
+echo "[PASS] KDE: the dialog for a key opens over the settings"
 
 echo "=== [KDE] ALL CHECKS PASSED ==="

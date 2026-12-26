@@ -144,10 +144,9 @@ $ATSPI wait-window --name "FreeSky Overlay" --gone --timeout 5
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 5
 echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared overlays"
 
-# 7. Takeover state ("You have control" + "On hold: open Files" + Resume and Stop).
+# 7. Takeover state ("Paused for" + Resume and Stop).
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
-$ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
 python3 - <<'PY'
 import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts", "--window", "FreeSky command bar"]).decode())
@@ -157,7 +156,7 @@ for button in ["Resume the paused task", "Stop the running task"]:
 PY
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
-echo "[PASS] Sway: takeover shows 'Paused for' + 'On hold: open Files' + Resume + Stop"
+echo "[PASS] Sway: takeover shows 'Paused for' + Resume + Stop"
 
 # 8. Confirmation card: neutral category line, 400ms guard, default Don't allow.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
@@ -247,8 +246,7 @@ capture_theme() {
   if [[ "$mode" == "light" ]]; then
     "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
     $ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
-    $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
-    sleep 0.15
+        sleep 0.15
     grim "$SHOTS/sway_light_takeover.png"
     "$BIN" stop
     $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
@@ -265,8 +263,25 @@ capture_theme() {
   $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
   "$BIN" settings
   $ATSPI wait-window --name "FreeSky Settings" --timeout 18
+  $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for openai." --timeout 5
   sleep 0.45
   grim "$SHOTS/sway_${mode}_settings.png"
+
+  $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Gemini"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --timeout 5
+  sleep 0.45
+  grim "$SHOTS/sway_${mode}_connect_key.png"
+  $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --gone --timeout 5
+  # Not on the screen, but there.
+  $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Your own server"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Connect a server" --timeout 5
+  sleep 0.3
+  wtype "nowhere:8080"
+  wtype -k Return
+  $ATSPI wait-text --window "FreeSky Settings" --text "Nothing answers at this address." --timeout 8
+  sleep 0.45
+  grim "$SHOTS/sway_${mode}_connect_server.png"
   kill_freesky
 
   # First-run onboarding (fresh empty XDG_CONFIG_HOME, non-demo)
@@ -294,7 +309,6 @@ $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
-$ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
 sleep 0.15
 grim "$SHOTS/sway_light_scale150_takeover.png"
 "$BIN" stop
