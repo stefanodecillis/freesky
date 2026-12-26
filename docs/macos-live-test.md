@@ -26,8 +26,9 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 
 | Do | Expect |
 |---|---|
-| Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer, named "FreeSky". Your pointer stays yours, and what you type stays in your application. |
-| Click into the window it is typing in | It stops at once: "Paused for 3 s" |
+| Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer. Your pointer stays yours, and what you type stays in your application. |
+| Look at the bar while it works | It has moved down a little, says only "Working", and the animation moves above it without a jerk |
+| Click into the window it is typing in | It stops at once: the animation goes, and the bar offers to go on |
 | Let go for three seconds | It continues |
 | Press Escape twice within a second | It ends, and the red dot in the bar goes away. |
 | Ask it to drag a file, and press Escape twice during the drag | The file is still where it was, and no mouse button is left held down |
@@ -40,7 +41,8 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 |---|---|
 | After a stop, ask: *Open Calculator* | It starts again by itself |
 | While a task runs, type half a sentence, press Stop, hide the panel, open it with Control+Space | Your half sentence is still there |
-| Correct it while it works: *no, use the other note* | It changes course |
+| Move the pointer to the small bar while it works, click, and type *no, use the other note* | The whole bar is there while the pointer is. It changes course, and your keys go back to your application once it is sent |
+| Settings, General: choose another animation, also during a task | All five move there. The new one is above the bar at once |
 | Ask: *Show me where the search field in Finder is* | It points at it and does not click. |
 | Click what it points at | The mark goes at once, and it goes on with the next step if there is one |
 | Ask again, and scroll instead | The mark goes, because it would point at the wrong place |
@@ -70,7 +72,7 @@ Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Co
 
 | Do | Expect |
 |---|---|
-| Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type", its dots move with your voice; it hears you and starts |
+| Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type"; it hears you and starts |
 | Type on the keyboard, cough, say "good night" to somebody else | Nothing appears on the screen |
 | Ask for something with several steps, then say "no, the other one" | It drops what it was doing and goes on with that |
 | Turn on *Long tasks* in Settings, Tasks, start one, and run `pmset -g assertions` in a terminal | FreeSky holds `PreventUserIdleDisplaySleep` until the task is done, and not after it |

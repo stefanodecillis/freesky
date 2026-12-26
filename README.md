@@ -14,9 +14,10 @@ on your own machine.
 - **Take over by touching the mouse.** It lets go at once and continues when you stop. On
   macOS it has a pointer of its own: you can work in one application while it works in
   another, and you take over by clicking or typing where it works.
-- **One small bar.** It says what is going on, and its round button does what makes sense now:
-  listen, send, stop, go on. Close it and FreeSky stops listening. Everything else is in the menu
-  of its icon in the menu bar or tray.
+- **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
+  small sign with a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
+  whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
+  menu of its icon in the menu bar or tray.
 - **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
   readable on whatever is behind them, and goes by itself once you have had time to read it. That
   something is done it does not tell you: you see it. The small line below the bar is only for a
@@ -118,6 +119,14 @@ Two models share the work, because none is good at seeing and hearing:
   If you turn on *Speak replies aloud* in Settings, Voice, a **voice** model holds the conversation
   instead: `gpt-realtime` or Gemini Live. When its limit is used up, the other one stands in.
 
+### While it works
+
+![Five animations to choose from](docs/screenshots/sway_dark_appearance.png)
+
+What moves above the bar is up to you: the cloud, a globe, a crystal, an eye or an orb. Settings,
+General on macOS and Settings, Appearance on Linux show all five in motion. If your system is set to
+reduce motion, they stand still.
+
 ### Long tasks
 
 FreeSky stops after 100 steps, a few minutes, and asks whether to go on. For more, turn on *Long
@@ -168,4 +177,5 @@ Do not leave it alone with anything you could not afford to lose.
 real model real tasks.
 
 MIT licence. FreeSky is an independent project and is not affiliated with any of the services it can be
-connected to. Their names and marks belong to them, see [assets/icons](assets/icons/README.md).
+connected to. Their
+names and marks belong to them, see [assets/icons](assets/icons/README.md).

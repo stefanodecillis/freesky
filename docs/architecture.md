@@ -11,9 +11,10 @@ moment you take over.
 | `freesky-api` | Types and traits. The contract. | nothing of ours |
 | `freesky-core` | Sessions, the agent loop, safety, execution, settings | api |
 | `freesky-providers` | Model adapters | api |
+| `freesky-motion` | Draws the animations for a working agent | api |
 | `freesky-linux` | Capture, input, accessibility, shortcuts, audio, key storage | api |
 | `freesky-gtk` | The Linux application, `freesky` | all of the above |
-| `freesky-ffi` | C interface for the Swift application | api, core, providers |
+| `freesky-ffi` | C interface for the Swift application | api, core, providers, motion |
 | `macos/` | The macOS application: AppKit, SwiftUI and the macOS platform layer | ffi |
 
 Core, providers and platforms never depend on each other. If two of them need to
@@ -118,9 +119,22 @@ This is the property that matters most, and it is tested as one: **after the gat
 closes, no input event reaches the desktop**, whatever the model or the queue
 were doing.
 
+## The animation above the bar
+
+Both applications show the same pictures. `freesky-motion` draws a loop of 240 on one sheet, once, on
+other threads than the windows (0.2 to 0.6 s), and the applications only show one part of it after the
+other: on macOS Core Animation does that outside of FreeSky's process, on Linux a timer changes the
+picture 30 times a second. So a new animation is one function in `objects.rs`, a name in
+`WorkingAnimation` and one in each window's texts. Everything in it has to depend on whole multiples
+of the loop, or it jumps at the end; a test looks for that. `cargo run -p freesky-motion --example
+look` draws them all on light and dark.
+
+It is no obstacle. Clicks go through it, those of the agent too, and only the bar itself counts as a
+window of FreeSky.
+
 ## A pointer of its own, on macOS
 
-![FreeSky's violet pointer in a test form](screenshots/macos/own-pointer.png)
+![FreeSky's violet pointer, a mark and a note](screenshots/macos/overlay-light.png)
 
 On macOS the agent does not borrow your pointer. Its clicks, drags, scrolling and keys are
 sent to one window of one application, and the overlay draws its pointer. You can go on
