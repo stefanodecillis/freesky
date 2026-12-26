@@ -96,6 +96,7 @@ async fn openai_realtime_survives_calls_that_were_cut_short_or_are_no_json() {
         base_url: format!("http://{addr}/v1"),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model = ModelRef { provider: "p".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
     let adapter = live(&provider, &model, Some("sk-test".into())).unwrap();
@@ -264,6 +265,7 @@ async fn openai_realtime_full_protocol_queueing_silent_tool_and_interruption() {
         base_url: format!("http://{addr}/v1"),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model = ModelRef { provider: "openai".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
     let adapter = live(&provider, &model, Some("rt-secret".into())).unwrap();
@@ -381,6 +383,7 @@ async fn openai_realtime_maps_handshake_http_401_to_unauthorized() {
         base_url: format!("http://{addr}/v1"),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model = ModelRef { provider: "openai".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
     let adapter = live(&provider, &model, Some("bad-key".into())).unwrap();
@@ -499,6 +502,7 @@ async fn gemini_live_setup_video_cap_scheduling_cancel_and_goaway_resumption() {
         base_url: format!("http://{addr}/v1beta"),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model =
         ModelRef { provider: "gemini".into(), model: "gemini-3.1-flash-live-preview".into(), coordinates: None };

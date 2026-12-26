@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 freesky-api.workspace = true
 freesky-core.workspace = true
 freesky-providers.workspace = true

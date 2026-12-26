@@ -2,6 +2,7 @@
 //! they live in the system's credential store.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
@@ -9,9 +10,19 @@ use std::{
 };
 
 use freesky_api::Config;
+use serde::{Deserialize, Serialize};
 
 const MAX_NOTES: usize = 100;
 const MAX_NOTE_CHARS: usize = 300;
+
+/// What is known about the user's accounts and is no secret.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Accounts {
+    /// Tells this computer from the user's others.
+    pub host: String,
+    pub registrations: BTreeMap<String, String>,
+}
 
 pub(crate) struct Store {
     dir: PathBuf,
@@ -65,6 +76,16 @@ impl Store {
         }
         let text = toml::to_string_pretty(config).map_err(|e| e.to_string())?;
         self.write("config.toml", &text).map_err(|e| e.to_string())
+    }
+
+    pub fn accounts(&self) -> Accounts {
+        let text = fs::read_to_string(self.dir.join("accounts.toml")).unwrap_or_default();
+        toml::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save_accounts(&self, accounts: &Accounts) -> Result<(), String> {
+        let text = toml::to_string_pretty(accounts).map_err(|e| e.to_string())?;
+        self.write("accounts.toml", &text).map_err(|e| e.to_string())
     }
 
     pub fn notes(&self) -> Vec<String> {

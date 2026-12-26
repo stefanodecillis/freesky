@@ -153,9 +153,8 @@ impl Executor {
     pub fn encloses(&self, field: Rect) -> bool {
         let corners = [Point::new(field.x, field.y), Point::new(field.x + field.w, field.y + field.h)];
         // The far corner of a window that is filled to its edge is just outside.
-        let within = |r: &Rect| {
-            corners.iter().all(|c| c.x >= r.x && c.y >= r.y && c.x <= r.x + r.w && c.y <= r.y + r.h)
-        };
+        let within =
+            |r: &Rect| corners.iter().all(|c| c.x >= r.x && c.y >= r.y && c.x <= r.x + r.w && c.y <= r.y + r.h);
         self.own_windows.read().unwrap().iter().any(within)
     }
 

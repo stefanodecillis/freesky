@@ -5,6 +5,7 @@
 
 mod agent;
 mod commands;
+mod connect;
 mod consent;
 mod executor;
 mod gate;
@@ -31,7 +32,7 @@ use freesky_api::{
     config::{ModelRef, ModelSpeed, Provider},
     model::{LiveModel, ModelError, Transcriber, VisionModel},
     platform::{Element, Platform, SecretStore},
-    protocol::{OverlayItem, OverlayShape},
+    protocol::{ConnectStep, OverlayItem, OverlayShape},
 };
 use tokio::{
     sync::mpsc,
@@ -66,11 +67,14 @@ pub trait ModelFactory: Send + Sync {
     ) -> Result<Arc<dyn Transcriber>, ModelError>;
 }
 
+pub use connect::{Services, SignedIn};
+
 pub struct Parts {
     pub platform: Arc<dyn Platform>,
     pub audio: Arc<dyn AudioIo>,
     pub secrets: Arc<dyn SecretStore>,
     pub models: Arc<dyn ModelFactory>,
+    pub services: Arc<dyn Services>,
     pub config_dir: PathBuf,
 }
 
@@ -126,6 +130,9 @@ struct Shared {
     voice_rests: Mutex<Option<(ModelRef, Instant)>>,
     secrets: Arc<dyn SecretStore>,
     models: Arc<dyn ModelFactory>,
+    services: Arc<dyn Services>,
+    /// One renewal at a time: each makes the one before worthless.
+    renewing: tokio::sync::Mutex<()>,
     gate: Arc<Gate>,
     executor: Arc<Executor>,
     events: Events,
@@ -162,6 +169,8 @@ impl Shared {
             voice_rests: Mutex::default(),
             secrets: parts.secrets,
             models: parts.models,
+            services: parts.services,
+            renewing: tokio::sync::Mutex::default(),
             gate,
             events,
             store,
@@ -201,7 +210,47 @@ impl Shared {
         })
     }
 
+    fn connecting(&self, step: ConnectStep) {
+        self.events.emit(Event::Connecting { step });
+    }
+
+    /// Whether there is a key or a sign-in, without using it.
+    async fn has_key(&self, provider: &Provider) -> bool {
+        if provider.account.is_some() {
+            return matches!(self.secrets.get(&provider.id).await, Ok(Some(_)));
+        }
+        matches!(self.key(provider).await, Ok(Some(_)))
+    }
+
+    /// Of a sign-in, which lasts for an hour at a time.
+    async fn account_key(&self, provider: &Provider) -> Result<Option<String>, Trouble> {
+        let _renewing = self.renewing.lock().await;
+        let secret = self.secrets.get(&provider.id).await.ok().flatten();
+        let secret = secret.ok_or_else(|| signed_out(&self.services.name(&provider.id)))?;
+        let (key, renewed) =
+            self.services.usable_key(&secret).await.map_err(|error| self.trouble(&error, &provider.id))?;
+        if let Some(renewed) = renewed
+            && let Err(error) = self.secrets.set(&provider.id, &renewed).await
+        {
+            let hint = "You will have to sign in again when FreeSky is restarted.";
+            self.events.problem((format!("The sign-in could not be stored: {error}."), Some(hint.into())));
+        }
+        Ok(Some(key))
+    }
+
+    fn trouble(&self, error: &ModelError, provider: &str) -> Trouble {
+        let config = self.config();
+        let account = config.providers.iter().any(|known| known.id == provider && known.account.is_some());
+        match error {
+            ModelError::Unauthorized if account => signed_out(&self.services.name(provider)),
+            error => trouble(error, provider),
+        }
+    }
+
     async fn key(&self, provider: &Provider) -> Result<Option<String>, Trouble> {
+        if provider.account.is_some() {
+            return self.account_key(provider).await;
+        }
         if let Some(name) = &provider.key_env
             && let Ok(key) = std::env::var(name)
             && !key.trim().is_empty()
@@ -229,7 +278,7 @@ impl Shared {
         let provider = self.provider(model, "for the agent")?;
         let key = self.key(&provider).await?;
         let speed = self.config().control.model_speed;
-        self.models.vision(&provider, model, key.as_deref(), speed).map_err(|e| trouble(&e, &provider.id))
+        self.models.vision(&provider, model, key.as_deref(), speed).map_err(|e| self.trouble(&e, &provider.id))
     }
 
     /// Asks the desktop about everything a decision depends on. Answers that take too
@@ -343,6 +392,10 @@ fn in_words(time: Duration) -> String {
         _ if hours <= 48 => many(hours, "hour"),
         _ => many(hours.div_ceil(24), "day"),
     }
+}
+
+fn signed_out(name: &str) -> Trouble {
+    (format!("You are no longer signed in to {name}."), Some("Connect it again in the settings.".into()))
 }
 
 fn trouble(error: &ModelError, provider: &str) -> Trouble {

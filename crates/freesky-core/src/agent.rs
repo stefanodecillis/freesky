@@ -39,7 +39,7 @@ use crate::{
     session::Msg,
     store::Trouble,
     tools::{self, PromptParts, Step},
-    trouble, used_up,
+    used_up,
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 8192;
@@ -55,6 +55,8 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 /// A provider that falls silent twice in a row is not going to answer the third time.
 const MAX_SILENCES: u32 = 2;
 const STUCK_AFTER: u32 = 3;
+/// Well before the end that `Services::usable_key` keeps clear of.
+const RENEW_AFTER: Duration = Duration::from_secs(5 * 60);
 const GIVE_UP_AFTER: u32 = 10;
 /// Characters. More than this is no remark but something to read.
 const LONG_REPLY: usize = 280;
@@ -239,6 +241,9 @@ impl Run {
                 Err(trouble) => return End::Failed { trouble, resumable: false },
             },
         };
+        let mut model = model;
+        let renews = config.providers.iter().any(|p| p.id == config.agent.provider && p.account.is_some());
+        let mut key_is_from = Instant::now();
         let mut before: Option<(Vec<Screen>, Vec<Action>)> = None;
         // How often the last actions were done in a row while the screen stood still.
         let mut streak = 0;
@@ -256,6 +261,14 @@ impl Run {
             }
             if streak >= GIVE_UP_AFTER {
                 return End::Asked("I keep trying the same thing, and nothing changes. What should I do?".into());
+            }
+            // A sign-in lasts an hour, a task may take longer.
+            if renews && key_is_from.elapsed() > RENEW_AFTER {
+                key_is_from = Instant::now();
+                // If that fails, the present one may still do.
+                if let Ok(renewed) = self.shared.vision_model(&config.agent).await {
+                    model = renewed;
+                }
             }
             let screens = tokio::select! {
                 biased;
@@ -336,7 +349,7 @@ impl Run {
                 silences = if reply.silent { silences + 1 } else { 0 };
                 let transient = error.is_transient() && used_up(&error).is_none();
                 if !transient || failures > retries || silences >= MAX_SILENCES {
-                    let trouble = trouble(&error, &config.agent.provider);
+                    let trouble = self.shared.trouble(&error, &config.agent.provider);
                     return End::Failed { trouble, resumable: transient };
                 }
                 let wait = match error {
@@ -944,8 +957,8 @@ impl Run {
         }
         // Something else can have the focus right behind our bar, such as the address field of a browser.
         let field = now.focused.as_ref().and_then(|e| e.bounds);
-        let field_is_ours = !self.shared.platform.capabilities().own_keyboard
-            && field.is_some_and(|bounds| executor.encloses(bounds));
+        let field_is_ours =
+            !self.shared.platform.capabilities().own_keyboard && field.is_some_and(|bounds| executor.encloses(bounds));
         // Some desktops do not say where a window is, only whose it is.
         let window_is_ours =
             active.is_some_and(|w| safety::is_ours(w) || w.bounds.is_some_and(|b| executor.is_own_window(b)));

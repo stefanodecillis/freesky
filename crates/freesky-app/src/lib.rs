@@ -6,14 +6,14 @@ use freesky_api::{
     Event,
     audio::AudioIo,
     config::{ModelRef, ModelSpeed, Provider},
-    model::{LiveModel, ModelError, Transcriber, VisionModel},
+    model::{LiveModel, ModelError, ModelInfo, Purpose, Transcriber, VisionModel},
     platform::{Platform, SecretStore},
 };
-use freesky_core::{Core, ModelFactory, Parts};
+use freesky_core::{Core, ModelFactory, Parts, Services, SignedIn};
 use tokio::sync::mpsc;
 
 pub use freesky_core::CoreHandle;
-pub use freesky_providers::{Preset, list_models, presets};
+pub use freesky_providers::{Preset, presets};
 
 struct Models;
 
@@ -42,6 +42,59 @@ impl ModelFactory for Models {
     }
 }
 
+#[async_trait::async_trait]
+impl Services for Models {
+    fn service(&self, id: &str) -> Option<Provider> {
+        freesky_providers::service(id)
+    }
+
+    fn name(&self, id: &str) -> String {
+        if id == freesky_providers::CHATGPT {
+            return "ChatGPT".into();
+        }
+        presets().iter().find(|preset| preset.id == id).map_or(id, |preset| preset.name).into()
+    }
+
+    async fn find_server(&self, address: &str, key: Option<&str>) -> Result<Provider, ModelError> {
+        freesky_providers::find_server(address, key).await
+    }
+
+    async fn models(&self, provider: &Provider, key: Option<&str>) -> Result<Vec<ModelInfo>, ModelError> {
+        freesky_providers::list_models(provider, key.map(String::from)).await
+    }
+
+    fn best(&self, models: &[ModelInfo], purpose: Purpose) -> Option<String> {
+        freesky_providers::best_for(models, purpose).map(|model| model.id.clone())
+    }
+
+    fn new_host(&self) -> Result<String, ModelError> {
+        freesky_providers::new_host()
+    }
+
+    async fn sign_in(
+        &self,
+        service: &str,
+        host: &str,
+        registration: Option<&str>,
+        open: Box<dyn FnOnce(String) + Send>,
+    ) -> Result<SignedIn, ModelError> {
+        let signed_in = match service {
+            freesky_providers::CHATGPT => freesky_providers::chatgpt(host, registration, open).await?,
+            "openrouter" => freesky_providers::openrouter(open).await?,
+            _ => return Err(ModelError::BadRequest("it needs a key".into())),
+        };
+        Ok(SignedIn { secret: signed_in.secret, registration: signed_in.registration })
+    }
+
+    async fn usable_key(&self, secret: &str) -> Result<(String, Option<String>), ModelError> {
+        freesky_providers::usable_key(secret).await
+    }
+
+    async fn sign_out(&self, secret: &str) -> Result<(), ModelError> {
+        freesky_providers::sign_out(secret).await
+    }
+}
+
 /// Must be called inside a tokio runtime. The core ends when every handle is dropped.
 pub fn start(
     platform: Arc<dyn Platform>,
@@ -49,5 +102,6 @@ pub fn start(
     secrets: Arc<dyn SecretStore>,
     config_dir: PathBuf,
 ) -> (CoreHandle, mpsc::UnboundedReceiver<Event>) {
-    Core::start(Parts { platform, audio, secrets, models: Arc::new(Models), config_dir })
+    let (models, services) = (Arc::new(Models), Arc::new(Models));
+    Core::start(Parts { platform, audio, secrets, models, services, config_dir })
 }

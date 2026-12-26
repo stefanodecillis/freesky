@@ -9,10 +9,10 @@ use std::{
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::{ModelRef, Provider},
+    config::{ApiStyle, ModelRef, Provider},
     model::Usage,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ActionOutcome, OverlayItem, OverlayShape, Speaker},
+    protocol::{ActionOutcome, ConnectStep, Connection, OverlayItem, OverlayShape, Speaker},
 };
 use freesky_providers::Preset;
 use futures_util::stream::{self, BoxStream};
@@ -37,6 +37,7 @@ pub fn preset_to_provider(preset: &Preset) -> Provider {
         base_url: preset.base_url.to_string(),
         key_env: None,
         keyless: preset.keyless,
+        account: None,
     }
 }
 
@@ -95,14 +96,16 @@ pub fn fetch_models_async(
     std::thread::Builder::new()
         .name("freesky-list-models".into())
         .spawn(move || {
-            let res =
-                tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string()).and_then(
-                    |rt| {
-                        rt.block_on(async move {
-                            freesky_providers::list_models(&provider, key).await.map_err(|e| e.to_string())
-                        })
-                    },
-                );
+            let res = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())
+                .and_then(|rt| {
+                    rt.block_on(async move {
+                        let models = freesky_providers::list_models(&provider, key).await.map_err(|e| e.to_string())?;
+                        Ok(models.into_iter().map(|model| model.id).collect())
+                    })
+                });
             let _ = tx.send(res);
         })
         .ok();
@@ -270,6 +273,38 @@ impl DemoState {
             capturing_screen: false,
             capturing_mic: false,
         }
+    }
+
+    /// Everything works in the demo, and what an unknown server offers is made up.
+    fn connect(&mut self, to: Connection) {
+        let provider = match to {
+            Connection::Service { service, .. } => freesky_providers::service(&service),
+            Connection::Server { address, key } => Some(Provider {
+                id: "my-server".into(),
+                style: ApiStyle::Auto,
+                base_url: format!("https://{}/v1", address.trim()),
+                key_env: None,
+                keyless: key.is_none(),
+                account: None,
+            }),
+        };
+        let Some(provider) = provider else { return };
+        let id = provider.id.clone();
+        self.config.providers.retain(|known| known.id != id);
+        self.config.providers.push(provider);
+        self.keys.insert(id.clone(), true);
+        self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
+        self.emit(Event::KeyStatus { provider: id.clone(), present: true });
+        self.list(id.clone());
+        self.emit(Event::Connecting { step: ConnectStep::Done { provider: id } });
+    }
+
+    fn list(&self, provider: String) {
+        let mut models = freesky_providers::known_models(&provider);
+        if models.is_empty() {
+            models = ["anthropic", "openai", "gemini"].into_iter().flat_map(freesky_providers::known_models).collect();
+        }
+        self.emit(Event::Models { provider, models, error: None });
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -497,7 +532,16 @@ impl DemoState {
                 self.emit(Event::Permission { permission, status: PermissionStatus::Granted });
             }
             Command::ResetMemory => drop(self.ev_tx.send(Event::MemoryCleared)),
-            Command::Touched { .. } => {}
+            Command::Touched { .. } | Command::CancelConnect => {}
+            Command::Connect { to } => {
+                self.emit(Event::Connecting { step: ConnectStep::Checking });
+                self.connect(to);
+            }
+            Command::Disconnect { provider } => {
+                self.config.providers.retain(|known| known.id != provider);
+                self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
+            }
+            Command::ListModels { provider } => self.list(provider),
         }
     }
 

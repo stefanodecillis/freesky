@@ -223,6 +223,17 @@ pub enum ApiStyle {
     Anthropic,
     /// `generateContent`, plus the Live API for live voice.
     Gemini,
+    /// A server that passes every maker's models on, each in that maker's own format, such as
+    /// a server in front of many makers. Which one, the name of the model tells.
+    Auto,
+}
+
+/// Who is signed in, instead of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Account {
+    /// The user's ChatGPT plan pays for the requests.
+    Chatgpt,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -238,4 +249,7 @@ pub struct Provider {
     /// Local servers usually need no key.
     #[serde(default)]
     pub keyless: bool,
+    /// What the credential store holds under [`Self::id`] is a sign-in, not a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
 }

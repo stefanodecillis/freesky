@@ -1003,7 +1003,8 @@ async fn a_field_behind_the_bar_can_be_typed_into() {
     ] {
         let mut rig = Rig::new([vec![type_text("example.org")], vec![finish()]]);
         rig.desktop.capabilities.lock().unwrap().own_keyboard = own_keyboard;
-        *rig.desktop.focused.lock().unwrap() = Some(Element { bounds: Some(field), ..element("text_field", "Address") });
+        *rig.desktop.focused.lock().unwrap() =
+            Some(Element { bounds: Some(field), ..element("text_field", "Address") });
         rig.core.send(Command::SetOwnWindows { rects: vec![bar] });
         rig.begin("go");
         rig.finished().await;

@@ -31,8 +31,13 @@ pub(crate) struct OpenaiVision {
     key: Option<String>,
     speed: ModelSpeed,
     coordinates: CoordinateSpace,
+    /// A ChatGPT plan pays, and takes less than the plain API does.
+    on_plan: bool,
     unsupported: UnsupportedParams,
 }
+
+/// Plans take tools only in a namespace.
+const NAMESPACE: &str = "computer";
 
 impl OpenaiVision {
     pub(crate) fn new(
@@ -48,6 +53,7 @@ impl OpenaiVision {
             key: resolve_key(provider, key)?,
             speed,
             coordinates: coordinate_space_for(model),
+            on_plan: provider.account.is_some(),
             unsupported: UnsupportedParams::default(),
         })
     }
@@ -98,7 +104,7 @@ impl OpenaiVision {
         body.insert("store".into(), json!(false));
         body.insert("stream".into(), json!(true));
 
-        if request.max_output_tokens > 0 {
+        if request.max_output_tokens > 0 && !self.on_plan {
             body.insert("max_output_tokens".into(), json!(request.max_output_tokens));
         }
         if !request.system.is_empty() {
@@ -124,7 +130,7 @@ impl OpenaiVision {
             sent_optional.push(("reasoning", &["reasoning"]));
         }
 
-        if self.speed == ModelSpeed::Fastest && !self.unsupported.is_rejected("service_tier") {
+        if self.speed == ModelSpeed::Fastest && !self.on_plan && !self.unsupported.is_rejected("service_tier") {
             body.insert("service_tier".into(), json!("priority"));
             sent_optional.push(("service_tier", &["service_tier", "priority"]));
         }
@@ -142,10 +148,22 @@ impl OpenaiVision {
                     })
                 })
                 .collect();
+            let tools = if self.on_plan {
+                let what = "Sees and operates the user's computer.";
+                vec![json!({"type": "namespace", "name": NAMESPACE, "description": what, "tools": tools})]
+            } else {
+                tools
+            };
             body.insert("tools".into(), Value::Array(tools));
         }
 
-        body.insert("input".into(), Value::Array(build_input_items(&request.turns)));
+        let mut input = build_input_items(&request.turns);
+        if self.on_plan {
+            for item in input.iter_mut().filter(|item| item["type"] == "function_call") {
+                item["namespace"] = json!(NAMESPACE);
+            }
+        }
+        body.insert("input".into(), Value::Array(input));
         (Value::Object(body), sent_optional)
     }
 

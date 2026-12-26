@@ -263,6 +263,23 @@ pub(crate) fn is_out_of_credit(status: Option<StatusCode>, code: Option<&str>, b
     WORDS.iter().any(|words| body.contains(words)) && !per_minute
 }
 
+/// What only a ChatGPT plan answers.
+fn plan_error(code: &str) -> Option<ModelError> {
+    Some(match code {
+        "subscription_sharing_usage_limit_exceeded" => ModelError::NoCredit(
+            "your ChatGPT plan, or what FreeSky may use of it, is used up for now. See chatgpt.com/settings/usage"
+                .into(),
+        ),
+        "subscription_sharing_user_not_eligible" => {
+            ModelError::NoCredit("this ChatGPT account cannot use its plan in other applications".into())
+        }
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
+            ModelError::Server("ChatGPT could not look up your plan just now".into())
+        }
+        _ => return None,
+    })
+}
+
 pub(crate) fn map_http_error(
     status: StatusCode,
     headers: &HeaderMap,
@@ -274,6 +291,9 @@ pub(crate) fn map_http_error(
     let (code, _, json_msg) = extract_error_fields(body);
     let sanitized = sanitize_error_text(body, content_type, Some(status), key);
 
+    if let Some(error) = code.as_deref().and_then(plan_error) {
+        return error;
+    }
     if is_out_of_credit(Some(status), code.as_deref(), body) {
         return ModelError::NoCredit(sanitized);
     }
@@ -320,6 +340,9 @@ pub(crate) fn map_stream_error_payload(
     key: Option<&str>,
 ) -> ModelError {
     let clean = sanitize_error_text(message, None, None, key);
+    if let Some(error) = code.and_then(plan_error) {
+        return error;
+    }
     if is_out_of_credit(None, code, message) {
         return ModelError::NoCredit(clean);
     }
@@ -473,6 +496,7 @@ mod tests {
             base_url: "http://localhost:11434/v1".into(),
             key_env: None,
             keyless: true,
+            account: None,
         };
         assert_eq!(resolve_key(&p, None).unwrap(), None);
 

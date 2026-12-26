@@ -43,6 +43,31 @@ impl ModelError {
     }
 }
 
+/// What a model can be chosen for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Sees the screen and acts.
+    Tasks,
+    /// Talks.
+    Voice,
+    /// Writes down what is said.
+    Listening,
+}
+
+/// A model that a provider offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    /// For people: "Claude Sonnet 5.6".
+    pub name: String,
+    /// For groups in a list: "Claude".
+    pub family: String,
+    pub purposes: Vec<Purpose>,
+    /// What it is known to do well in FreeSky.
+    pub recommended: Vec<Purpose>,
+}
+
 /// How a model expresses positions in an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -16,7 +16,10 @@ use std::{
 use freesky_api::{
     config::{ApiStyle, ModelRef, ModelSpeed, Provider},
     frame::EncodedImage,
-    model::{LiveEvent, LiveInput, LiveSetup, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Turn},
+    model::{
+        LiveEvent, LiveInput, LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Purpose, ToolCall, ToolResult,
+        ToolSpec, Turn,
+    },
 };
 use freesky_providers::{list_models, live, vision};
 use futures_util::StreamExt;
@@ -131,6 +134,7 @@ async fn run_two_turn_vision(style: ApiStyle, path_suffix: &str, model_name: &st
         base_url: format!("{}{}", test_base(), path_suffix),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model_ref = ModelRef { provider: "live".into(), model: model_name.into(), coordinates: None };
     let adapter = vision(&provider, &model_ref, Some(test_key()), speed).expect("vision construction failed");
@@ -270,6 +274,7 @@ async fn live_list_models_openai() {
         base_url: format!("{}/v1", test_base()),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let models = list_models(&provider, Some(test_key())).await.expect("list_models failed");
     assert!(!models.is_empty(), "expected at least one model from proxy");
@@ -285,6 +290,7 @@ async fn live_realtime_text_to_tool_call() {
         base_url: format!("{}/v1", test_base()),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model_ref = ModelRef { provider: "live".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
     let adapter = live(&provider, &model_ref, Some(test_key())).expect("live construction failed");
@@ -424,6 +430,7 @@ async fn live_realtime_audio_in_and_talk_over_reply() {
         base_url: format!("{}/v1", test_base()),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model_ref = ModelRef { provider: "live".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
     let adapter = live(&provider, &model_ref, Some(test_key())).expect("live construction failed");
@@ -540,6 +547,7 @@ async fn live_realtime_a_word_too_late_does_not_lose_the_task() {
         base_url: format!("{}/v1", test_base()),
         key_env: None,
         keyless: false,
+        account: None,
     };
     let model_ref = ModelRef { provider: "live".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
     let adapter = live(&provider, &model_ref, Some(test_key())).expect("live construction failed");
@@ -622,8 +630,14 @@ async fn live_correction_in_the_middle_of_a_reply() {
         parameters: json!({"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}),
     };
     let correct = async |style: ApiStyle, version: &str, name: &str| {
-        let provider =
-            Provider { id: "live".into(), style, base_url: format!("{base}/{version}"), key_env: None, keyless: false };
+        let provider = Provider {
+            id: "live".into(),
+            style,
+            base_url: format!("{base}/{version}"),
+            key_env: None,
+            keyless: false,
+            account: None,
+        };
         let model_ref = ModelRef { provider: "live".into(), model: name.into(), coordinates: None };
         let key = std::env::var("FREESKY_TEST_KEY").ok();
         let model = vision(&provider, &model_ref, key, ModelSpeed::Default).unwrap();
@@ -667,4 +681,25 @@ async fn live_correction_in_the_middle_of_a_reply() {
         correct(ApiStyle::Gemini, "v1beta", "gemini-3.5-flash-lite"),
         correct(ApiStyle::Openai, "v1", "gpt-6.1-terra"),
     );
+}
+
+/// Costs nothing: it only asks what there is.
+#[tokio::test]
+#[ignore = "needs FREESKY_TEST_BASE and FREESKY_TEST_KEY"]
+async fn a_real_server_is_recognised_by_its_address() {
+    let (address, key) = (std::env::var("FREESKY_TEST_BASE").unwrap(), std::env::var("FREESKY_TEST_KEY").unwrap());
+    let found = freesky_providers::find_server(address.trim_start_matches("https://"), Some(&key)).await.unwrap();
+    println!("{} speaks {:?} at {}", found.id, found.style, found.base_url);
+    let models = freesky_providers::list_models(&found, Some(key.clone())).await.unwrap();
+    for model in &models {
+        println!(
+            "{:<30} {:<32} {:<8} {:?} {:?}",
+            model.id, model.name, model.family, model.purposes, model.recommended
+        );
+    }
+    for purpose in [Purpose::Tasks, Purpose::Listening, Purpose::Voice] {
+        println!("{purpose:?}: {:?}", freesky_providers::best_for(&models, purpose).map(|model| &model.id));
+    }
+    let wrong = freesky_providers::find_server(&address, Some("wrong")).await.unwrap_err();
+    assert!(matches!(wrong, ModelError::Unauthorized), "{wrong}");
 }

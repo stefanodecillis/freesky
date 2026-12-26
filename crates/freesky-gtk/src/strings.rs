@@ -196,6 +196,7 @@ pub fn api_style_label(style: ApiStyle) -> &'static str {
         ApiStyle::Openai => "OpenAI (/responses and /realtime)",
         ApiStyle::Anthropic => "Anthropic",
         ApiStyle::Gemini => "Google Gemini",
+        ApiStyle::Auto => "Each maker's own",
     }
 }
 

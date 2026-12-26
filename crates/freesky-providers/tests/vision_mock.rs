@@ -49,7 +49,7 @@ fn simple_request() -> ModelRequest {
 }
 
 fn make_provider(style: ApiStyle, base_url: String) -> Provider {
-    Provider { id: "test".into(), style, base_url, key_env: None, keyless: false }
+    Provider { id: "test".into(), style, base_url, key_env: None, keyless: false, account: None }
 }
 
 fn make_model(name: &str) -> ModelRef {
@@ -519,6 +519,7 @@ async fn openai_chat_quirks_images_in_user_message_object_args_and_omitted_ids()
         base_url: format!("{}/v1", server.uri()),
         key_env: None,
         keyless: true,
+        account: None,
     };
     let model = vision(&provider, &make_model("qwen3-vl:8b"), None, ModelSpeed::Default).unwrap();
 
@@ -1057,6 +1058,10 @@ async fn openai_chat_and_gemini_cancellation_closes_connection_and_error_mapping
 #[tokio::test]
 async fn list_models_supports_all_four_styles_and_pagination() {
     let server = MockServer::start().await;
+    let ids = async |provider: &Provider, key: &str| -> Vec<String> {
+        let models = list_models(provider, Some(key.into())).await.unwrap();
+        models.into_iter().map(|model| model.id).collect()
+    };
 
     // OpenAI / OpenAI Chat
     Mock::given(method("GET"))
@@ -1068,7 +1073,7 @@ async fn list_models_supports_all_four_styles_and_pagination() {
         .mount(&server)
         .await;
     let p_oa = make_provider(ApiStyle::Openai, format!("{}/openai", server.uri()));
-    assert_eq!(list_models(&p_oa, Some("k1".into())).await.unwrap(), vec!["gpt-6-luna", "gpt-6.1-terra"]);
+    assert_eq!(ids(&p_oa, "k1").await, ["gpt-6.1-terra", "gpt-6-luna"]);
 
     // Anthropic with pagination
     Mock::given(method("GET"))
@@ -1093,7 +1098,7 @@ async fn list_models_supports_all_four_styles_and_pagination() {
         .mount(&server)
         .await;
     let p_an = make_provider(ApiStyle::Anthropic, format!("{}/anth", server.uri()));
-    assert_eq!(list_models(&p_an, Some("k2".into())).await.unwrap(), vec!["claude-haiku-5-5", "claude-sonnet-5-6"]);
+    assert_eq!(ids(&p_an, "k2").await, ["claude-sonnet-5-6", "claude-haiku-5-5"]);
 
     // Gemini stripping `models/` prefix
     Mock::given(method("GET"))
@@ -1105,7 +1110,7 @@ async fn list_models_supports_all_four_styles_and_pagination() {
         .mount(&server)
         .await;
     let p_gm = make_provider(ApiStyle::Gemini, format!("{}/gem", server.uri()));
-    assert_eq!(list_models(&p_gm, Some("k3".into())).await.unwrap(), vec!["gemini-3.5-flash-lite", "gemini-4-neon"]);
+    assert_eq!(ids(&p_gm, "k3").await, ["gemini-3.5-flash-lite", "gemini-4-neon"]);
 }
 
 #[tokio::test]
@@ -1175,4 +1180,64 @@ async fn transcriber_uploads_wav_multipart_and_supports_cancel() {
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     assert!(matches!(tr.transcribe(16_000, vec![1, 2, 3], cancelled).await, Err(ModelError::Cancelled)));
+}
+
+/// What a ChatGPT plan takes differs from the plain API: no limit for the answer, no tier, and tools
+/// only in a namespace.
+#[tokio::test]
+async fn a_chatgpt_plan_is_asked_in_its_own_way() {
+    let server = MockServer::start().await;
+    let sent = Arc::new(Mutex::new(Value::Null));
+    let keep = sent.clone();
+    let events = [
+        json!({"type": "response.output_item.added", "output_index": 0,
+            "item": {"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "click", "namespace": "computer"}}),
+        json!({"type": "response.function_call_arguments.done", "output_index": 0, "arguments": "{\"x\":1,\"y\":2}"}),
+        json!({"type": "response.completed", "response": {"status": "completed", "output": []}}),
+    ];
+    let body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(header("authorization", "Bearer access"))
+        .respond_with(move |req: &wiremock::Request| {
+            *keep.try_lock().unwrap() = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(200).set_body_raw(body.clone(), "text/event-stream")
+        })
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let plan = Provider {
+        account: Some(freesky_api::config::Account::Chatgpt),
+        ..make_provider(ApiStyle::Openai, format!("{}/v1", server.uri()))
+    };
+    let model = vision(&plan, &make_model("gpt-6.2-sol"), Some("access".into()), ModelSpeed::Fastest).unwrap();
+    let mut request = simple_request();
+    let call = ToolCall { id: "c0".into(), name: "click".into(), arguments: json!({"x": 5, "y": 5}) };
+    request.turns.push(Turn::Assistant { text: String::new(), calls: vec![call.clone()], provider_state: None });
+    let result = ToolResult { call_id: "c0".into(), name: "click".into(), text: "Done.".into(), is_error: false };
+    request.turns.push(Turn::ToolResults { results: vec![result], then: vec![] });
+    let mut stream = model.stream(request.clone(), CancellationToken::new()).await.unwrap();
+    match first_visible(&mut stream).await {
+        ModelEvent::ToolCall(call) => assert_eq!((call.name.as_str(), call.id.as_str()), ("click", "c1")),
+        other => panic!("{other:?}"),
+    }
+    let sent = sent.lock().await.clone();
+    assert_eq!((&sent["store"], &sent["stream"]), (&json!(false), &json!(true)));
+    for left_out in ["max_output_tokens", "service_tier", "temperature"] {
+        assert!(sent.get(left_out).is_none(), "{left_out}");
+    }
+    assert_eq!(
+        (&sent["tools"][0]["type"], &sent["tools"][0]["tools"][0]["name"]),
+        (&json!("namespace"), &json!("click"))
+    );
+    let calls: Vec<_> =
+        sent["input"].as_array().unwrap().iter().filter(|item| item["type"] == "function_call").collect();
+    assert_eq!(calls[0]["namespace"], sent["tools"][0]["name"]);
+
+    let used_up = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "Limit."}});
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(429).set_body_json(used_up)).mount(&server).await;
+    let error = model.stream(request, CancellationToken::new()).await.err().unwrap();
+    assert!(!error.is_transient() && error.to_string().contains("chatgpt.com/settings/usage"), "{error}");
+    assert!(live(&plan, &make_model("gpt-realtime-2.1"), Some("access".into())).is_err());
+    assert!(transcriber(&plan, &make_model("whisper-1"), Some("access".into())).is_err());
 }

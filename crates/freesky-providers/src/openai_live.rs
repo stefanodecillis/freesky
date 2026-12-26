@@ -955,6 +955,7 @@ mod tests {
             base_url: format!("http://{addr}/v1"),
             key_env: None,
             keyless: false,
+            account: None,
         };
         let model = ModelRef { provider: "openai".into(), model: "gpt-realtime-2.1".into(), coordinates: None };
         let live = OpenaiLive::new(&provider, &model, Some("test-key".into()))

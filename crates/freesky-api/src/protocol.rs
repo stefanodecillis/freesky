@@ -7,7 +7,7 @@ use crate::{
     action::{Action, Risk},
     config::Config,
     geometry::{Point, Rect},
-    model::Usage,
+    model::{ModelInfo, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
 };
 
@@ -55,6 +55,18 @@ pub enum Command {
         provider: String,
         model: String,
     },
+    /// Finds out whether it works, and only then keeps it. Replaces an attempt that is under way.
+    Connect {
+        to: Connection,
+    },
+    CancelConnect,
+    /// Forgets the provider with its key or sign-in.
+    Disconnect {
+        provider: String,
+    },
+    ListModels {
+        provider: String,
+    },
     /// Where FreeSky's own windows are. The agent may not click there.
     SetOwnWindows {
         rects: Vec<Rect>,
@@ -71,6 +83,36 @@ pub enum Command {
         permission: Permission,
     },
     ResetMemory,
+}
+
+/// A way to get at models.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Connection {
+    /// One of the services FreeSky knows, by the id of its preset. Without a key the user signs in
+    /// with the browser, or it is a server on this computer.
+    Service { service: String, key: Option<String> },
+    /// Any other server, found by its address, as people write it.
+    Server { address: String, key: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ConnectStep {
+    /// The user goes on there.
+    Browser {
+        url: String,
+    },
+    Checking,
+    /// It is in the settings now, under this id.
+    Done {
+        provider: String,
+    },
+    Failed {
+        message: String,
+        hint: Option<String>,
+    },
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +241,16 @@ pub enum Event {
         model: String,
         error: Option<String>,
         latency_ms: u32,
+    },
+    /// How far [`Command::Connect`] is.
+    Connecting {
+        step: ConnectStep,
+    },
+    /// What a provider offers, best first.
+    Models {
+        provider: String,
+        models: Vec<ModelInfo>,
+        error: Option<String>,
     },
     /// The session was closed some time ago, and what was said and answered in it is gone.
     SessionForgotten,

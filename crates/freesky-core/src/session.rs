@@ -11,10 +11,10 @@ use std::{
 
 use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::ModelRef,
+    config::{ModelRef, Provider},
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
     platform::{HumanActivity, Permission},
-    protocol::{OverlayItem, OverlayShape, Speaker},
+    protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Shared,
     agent::{Access, End, Report, Run, Start, When},
+    connect::{self, Connected},
     consent::Talk,
     gate::Closure,
     history::History,
@@ -55,9 +56,14 @@ const AFTER_CLICK: Duration = Duration::from_secs(3);
 pub(crate) enum Msg {
     Command(Command),
     Stopped(Closure),
-    TakenOver { closure: Closure, may_resume: bool },
+    TakenOver {
+        closure: Closure,
+        may_resume: bool,
+    },
     Run(u64, Report),
     Voice(u64, Heard),
+    /// Unless that attempt was cancelled in the meantime.
+    Connected(Connected, CancellationToken),
 }
 
 struct Human {
@@ -110,6 +116,8 @@ struct Session {
     closed_at: Option<Instant>,
     /// When what is drawn on the screen goes by itself.
     drawn_until: Option<Instant>,
+    /// An attempt to connect a provider.
+    connecting: Option<CancellationToken>,
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Msg>) {
@@ -133,6 +141,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         awake_until: None,
         closed_at: None,
         drawn_until: None,
+        connecting: None,
     };
     session.announce();
     loop {
@@ -219,7 +228,7 @@ impl Session {
         let shared = self.shared.clone();
         tokio::spawn(async move {
             for provider in &shared.config().providers {
-                let present = matches!(shared.key(provider).await, Ok(Some(_)));
+                let present = shared.has_key(provider).await;
                 shared.events.emit(Event::KeyStatus { provider: provider.id.clone(), present });
             }
         });
@@ -239,6 +248,8 @@ impl Session {
                 }
             }
             Msg::Run(id, report) if self.run.as_ref().is_some_and(|run| run.id == id) => self.report(report),
+            Msg::Connected(_, over) if over.is_cancelled() => {}
+            Msg::Connected(connected, _) => self.connected(connected).await,
             Msg::Voice(id, heard) if self.voice.as_ref().is_some_and(|voice| voice.id == id) => self.heard(heard),
             // From a run or a conversation that is over.
             Msg::Run(..) | Msg::Voice(..) => {}
@@ -274,6 +285,25 @@ impl Session {
                     shared.events.emit(Event::ProviderTested { provider, model, error, latency_ms });
                 });
             }
+            Command::Connect { .. } if self.state == SessionState::Executing => self.refuse_to_connect(),
+            Command::Connect { to } => {
+                self.cancel_connect();
+                self.connecting = Some(connect::begin(&self.shared, to));
+            }
+            Command::CancelConnect => {
+                if self.cancel_connect() {
+                    self.shared.connecting(ConnectStep::Cancelled);
+                }
+            }
+            Command::Disconnect { .. } if self.state == SessionState::Executing => self.refuse_while_working(),
+            Command::Disconnect { provider } => {
+                let mut config = (*self.shared.config()).clone();
+                let Some(found) = config.providers.iter().find(|known| known.id == provider).cloned() else { return };
+                connect::remove(&mut config, &provider);
+                self.set_config(config).await;
+                connect::forget(&self.shared, found);
+            }
+            Command::ListModels { provider } => connect::list(&self.shared, provider),
             Command::SetOwnWindows { rects } => self.shared.executor.set_own_windows(rects),
             Command::DismissOverlay { id } => {
                 self.shared.change_overlays(|items| items.retain(|item| item.id != id));
@@ -763,6 +793,36 @@ impl Session {
         }
     }
 
+    /// `true` if one was under way.
+    fn cancel_connect(&mut self) -> bool {
+        self.connecting.take().is_some_and(|attempt| {
+            attempt.cancel();
+            true
+        })
+    }
+
+    async fn connected(&mut self, connected: Connected) {
+        self.connecting = None;
+        if self.state == SessionState::Executing {
+            return self.refuse_to_connect();
+        }
+        let mut config = (*self.shared.config()).clone();
+        connect::add(&mut config, &*self.shared.services, &connected);
+        // Another account may have something left.
+        *self.shared.voice_rests.lock().unwrap() = None;
+        self.set_config(config).await;
+        self.announce_keys();
+        let Connected { provider: Provider { id: provider, .. }, models } = connected;
+        self.shared.events.emit(Event::Models { provider: provider.clone(), models, error: None });
+        self.shared.connecting(ConnectStep::Done { provider });
+    }
+
+    fn refuse_to_connect(&self) {
+        let hint = "Take over or press Stop, then try again.";
+        let message = "This cannot be changed while the agent is working.";
+        self.shared.connecting(ConnectStep::Failed { message: message.into(), hint: Some(hint.into()) });
+    }
+
     /// While the agent has the mouse, a click in the settings may be its own.
     fn refuse_while_working(&self) {
         let hint = "Take over or press Stop, then change it.";
@@ -787,7 +847,7 @@ impl Session {
             }
             let config = shared.config();
             if let Some(known) = config.providers.iter().find(|p| p.id == provider) {
-                let present = matches!(shared.key(known).await, Ok(Some(_)));
+                let present = shared.has_key(known).await;
                 shared.events.emit(Event::KeyStatus { provider, present });
             }
         });
@@ -802,7 +862,7 @@ fn join(hint: Option<String>, more: &str) -> String {
 async fn test_model(shared: &Shared, provider: &str, model: &str) -> Result<(), String> {
     const LIMIT: Duration = Duration::from_secs(60);
     let text = |(message, hint): store::Trouble| hint.map_or(message.clone(), |hint| format!("{message} {hint}"));
-    let failed = |error: ModelError| text(crate::trouble(&error, provider));
+    let failed = |error: ModelError| text(shared.trouble(&error, provider));
     let config = shared.config();
     let is = |m: &&ModelRef| m.provider == provider && m.model == model;
     let cancel = CancellationToken::new();

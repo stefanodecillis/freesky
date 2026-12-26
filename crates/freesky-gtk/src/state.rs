@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
+    model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ActionOutcome, OverlayItem, OverlayShape, Speaker},
+    protocol::{ActionOutcome, ConnectStep, OverlayItem, OverlayShape, Speaker},
 };
 
 use crate::strings;
@@ -176,6 +177,10 @@ pub struct ViewState {
     pub key_present: BTreeMap<String, bool>,
     pub permissions: HashMap<Permission, PermissionStatus>,
     pub provider_test: Option<ProviderTestResult>,
+    /// What each provider offers, best first, or why that is not known.
+    pub models: BTreeMap<String, Result<Vec<ModelInfo>, String>>,
+    /// How far the last attempt to connect a provider has come.
+    pub connecting: Option<ConnectStep>,
     pub problem: Option<ProblemNotice>,
     pub own_windows: Vec<Rect>,
     pub demo_mode: bool,
@@ -232,6 +237,8 @@ impl ViewState {
             key_present: BTreeMap::new(),
             permissions,
             provider_test: None,
+            models: BTreeMap::new(),
+            connecting: None,
             problem: None,
             own_windows: Vec::new(),
             demo_mode,
@@ -369,6 +376,10 @@ impl ViewState {
                 self.messages.clear();
             }
             Event::StayAwake { on } => self.stays_awake = on,
+            Event::Connecting { step } => self.connecting = Some(step),
+            Event::Models { provider, models, error } => {
+                self.models.insert(provider, error.map_or(Ok(models), Err));
+            }
             // The settings window claims it by itself for now.
             Event::MemoryCleared => self.times_forgotten += 1,
             Event::Problem { message, hint } => {

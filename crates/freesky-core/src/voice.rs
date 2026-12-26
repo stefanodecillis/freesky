@@ -29,7 +29,7 @@ use tokio::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::{Shared, in_words, safety::fold, session::Msg, store::Trouble, trouble, used_up};
+use crate::{Shared, in_words, safety::fold, session::Msg, store::Trouble, used_up};
 
 const TRANSCRIBE_RATE: u32 = 16_000;
 /// How long a voice model without credit is left alone, if a transcriber can stand in for it.
@@ -165,18 +165,18 @@ impl Task {
             }
             (Err(trouble), None) => return Err(trouble),
         };
-        let failed = |e| trouble(&e, &provider.id);
+        let failed = |e| self.shared.trouble(&e, &provider.id);
         let live = self.shared.models.live(&provider, model, key.as_deref()).map_err(failed)?;
         let (error, sounds) = match self.live(live.as_ref(), &mut notes, &provider.id).await {
             Ok(()) => return Ok(()),
             Err(Broken::Microphone(trouble)) => return Err(trouble),
             Err(Broken::Model(error, sounds)) => (error, sounds),
         };
-        let Some(stand_in) = &config.transcriber else { return Err(trouble(&error, &provider.id)) };
+        let Some(stand_in) = &config.transcriber else { return Err(self.shared.trouble(&error, &provider.id)) };
         let wait = used_up(&error);
         let rest = wait.or(matches!(error, ModelError::NoCredit(_)).then_some(NO_CREDIT_REST));
         *self.shared.voice_rests.lock().unwrap() = rest.map(|rest| (model.clone(), Instant::now() + rest));
-        let (message, hint) = trouble(&error, &provider.id);
+        let (message, hint) = self.shared.trouble(&error, &provider.id);
         let until = match wait {
             Some(wait) => format!("It can be used again in {}. Until then,", in_words(wait)),
             None => format!("{} Until then,", hint.unwrap_or_default()),
@@ -237,7 +237,7 @@ impl Task {
             };
             failures += 1;
             if failures == if trusted { TELL_AFTER } else { 1 } {
-                self.shared.events.problem(trouble(&error, provider));
+                self.shared.events.problem(self.shared.trouble(&error, provider));
             }
         }
     }
@@ -285,7 +285,7 @@ impl Task {
                     Some(Err(error)) if used_up(&error).is_some() || matches!(error, ModelError::NoCredit(_)) => {
                         return Ok(Some(error));
                     }
-                    Some(Err(error)) => self.shared.events.problem(trouble(&error, provider)),
+                    Some(Err(error)) => self.shared.events.problem(self.shared.trouble(&error, provider)),
                     None => return Ok(None),
                 },
                 Some(note) = notes.recv() => talk.note(note),
@@ -365,8 +365,11 @@ impl Task {
         let Some(model) = &config.transcriber else { return Ok(()) };
         let provider = self.shared.provider(model, "for speech")?;
         let key = self.shared.key(&provider).await?;
-        let transcriber =
-            self.shared.models.transcriber(&provider, model, key.as_deref()).map_err(|e| trouble(&e, &provider.id))?;
+        let transcriber = self
+            .shared
+            .models
+            .transcriber(&provider, model, key.as_deref())
+            .map_err(|e| self.shared.trouble(&e, &provider.id))?;
         let Sounds { mut receiver, rate, waiting } = sounds.unwrap_or_else(|| Sounds {
             receiver: self.microphone.open(&self.shared, TRANSCRIBE_RATE),
             rate: TRANSCRIBE_RATE,
@@ -424,7 +427,7 @@ impl Task {
                     // Half a request can mean something else than the whole.
                     Err(error) => {
                         said.clear();
-                        self.shared.events.problem(trouble(&error, &provider.id));
+                        self.shared.events.problem(self.shared.trouble(&error, &provider.id));
                     }
                 }
                 // Whoever went on speaking in the meantime had not finished.

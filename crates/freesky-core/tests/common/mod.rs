@@ -14,11 +14,11 @@ use async_trait::async_trait;
 use freesky_api::{
     Command, Config, DisplayInfo, Event, Frame, PixelFormat, Point, Rect, SessionState,
     audio::AudioIo,
-    config::{ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
+    config::{Account, ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
     model::*,
     platform::*,
 };
-use freesky_core::{Core, CoreHandle, ModelFactory, Parts};
+use freesky_core::{Core, CoreHandle, ModelFactory, Parts, Services, SignedIn};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
@@ -428,6 +428,27 @@ pub struct Models {
     /// The limit of the voice model is used up for so many seconds, which it says after one.
     pub used_up_secs: AtomicU64,
     calls: AtomicU64,
+    /// What every provider offers, or why it does not.
+    pub offers: Mutex<Option<Result<Vec<ModelInfo>, ModelError>>>,
+    /// The keys with which the list was asked for.
+    pub listed_with: Mutex<Vec<Option<String>>>,
+    /// The browser never comes back.
+    pub signs_in_never: AtomicBool,
+    /// What was known of the account at each sign-in.
+    pub sign_ins: Mutex<Vec<(String, Option<String>)>>,
+    pub signed_out: Mutex<Vec<String>>,
+    /// How often a sign-in was renewed.
+    pub renewals: AtomicU32,
+}
+
+pub fn offer(id: &str, purposes: &[Purpose]) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        name: id.to_uppercase(),
+        family: "Mock".into(),
+        purposes: purposes.into(),
+        recommended: vec![],
+    }
 }
 
 /// The provider's side of a live conversation.
@@ -540,6 +561,68 @@ impl LiveModel for Handle {
 
 struct Factory(Arc<Models>);
 
+/// A sign-in is "account", then "account 1" and so on, and its key is "key of account 1".
+#[async_trait]
+impl Services for Factory {
+    fn service(&self, id: &str) -> Option<Provider> {
+        let (style, base_url) = (ApiStyle::Openai, format!("https://{id}.example/v1"));
+        let account = (id == "chatgpt").then_some(Account::Chatgpt);
+        let known = ["openai", "chatgpt", "local"].contains(&id);
+        known.then(|| Provider { id: id.into(), style, base_url, key_env: None, keyless: id == "local", account })
+    }
+    fn name(&self, id: &str) -> String {
+        format!("The {id}")
+    }
+    async fn find_server(&self, address: &str, key: Option<&str>) -> Result<Provider, ModelError> {
+        if address == "nowhere" {
+            return Err(ModelError::Network("no route".into()));
+        }
+        if key != Some("right") {
+            return Err(ModelError::Unauthorized);
+        }
+        let (id, base_url) = ("proxy".into(), format!("https://{address}/v1"));
+        Ok(Provider { id, style: ApiStyle::Auto, base_url, key_env: None, keyless: false, account: None })
+    }
+    async fn models(&self, _: &Provider, key: Option<&str>) -> Result<Vec<ModelInfo>, ModelError> {
+        self.0.listed_with.lock().unwrap().push(key.map(String::from));
+        self.0.offers.lock().unwrap().clone().unwrap_or_else(|| Ok(vec![offer("eyes", &[Purpose::Tasks])]))
+    }
+    fn best(&self, models: &[ModelInfo], purpose: Purpose) -> Option<String> {
+        models.iter().find(|model| model.purposes.contains(&purpose)).map(|model| model.id.clone())
+    }
+    fn new_host(&self) -> Result<String, ModelError> {
+        Ok("this computer".into())
+    }
+    async fn sign_in(
+        &self,
+        service: &str,
+        host: &str,
+        registration: Option<&str>,
+        open: Box<dyn FnOnce(String) + Send>,
+    ) -> Result<SignedIn, ModelError> {
+        self.0.sign_ins.lock().unwrap().push((host.into(), registration.map(String::from)));
+        open(format!("https://{service}.example/sign-in"));
+        if self.0.signs_in_never.load(SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        if registration == Some("of somebody else") {
+            return Err(ModelError::BadRequest("that was another account".into()));
+        }
+        Ok(SignedIn { secret: "account".into(), registration: Some("registered".into()) })
+    }
+    async fn usable_key(&self, secret: &str) -> Result<(String, Option<String>), ModelError> {
+        if secret == "ended" {
+            return Err(ModelError::Unauthorized);
+        }
+        let new = format!("account {}", self.0.renewals.fetch_add(1, SeqCst) + 1);
+        Ok((format!("key of {new}"), Some(new)))
+    }
+    async fn sign_out(&self, secret: &str) -> Result<(), ModelError> {
+        self.0.signed_out.lock().unwrap().push(secret.into());
+        Ok(())
+    }
+}
+
 impl ModelFactory for Factory {
     fn vision(
         &self,
@@ -578,6 +661,7 @@ pub fn config() -> Config {
         base_url: "http://localhost/v1".into(),
         key_env: None,
         keyless: true,
+        account: None,
     });
     config.agent = ModelRef { provider: "mock".into(), model: "eyes".into(), coordinates: None };
     config.control.action_speed = ActionSpeed::Fast;
@@ -607,6 +691,7 @@ impl Rig {
             audio: audio.clone(),
             secrets: secrets.clone(),
             models: Arc::new(Factory(models.clone())),
+            services: Arc::new(Factory(models.clone())),
             config_dir: dir.path().into(),
         });
         Self { core, events, desktop, audio, secrets, models, dir, seen: vec![] }

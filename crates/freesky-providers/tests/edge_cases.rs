@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
 fn provider(style: ApiStyle, base_url: String) -> Provider {
-    Provider { id: "test".into(), style, base_url, key_env: None, keyless: false }
+    Provider { id: "test".into(), style, base_url, key_env: None, keyless: false, account: None }
 }
 
 fn model(name: &str) -> ModelRef {
@@ -298,7 +298,7 @@ async fn second_answer(style: ApiStyle) -> Value {
         hear(&mut ws).await
     });
     let base_url = format!("http://{address}/{}", if style == ApiStyle::Openai { "v1" } else { "v1beta" });
-    let provider = Provider { id: "p".into(), style, base_url, key_env: None, keyless: true };
+    let provider = Provider { id: "p".into(), style, base_url, key_env: None, keyless: true, account: None };
     let model = ModelRef { provider: "p".into(), model: "m".into(), coordinates: None };
     let setup = LiveSetup { instructions: "i".into(), tools: vec![], voice: None, speak: true };
     let model = live(&provider, &model, None).unwrap();

@@ -790,7 +790,14 @@ fn build_models_page(
             let style = API_STYLES.get(style_row.selected() as usize).copied().unwrap_or(ApiStyle::OpenaiChat);
             let mut next = cfg_ref.borrow().clone();
             next.providers.retain(|p| p.id != id);
-            next.providers.push(Provider { id, style, base_url, key_env: None, keyless: keyless_row.is_active() });
+            next.providers.push(Provider {
+                id,
+                style,
+                base_url,
+                key_env: None,
+                keyless: keyless_row.is_active(),
+                account: None,
+            });
             id_row.set_text("");
             url_row.set_text("");
             (cb.on_config_changed)(next);

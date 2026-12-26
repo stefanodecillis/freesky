@@ -18,6 +18,17 @@ pub struct Preset {
 
 static PRESETS: &[Preset] = &[
     Preset {
+        id: "anthropic",
+        name: "Anthropic",
+        style: ApiStyle::Anthropic,
+        base_url: "https://api.anthropic.com/v1",
+        keyless: false,
+        key_url: "https://console.anthropic.com/settings/keys",
+        suggested_models: &["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
+        live_models: &[],
+        transcription_models: &[],
+    },
+    Preset {
         id: "openai",
         name: "OpenAI",
         style: ApiStyle::Openai,
@@ -27,17 +38,6 @@ static PRESETS: &[Preset] = &[
         suggested_models: &["gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"],
         live_models: &["gpt-realtime-2.1", "gpt-realtime-2.1-mini"],
         transcription_models: &["gpt-4o-mini-transcribe", "whisper-1"],
-    },
-    Preset {
-        id: "anthropic",
-        name: "Anthropic",
-        style: ApiStyle::Anthropic,
-        base_url: "https://api.anthropic.com/v1",
-        keyless: false,
-        key_url: "https://console.anthropic.com/settings/keys",
-        suggested_models: &["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"],
-        live_models: &[],
-        transcription_models: &[],
     },
     Preset {
         id: "gemini",
