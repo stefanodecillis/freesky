@@ -7,7 +7,7 @@ macOS that sees your screen, uses your applications the way you do, and explains
 by drawing on top of them. You bring the AI: any provider, any model, or one that runs
 on your own machine.
 
-![FreeSky asks before it sends something](docs/screenshots/asking.png)
+![FreeSky asks before it sends something](docs/screenshots/sway_light_confirm.png)
 
 - **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
   what it was about to do and carries on from there.
@@ -15,10 +15,13 @@ on your own machine.
   macOS it has a pointer of its own: you can work in one application while it works in
   another, and you take over by clicking or typing where it works.
 - **One small bar.** It says what is going on, and its round button does what makes sense now:
-  listen, send, stop, go on. Close it and FreeSky stops listening.
+  listen, send, stop, go on. Close it and FreeSky stops listening. Everything else is in the menu
+  of its icon in the menu bar or tray.
 - **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
-  readable on whatever is behind them. It goes with your next request, with Escape, or when you
-  close the bar. That something is done it does not tell you: you see it.
+  readable on whatever is behind them, and goes by itself once you have had time to read it. That
+  something is done it does not tell you: you see it.
+- **It listens, and does not chat.** Say what you want, and it does it. If you like, it also speaks:
+  then it tells you answers and asks its questions aloud, and you can answer and approve by voice.
 - **It asks before it matters.** What you have asked for yourself is sent without another question.
   It asks if it wants to send or agree to anything else, and always before it buys or deletes for
   good. Passwords, security settings and administrator commands are off by default.
@@ -73,6 +76,7 @@ keyring. Then:
 | Open or hide | Super+Alt+Space on Linux, Control+Space on macOS |
 | Send, or correct a running task | Enter |
 | Voice or typing | Ctrl+D, Command+D |
+| Settings, position, quit | the icon in the menu bar or tray; without a tray, as on GNOME, a right click on the text field |
 | Stop | the Stop button or the stop shortcut; Escape twice on macOS; `freesky stop` on Linux |
 
 Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
@@ -80,22 +84,22 @@ the two lines for your configuration.
 
 ### Models
 
-Two models share the work, because none is good at both:
+Two models share the work, because none is good at seeing and hearing:
 
 - The **agent** sees the screen and acts. Claude Sonnet and GPT-6.1 Terra do well with
   requests of several parts. Claude Haiku and Gemini Flash-Lite cost less, and are more
   likely to stop halfway.
-- The **voice** model, optional, holds the conversation: `gpt-realtime` or Gemini Live.
-  Without one, or when its limit is used up, FreeSky can have your speech written down by a
-  transcription model (OpenAI or Gemini) and pass it on as text.
+- Your speech is written down by a **transcription** model (OpenAI or Gemini) and passed on as text.
+  If you turn on *Speak replies aloud* in Settings, Voice, a **voice** model holds the conversation
+  instead: `gpt-realtime` or Gemini Live. When its limit is used up, the other one stands in.
 
 ## What leaves your computer
 
 While FreeSky works, pictures of your screen go to the provider of the agent model,
-and with voice on, your speech goes to the provider of the voice model, or of the
-transcription model where that stands in. With a local
+and with the microphone on, your speech goes to the provider of the transcription model, or of the
+voice model if replies are spoken. With a local
 model, nothing leaves. FreeSky has no server and no telemetry. Pictures, sound and
-conversations are kept in memory only. The screen is captured only while FreeSky works, and
+conversations are kept in memory only, and forgotten five minutes after you have closed FreeSky. The screen is captured only while FreeSky works, and
 only when it needs a picture. A red sign is lit whenever something is recorded.
 
 ## What it cannot protect you from
@@ -109,6 +113,8 @@ only when it needs a picture. A red sign is lit whenever something is recorded.
 - **It cannot see inside scripts.** It reads the commands the agent types, not the programs
   they start. An installer or a line of Python can delete or send things without a question.
 - **Stop ends the agent, not what it started.** A command that is already running goes on.
+- **A yes can be misheard.** With spoken replies you can approve a step by voice. FreeSky takes only
+  what was said after its question, but it cannot tell who has said it.
 - **The screen can lie.** A web page can contain text written to mislead the model. It is
   told to treat the screen as data, and it cannot approve its own actions or change its
   own rules, but no model resists every trick.

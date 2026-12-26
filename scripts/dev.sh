@@ -25,7 +25,7 @@ gpu=(); node=/dev/dri/renderD128
 
 tty=(); [[ -t 0 && -t 1 ]] && tty=(-it)
 exec docker run --rm --init "${tty[@]}" -u "$(id -u):$(id -g)" \
-  --cpus "${FREESKY_CPUS:-6}" --memory "${FREESKY_MEMORY:-6g}" --shm-size 512m \
+  --cpus "${FREESKY_CPUS:-6}" --memory "${FREESKY_MEMORY:-6g}" --shm-size 512m --ulimit core=0 \
   -v "$root:/src" -v "$cache/cargo:/cargo" -v "$cache/passwd:/etc/passwd:ro" \
   -e HOME=/tmp/home -e CARGO_HOME=/cargo -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
   "${gpu[@]}" ${FREESKY_DOCKER_ARGS:-} \

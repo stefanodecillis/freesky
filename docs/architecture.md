@@ -34,11 +34,16 @@ Measured on 25 December 2026 with a 1440×900 desktop and 8 targets:
 Speech models cannot point, and vision models cannot listen. So:
 
 - The **agent** model looks at the screen and acts.
-- The optional **live** model holds the conversation. Its only tools start, correct,
-  pause and stop the agent's task, and it is told what the agent is doing.
-- Without a live model, speech is transcribed and goes to the agent as text. The same happens
-  when the live model's limit is used up and a transcriber is set, with the sentence that was
-  just being said.
+- Speech is **transcribed** and goes to the agent as text. Nobody there could start a
+  conversation: noise is transcribed as nothing, and nothing happens. While the agent works, only
+  a "stop" counts, because nobody decides what else is meant for it.
+- If the user wants spoken replies (`voice.replies_aloud`, off by default), a **live** model holds
+  the conversation. Its only tools start, correct, pause and stop the agent's task, pass on a yes
+  or no, and wait. It is told what the agent is doing, and asked to speak only when there is an
+  answer, a question or a problem. With OpenAI it is asked for a reply only once the transcript
+  of what was heard has words in it; left to itself, the server replies to every noise.
+- When the live model's limit is used up, the transcriber stands in, with the sentence that was
+  just being said. With only a live model and no spoken replies, that one listens, without a voice.
 
 No provider accepts more than about one picture a second, not even for "live
 video". FreeSky therefore watches the screen itself, and decides locally what is worth a
@@ -51,7 +56,7 @@ place of a click is still the same, and later what the click has changed.
 ## Everything runs at once
 
 ```
- microphone ─▶ live model ──┐ instruct / pause / stop
+ microphone ─▶ transcriber ─┐ instruct / stop (or a live model)
  text ──────────────────────┼─▶ session ─▶ agent loop ─▶ model (streaming)
                             │      ▲            │ calls run while the reply streams
  screen ─▶ perception ──────┘      │            ▼
@@ -121,13 +126,18 @@ Anything else, an error or ten seconds without an answer means that the user is 
 While a confirmation is open the gate is closed, and FreeSky's own windows are
 never valid targets, so the agent cannot approve itself.
 
+With spoken replies the user can also approve by voice. The live model passes the yes on, but the
+core takes it only if the user has said something since the question (`voice.rs`), and a
+transcriber's text only if all of it is a plain yes. Neither knows whose voice it was.
+
 Text on the screen is data. Only the user's voice and keyboard give instructions.
 
 ## Privacy
 
 - The screen is captured only during a task, and only when a picture is needed. The indicator
   is lit whenever something is captured.
-- Frames, audio and transcripts stay in memory and are never written to disk.
+- Frames, audio and transcripts stay in memory and are never written to disk. A closed session can
+  be taken up again for five minutes; then what was said and answered in it is forgotten.
 - Keys live in the system's credential store.
 - Excluded applications are blanked where the desktop allows it; where it does not,
   the whole capture pauses while one of them is in front.

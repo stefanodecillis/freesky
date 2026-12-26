@@ -64,13 +64,21 @@ Add Calculator under Settings, Privacy (**Choose application...**), hide Calcula
 | Bring Calculator to the front and ask what is on the screen | It cannot describe Calculator |
 | Ask it to type into Calculator | It is refused: "It was meant for an application you have excluded." |
 
-## 6. Voice, if you have a voice model
+## 6. Voice, if you have a transcription model
 
 | Do | Expect |
 |---|---|
 | Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type", its dots move with your voice; it hears you and starts |
+| Type on the keyboard, cough, say nothing | Nothing happens, and it says nothing |
 | Close the bar while the microphone is on | It stops listening, and the red icon goes away |
-| Talk over a spoken reply | It goes quiet at once and does not hear itself |
+
+With a voice model, turn on *Speak replies aloud* in Settings, Voice:
+
+| Do | Expect |
+|---|---|
+| Say nothing for a while | It does not speak first |
+| Ask something, then talk over the reply | It goes quiet at once and does not hear itself |
+| Ask it to delete a scratch file, and say "yes" when it asks | It deletes the file, without a click |
 
 ## 7. Quit and return
 
