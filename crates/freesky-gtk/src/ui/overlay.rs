@@ -576,8 +576,8 @@ fn draw_note_card(
 }
 
 fn draw_agent_cursor(cr: &cairo::Context, pango_ctx: &pango::Context, tip: Point, accent: (f64, f64, f64)) {
-    // Distinct second pointer: geometric accent pointer with crisp double outline
-    // and a compact "FreeSky" tag so it is never confused with the system mouse.
+    // The mark of FreeSky, see `assets/icons/mark.svg`, with its name beside it: no other pointer looks
+    // like that.
     cr.save().ok();
     cr.translate(tip.x, tip.y);
 
@@ -588,12 +588,9 @@ fn draw_agent_cursor(cr: &cairo::Context, pango_ctx: &pango::Context, tip: Point
 
     cr.new_path();
     cr.move_to(0.0, 0.0);
-    cr.line_to(0.0, 22.0);
-    cr.line_to(6.2, 16.4);
-    cr.line_to(11.4, 24.4);
-    cr.line_to(15.0, 22.2);
-    cr.line_to(9.8, 14.2);
-    cr.line_to(17.4, 13.0);
+    cr.line_to(23.7, 7.9);
+    cr.line_to(11.9, 11.9);
+    cr.line_to(7.9, 23.7);
     cr.close_path();
 
     // Outer dark halo for contrast on white windows
@@ -609,6 +606,14 @@ fn draw_agent_cursor(cr: &cairo::Context, pango_ctx: &pango::Context, tip: Point
 
     // System accent fill
     cr.set_source_rgba(accent.0, accent.1, accent.2, 1.0);
+    let _ = cr.fill();
+
+    // The half in the light, to the left of the fold
+    cr.move_to(0.0, 0.0);
+    cr.line_to(11.9, 11.9);
+    cr.line_to(7.9, 23.7);
+    cr.close_path();
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.26);
     let _ = cr.fill();
 
     cr.restore().ok();

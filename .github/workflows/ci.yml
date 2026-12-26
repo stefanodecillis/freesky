@@ -30,6 +30,7 @@ jobs:
               -f docker/dev.Dockerfile docker
           done
       - run: scripts/dev.sh cargo fmt --all --check
+      - run: scripts/dev.sh scripts/icons.py --check
       - run: scripts/dev.sh cargo clippy --workspace --all-targets -- -D warnings
       - run: scripts/dev.sh cargo test --workspace
       - run: scripts/dev.sh cargo build -p freesky-gtk
