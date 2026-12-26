@@ -9,7 +9,7 @@ use std::{
 
 use freesky_api::{
     Command, Config,
-    config::{ActionSpeed, Decision, ModelSpeed, WorkingAnimation},
+    config::{ActionSpeed, Decision, General, ModelSpeed, WorkingAnimation},
 };
 use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
@@ -81,6 +81,7 @@ pub struct SettingsWindow {
     // Shortcuts page
     shortcut_toggle_row: libadwaita::EntryRow,
     shortcut_stop_row: libadwaita::EntryRow,
+    shortcut_mute_row: libadwaita::EntryRow,
     launch_at_login_row: libadwaita::SwitchRow,
     sway_code_label: gtk4::Label,
     hyprland_code_label: gtk4::Label,
@@ -140,6 +141,7 @@ impl SettingsWindow {
             shortcuts_page,
             shortcut_toggle_row,
             shortcut_stop_row,
+            shortcut_mute_row,
             launch_at_login_row,
             sway_code_label,
             hyprland_code_label,
@@ -284,6 +286,7 @@ impl SettingsWindow {
             confirm_unknown_row,
             shortcut_toggle_row,
             shortcut_stop_row,
+            shortcut_mute_row,
             launch_at_login_row,
             sway_code_label,
             hyprland_code_label,
@@ -375,11 +378,12 @@ impl SettingsWindow {
         if self.shortcut_stop_row.text().as_str() != state.config.general.stop_shortcut {
             self.shortcut_stop_row.set_text(&state.config.general.stop_shortcut);
         }
+        if self.shortcut_mute_row.text().as_str() != state.config.general.mute_shortcut {
+            self.shortcut_mute_row.set_text(&state.config.general.mute_shortcut);
+        }
         self.launch_at_login_row.set_active(state.config.general.launch_at_login);
-        self.sway_code_label
-            .set_text(&sway_snippet(&state.config.general.shortcut, &state.config.general.stop_shortcut));
-        self.hyprland_code_label
-            .set_text(&hyprland_snippet(&state.config.general.shortcut, &state.config.general.stop_shortcut));
+        self.sway_code_label.set_text(&sway_snippet(&state.config.general));
+        self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general));
 
         // Custom instructions
         let buf = self.instructions_view.buffer();
@@ -894,6 +898,7 @@ fn build_shortcuts_page(
     libadwaita::PreferencesPage,
     libadwaita::EntryRow,
     libadwaita::EntryRow,
+    libadwaita::EntryRow,
     libadwaita::SwitchRow,
     gtk4::Label,
     gtk4::Label,
@@ -903,6 +908,7 @@ fn build_shortcuts_page(
 
     let toggle_row = libadwaita::EntryRow::builder().title(strings::SHORTCUTS_TOGGLE).build();
     let stop_row = libadwaita::EntryRow::builder().title(strings::SHORTCUTS_STOP).build();
+    let mute_row = libadwaita::EntryRow::builder().title(strings::SHORTCUTS_MUTE).build();
     let launch_row = libadwaita::SwitchRow::builder()
         .title(strings::SHORTCUTS_LAUNCH_AT_LOGIN)
         .subtitle(strings::SHORTCUTS_LAUNCH_AT_LOGIN_SUB)
@@ -918,40 +924,26 @@ fn build_shortcuts_page(
     wm_group.add(&sway_box);
     wm_group.add(&hypr_box);
 
-    {
+    let follow = |row: &libadwaita::EntryRow, shortcut: fn(&mut General) -> &mut String| {
         let cfg_ref = config.clone();
         let sync = syncing.clone();
         let cb = callbacks.clone();
         let sway_lbl = sway_code_label.clone();
         let hypr_lbl = hyprland_code_label.clone();
-        toggle_row.connect_changed(move |row| {
+        row.connect_changed(move |row| {
             if *sync.borrow() {
                 return;
             }
             let mut next = cfg_ref.borrow().clone();
-            next.general.shortcut = row.text().trim().to_string();
-            sway_lbl.set_text(&sway_snippet(&next.general.shortcut, &next.general.stop_shortcut));
-            hypr_lbl.set_text(&hyprland_snippet(&next.general.shortcut, &next.general.stop_shortcut));
+            *shortcut(&mut next.general) = row.text().trim().to_string();
+            sway_lbl.set_text(&sway_snippet(&next.general));
+            hypr_lbl.set_text(&hyprland_snippet(&next.general));
             (cb.on_config_changed)(next);
         });
-    }
-    {
-        let cfg_ref = config.clone();
-        let sync = syncing.clone();
-        let cb = callbacks.clone();
-        let sway_lbl = sway_code_label.clone();
-        let hypr_lbl = hyprland_code_label.clone();
-        stop_row.connect_changed(move |row| {
-            if *sync.borrow() {
-                return;
-            }
-            let mut next = cfg_ref.borrow().clone();
-            next.general.stop_shortcut = row.text().trim().to_string();
-            sway_lbl.set_text(&sway_snippet(&next.general.shortcut, &next.general.stop_shortcut));
-            hypr_lbl.set_text(&hyprland_snippet(&next.general.shortcut, &next.general.stop_shortcut));
-            (cb.on_config_changed)(next);
-        });
-    }
+    };
+    follow(&toggle_row, |general| &mut general.shortcut);
+    follow(&stop_row, |general| &mut general.stop_shortcut);
+    follow(&mute_row, |general| &mut general.mute_shortcut);
     {
         let cfg_ref = config.clone();
         let sync = syncing.clone();
@@ -968,11 +960,12 @@ fn build_shortcuts_page(
 
     group.add(&toggle_row);
     group.add(&stop_row);
+    group.add(&mute_row);
     group.add(&launch_row);
     page.add(&group);
     page.add(&wm_group);
 
-    (page, toggle_row, stop_row, launch_row, sway_code_label, hyprland_code_label)
+    (page, toggle_row, stop_row, mute_row, launch_row, sway_code_label, hyprland_code_label)
 }
 
 fn build_snippet_card(title: &str) -> (gtk4::Box, gtk4::Label) {

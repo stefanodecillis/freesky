@@ -13,7 +13,7 @@ const COMMANDS: &str = "\
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
   watch | activity | open NAME | wait MS
-  tone MS [RATE] | silence | listen SECONDS [RATE] | keyring | shortcuts OPEN STOP | pressed";
+  tone MS [RATE] | silence | listen SECONDS [RATE] | keyring | shortcuts OPEN STOP MUTE | pressed";
 
 #[cfg(target_os = "linux")]
 #[tokio::main]
@@ -250,9 +250,9 @@ mod linux {
                 "listen" => return self.listen(number(0)?, number(1).unwrap_or(24000.0) as u32).await,
                 "keyring" => return keyring().await,
                 "shortcuts" => {
-                    let (open, stop) = rest.split_once(' ').ok_or("shortcuts: which two?")?;
-                    let shortcuts = Shortcuts::register(APP_ID, open, stop).await.map_err(text)?;
-                    let answer = json!({"open": shortcuts.open, "stop": shortcuts.stop});
+                    let [open, stop, mute] = words[..] else { return Err("shortcuts: which three?".into()) };
+                    let shortcuts = Shortcuts::register(APP_ID, open, stop, mute).await.map_err(text)?;
+                    let answer = json!({"open": shortcuts.open, "stop": shortcuts.stop, "mute": shortcuts.mute});
                     self.shortcuts = Some(shortcuts);
                     return Ok(answer);
                 }

@@ -528,6 +528,11 @@ impl ViewState {
         }
     }
 
+    /// For the shortcut, which is heard whether the bar is open or not. A closed one does not listen.
+    pub fn microphone_toggled(&self) -> Option<Command> {
+        self.panel_visible.then_some(Command::SetMicrophone { on: !self.capturing_mic })
+    }
+
     /// Drawings go with the panel, the pointer of a working agent does not.
     pub fn visible_overlays(&self) -> &[OverlayItem] {
         if self.panel_visible { &self.overlays } else { &[] }
@@ -859,6 +864,17 @@ mod tests {
         state(&mut s, SessionState::Executing);
         s.panel_visible = true;
         assert!(!state(&mut s, SessionState::Listening));
+    }
+
+    #[test]
+    fn the_shortcut_mutes_and_unmutes_only_while_the_bar_is_open() {
+        let mut s = ViewState::new(true, false);
+        s.apply_event(Event::State { state: SessionState::Executing }, 10);
+        assert_eq!(s.microphone_toggled(), None, "a closed bar must not begin to listen");
+        s.panel_visible = true;
+        assert_eq!(s.microphone_toggled(), Some(Command::SetMicrophone { on: true }));
+        s.apply_event(Event::Capturing { screen: false, microphone: true }, 20);
+        assert_eq!(s.microphone_toggled(), Some(Command::SetMicrophone { on: false }));
     }
 
     #[test]

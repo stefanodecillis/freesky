@@ -671,10 +671,10 @@ def check_keyring(probe, _):
 
 def check_shortcuts(probe, _):
     """global shortcuts are heard, or refused where there are none"""
-    keys = ("super shift space", "ctrl alt escape")
+    keys = ("super shift space", "ctrl alt escape", "super alt shift space")
     if DESKTOP == "gnome":
-        # GNOME uses both of those itself.
-        keys = ("super alt space", "super alt escape")
+        # GNOME uses the first two of those itself.
+        keys = ("super alt space", "super alt escape", "super alt shift space")
         approve.gnome_shortcuts()
     answer = probe.ask("shortcuts " + " ".join(key.replace(" ", "+") for key in keys))
     note(answer)
@@ -686,6 +686,8 @@ def check_shortcuts(probe, _):
     assert probe("pressed") == "Open"
     probe(f"press {keys[1]}")
     assert probe("pressed") == "Stop"
+    probe(f"press {keys[2]}")
+    assert probe("pressed") == "Mute"
 
 
 def still_picture(probe):

@@ -19,26 +19,29 @@ pub enum Shortcut {
     Open,
     /// Stop whatever the agent is doing.
     Stop,
+    /// Turn the microphone off, or on again.
+    Mute,
 }
 
-/// "Open" and "stop", registered with the desktop for as long as this exists.
+/// "Open", "stop" and "mute", registered with the desktop for as long as this exists.
 pub struct Shortcuts {
     presses: mpsc::Receiver<Shortcut>,
     /// What the desktop calls the keys the user ended up with, for the settings page.
     pub open: String,
     pub stop: String,
+    pub mute: String,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Shortcuts {
-    /// Asks for the two shortcuts, given as in the settings: `super+shift+space`. The
+    /// Asks for the three shortcuts, given as in the settings: `super+shift+space`. The
     /// desktop may ask the user, who may choose others. `app_id` must be the name of
     /// FreeSky's installed `.desktop` file.
     ///
     /// Fails with `Unsupported` where there is no portal for it, as on Sway. There the
     /// user binds a key to `freesky toggle` in the compositor's own configuration.
-    pub async fn register(app_id: &str, open: &str, stop: &str) -> Result<Self> {
-        let (open, stop) = (trigger(open)?, trigger(stop)?);
+    pub async fn register(app_id: &str, open: &str, stop: &str, mute: &str) -> Result<Self> {
+        let (open, stop, mute) = (trigger(open)?, trigger(stop)?, trigger(mute)?);
         let missing = || {
             unsupported(
                 "this desktop has no global shortcuts for applications. \
@@ -64,6 +67,7 @@ impl Shortcuts {
         let wanted = [
             NewShortcut::new("open", "Open FreeSky").preferred_trigger(open.as_str()),
             NewShortcut::new("stop", "Stop FreeSky").preferred_trigger(stop.as_str()),
+            NewShortcut::new("mute", "Mute or unmute the microphone").preferred_trigger(mute.as_str()),
         ];
         let bound = portal.bind_shortcuts(&session, &wanted, None, Default::default()).await;
         let bound = match bound.and_then(|request| request.response()) {
@@ -83,7 +87,7 @@ impl Shortcuts {
             let found = bound.iter().find(|shortcut| shortcut.id() == id);
             found.map(|shortcut| shortcut.trigger_description().to_owned()).unwrap_or_default()
         };
-        let (open, stop) = (described("open"), described("stop"));
+        let (open, stop, mute) = (described("open"), described("stop"), described("mute"));
 
         let (sender, presses) = mpsc::channel(8);
         let (listening, ready) = tokio::sync::oneshot::channel();
@@ -97,6 +101,7 @@ impl Shortcuts {
                 let shortcut = match press.shortcut_id() {
                     "open" => Shortcut::Open,
                     "stop" => Shortcut::Stop,
+                    "mute" => Shortcut::Mute,
                     _ => continue,
                 };
                 if sender.send(shortcut).await.is_err() {
@@ -105,7 +110,7 @@ impl Shortcuts {
             }
         });
         ready.await.map_err(|_| failed("the desktop does not say when a shortcut is pressed"))?;
-        Ok(Self { presses, open, stop, task })
+        Ok(Self { presses, open, stop, mute, task })
     }
 
     /// Waits for the next press. `None` once the desktop has taken the shortcuts away.
@@ -180,6 +185,7 @@ mod tests {
         let general = freesky_api::config::General::default();
         assert_eq!(trigger(&general.shortcut).unwrap(), "LOGO+ALT+space");
         assert_eq!(trigger(&general.stop_shortcut).unwrap(), "LOGO+ALT+Escape");
+        assert_eq!(trigger(&general.mute_shortcut).unwrap(), "LOGO+ALT+SHIFT+space");
         assert_eq!(trigger("ctrl + F".to_lowercase().as_str()).unwrap(), "CTRL+f");
         assert_eq!(trigger("super+f11").unwrap(), "LOGO+F11");
         assert_eq!(trigger("ctrl+.").unwrap(), "CTRL+period");

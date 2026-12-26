@@ -80,12 +80,13 @@ The first start asks which AI you want to connect. Keys go into your system's ke
 |---|---|
 | Open or hide | Super+Alt+Space on Linux, Control+Space on macOS |
 | Send, or correct a running task | Enter |
+| Mute or unmute, from any application | Super+Alt+Shift+Space on Linux, Option+Shift+Space on macOS, while the bar is open |
 | Voice or typing | Ctrl+D, Command+D |
 | Settings, position, quit | the icon in the menu bar or tray; without a tray, as on GNOME, a right click on the text field |
 | Stop | the Stop button or the stop shortcut; Escape twice on macOS; `freesky stop` on Linux |
 
 Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
-the two lines for your configuration.
+the three lines for your configuration.
 
 ### Connecting an AI
 
