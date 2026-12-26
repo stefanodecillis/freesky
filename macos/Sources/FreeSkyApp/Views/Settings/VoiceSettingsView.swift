@@ -24,7 +24,7 @@ struct VoiceSettingsView: View {
                     }
                 }
             }
-            Section(Strings.Voice.microphone) {
+            Section {
                 PermissionRow(viewModel: viewModel, permission: .microphone)
             }
         }

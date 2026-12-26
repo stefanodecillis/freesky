@@ -30,12 +30,14 @@ struct TaskSettingsView: View {
                     RowLabel(Strings.Tasks.long, Strings.Tasks.longDetail)
                 }
                 if !control.longTasks {
-                    Stepper(value: viewModel.binding(\.control.maxTurns), in: 5...500, step: 5) {
-                        LabeledContent {
+                    LabeledContent {
+                        HStack(spacing: 8) {
                             Text("\(control.maxTurns)").monospacedDigit()
-                        } label: {
-                            RowLabel(Strings.Tasks.most, Strings.Tasks.mostDetail)
+                            Stepper(Strings.Tasks.most, value: viewModel.binding(\.control.maxTurns), in: 5...500, step: 5)
+                                .labelsHidden()
                         }
+                    } label: {
+                        RowLabel(Strings.Tasks.most, Strings.Tasks.mostDetail)
                     }
                 }
             }

@@ -130,30 +130,31 @@ struct LockedNotice: View {
 
 extension View {
     /// The button that leads on: of glass where macOS has it.
-    @ViewBuilder
-    func leadingButton() -> some View {
+    func leadingButton() -> some View { modifier(GlassButton(isLeading: true)) }
+
+    func quietButton() -> some View { modifier(GlassButton(isLeading: false)) }
+}
+
+private struct GlassButton: ViewModifier {
+    let isLeading: Bool
+    /// Glass is drawn by the window server alone, so a picture would show no button at all.
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+
+    func body(content: Content) -> some View {
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            buttonStyle(.glassProminent)
+        if #available(macOS 26.0, *), !isStaticPreviewRender {
+            if isLeading { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
         } else {
-            buttonStyle(.borderedProminent)
+            older(content)
         }
         #else
-        buttonStyle(.borderedProminent)
+        older(content)
         #endif
     }
 
     @ViewBuilder
-    func quietButton() -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            buttonStyle(.glass)
-        } else {
-            buttonStyle(.bordered)
-        }
-        #else
-        buttonStyle(.bordered)
-        #endif
+    private func older(_ content: Content) -> some View {
+        if isLeading { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
     }
 }
 

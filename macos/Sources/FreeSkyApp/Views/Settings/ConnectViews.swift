@@ -22,22 +22,25 @@ struct ConnectRequest: Identifiable, Equatable {
 struct ServicesSection: View {
     let viewModel: AppViewModel
     @Binding var asking: ConnectRequest?
+    /// Not where the page itself is called like that.
+    var isFirstNamed = true
 
     var body: some View {
-        Section(viewModel.config.providers.isEmpty ? Strings.Connect.first : Strings.Connect.another) {
+        Section {
             ForEach(AIService.offered(besides: viewModel.config.providers)) { service in
-                LabeledContent {
+                ServiceRow(service: service, title: service.name, detail: Strings.Connect.detail(service)) {
                     if service == .chatGPT {
                         button(service).leadingButton()
                     } else {
                         button(service)
                     }
-                } label: {
-                    HStack(spacing: 10) {
-                        IconTile(symbol: service.symbol, tint: service.tint, size: 30)
-                        RowLabel(service.name, Strings.Connect.detail(service))
-                    }
                 }
+            }
+        } header: {
+            if !viewModel.config.providers.isEmpty {
+                Text(Strings.Connect.another)
+            } else if isFirstNamed {
+                Text(Strings.Connect.first)
             }
         }
     }
@@ -45,6 +48,23 @@ struct ServicesSection: View {
     private func button(_ service: AIService) -> some View {
         Button(Strings.Connect.button(service)) { asking = ConnectRequest(service) }
             .accessibilityLabel(Strings.Connect.button(service) + (service == .chatGPT ? "" : " " + service.name))
+    }
+}
+
+/// With the buttons halfway up. `LabeledContent` puts them beside the first line.
+struct ServiceRow<Buttons: View>: View {
+    let service: AIService
+    let title: String
+    let detail: String
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: service.symbol, tint: service.tint, size: 30)
+            RowLabel(title, detail)
+            Spacer(minLength: 8)
+            buttons
+        }
     }
 }
 
