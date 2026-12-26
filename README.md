@@ -7,7 +7,7 @@ macOS that sees your screen, uses your applications the way you do, and explains
 by drawing on top of them. You bring the AI: any provider, any model, or one that runs
 on your own machine.
 
-![FreeSky asks before it sends something](docs/screenshots/sway_light_confirm.png)
+![FreeSky asks before it deletes something](docs/screenshots/sway_light_confirm.png)
 
 - **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
   what it was about to do and carries on from there.
