@@ -51,25 +51,37 @@ public enum ApiStyle: String, Codable, Equatable, Hashable, CaseIterable, Sendab
     case auto
 }
 
+/// What moves above the bar while the agent works, in the order in which it is offered.
+public enum WorkingAnimation: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case cloud
+    case globe
+    case crystal
+    case eye
+    case orb
+}
+
 public struct General: Codable, Equatable, Hashable, Sendable {
     public var shortcut: String
     public var stopShortcut: String
     public var customInstructions: String
     public var launchAtLogin: Bool
     public var onboarded: Bool
+    public var workingAnimation: WorkingAnimation
 
     public init(
         shortcut: String = "ctrl+space",
         stopShortcut: String = "ctrl+alt+escape",
         customInstructions: String = "",
         launchAtLogin: Bool = false,
-        onboarded: Bool = false
+        onboarded: Bool = false,
+        workingAnimation: WorkingAnimation = .cloud
     ) {
         self.shortcut = shortcut
         self.stopShortcut = stopShortcut
         self.customInstructions = customInstructions
         self.launchAtLogin = launchAtLogin
         self.onboarded = onboarded
+        self.workingAnimation = workingAnimation
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -78,6 +90,7 @@ public struct General: Codable, Equatable, Hashable, Sendable {
         case customInstructions = "custom_instructions"
         case launchAtLogin = "launch_at_login"
         case onboarded
+        case workingAnimation = "working_animation"
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,6 +102,8 @@ public struct General: Codable, Equatable, Hashable, Sendable {
             try container.decodeIfPresent(String.self, forKey: .customInstructions) ?? defaults.customInstructions
         launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
         onboarded = try container.decodeIfPresent(Bool.self, forKey: .onboarded) ?? defaults.onboarded
+        workingAnimation =
+            try container.decodeIfPresent(WorkingAnimation.self, forKey: .workingAnimation) ?? defaults.workingAnimation
     }
 }
 

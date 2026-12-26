@@ -8,6 +8,8 @@ final class FreeSkyNSPanel: NSPanel {
 
     /// Where the keyboard belongs when this window gets it.
     weak var field: NSView?
+    /// The keyboard went somewhere else.
+    var onResignKey: (() -> Void)?
 
     override var canBecomeKey: Bool {
         allowsKeyFocus
@@ -18,6 +20,11 @@ final class FreeSkyNSPanel: NSPanel {
         if firstResponder === self {
             makeFirstResponder(field)
         }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        onResignKey?()
     }
 
     /// `resignKey()` alone only tells the window. The keys would go on coming here, and not to the
@@ -51,11 +58,13 @@ private final class TopView: NSView {
 }
 
 /// The window of the bar: built once, at the top of the screen, as wide as the bar and as high as
-/// what it shows. The bar moves inside it, so the window itself never has to.
+/// what it shows. The bar changes inside it. During a task the window hangs a little lower, and the
+/// animation is in the room above it.
 @MainActor
 public final class FloatingPanelController {
     /// As long as the bar takes to close.
     private static let closing: TimeInterval = 0.2
+    private static let moving: TimeInterval = 0.26
     private static let maxHeight: CGFloat = 420
 
     private let viewModel: AppViewModel
@@ -63,14 +72,25 @@ public final class FloatingPanelController {
     private let presentation = BarPresentation(isOpen: false)
     private let panel: FreeSkyNSPanel
     private let hostingView: NSHostingView<FloatingPanelView>
+    private let working: WorkingWindow
+    /// The upper left corner between tasks, and how far below it the window hangs now.
+    private var place = CGPoint.zero
+    private var lowered: CGFloat = 0
+    private var moves = 0
     /// From the pointer to the origin of the window.
     private var dragOffset: CGSize?
     private var isVisible = false
     private var pendingShrink: Task<Void, Never>?
 
-    public init(viewModel: AppViewModel, tracker: OwnWindowTracker) {
+    public init(
+        viewModel: AppViewModel, tracker: OwnWindowTracker, ignoredWindowRegistry: IgnoredWindowRegistry? = nil
+    ) {
         self.viewModel = viewModel
         self.tracker = tracker
+        // Drawn now, so that it is there when the first task begins.
+        working = WorkingWindow(
+            animation: viewModel.config.general.workingAnimation, ignoredWindowRegistry: ignoredWindowRegistry
+        )
 
         let panel = FreeSkyNSPanel(
             contentRect: NSRect(x: 0, y: 0, width: FloatingPanelView.width, height: 68),
@@ -107,6 +127,7 @@ public final class FloatingPanelController {
             onDragEnded: { [weak self] in self?.endDrag() }
         )
 
+        panel.onResignKey = { [weak viewModel] in viewModel?.endTyping() }
         tracker.register(panel)
         snapToCorner(viewModel.panelCorner, animated: false)
     }
@@ -115,7 +136,9 @@ public final class FloatingPanelController {
 
     /// The middle of the lower edge of the pill, or of the label below it, for what hangs from it.
     public var pillBottom: CGPoint {
-        CGPoint(x: panel.frame.midX, y: panel.frame.maxY - fittedSize().height + FloatingPanelView.margin)
+        // Where it will be, should it be on its way.
+        let bar = frame(height: fittedSize().height)
+        return CGPoint(x: bar.midX, y: bar.minY + FloatingPanelView.margin)
     }
 
     public func setVisible(_ visible: Bool) {
@@ -127,8 +150,10 @@ public final class FloatingPanelController {
         updateFocusAllowance()
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if visible {
+            lowered = wantedRoom
             snapToCorner(viewModel.panelCorner, animated: false)
             panel.orderFrontRegardless()
+            syncWork()
             takeKeyboardIfAllowed()
             withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.22)) {
                 presentation.isOpen = true
@@ -136,6 +161,7 @@ public final class FloatingPanelController {
         } else {
             panel.allowsKeyFocus = false
             panel.giveUpKeyboard()
+            syncWork()
             withAnimation(reduceMotion ? nil : .easeIn(duration: Self.closing)) {
                 presentation.isOpen = false
             }
@@ -149,6 +175,12 @@ public final class FloatingPanelController {
         tracker.publishCurrentFrames()
     }
 
+    /// The owner has clicked into the bar.
+    public func takeKeyboard() {
+        updateFocusAllowance()
+        if panel.allowsKeyFocus { panel.makeKey() }
+    }
+
     private func takeKeyboardIfAllowed() {
         if viewModel.canPanelKeepFocus && viewModel.sessionState != .executing {
             panel.makeKey()
@@ -157,7 +189,52 @@ public final class FloatingPanelController {
 
     public func syncLayoutAndFocus() {
         updateFocusAllowance()
+        syncWork()
         resizeToFitContent()
+    }
+
+    /// The same for the whole task, or the bar would jump with every question.
+    private var wantedRoom: CGFloat { viewModel.isTaskRunning ? WorkingWindow.room : 0 }
+
+    private func syncWork() {
+        working.use(viewModel.config.general.workingAnimation)
+        if wantedRoom != lowered {
+            lowered = wantedRoom
+            // Whoever is moving it puts it down in the right place.
+            if dragOffset == nil { move(to: frame(height: panel.frame.height), animated: isVisible) }
+        }
+        if isVisible && viewModel.sessionState == .executing {
+            working.show(over: panel, margin: FloatingPanelView.margin)
+        } else {
+            working.hide()
+        }
+    }
+
+    private func frame(height: CGFloat) -> NSRect {
+        NSRect(x: place.x, y: place.y - lowered - height, width: FloatingPanelView.width, height: height)
+    }
+
+    /// Together with the animation, which hangs on this window.
+    private func move(to frame: NSRect, animated: Bool) {
+        moves += 1
+        let thisMove = moves
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.setFrame(frame, display: true)
+            tracker.publishCurrentFrames()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.moving
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.moves == thisMove, self.dragOffset == nil else { return }
+                // What the bar shows may have changed on the way.
+                self.panel.setFrame(self.frame(height: self.fittedSize().height), display: true)
+                self.tracker.publishCurrentFrames()
+            }
+        }
     }
 
     public func snapToCorner(_ corner: TopCorner, animated: Bool) {
@@ -169,10 +246,8 @@ public final class FloatingPanelController {
         case .topCentre: (visible.midX - size.width / 2).rounded()
         case .topRight: visible.maxX - size.width
         }
-        let target = NSRect(origin: CGPoint(x: x, y: visible.maxY - size.height), size: size)
-        let animates = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        panel.setFrame(target, display: true, animate: animates)
-        tracker.publishCurrentFrames()
+        place = CGPoint(x: x, y: visible.maxY)
+        move(to: frame(height: size.height), animated: animated)
     }
 
     private func updateFocusAllowance() {
@@ -200,11 +275,8 @@ public final class FloatingPanelController {
     }
 
     private func setHeight(_ height: CGFloat) {
-        var frame = panel.frame
-        guard abs(frame.height - height) >= 1 else { return }
-        frame.origin.y = frame.maxY - height
-        frame.size.height = height
-        panel.setFrame(frame, display: true)
+        guard abs(panel.frame.height - height) >= 1, dragOffset == nil else { return }
+        panel.setFrame(frame(height: height), display: true)
         if isVisible {
             tracker.publishCurrentFrames()
         }

@@ -60,7 +60,7 @@ final class AppViewModelTests: XCTestCase {
         func shutdown() { continuation.finish() }
     }
 
-    func testTheBarSaysWhatIsGoingOn() {
+    func testTheBarOnlyAsksForWordsAndShowsWhatCanBeDone() {
         let vm = AppViewModel(core: RecordingCore())
         func expect(_ mode: BarState.Mode, _ hint: String, _ action: BarState.Action?, line: UInt = #line) {
             XCTAssertEqual(vm.bar.mode, mode, line: line)
@@ -76,24 +76,54 @@ final class AppViewModelTests: XCTestCase {
         vm.apply(.capturing(screen: true, microphone: false))
 
         vm.apply(.state(state: .executing))
-        expect(.working, "Working", .stop)
-        vm.apply(.actionStarted(id: 1, action: .openApp(name: "Finder"), summary: "opening Finder"))
-        expect(.working, "Opening Finder", .stop)
+        // No step has a label.
+        vm.apply(.actionStarted(id: 1, action: .wait(ms: 500), summary: "Wait"))
+        expect(.working, "Talk or type", .stop)
         XCTAssertNil(vm.bar.caption)
 
-        vm.noteLocalHumanActivity(.pointer)
         vm.apply(.state(state: .humanControl))
-        expect(.paused, "Paused for 3 s", .resume)
-        XCTAssertNil(vm.bar.caption, "The bar says it already")
+        expect(.paused, "Talk or type", .resume)
+        XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .awaitingConfirmation))
-        expect(.asking, "Waiting for your answer", .stop)
+        expect(.asking, "Talk or type", .stop)
         XCTAssertNil(vm.bar.caption, "The question itself is enough")
 
         vm.apply(.agentCursor(at: Point(x: 200, y: 150)))
         XCTAssertNotNil(vm.agentCursor)
         vm.apply(.state(state: .idle))
         XCTAssertNil(vm.agentCursor)
+    }
+
+    func testWhoeverClicksIntoTheBarCanTypeWhileTheAgentWorks() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        var wanted = 0
+        vm.onKeyboardWanted = { wanted += 1 }
+        vm.startTyping()
+        XCTAssertFalse(vm.isTyping, "Between tasks the bar has the keyboard anyway")
+
+        vm.apply(.state(state: .executing))
+        XCTAssertFalse(vm.canPanelKeepFocus)
+        vm.startTyping()
+        vm.startTyping()
+        XCTAssertTrue(vm.canPanelKeepFocus)
+        XCTAssertEqual(wanted, 1)
+
+        vm.draftText = "the other file"
+        vm.submitDraft()
+        XCTAssertTrue(core.commands.contains(.instruct(text: "the other file")))
+        XCTAssertFalse(vm.canPanelKeepFocus, "The keys go back once it is sent")
+
+        vm.showPanel()
+        vm.startTyping()
+        vm.escape()
+        XCTAssertFalse(vm.isTyping)
+        XCTAssertTrue(vm.isPanelVisible, "Escape gives up typing first")
+
+        vm.startTyping()
+        vm.apply(.state(state: .listening))
+        XCTAssertFalse(vm.isTyping)
     }
 
     func testBelowTheBarIsOnlyWhatTheOwnerHasToKnow() {
@@ -105,7 +135,6 @@ final class AppViewModelTests: XCTestCase {
         vm.apply(.actionStarted(id: 1, action: .openApp(name: "Mail"), summary: "opening Mail"))
         vm.apply(.message(id: 2, speaker: .agent, text: "On it", done: true))
         XCTAssertEqual(caption(), ["-", ""])
-        vm.noteLocalHumanActivity(.keyboard)
         vm.apply(.state(state: .humanControl))
         XCTAssertEqual(caption(), ["-", ""])
         vm.apply(.taskFinished(summary: "Opened it.", usage: Usage()))
@@ -285,11 +314,9 @@ final class AppViewModelTests: XCTestCase {
         let sampleStrings: [String] = [
             Strings.appName,
             Strings.Bar.idle,
-            Strings.Bar.listening,
-            Strings.Bar.asking,
-            Strings.Bar.working("opening Finder"),
-            Strings.Bar.paused(seconds: nil),
-            Strings.Bar.paused(seconds: 3),
+            Strings.Bar.talk,
+            Strings.Bar.working,
+            Strings.General.animationDetail,
             Strings.Panel.inputLabel,
             Strings.Panel.stop,
             Strings.Panel.resume,
@@ -549,58 +576,6 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.areProtectedSettingsLocked)
         vm.apply(.state(state: .idle))
         XCTAssertFalse(vm.areProtectedSettingsLocked)
-    }
-
-    func testTheBarCountsDownWhileItWaits() {
-        final class Clock: @unchecked Sendable { var now: TimeInterval = 100 }
-        let clock = Clock()
-        let vm = AppViewModel(core: RecordingCore(), clock: { clock.now })
-        func takeControl() { vm.apply(.state(state: .executing)); clock.now += 10; vm.apply(.state(state: .humanControl)) }
-
-        // The activity is noticed before the core answers, or just after it.
-        vm.apply(.state(state: .executing))
-        vm.noteLocalHumanActivity(.pointer)
-        XCTAssertNil(vm.resumeCountdownSecs, "Nothing waits yet")
-        clock.now += 0.1
-        vm.apply(.state(state: .humanControl))
-        XCTAssertEqual(vm.resumeCountdownSecs, 3)
-
-        // It waits for whatever the owner does last.
-        clock.now += 20
-        vm.resumeCountdownSecs = 1
-        vm.noteLocalHumanActivity(.keyboard)
-        XCTAssertEqual(vm.resumeCountdownSecs, 3)
-
-        vm.apply(.state(state: .executing))
-        XCTAssertNil(vm.resumeCountdownSecs)
-        takeControl()
-        XCTAssertNil(vm.resumeCountdownSecs)
-        vm.noteLocalHumanActivity(.pointer)
-        XCTAssertNotNil(vm.resumeCountdownSecs)
-    }
-
-    func testPauseAndTroubleDoNotPromiseToResume() {
-        final class Clock: @unchecked Sendable { var now: TimeInterval = 100 }
-        let clock = Clock()
-        let vm = AppViewModel(core: RecordingCore(), clock: { clock.now })
-
-        // The core waits for Resume after Pause, whatever the owner does meanwhile.
-        vm.apply(.state(state: .executing))
-        vm.noteLocalHumanActivity(.pointer)
-        vm.pauseTask()
-        vm.apply(.state(state: .humanControl))
-        vm.noteLocalHumanActivity(.pointer)
-        XCTAssertEqual(vm.bar.hint, "You have control")
-        XCTAssertNil(vm.resumeCountdownSecs)
-
-        // The same when the task could not go on, for example without a connection.
-        vm.apply(.state(state: .executing))
-        clock.now += 10
-        vm.apply(.state(state: .humanControl))
-        clock.now += 10
-        vm.noteLocalHumanActivity(.keyboard)
-        XCTAssertEqual(vm.bar.hint, "You have control")
-        XCTAssertNil(vm.resumeCountdownSecs)
     }
 
     func testOpenAtLoginShowsWhatMacOSSaysAndNotWhatTheFileSays() {

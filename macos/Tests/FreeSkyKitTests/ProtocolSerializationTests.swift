@@ -194,6 +194,10 @@ final class ProtocolSerializationTests: XCTestCase {
         let empty = try decodeJSON(Config.self, "{}")
         XCTAssertEqual(empty, Config())
         XCTAssertEqual(empty.general.shortcut, "ctrl+space")
+        XCTAssertEqual(empty.general.workingAnimation, .cloud)
+        let eye = try decodeJSON(Config.self, #"{"general":{"working_animation":"eye"}}"#)
+        XCTAssertEqual(eye.general.workingAnimation, .eye)
+        XCTAssertTrue(FreeSkyJSON.encodeString(eye).contains(#""working_animation":"eye""#))
         XCTAssertEqual(empty.control.resumeAfterSecs, 3)
         XCTAssertFalse(empty.control.keepFocus)
 

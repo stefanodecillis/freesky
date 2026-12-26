@@ -36,7 +36,6 @@ final class ScreenshotRenderTests: XCTestCase {
                 try renderBar(name: "bar-listening.png") {
                     $0.apply(.state(state: .listening))
                     $0.apply(.capturing(screen: true, microphone: true))
-                    $0.apply(.microphoneLevel(level: 0.5))
                 }
                 try renderBar(name: "bar-working.png") {
                     $0.apply(.message(id: 1, speaker: .user, text: "Open Finder and sort the downloads by date", done: true))
@@ -48,7 +47,6 @@ final class ScreenshotRenderTests: XCTestCase {
                     $0.apply(.state(state: .executing))
                     $0.apply(.capturing(screen: true, microphone: false))
                     $0.apply(.actionStarted(id: 11, action: .type(text: "INV-204"), summary: "typing in Numbers"))
-                    $0.noteLocalHumanActivity(.pointer)
                     $0.apply(.state(state: .humanControl))
                 }
                 try renderBar(name: "bar-problem.png") {
@@ -133,8 +131,17 @@ final class ScreenshotRenderTests: XCTestCase {
     ) throws {
         let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
         prepare(vm)
+        // As the two windows lie on the screen.
+        let isLow = vm.isTaskRunning
         let picture = VStack(spacing: -8) {
             FloatingPanelView(viewModel: vm)
+                .overlay(alignment: .top) {
+                    if vm.bar.mode == .working {
+                        WorkingMotion(animation: vm.config.general.workingAnimation)
+                            .offset(y: FloatingPanelView.margin + 11 - WorkingMotion.side)
+                    }
+                }
+                .padding(.top, isLow ? WorkingWindow.room : 0)
             if let question {
                 ConfirmationCardView(
                     confirmation: question, isInteractive: true, isListening: vm.capturingMicrophone,

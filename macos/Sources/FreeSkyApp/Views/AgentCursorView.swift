@@ -9,11 +9,11 @@ final class AgentCursorModel {
     func press() { presses += 1 }
 }
 
-/// The agent's cursor: a rounded arrow in a colour no system cursor has, with its name beside it.
+/// The agent's cursor: a rounded arrow in a colour no system cursor has, and nothing else.
 struct AgentCursorView: View {
     /// Where the tip of the arrow lies in the view. The rest of the room is for the ring of a press.
     static let tip = CGPoint(x: 30, y: 30)
-    static let size = CGSize(width: 132, height: 84)
+    static let size = CGSize(width: 64, height: 64)
 
     let model: AgentCursorModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -54,17 +54,6 @@ struct AgentCursorView: View {
                     CubicKeyframe(1.0, duration: 0.16)
                 }
                 .offset(x: Self.tip.x, y: Self.tip.y)
-
-            Text(Strings.Overlay.agentCursorBadge)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(Capsule().fill(Self.deep))
-                .overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1))
-                .offset(x: Self.tip.x + 21, y: Self.tip.y + 26)
         }
         .shadow(color: .black.opacity(0.3), radius: 3, y: 1.5)
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)

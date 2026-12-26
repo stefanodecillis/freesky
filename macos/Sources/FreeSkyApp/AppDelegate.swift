@@ -141,9 +141,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             onActivity: { activity in
                 activeCore.reportHumanActivity(activity)
-                Task { @MainActor in
-                    vmBox.vm?.noteLocalHumanActivity(activity)
-                }
             },
             onEmergencyStop: {
                 activeCore.emergencyStop()
@@ -165,7 +162,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.tracker = windowTracker
 
-        let panel = FloatingPanelController(viewModel: vm, tracker: windowTracker)
+        let panel = FloatingPanelController(
+            viewModel: vm, tracker: windowTracker, ignoredWindowRegistry: overlayWindowRegistry
+        )
         let confirmation = ConfirmationWindowController(
             viewModel: vm, tracker: windowTracker, below: { [weak panel] in panel?.pillBottom }
         )
@@ -199,6 +198,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         vm.onShowSettings = { [weak settings] in settings?.show() }
         vm.onShowFirstRun = { [weak firstRun] in firstRun?.show() }
         vm.onRequestPanelVisibility = { [weak panel] visible in panel?.setVisible(visible) }
+        vm.onKeyboardWanted = { [weak panel] in panel?.takeKeyboard() }
         vm.onRequestCornerChange = { [weak panel] corner in panel?.snapToCorner(corner, animated: true) }
         vm.onShortcutsChanged = { [weak self] general in self?.registerGlobalShortcuts(general) }
         vm.onOpenPage = { NSWorkspace.shared.open($0) }
@@ -332,7 +332,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isShuttingDown, let vm = viewModel else { return }
         withObservationTracking {
             _ = vm.sessionState
-            _ = vm.currentAction
             _ = vm.messages
             _ = vm.problem
             _ = vm.hotKeyWarning
@@ -345,7 +344,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.confirmationInputUnlocked
             _ = vm.config.control.keepFocus
             _ = vm.configRevision
-            _ = vm.resumeCountdownSecs
+            _ = vm.isTyping
             _ = vm.word
             _ = vm.draftText
         } onChange: { [weak self] in

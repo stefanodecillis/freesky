@@ -1,4 +1,5 @@
 import CFreeSky
+import CoreGraphics
 import Foundation
 
 /// Function table mirroring every C symbol declared in `crates/freesky-ffi/include/freesky.h`.
@@ -69,6 +70,37 @@ public struct FreeSkyCInterface: Sendable {
         humanActivity: freesky_human_activity
     )
     #endif
+}
+
+/// The pictures of `freesky-motion`. They need no core that runs, only one that is linked.
+public enum MotionPictures {
+    public static let columns = Int(FREESKY_MOTION_COLUMNS)
+    public static let rows = Int(FREESKY_MOTION_ROWS)
+    public static let framesPerSecond = Double(FREESKY_MOTION_FRAMES_PER_SECOND)
+
+    /// All of them on one sheet, along the rows from the top. Takes a good part of a second, so not on
+    /// the main thread. Nil in a build without the core.
+    public static func sheet(_ animation: WorkingAnimation, size: Int) -> CGImage? {
+        #if FREESKY_LINK_CORE
+        let (width, height) = (columns * size, rows * size)
+        var pixels = Data(count: width * height * 4)
+        let isDrawn = pixels.withUnsafeMutableBytes { bytes in
+            freesky_motion_sheet(
+                animation.rawValue, UInt32(size), bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count
+            )
+        }
+        guard isDrawn, let provider = CGDataProvider(data: pixels as CFData),
+              let colors = CGColorSpace(name: CGColorSpace.sRGB)
+        else { return nil }
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            space: colors, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+        )
+        #else
+        return nil
+        #endif
+    }
 }
 
 public enum NativeCoreError: Error, Equatable, Sendable {

@@ -46,18 +46,6 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct ActiveAction: Equatable, Sendable {
-    public let id: UInt64
-    public let action: Action
-    public let summary: String
-
-    public init(id: UInt64, action: Action, summary: String) {
-        self.id = id
-        self.action = action
-        self.summary = summary
-    }
-}
-
 public struct PendingConfirmation: Equatable, Sendable {
     public let id: UInt64
     public let message: String
@@ -142,7 +130,6 @@ public enum PanelFocusPolicy {
 public final class AppViewModel {
     public var sessionState: SessionState = .idle
     public var messages: [TranscriptItem] = []
-    public var currentAction: ActiveAction?
     public var lastActionOutcome: ActionOutcome?
     public var lastTaskSummary: String?
     public private(set) var desktopText: DesktopText?
@@ -172,7 +159,6 @@ public final class AppViewModel {
     public var confirmationInputUnlocked: Bool = false
     public var capturingScreen: Bool = false
     public var capturingMicrophone: Bool = false
-    public var microphoneLevel: Float = 0
     public var permissions: [Permission: PermissionStatus] = [
         .screenCapture: .notDetermined,
         .accessibility: .notDetermined,
@@ -193,8 +179,6 @@ public final class AppViewModel {
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
-    /// What the owner did that made the agent wait; nil after Pause or trouble, which do not end by themselves.
-    private var takeoverReason: HumanActivity?
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -202,7 +186,9 @@ public final class AppViewModel {
     public var draftText: String = ""
     public var isPanelVisible: Bool = false
     public var panelCorner: TopCorner = .topCentre
-    public var resumeCountdownSecs: Int?
+    /// The owner has clicked into the bar while the agent works. The keys go there until they have sent
+    /// something or given it up.
+    public private(set) var isTyping = false
     public var selectedSettingsSection: SettingsSection = .ai
 
     public var onShowSettings: (() -> Void)?
@@ -219,6 +205,8 @@ public final class AppViewModel {
     /// While the owner presses the keys for a new shortcut, the old ones must not do anything.
     public var onRecordShortcut: ((Bool) -> Void)?
     public var onAgentCursor: ((Point?) -> Void)?
+    /// The keys have to go to the bar now.
+    public var onKeyboardWanted: (() -> Void)?
     /// Whether something is drawn on the screen.
     public var onDrawings: ((Bool) -> Void)?
     /// The owner has clicked where the agent asked them to.
@@ -236,10 +224,6 @@ public final class AppViewModel {
     private var hasReceivedInitialConfig = false
     private var lastConfirmedConfig: Config?
     private var eventTask: Task<Void, Never>?
-    private var countdownTask: Task<Void, Never>?
-    private var lastHumanActivity: (kind: HumanActivity, at: TimeInterval)?
-    private var humanControlSince: TimeInterval = 0
-    private var pauseRequested = false
     private var confirmationUnlockTask: Task<Void, Never>?
 
     public init(
@@ -270,8 +254,6 @@ public final class AppViewModel {
     public func stopListeningToCore() {
         eventTask?.cancel()
         eventTask = nil
-        countdownTask?.cancel()
-        countdownTask = nil
         confirmationUnlockTask?.cancel()
         confirmationUnlockTask = nil
     }
@@ -304,7 +286,7 @@ public final class AppViewModel {
     public var canPanelKeepFocus: Bool {
         PanelFocusPolicy.canKeepKeyboardFocus(
             sessionState: sessionState,
-            keepFocusSetting: config.control.keepFocus
+            keepFocusSetting: config.control.keepFocus || isTyping
         )
     }
 
@@ -328,10 +310,7 @@ public final class AppViewModel {
             if taskEnded && !isPanelVisible {
                 _ = core.send(.deactivate)
             }
-            if newState != .humanControl {
-                takeoverReason = nil
-                pauseRequested = false
-            }
+            if newState != .executing { endTyping() }
             if newState == .executing {
                 // About something earlier. What is still wrong will be said again.
                 problem = nil
@@ -341,25 +320,8 @@ public final class AppViewModel {
                 // The owner has done what it asked for.
                 dismissWord()
             }
-            if newState == .idle {
-                currentAction = nil
-                agentCursor = nil
-                stopCountdown()
-            } else if newState == .listening {
-                currentAction = nil
-                agentCursor = nil
-                stopCountdown()
-            } else if newState == .humanControl {
-                if previous != .humanControl {
-                    humanControlSince = clock()
-                    if !pauseRequested, let last = lastHumanActivity, humanControlSince - last.at <= Self.activityMemory {
-                        noteTakeover(by: last.kind)
-                    }
-                }
-            } else {
-                stopCountdown()
-            }
             if newState == .idle || newState == .listening {
+                agentCursor = nil
                 onTaskOver?()
             }
 
@@ -374,14 +336,11 @@ public final class AppViewModel {
                 }
             }
 
-        case .actionStarted(let id, let action, let summary):
-            currentAction = ActiveAction(id: id, action: action, summary: summary)
+        // Its pointer shows what it does.
+        case .actionStarted:
             lastActionOutcome = nil
 
-        case .actionFinished(let id, let outcome):
-            if currentAction?.id == id {
-                currentAction = nil
-            }
+        case .actionFinished(_, let outcome):
             lastActionOutcome = outcome
 
         case .overlays(let items):
@@ -407,12 +366,9 @@ public final class AppViewModel {
         case .capturing(let screen, let microphone):
             capturingScreen = screen
             capturingMicrophone = microphone
-            if !microphone {
-                microphoneLevel = 0
-            }
 
-        case .microphoneLevel(let level):
-            microphoneLevel = max(0, min(1, level))
+        case .microphoneLevel:
+            break
 
         case .question(let text):
             dismissWord()
@@ -430,7 +386,6 @@ public final class AppViewModel {
                 wordTask = after(DesktopText.readingTime(note, notice: 8)) { $0.word = nil }
             }
             lastUsage = usage
-            currentAction = nil
 
         case .permission(let permission, let status):
             let previous = permissions[permission]
@@ -553,7 +508,19 @@ public final class AppViewModel {
         guard activateSessionIfAllowed() else { return }
         problem = nil
         draftText = ""
+        endTyping()
         _ = core.send(.instruct(text: trimmed))
+    }
+
+    /// The text field was clicked. While the agent works, the bar has the keyboard only if the owner wants it to.
+    public func startTyping() {
+        guard sessionState == .executing, !isTyping else { return }
+        isTyping = true
+        onKeyboardWanted?()
+    }
+
+    public func endTyping() {
+        if isTyping { isTyping = false }
     }
 
     public func submitInstruction(_ text: String) {
@@ -604,12 +571,10 @@ public final class AppViewModel {
     }
 
     public func pauseTask() {
-        pauseRequested = true
         _ = core.send(.pause)
     }
 
     public func resumeTask() {
-        stopCountdown()
         _ = core.send(.resume)
     }
 
@@ -672,6 +637,8 @@ public final class AppViewModel {
             dismissDesktopText()
         } else if word != nil {
             dismissWord()
+        } else if isTyping {
+            endTyping()
         } else if canEscapeMinimise() {
             minimisePanel()
         }
@@ -805,25 +772,6 @@ public final class AppViewModel {
         _ = core.send(.setOwnWindows(rects: rects))
     }
 
-    /// The core says only that the owner has control, not why, and this may arrive on either side of it.
-    public func noteLocalHumanActivity(_ activity: HumanActivity) {
-        guard activity != .emergencyStop else { return }
-        let now = clock()
-        lastHumanActivity = (activity, now)
-        guard sessionState == .humanControl, !pauseRequested else { return }
-        if takeoverReason != nil || now - humanControlSince <= Self.activityMemory {
-            noteTakeover(by: activity)
-        }
-    }
-
-    /// How far apart the owner's hand and the core's answer to it may be.
-    private static let activityMemory: TimeInterval = 1
-
-    private func noteTakeover(by activity: HumanActivity) {
-        takeoverReason = activity
-        startResumeCountdown()
-    }
-
     public func setCorner(_ corner: TopCorner) {
         panelCorner = corner
         onRequestCornerChange?(corner)
@@ -838,30 +786,6 @@ public final class AppViewModel {
     }
 
     // MARK: - Timers
-
-    private func startResumeCountdown() {
-        countdownTask?.cancel()
-        guard let initial = config.control.resumeAfterSecs, initial > 0 else {
-            resumeCountdownSecs = nil
-            return
-        }
-        resumeCountdownSecs = Int(initial)
-        countdownTask = Task { [weak self] in
-            var remaining = Int(initial)
-            while remaining > 0 && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled else { break }
-                remaining -= 1
-                self?.resumeCountdownSecs = remaining > 0 ? remaining : nil
-            }
-        }
-    }
-
-    private func stopCountdown() {
-        countdownTask?.cancel()
-        countdownTask = nil
-        resumeCountdownSecs = nil
-    }
 
     private func scheduleConfirmationUnlock(presentedAt: TimeInterval) {
         confirmationUnlockTask?.cancel()

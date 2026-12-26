@@ -10,8 +10,9 @@ struct InstructionTextField: View {
     @Binding var text: String
     /// Shown while there is no text: what one can do here, or what is going on.
     let hint: String
-    let isHintStrong: Bool
     let isFocusAllowed: Bool
+    /// It was clicked.
+    let onPress: () -> Void
     let onSend: () -> Void
     let onEscape: () -> Void
     let onToggleVoice: () -> Void
@@ -25,13 +26,12 @@ struct InstructionTextField: View {
         ZStack(alignment: .leading) {
             ZStack(alignment: .leading) {
                 Text(hint)
-                    .font(.system(size: 14).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(isHintStrong ? 1 : 0.62))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.white.opacity(0.62))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(hint)
-                    // A countdown is one hint, not a new one each second.
-                    .id(hint.filter { !$0.isNumber })
+                    .id(hint)
                     .transition(.swap(from: 5, isAnimated: !reduceMotion && !isStaticPreviewRender))
             }
             .allowsHitTesting(false)
@@ -44,6 +44,7 @@ struct InstructionTextField: View {
                 LiveInstructionTextView(
                     text: $text,
                     isFocusAllowed: isFocusAllowed,
+                    onPress: onPress,
                     onSend: onSend,
                     onEscape: onEscape,
                     onToggleVoice: onToggleVoice,
@@ -65,6 +66,7 @@ struct InstructionTextField: View {
 private struct LiveInstructionTextView: NSViewRepresentable {
     @Binding var text: String
     let isFocusAllowed: Bool
+    let onPress: () -> Void
     let onSend: () -> Void
     let onEscape: () -> Void
     let onToggleVoice: () -> Void
@@ -131,6 +133,7 @@ private struct LiveInstructionTextView: NSViewRepresentable {
     }
 
     private func applyCallbacks(to textView: FreeSkyNSTextView, coordinator: Coordinator) {
+        textView.onPress = { coordinator.parent.onPress() }
         textView.onSend = { coordinator.parent.onSend() }
         textView.onEscape = { coordinator.parent.onEscape() }
         textView.onToggleVoice = { coordinator.parent.onToggleVoice() }
@@ -156,6 +159,7 @@ private struct LiveInstructionTextView: NSViewRepresentable {
 }
 
 private final class FreeSkyNSTextView: NSTextView {
+    var onPress: (() -> Void)?
     var onSend: (() -> Void)?
     var onEscape: (() -> Void)?
     var onToggleVoice: (() -> Void)?
@@ -176,6 +180,7 @@ private final class FreeSkyNSTextView: NSTextView {
 
     /// Without text there is nothing to select, and most of the bar is this field: it is moved here.
     override func mouseDown(with event: NSEvent) {
+        onPress?()
         guard string.isEmpty else {
             super.mouseDown(with: event)
             return

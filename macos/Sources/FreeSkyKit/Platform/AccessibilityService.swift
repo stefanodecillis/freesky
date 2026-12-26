@@ -511,20 +511,25 @@ public enum AccessibilityLookup {
     }
 }
 
-/// Thread-safe registry of CGWindowIDs for FreeSky's click-through overlay windows so
+/// Thread-safe registry of CGWindowIDs for FreeSky's click-through windows so
 /// `window_at` skips them and sees the real window underneath.
 public final class IgnoredWindowRegistry: @unchecked Sendable {
+    /// Who has such windows. Each says only which are its own.
+    public enum Owner: Hashable, Sendable {
+        case drawings, animation
+    }
+
     private let lock = NSLock()
-    private var windowIDs: Set<UInt32> = []
+    private var windowIDs: [Owner: Set<UInt32>] = [:]
 
     public init() {}
 
-    public func set(_ ids: Set<UInt32>) {
-        lock.withLock { windowIDs = ids }
+    public func set(_ ids: Set<UInt32>, of owner: Owner) {
+        lock.withLock { windowIDs[owner] = ids }
     }
 
     public func snapshot() -> Set<UInt32> {
-        lock.withLock { windowIDs }
+        lock.withLock { windowIDs.values.reduce(into: []) { $0.formUnion($1) } }
     }
 }
 

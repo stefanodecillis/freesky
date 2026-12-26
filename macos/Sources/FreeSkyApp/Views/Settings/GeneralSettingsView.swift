@@ -19,6 +19,13 @@ struct GeneralSettingsView: View {
                 }
             }
             Section {
+                AnimationPicker(choice: viewModel.binding(\.general.workingAnimation))
+            } header: {
+                Text(Strings.General.animation)
+            } footer: {
+                Text(Strings.General.animationDetail).foregroundStyle(.secondary)
+            }
+            Section {
                 LabeledContent(Strings.General.toggleShortcut) {
                     ShortcutRecorder(viewModel: viewModel, shortcut: viewModel.binding(\.general.shortcut))
                 }
@@ -50,6 +57,38 @@ struct GeneralSettingsView: View {
         if viewModel.loginItemFailed { return Strings.General.openAtLoginFailed }
         if viewModel.loginItemStatus == .needsApproval { return Strings.General.openAtLoginNeedsApproval }
         return nil
+    }
+}
+
+/// Every animation moves here as it does above the bar, so that nobody has to try them out.
+struct AnimationPicker: View {
+    @Binding var choice: WorkingAnimation
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(WorkingAnimation.allCases, id: \.self) { animation in
+                let isChosen = animation == choice
+                Button { choice = animation } label: {
+                    VStack(spacing: 4) {
+                        WorkingMotion(animation: animation)
+                        Text(Strings.General.name(animation)).font(.callout).lineLimit(1)
+                    }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.accentColor.opacity(isChosen ? 0.14 : 0))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: isChosen ? 2 : 0)
+                    )
+                }
+                .buttonStyle(.area)
+                .accessibilityLabel(Strings.General.name(animation))
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
     }
 }
 

@@ -56,14 +56,7 @@ extension AppViewModel {
         case .humanControl: .paused
         case .awaitingConfirmation: .asking
         }
-        let hint = switch mode {
-        case .idle: Strings.Bar.idle
-        case .listening: Strings.Bar.listening
-        case .working: Strings.Bar.working(currentAction?.summary ?? "")
-        case .paused: Strings.Bar.paused(seconds: resumeCountdownSecs)
-        case .asking: Strings.Bar.asking
-        }
-        return BarState(mode: mode, hint: hint, caption: caption(mode))
+        return BarState(mode: mode, hint: mode == .idle ? Strings.Bar.idle : Strings.Bar.talk, caption: caption(mode))
     }
 
     /// One thing at a time, the most important first.

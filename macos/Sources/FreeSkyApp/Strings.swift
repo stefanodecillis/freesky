@@ -7,17 +7,9 @@ public enum Strings {
 
     public enum Bar {
         public static let idle = "Ask FreeSky"
-        public static let listening = "Talk or type"
-        public static let asking = "Waiting for your answer"
-        /// "opening Files" becomes "Opening Files".
-        public static func working(_ summary: String) -> String {
-            guard let first = summary.first else { return "Working" }
-            return first.uppercased() + summary.dropFirst()
-        }
-        public static func paused(seconds: Int?) -> String {
-            guard let seconds, seconds > 0 else { return "You have control" }
-            return "Paused for \(seconds) s"
-        }
+        public static let talk = "Talk or type"
+        /// The only thing it says of itself.
+        public static let working = "Working"
     }
 
     public enum Panel {
@@ -75,7 +67,6 @@ public enum Strings {
     }
 
     public enum Overlay {
-        public static let agentCursorBadge = "FreeSky"
         public static let dismissNote = "Dismiss note"
     }
 
@@ -236,6 +227,17 @@ public enum Strings {
         public static let recordHelp = "Click, then press the new keys. Escape keeps the old ones."
         public static let escapeTwice =
             "Pressing Escape twice within a second always stops the agent, whatever app you are in."
+        public static let animation = "While it works"
+        public static let animationDetail = "Moves above the bar for as long as FreeSky works."
+        public static func name(_ animation: WorkingAnimation) -> String {
+            switch animation {
+            case .cloud: "Cloud"
+            case .globe: "Globe"
+            case .crystal: "Crystal"
+            case .eye: "Eye"
+            case .orb: "Orb"
+            }
+        }
         public static let inTheBar = "In the bar"
         public static let barKeys: [(keys: String, does: String)] = [
             ("↩", "Send"),

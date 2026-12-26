@@ -161,7 +161,7 @@ public final class OverlayWindowController {
     private func publishIgnoredOverlayWindowIDs() {
         let windows = displayWindows.values.map(\.window) + [cursorWindow].compactMap { $0 }
         let ids = Set(windows.filter { $0.isVisible && $0.windowNumber > 0 }.map { UInt32($0.windowNumber) })
-        ignoredWindowRegistry?.set(ids)
+        ignoredWindowRegistry?.set(ids, of: .drawings)
     }
 
     private func syncNoteCloseTargets(primaryHeight: Double) {
