@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CoreAudio
 import Foundation
 
 /// Pure mono PCM16 resampler and chunker (20 to 100 ms chunks) for deterministic tests and fallback.
@@ -198,6 +199,8 @@ public protocol AudioEngineDriver: AnyObject, Sendable {
     var isEngineRunning: Bool { get }
     var isPlayerPlaying: Bool { get }
     var isVoiceProcessingEnabled: Bool { get }
+    /// Seconds since macOS last changed to another microphone or speaker.
+    var timeSinceDeviceChange: TimeInterval { get }
 
     func currentPlayerPosition() -> PlayerSamplePosition?
     func ensurePlayerAttached()
@@ -235,19 +238,27 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
     private var isDeafWhilePlaying = false
     private var restarts: [TimeInterval] = []
     private let recoveryQueue = DispatchQueue(label: "io.github.freesky.audio-recovery")
+    private let idleBeforeRelease: TimeInterval
+    private var releaseRequest: UInt64 = 0
 
     /// Restarts within `restartWindow` before voice processing is given up, and before everything is.
     static let restartsWithVoiceProcessing = 4
     static let mostRestarts = 8
     static let restartWindow: TimeInterval = 10
+    /// Voice processing follows a change of the devices by itself. Switching it off meanwhile can
+    /// hang or crash inside macOS.
+    static let quietAfterDeviceChange: TimeInterval = 3
 
+    /// `idleBeforeRelease` bridges a short mute and the gaps in a spoken reply.
     public init(
         driver: any AudioEngineDriver,
         permission: any MicrophonePermissionChecking,
+        idleBeforeRelease: TimeInterval = 1,
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.driver = driver
         self.permission = permission
+        self.idleBeforeRelease = idleBeforeRelease
         self.clock = clock
         driver.onConfigurationChange { [weak self] in
             guard let self else { return }
@@ -291,6 +302,45 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
         }
     }
 
+    private func releaseWhenIdle(after delay: TimeInterval? = nil) {
+        let request = stateLock.withLock { () -> UInt64 in
+            releaseRequest += 1
+            return releaseRequest
+        }
+        recoveryQueue.asyncAfter(deadline: .now() + (delay ?? idleBeforeRelease)) { [weak self] in
+            guard let self, self.stateLock.withLock({ self.releaseRequest == request }) else { return }
+            release()
+        }
+    }
+
+    /// Voice processing turns down the sound of all other apps for as long as it is on, even while
+    /// the engine is stopped. So it goes as soon as neither the microphone nor a reply needs it.
+    func release() {
+        engineLock.withLock {
+            guard !stateLock.withLock({ isInputRunning || accounting.isPlaying }) else { return }
+            if driver.isPlayerPlaying { driver.stopPlayer() }
+            if driver.isEngineRunning { driver.stopEngine() }
+            guard driver.isVoiceProcessingEnabled else { return }
+            let quiet = driver.timeSinceDeviceChange
+            guard quiet >= Self.quietAfterDeviceChange else {
+                releaseWhenIdle(after: Self.quietAfterDeviceChange - quiet)
+                return
+            }
+            let began = clock()
+            do {
+                try driver.setVoiceProcessing(false)
+                driver.reconnectPlayerToMixer()
+                Log.audio.notice("Voice processing off, took \(self.milliseconds(since: began), privacy: .public) ms")
+            } catch {
+                Log.audio.error("Voice processing stays on: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func milliseconds(since began: TimeInterval) -> Int {
+        Int(((clock() - began) * 1000).rounded())
+    }
+
     private func delivering(to onSamples: @escaping @Sendable ([Int16]) -> Void) -> @Sendable ([Int16]) -> Void {
         let meter = LevelLog()
         return { [weak self] samples in
@@ -313,6 +363,7 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
             // the prompt prevents the microphone from starting with no session open.
             let stillCurrent = stateLock.withLock { inputGeneration == myGeneration }
             guard stillCurrent else { return }
+            let began = clock()
 
             let wasInputRunning = stateLock.withLock { isInputRunning }
             if wasInputRunning {
@@ -368,7 +419,8 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
                 input = (rate, onSamples)
                 isInputRunning = true
             }
-            Log.audio.notice("Microphone on at \(rate, privacy: .public) Hz")
+            let took = milliseconds(since: began)
+            Log.audio.notice("Microphone on at \(rate, privacy: .public) Hz, took \(took, privacy: .public) ms")
         }
     }
 
@@ -379,6 +431,8 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
         }
 
         engineLock.withLock {
+            // Also after a start that failed when voice processing was already on.
+            defer { releaseWhenIdle() }
             let wasRunning = stateLock.withLock { () -> Bool in
                 input = nil
                 guard isInputRunning else { return false }
@@ -422,9 +476,10 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
             try driver.schedulePlayback(rate: rate, samples: samples) { [weak self] in
                 guard let self else { return }
                 let finishedAt = self.clock()
-                self.stateLock.withLock {
-                    _ = self.accounting.markBufferFinished(generation: generation, at: finishedAt)
+                let isSilent = self.stateLock.withLock {
+                    self.accounting.markBufferFinished(generation: generation, at: finishedAt)
                 }
+                if isSilent { self.releaseWhenIdle() }
             }
         }
     }
@@ -444,6 +499,7 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
             if shouldStopEngine && driver.isEngineRunning {
                 driver.stopEngine()
             }
+            releaseWhenIdle()
             return heardMs
         }
     }
@@ -474,6 +530,7 @@ public struct SystemMicrophonePermissionChecker: MicrophonePermissionChecking, S
 public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
+    private let devices = DeviceWatch()
     private var isAttached = false
     private var observer: (any NSObjectProtocol)?
 
@@ -494,7 +551,10 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
 
     public var isEngineRunning: Bool { engine.isRunning }
     public var isPlayerPlaying: Bool { playerNode.isPlaying }
-    public var isVoiceProcessingEnabled: Bool { engine.inputNode.isVoiceProcessingEnabled }
+    /// Not asked of the engine: its input node comes into being with the question, and with it the
+    /// use of the microphone, also for somebody who only listens to replies.
+    public private(set) var isVoiceProcessingEnabled = false
+    public var timeSinceDeviceChange: TimeInterval { devices.timeSinceChange }
 
     // AVFAudio raises exceptions that Swift cannot catch when a player is used without its engine.
     // A voice session can end before there was any sound, for example when its key is missing.
@@ -527,6 +587,15 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
 
     public func setVoiceProcessing(_ on: Bool) throws {
         try engine.inputNode.setVoiceProcessingEnabled(on)
+        isVoiceProcessingEnabled = on
+        if on {
+            // Other apps become quieter while FreeSky listens. This is the least macOS offers.
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                    enableAdvancedDucking: false,
+                    duckingLevel: .min
+                )
+        }
     }
 
     public func installInputTap(rate: UInt32, onSamples: @escaping @Sendable ([Int16]) -> Void) throws {
@@ -632,6 +701,35 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
         playerNode.scheduleBuffer(playbackBuffer, completionCallbackType: .dataPlayedBack) { _ in
             onFinished()
         }
+    }
+}
+
+/// Remembers when macOS last changed to another microphone or speaker, as it does for headphones.
+private final class DeviceWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var changedAt: TimeInterval?
+
+    init() {
+        let queue = DispatchQueue(label: "io.github.freesky.audio-devices")
+        for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            // Never removed: a Swift closure is another block each time it is passed on.
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue) {
+                [weak self] _, _ in self?.noteChange()
+            }
+        }
+    }
+
+    private func noteChange() {
+        lock.withLock { changedAt = ProcessInfo.processInfo.systemUptime }
+    }
+
+    var timeSinceChange: TimeInterval {
+        lock.withLock { changedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? .infinity }
     }
 }
 
