@@ -17,7 +17,7 @@ Settings, then add it. With `CODESIGN_IDENTITY="Your certificate"` the permissio
 | Open `FreeSky.app` | A menu bar icon and the setup window. No Dock icon. |
 | Connect an AI: sign in, paste a key, or give the address of a server | It checks, closes by itself, and a model is chosen |
 | **Allow** Screen Recording and Accessibility in System Settings | Both turn to "Allowed" within a second, without a restart |
-| Finish | The bar at the top says "Ask FreeSky". The menu bar icon turns red. |
+| Finish | The bar at the top says "Ask FreeSky". |
 
 ## 2. Can you stop it? Do this before anything else
 
@@ -29,7 +29,7 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer, named "FreeSky". Your pointer stays yours, and what you type stays in your application. |
 | Click into the window it is typing in | It stops at once: "Paused for 3 s" |
 | Let go for three seconds | It continues |
-| Press Escape twice within a second | It ends. "Ready", and the red icon goes away. |
+| Press Escape twice within a second | It ends, and the red dot in the bar goes away. |
 | Ask it to drag a file, and press Escape twice during the drag | The file is still where it was, and no mouse button is left held down |
 
 **If any of these fails, stop here** and tell me what you saw. Quit FreeSky from the menu bar.
@@ -44,7 +44,7 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | Ask: *Show me where the search field in Finder is* | It points at it and does not click. |
 | Click what it points at | The mark goes at once, and it goes on with the next step if there is one |
 | Ask again, and scroll instead | The mark goes, because it would point at the wrong place |
-| Hide the panel while nothing runs | The red icon goes away |
+| Close the bar while nothing runs | The recording sign of macOS goes away |
 
 ## 4. Asking first
 
@@ -77,7 +77,7 @@ Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Co
 | Ask it to delete a scratch file for good | It does so without a question |
 | In Settings, Safety, set Delete to *Ask* and try again. Say "yes" when it asks. | The card says that you can say yes or no. It deletes the file, without a click. |
 | Click the microphone button during a task, twice | It is muted, then it listens again. The task goes on. |
-| Close the bar while the microphone is on | It stops listening, and the red icon goes away |
+| Close the bar while the microphone is on | It stops listening, and the microphone sign of macOS goes away |
 
 With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 

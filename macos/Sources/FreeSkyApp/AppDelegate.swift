@@ -355,7 +355,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.confirmationController?.sync()
                 self.desktopTextController?.sync()
                 self.overlayController?.sync()
-                self.statusBarController?.updateIndicator()
                 self.observeViewModel()
             }
         }

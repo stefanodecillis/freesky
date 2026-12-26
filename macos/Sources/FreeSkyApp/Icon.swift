@@ -5,7 +5,7 @@ import SwiftUI
 enum Icon: String, CaseIterable, Sendable {
     case mark
     case ai, general, tasks, voice, safety, privacy, instructions
-    case server, microphone
+    case server
     case claude, gemini, openai, openrouter, ollama, lmstudio
 
     /// White, with less where something matters less.
@@ -20,7 +20,6 @@ enum Icon: String, CaseIterable, Sendable {
         case .privacy: IconArt.privacy
         case .instructions: IconArt.instructions
         case .server: IconArt.server
-        case .microphone: IconArt.microphone
         case .claude: IconArt.claude
         case .gemini: IconArt.gemini
         case .openai: IconArt.openai

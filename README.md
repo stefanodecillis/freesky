@@ -134,7 +134,7 @@ the microphone on, your speech goes to the provider of the transcription model, 
 voice model if replies are spoken. With a local model, nothing leaves. FreeSky has no server
 and no telemetry. Pictures, sound and conversations are kept in memory only, and forgotten
 five minutes after you have closed FreeSky. The screen is captured only while FreeSky works,
-and only when it needs a picture. A red sign is lit whenever something is recorded. When you
+and only when it needs a picture. While something is recorded, a red dot in the bar says so. When you
 lock the screen, FreeSky stops and closes, microphone included. (With a separate program
 such as swaylock it does not notice: close the bar yourself.)
 
