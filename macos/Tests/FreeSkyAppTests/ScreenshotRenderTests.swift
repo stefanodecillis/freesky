@@ -73,8 +73,6 @@ final class ScreenshotRenderTests: XCTestCase {
                 - **Neve al Nord**, diverse strade chiuse e treni in ritardo
                 - **Elezioni**, i primi risultati attesi in serata
                 - **Milano**, apre il nuovo museo, gratis per una settimana
-
-                Fonte: ansa.it, pagina iniziale
                 """), name: "desktop-text-answer.png")
                 try renderDesktopText(
                     DesktopText(kind: .question, text: "There are two files called \"Report\". Do you want the one from today?"),
