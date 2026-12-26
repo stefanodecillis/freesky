@@ -85,6 +85,8 @@ button.bar-button:hover { background-color: rgba(255, 255, 255, 0.14); }
 button.bar-button.filled { background-color: #ffffff; color: #1c1c20; }
 button.bar-button.filled:hover { background-color: #e6e0fb; }
 
+button.bar-button.muted { color: rgba(255, 255, 255, 0.6); }
+
 button.bar-corner {
     min-width: 18px;
     min-height: 18px;

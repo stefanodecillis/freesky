@@ -315,6 +315,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.resumeCountdownSecs
             _ = vm.takeoverReason
             _ = vm.heard
+            _ = vm.word
+            _ = vm.hasActed
             _ = vm.draftText
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

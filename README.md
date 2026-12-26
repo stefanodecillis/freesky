@@ -19,8 +19,11 @@ on your own machine.
   of its icon in the menu bar or tray.
 - **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
   readable on whatever is behind them, and goes by itself once you have had time to read it. That
-  something is done it does not tell you: you see it.
-- **It listens, and does not chat.** Say what you want, and it does it. If you like, it also speaks:
+  something is done it does not tell you: you see it. If it needs to know something, it asks in a
+  small line below the bar.
+- **It listens, and does not chat.** Say what you want, and it does it. Go on talking while it works,
+  to correct it or to add something. Whatever is not meant for it leads to nothing, and the
+  microphone can be muted at any time. If you like, it also speaks:
   then it tells you answers and asks its questions aloud, and you can answer and approve by voice.
 - **It asks before it matters.** What you have asked for yourself is sent without another question.
   It asks if it wants to send or agree to anything else, and always before it buys or deletes for

@@ -120,7 +120,11 @@ struct FloatingPanelView: View {
                 roundButton("stop.fill", label: Strings.Panel.stop, isFilled: false) { viewModel.stopTask() }
                     .transition(.swap(isAnimated: isAnimated))
             }
-            mainButton(bar.action(hasText: hasText))
+            let action = bar.action(hasText: hasText)
+            microphoneButton(isAlone: action == nil)
+            if let action {
+                mainButton(action).transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
         }
         .padding(.leading, 14)
         // The round button has the same centre as the end of the pill.
@@ -153,17 +157,26 @@ struct FloatingPanelView: View {
         }
     }
 
+    /// Mutes and unmutes, whatever else is going on. Alone at the end of the pill it is what the bar is about.
+    private func microphoneButton(isAlone: Bool) -> some View {
+        let isOn = viewModel.capturingMicrophone
+        return roundButton(
+            isOn ? "mic.fill" : "mic.slash", label: isOn ? Strings.Panel.mute : Strings.Panel.unmute,
+            isFilled: isAlone && isOn
+        ) {
+            viewModel.toggleMicrophone()
+        }
+        .opacity(isOn ? 1 : 0.6)
+    }
+
     private func mainButton(_ action: BarState.Action) -> some View {
         let (symbol, label): (String, String) = switch action {
-        case .startMicrophone: ("mic", Strings.Panel.microphoneOff)
-        case .stopMicrophone: ("stop.fill", Strings.Panel.microphoneOn)
         case .send: ("arrow.up", Strings.Panel.send)
         case .stop: ("stop.fill", Strings.Panel.stop)
         case .resume: ("play.fill", Strings.Panel.resume)
         }
-        return roundButton(symbol, label: label, isFilled: action != .startMicrophone) {
+        return roundButton(symbol, label: label, isFilled: true) {
             switch action {
-            case .startMicrophone, .stopMicrophone: viewModel.toggleMicrophone()
             case .send: viewModel.submitDraft()
             case .stop: viewModel.stopTask()
             case .resume: viewModel.resumeTask()
@@ -197,7 +210,7 @@ struct FloatingPanelView: View {
                     .font(.system(size: caption.kind == .request ? 11.5 : 12.5))
                     .foregroundStyle(Color.white.opacity(caption.kind == .request ? 0.74 : 1))
                     // One line is enough to see that it was understood.
-                    .lineLimit(caption.kind == .request ? 1 : 5)
+                    .lineLimit(caption.kind == .request ? 1 : 8)
                 if let detail = caption.detail {
                     Text(detail)
                         .font(.system(size: 11.5))
@@ -208,8 +221,12 @@ struct FloatingPanelView: View {
             .fixedSize(horizontal: false, vertical: true)
             if caption.canBeDismissed {
                 Button {
-                    viewModel.dismissProblem()
-                    viewModel.hotKeyWarning = nil
+                    if caption.kind == .word {
+                        viewModel.dismissWord()
+                    } else {
+                        viewModel.dismissProblem()
+                        viewModel.hotKeyWarning = nil
+                    }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 8.5, weight: .bold))

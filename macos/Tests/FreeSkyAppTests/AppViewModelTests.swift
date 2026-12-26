@@ -62,17 +62,17 @@ final class AppViewModelTests: XCTestCase {
 
     func testTheBarSaysWhatIsGoingOn() {
         let vm = AppViewModel(core: RecordingCore())
-        func expect(_ mode: BarState.Mode, _ hint: String, _ action: BarState.Action, line: UInt = #line) {
+        func expect(_ mode: BarState.Mode, _ hint: String, _ action: BarState.Action?, line: UInt = #line) {
             XCTAssertEqual(vm.bar.mode, mode, line: line)
             XCTAssertEqual(vm.bar.hint, hint, line: line)
             XCTAssertEqual(vm.bar.action(hasText: false), action, line: line)
             XCTAssertEqual(vm.bar.action(hasText: true), .send, line: line)
         }
-        expect(.idle, "Ask FreeSky", .startMicrophone)
+        expect(.idle, "Ask FreeSky", nil)
         vm.apply(.state(state: .listening))
-        expect(.idle, "Ask FreeSky", .startMicrophone)
+        expect(.idle, "Ask FreeSky", nil)
         vm.apply(.capturing(screen: true, microphone: true))
-        expect(.listening, "Talk or type", .stopMicrophone)
+        expect(.listening, "Talk or type", nil)
         vm.apply(.capturing(screen: true, microphone: false))
 
         vm.apply(.state(state: .executing))
@@ -83,7 +83,7 @@ final class AppViewModelTests: XCTestCase {
 
         vm.noteLocalHumanActivity(.pointer)
         vm.apply(.state(state: .humanControl))
-        expect(.paused, "You have control for 3 s", .resume)
+        expect(.paused, "Paused for 3 s", .resume)
         XCTAssertEqual(vm.bar.caption?.text, "You used the mouse where FreeSky is working")
         XCTAssertEqual(vm.bar.caption?.detail, "On hold: opening Finder")
 
@@ -103,6 +103,8 @@ final class AppViewModelTests: XCTestCase {
         vm.apply(.message(id: 1, speaker: .user, text: "open it", done: true))
         XCTAssertEqual(caption(), ["-", ""])
         vm.apply(.state(state: .executing))
+        XCTAssertEqual(caption(), ["-", ""], "A stray word leads to nothing, and is not shown")
+        vm.apply(.actionStarted(id: 1, action: .openApp(name: "Mail"), summary: "opening Mail"))
         XCTAssertEqual(caption(), ["request", "open it"], "As it was understood")
         vm.apply(.message(id: 2, speaker: .agent, text: "On it", done: true))
         XCTAssertEqual(caption(), ["request", "open it"], "The agent does not chat")
@@ -126,9 +128,8 @@ final class AppViewModelTests: XCTestCase {
     func testDesktopTextGoesByItselfOnceItHasBeenRead() async throws {
         let vm = AppViewModel(core: RecordingCore())
         vm.showPanel()
-        XCTAssertEqual(DesktopText(kind: .answer, text: "It is 12.").lasts, 31.5)
-        XCTAssertNil(DesktopText(kind: .question, text: "Which one?").lasts)
-        vm.readingTime = { $0.lasts.map { $0 / 200 } }
+        XCTAssertEqual(DesktopText("It is 12.").lasts, 31.5)
+        vm.hurry = 200
         vm.apply(.taskFinished(summary: "", answer: "It is 12.", usage: Usage()))
         vm.hoverDesktopText(true)
         try await Task.sleep(for: .milliseconds(400))
@@ -136,14 +137,45 @@ final class AppViewModelTests: XCTestCase {
         vm.hoverDesktopText(false)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertNil(vm.desktopText)
+        vm.apply(.sessionForgotten)
+        XCTAssertNil(vm.lastAnswer)
+    }
+
+    /// Nobody has asked for it, so it must not cover what the owner is looking at.
+    func testWhatTheAgentHasToSayStaysAtTheBar() async throws {
+        let vm = AppViewModel(core: RecordingCore())
+        vm.showPanel()
+        vm.hurry = 100
+        vm.apply(.question(text: "Which one?"))
+        XCTAssertNil(vm.desktopText)
+        XCTAssertEqual(vm.bar.caption, .init(kind: .word, text: "Which one?", canBeDismissed: true))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(vm.word, "It waits for the answer")
+        vm.apply(.state(state: .executing))
+        XCTAssertNil(vm.word)
+
+        vm.apply(.taskFinished(summary: "Looked for it.", note: "There is no such file.", usage: Usage()))
+        vm.apply(.state(state: .listening))
+        XCTAssertNil(vm.desktopText)
+        XCTAssertEqual(vm.bar.caption?.text, "There is no such file.")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(vm.bar.caption)
 
         vm.apply(.question(text: "Which one?"))
-        vm.hoverDesktopText(false)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertNotNil(vm.desktopText, "It waits for the answer")
-        vm.apply(.sessionForgotten)
-        XCTAssertNil(vm.desktopText)
-        XCTAssertNil(vm.lastAnswer)
+        vm.escape()
+        XCTAssertNil(vm.word)
+        XCTAssertTrue(vm.isPanelVisible)
+    }
+
+    func testTheMicrophoneIsMutedAndUnmutedDuringATask() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        vm.apply(.state(state: .executing))
+        vm.apply(.capturing(screen: false, microphone: true))
+        vm.toggleMicrophone()
+        vm.apply(.capturing(screen: false, microphone: false))
+        vm.toggleMicrophone()
+        XCTAssertEqual(core.commands, [.setMicrophone(on: false), .setMicrophone(on: true)])
     }
 
     func testDraftSurvivesMinimiseAndStopAndFocusHonoursKeepFocus() {
@@ -709,7 +741,7 @@ final class AppViewModelTests: XCTestCase {
         vm.showPanel()
         vm.apply(.taskFinished(summary: "Looked it up.", answer: "- One\n- Two", usage: Usage()))
         vm.apply(.state(state: .listening))
-        let answer = DesktopText(kind: .answer, text: "- One\n- Two")
+        let answer = DesktopText("- One\n- Two")
         XCTAssertEqual(vm.visibleDesktopText, answer)
         vm.minimisePanel()
         XCTAssertNil(vm.visibleDesktopText)
@@ -724,21 +756,19 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isPanelVisible)
 
         vm.showPanel()
-        vm.apply(.question(text: "Which one?"))
-        XCTAssertEqual(vm.visibleDesktopText, DesktopText(kind: .question, text: "Which one?"))
+        vm.showLastAnswer()
+        XCTAssertEqual(vm.visibleDesktopText, answer)
         vm.apply(.state(state: .executing))
         XCTAssertNil(vm.desktopText)
 
         vm.apply(.taskFinished(summary: "Sent.", usage: Usage()))
         XCTAssertNil(vm.visibleDesktopText, "Only for what somebody wants to know")
-        vm.apply(.taskFinished(summary: "Looked for it.", note: "There is no such file.", usage: Usage()))
-        XCTAssertEqual(vm.visibleDesktopText, DesktopText(kind: .notice, text: "There is no such file."))
         vm.showLastAnswer()
         XCTAssertEqual(vm.visibleDesktopText, answer)
     }
 
     func testDesktopTextKnowsTitlesPointsAndSources() {
-        func blocks(_ text: String) -> [DesktopText.Block] { DesktopText(kind: .answer, text: text).blocks }
+        func blocks(_ text: String) -> [DesktopText.Block] { DesktopText(text).blocks }
         XCTAssertEqual(blocks("Today:\n\n- **One**: a\n\n• Two\n12) Three\n\nSource: x"), [
             .title("Today"), .point(mark: "•", "**One**: a"), .point(mark: "•", "Two"), .point(mark: "12", "Three"),
             .source("Source: x"),
@@ -750,7 +780,7 @@ final class AppViewModelTests: XCTestCase {
 
     func testDesktopTextDoesNotStretchItsWindow() {
         _ = NSApplication.shared
-        let text = DesktopText(kind: .question, text: "There are two files called \"Report\". Do you want the one from today?")
+        let text = DesktopText("There are two files called \"Report\". Do you want the one from today?")
         let (view, size) = DesktopTextController.fitted(text, in: NSSize(width: 1440, height: 800))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = DesktopTextController.host(view)
@@ -762,15 +792,15 @@ final class AppViewModelTests: XCTestCase {
 
     func testDesktopTextTakesTheLargestLettersThatFitAndStaysOnItsScreen() {
         let visible = NSRect(x: 1920, y: 30, width: 1440, height: 800)
-        let short = DesktopTextController.fitted(DesktopText(kind: .answer, text: "It is 21 °C."), in: visible.size)
+        let short = DesktopTextController.fitted(DesktopText("It is 21 °C."), in: visible.size)
         XCTAssertEqual(short.0.size, DesktopTextView.sizes[0])
-        let page = DesktopText(kind: .answer, text: Array(repeating: "- " + String(repeating: "word ", count: 30), count: 40).joined(separator: "\n"))
+        let page = DesktopText(Array(repeating: "- " + String(repeating: "word ", count: 30), count: 40).joined(separator: "\n"))
         let long = DesktopTextController.fitted(page, in: visible.size)
         XCTAssertNotNil(long.0.scrollHeight)
         XCTAssertLessThan(short.1.width, long.1.width)
-        for (content, size) in [(short.0.content, short.1), (page, long.1), (DesktopText(kind: .question, text: "Which one?"), short.1)] {
+        for size in [short.1, long.1] {
             for corner in [TopCorner.topLeft, .topCentre, .topRight] {
-                let frame = DesktopTextController.frame(size, for: content.kind, in: visible, besides: corner)
+                let frame = DesktopTextController.frame(size, in: visible, besides: corner)
                 let text = frame.insetBy(dx: DesktopTextView.haze, dy: DesktopTextView.haze)
                 XCTAssertTrue(visible.contains(text), "\(text)")
             }

@@ -35,8 +35,11 @@ Speech models cannot point, and vision models cannot listen. So:
 
 - The **agent** model looks at the screen and acts.
 - Speech is **transcribed** and goes to the agent as text. Nobody there could start a
-  conversation: noise is transcribed as nothing, and nothing happens. While the agent works, only
-  a "stop" counts, because nobody decides what else is meant for it.
+  conversation. A transcriber hears words in a noise now and then ("Thank you" is a favourite), and
+  people talk to each other, so the agent is told that the microphone has heard this, and ends
+  without a word if it is not clearly a request (`When` in `agent.rs`). During a task, what is said
+  is a correction or an addition: the agent drops what it was about to do and goes on with it. A
+  plain "stop" ends the task without asking any model.
 - If the user wants spoken replies (`voice.replies_aloud`, off by default), a **live** model holds
   the conversation. Its only tools start, correct, pause and stop the agent's task, pass on a yes
   or no, and wait. It is told what the agent is doing, and asked to speak only when there is an

@@ -16,6 +16,8 @@ public struct BarState: Equatable, Sendable {
     public struct Caption: Equatable, Sendable {
         public enum Kind: Sendable {
             case problem
+            /// What the agent needs to know, or what the owner would not expect and cannot see.
+            case word
             /// What the owner has asked for, as it was understood.
             case request
             case hold
@@ -27,9 +29,9 @@ public struct BarState: Equatable, Sendable {
         public var canBeDismissed = false
     }
 
-    /// What the round button at the right does.
+    /// What the round button at the right does. The microphone has a button of its own.
     public enum Action: Sendable {
-        case startMicrophone, stopMicrophone, send, stop, resume
+        case send, stop, resume
     }
 
     public let mode: Mode
@@ -37,11 +39,10 @@ public struct BarState: Equatable, Sendable {
     public let hint: String
     public let caption: Caption?
 
-    public func action(hasText: Bool) -> Action {
+    public func action(hasText: Bool) -> Action? {
         if hasText { return .send }
         return switch mode {
-        case .idle: .startMicrophone
-        case .listening: .stopMicrophone
+        case .idle, .listening: nil
         // A running task can always be stopped here. While it waits there is a second button for that.
         case .working, .asking: .stop
         case .paused: .resume
@@ -85,7 +86,11 @@ extension AppViewModel {
             }
             return .init(kind: .hold, text: reason, detail: held)
         }
-        guard mode == .working, let heard else { return nil }
+        if let word {
+            return .init(kind: .word, text: word.text, canBeDismissed: true)
+        }
+        // A stray word that leads to nothing is not worth showing.
+        guard mode == .working, hasActed, let heard else { return nil }
         return .init(kind: .request, text: heard)
     }
 }

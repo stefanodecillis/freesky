@@ -285,6 +285,8 @@ public enum Event: Equatable, Hashable, Sendable {
     case confirmationClosed(id: UInt64)
     case capturing(screen: Bool, microphone: Bool)
     case microphoneLevel(level: Float)
+    /// Something was said, or sounded like it, and has been written down. For the log only.
+    case transcribed(speechMs: UInt32, characters: UInt32, tookMs: UInt32)
     case question(text: String)
     case taskFinished(summary: String, note: String? = nil, answer: String? = nil, usage: Usage)
     case permission(permission: Permission, status: PermissionStatus)
@@ -318,6 +320,9 @@ extension Event: Codable {
         case screen
         case microphone
         case level
+        case speechMs = "speech_ms"
+        case characters
+        case tookMs = "took_ms"
         case usage
         case permission
         case status
@@ -374,6 +379,12 @@ extension Event: Codable {
             )
         case "microphone_level":
             self = .microphoneLevel(level: try container.decode(Float.self, forKey: .level))
+        case "transcribed":
+            self = .transcribed(
+                speechMs: try container.decode(UInt32.self, forKey: .speechMs),
+                characters: try container.decode(UInt32.self, forKey: .characters),
+                tookMs: try container.decode(UInt32.self, forKey: .tookMs)
+            )
         case "question":
             self = .question(text: try container.decode(String.self, forKey: .text))
         case "task_finished":
@@ -464,6 +475,11 @@ extension Event: Codable {
         case .microphoneLevel(let level):
             try container.encode("microphone_level", forKey: .type)
             try container.encode(level, forKey: .level)
+        case .transcribed(let speechMs, let characters, let tookMs):
+            try container.encode("transcribed", forKey: .type)
+            try container.encode(speechMs, forKey: .speechMs)
+            try container.encode(characters, forKey: .characters)
+            try container.encode(tookMs, forKey: .tookMs)
         case .question(let text):
             try container.encode("question", forKey: .type)
             try container.encode(text, forKey: .text)

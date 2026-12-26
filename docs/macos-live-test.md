@@ -69,7 +69,9 @@ Add Calculator under Settings, Privacy (**Choose application...**), hide Calcula
 | Do | Expect |
 |---|---|
 | Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type", its dots move with your voice; it hears you and starts |
-| Type on the keyboard, cough, say nothing | Nothing happens, and it says nothing |
+| Type on the keyboard, cough, say "good night" to somebody else | Nothing appears on the screen |
+| Ask for something with several steps, then say "no, the other one" | It drops what it was doing and goes on with that |
+| Click the microphone button during a task, twice | It is muted, then it listens again. The task goes on. |
 | Close the bar while the microphone is on | It stops listening, and the red icon goes away |
 
 With a voice model, turn on *Speak replies aloud* in Settings, Voice:

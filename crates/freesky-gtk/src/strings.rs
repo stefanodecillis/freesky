@@ -52,7 +52,7 @@ pub fn action_on_hold(summary: &str) -> String {
 pub const ON_HOLD_PAUSED: &str = "Paused while you use the desktop";
 
 pub fn status_human_control_resuming(secs: u32) -> String {
-    format!("You have control for {secs} s")
+    format!("Paused for {secs} s")
 }
 
 pub const BTN_STOP: &str = "Stop";
@@ -65,8 +65,8 @@ pub const BTN_CLOSE_NOTE: &str = "Close note";
 
 pub const A11Y_PANEL_WINDOW: &str = "FreeSky command bar";
 pub const A11Y_INPUT_FIELD: &str = "Instruction input";
-pub const A11Y_MIC_START: &str = "Start voice input";
-pub const A11Y_MIC_STOP: &str = "Stop voice input";
+pub const A11Y_MIC_START: &str = "Turn the microphone on";
+pub const A11Y_MIC_STOP: &str = "Mute the microphone";
 pub const A11Y_SEND: &str = "Send instruction";
 pub const A11Y_STOP: &str = "Stop the running task";
 pub const A11Y_RESUME: &str = "Resume the paused task";

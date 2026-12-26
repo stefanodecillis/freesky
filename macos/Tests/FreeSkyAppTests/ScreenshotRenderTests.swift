@@ -68,16 +68,17 @@ final class ScreenshotRenderTests: XCTestCase {
                     $0.apply(.state(state: .awaitingConfirmation))
                     $0.apply(.capturing(screen: true, microphone: false))
                 }
-                try renderDesktopText(DesktopText(kind: .answer, text: """
+                try renderDesktopText(DesktopText("""
                 Le notizie principali di oggi:
                 - **Neve al Nord**, diverse strade chiuse e treni in ritardo
                 - **Elezioni**, i primi risultati attesi in serata
                 - **Milano**, apre il nuovo museo, gratis per una settimana
                 """), name: "desktop-text-answer.png")
-                try renderDesktopText(
-                    DesktopText(kind: .question, text: "There are two files called \"Report\". Do you want the one from today?"),
-                    name: "desktop-text-question.png"
-                )
+                try renderBar(name: "bar-question.png") {
+                    $0.apply(.state(state: .listening))
+                    $0.apply(.capturing(screen: false, microphone: true))
+                    $0.apply(.question(text: "There are two files called \"Report\". Do you want the one from today?"))
+                }
             }
 
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
@@ -156,7 +157,7 @@ final class ScreenshotRenderTests: XCTestCase {
     private func renderDesktopText(_ content: DesktopText, name: String) throws {
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let (view, size) = DesktopTextController.fitted(content, in: screen.size)
-        let frame = DesktopTextController.frame(size, for: content.kind, in: screen, besides: .topRight)
+        let frame = DesktopTextController.frame(size, in: screen, besides: .topRight)
         let page = HStack(alignment: .top, spacing: 30) {
             ForEach(0..<3, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 10) {

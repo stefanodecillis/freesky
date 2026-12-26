@@ -1,4 +1,4 @@
-//! Answers and questions, written large on the desktop itself: no window around it, only a
+//! Answers, written large on the desktop itself: no window around it, only a
 //! dark haze that keeps the letters readable on whatever is behind them.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -7,11 +7,7 @@ use freesky_api::Rect;
 use gtk4::{cairo, gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use crate::{
-    state::{Canvas, CanvasKind},
-    strings, style,
-    ui::monitor_geometry,
-};
+use crate::{state::Canvas, strings, style, ui::monitor_geometry};
 
 /// The haze needs this much room around the text to fade away.
 const HAZE: i32 = 90;
@@ -164,11 +160,10 @@ impl CanvasView {
         while let Some(child) = self.sheet.first_child() {
             self.sheet.remove(&child);
         }
-        let is_answer = canvas.kind == CanvasKind::Answer;
         let text = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         let blocks = blocks(&canvas.text);
         for (n, block) in blocks.iter().enumerate() {
-            let line = line(block, !is_answer);
+            let line = line(block);
             line.add_css_class(DELAYS[n.min(DELAYS.len() - 1)]);
             text.append(&line);
         }
@@ -180,8 +175,8 @@ impl CanvasView {
         self.sheet.append(&scroller);
 
         // Lines of more than some fifty letters are hard to follow.
-        let width = if is_answer { (screen.w * 0.56).min(1100.0) } else { (screen.w * 0.6).min(1000.0) };
-        let room = screen.h * if is_answer { 0.8 } else { 0.4 };
+        let width = (screen.w * 0.56).min(1100.0);
+        let room = screen.h * 0.8;
         let mut wide = width;
         let mut size = SIZES[SIZES.len() - 1].0;
         for (name, letters) in SIZES {
@@ -199,11 +194,9 @@ impl CanvasView {
 
         if self.layer_shell {
             self.window.set_monitor(monitor.as_ref());
-            // An answer hangs at the left like on a wall, a question runs below like a subtitle.
-            self.window.set_anchor(Edge::Left, is_answer);
-            self.window.set_margin(Edge::Left, if is_answer { (screen.w * 0.05) as i32 - HAZE } else { 0 });
-            self.window.set_anchor(Edge::Bottom, !is_answer);
-            self.window.set_margin(Edge::Bottom, if is_answer { 0 } else { (screen.h * 0.09) as i32 - HAZE });
+            // It hangs at the left like on a wall.
+            self.window.set_anchor(Edge::Left, true);
+            self.window.set_margin(Edge::Left, (screen.w * 0.05) as i32 - HAZE);
         }
         // Without this it keeps the size of what was there before.
         self.window.set_default_size(-1, -1);
@@ -217,12 +210,7 @@ impl CanvasView {
         let screen = monitor_geometry(self.monitor.borrow().as_ref()?);
         let haze = f64::from(HAZE);
         let (width, height) = (f64::from(self.window.width()), f64::from(self.window.height()));
-        let is_answer = self.shown.borrow().as_ref().is_some_and(|canvas| canvas.kind == CanvasKind::Answer);
-        let (x, y) = if is_answer {
-            (screen.w * 0.05 - haze, (screen.h - height) / 2.0)
-        } else {
-            ((screen.w - width) / 2.0, screen.h * 0.91 + haze - height)
-        };
+        let (x, y) = (screen.w * 0.05 - haze, (screen.h - height) / 2.0);
         let text = (width - 2.0 * haze, height - 2.0 * haze);
         (text.0 > 0.0 && text.1 > 0.0).then(|| Rect::new(screen.x + x + haze, screen.y + y + haze, text.0, text.1))
     }
@@ -337,12 +325,11 @@ fn draw_haze(context: &cairo::Context, width: i32, height: i32) {
     }
 }
 
-fn line(block: &Block, centred: bool) -> gtk4::Widget {
+fn line(block: &Block) -> gtk4::Widget {
     let label = |text: &str| {
         let label = gtk4::Label::new(None);
         label.set_markup(&bold(text));
-        label.set_xalign(if centred { 0.5 } else { 0.0 });
-        label.set_justify(if centred { gtk4::Justification::Center } else { gtk4::Justification::Left });
+        label.set_xalign(0.0);
         label.set_wrap(true);
         label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         label.set_hexpand(true);

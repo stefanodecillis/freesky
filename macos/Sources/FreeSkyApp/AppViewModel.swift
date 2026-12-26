@@ -84,6 +84,14 @@ public struct PendingConfirmation: Equatable, Sendable {
     }
 }
 
+/// What the agent has to say without having been asked. It must not cover what the owner is looking at,
+/// so it stands in the label below the bar.
+public struct AgentWord: Equatable, Sendable {
+    /// It waits for the answer. Anything else goes by itself.
+    public let isQuestion: Bool
+    public let text: String
+}
+
 public struct ProviderTestState: Equatable, Sendable {
     public let provider: String
     public let model: String
@@ -156,6 +164,10 @@ public final class AppViewModel {
     public var visibleOverlays: [OverlayItem] { isPanelVisible ? overlays : [] }
     /// To show it again after it was closed.
     public private(set) var lastAnswer: String?
+    public private(set) var word: AgentWord?
+    private var wordTask: Task<Void, Never>?
+    /// The present task has led to something.
+    public private(set) var hasActed = false
     /// What the owner has said, for the label below the bar: they see that it was understood.
     public private(set) var heard: String?
     private var heardTask: Task<Void, Never>?
@@ -163,7 +175,7 @@ public final class AppViewModel {
     private var typed: String?
     private var desktopTextTask: Task<Void, Never>?
     /// For the tests, which have no time to read.
-    var readingTime: (DesktopText) -> TimeInterval? = \.lasts
+    var hurry: Double = 1
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
     public var agentCursor: Point? {
@@ -334,6 +346,9 @@ public final class AppViewModel {
             }
             if newState == .executing {
                 dismissDesktopText()
+                dismissWord()
+            } else if !isTaskRunning {
+                hasActed = false
             }
             if newState == .idle {
                 currentAction = nil
@@ -373,6 +388,7 @@ public final class AppViewModel {
             }
 
         case .actionStarted(let id, let action, let summary):
+            hasActed = true
             currentAction = ActiveAction(id: id, action: action, summary: summary)
             lastActionOutcome = nil
 
@@ -413,16 +429,19 @@ public final class AppViewModel {
             microphoneLevel = max(0, min(1, level))
 
         case .question(let text):
-            write(DesktopText(kind: .question, text: text))
+            dismissWord()
+            word = AgentWord(isQuestion: true, text: text)
 
         case .taskFinished(let summary, let note, let answer, let usage):
             lastTaskSummary = summary
             let isSomething = { (text: String) in !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if let answer, isSomething(answer) {
                 lastAnswer = answer
-                write(DesktopText(kind: .answer, text: answer))
+                write(DesktopText(answer))
             } else if let note, isSomething(note) {
-                write(DesktopText(kind: .notice, text: note))
+                dismissWord()
+                word = AgentWord(isQuestion: false, text: note)
+                wordTask = after(DesktopText.readingTime(note, notice: 8)) { $0.word = nil }
             }
             lastUsage = usage
             currentAction = nil
@@ -473,8 +492,12 @@ public final class AppViewModel {
                 latencyMs: error == nil ? latencyMs : nil
             )
 
+        case .transcribed:
+            break
+
         case .sessionForgotten:
             dismissDesktopText()
+            dismissWord()
             lastAnswer = nil
             messages = []
 
@@ -506,6 +529,8 @@ public final class AppViewModel {
 
     public func minimisePanel() {
         isPanelVisible = false
+        // Whoever puts FreeSky away has read it.
+        if word?.isQuestion == false { dismissWord() }
         // Nobody expects something they have closed to go on listening. A task that runs may
         // finish, but it does so without the microphone, and the session ends with it.
         if isTaskRunning {
@@ -607,17 +632,28 @@ public final class AppViewModel {
     public func showLastAnswer() {
         guard let lastAnswer else { return }
         if !isPanelVisible { showPanel() }
-        write(DesktopText(kind: .answer, text: lastAnswer))
+        write(DesktopText(lastAnswer))
     }
 
     /// Whoever has the pointer on it is still reading.
     public func hoverDesktopText(_ isInside: Bool) {
         desktopTextTask?.cancel()
-        guard !isInside, let desktopText, let lasts = readingTime(desktopText) else { return }
-        desktopTextTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(lasts))
-            guard !Task.isCancelled else { return }
-            self?.desktopText = nil
+        guard !isInside, let desktopText else { return }
+        desktopTextTask = after(desktopText.lasts) { $0.desktopText = nil }
+    }
+
+    public func dismissWord() {
+        wordTask?.cancel()
+        word = nil
+    }
+
+    private func after(
+        _ seconds: TimeInterval, _ then: @escaping @MainActor (AppViewModel) -> Void
+    ) -> Task<Void, Never> {
+        Task { [weak self, hurry] in
+            try? await Task.sleep(for: .seconds(seconds / hurry))
+            guard !Task.isCancelled, let self else { return }
+            then(self)
         }
     }
 
@@ -633,18 +669,15 @@ public final class AppViewModel {
         heard = text.isEmpty ? nil : text
         guard !text.isEmpty else { return }
         // As long as it takes to notice and read it.
-        let lasts = min(12, max(4, 2.5 + 0.055 * Double(text.count)))
-        heardTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(lasts))
-            guard !Task.isCancelled else { return }
-            self?.heard = nil
-        }
+        heardTask = after(min(12, max(4, 2.5 + 0.055 * Double(text.count)))) { $0.heard = nil }
     }
 
     /// Escape in the panel: what is written on the desktop goes first, then the panel.
     public func escape() {
         if visibleDesktopText != nil {
             dismissDesktopText()
+        } else if word != nil {
+            dismissWord()
         } else if canEscapeMinimise() {
             minimisePanel()
         }

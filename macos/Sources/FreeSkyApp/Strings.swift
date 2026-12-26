@@ -16,7 +16,7 @@ public enum Strings {
         }
         public static func paused(seconds: Int?) -> String {
             guard let seconds, seconds > 0 else { return "You have control" }
-            return "You have control for \(seconds) s"
+            return "Paused for \(seconds) s"
         }
         public static func onHold(_ summary: String) -> String { "On hold: \(summary)" }
         public static let tookOverWithPointer = "You used the mouse where FreeSky is working"
@@ -30,8 +30,8 @@ public enum Strings {
         public static let pause = "Pause"
         public static let minimise = "Minimise"
         public static let send = "Send"
-        public static let microphoneOn = "Turn microphone off"
-        public static let microphoneOff = "Turn microphone on"
+        public static let mute = "Mute microphone"
+        public static let unmute = "Turn microphone on"
         public static let showLastAnswer = "Show Last Answer"
         public static let position = "Position"
         public static let left = "Left"
@@ -258,7 +258,7 @@ public enum Strings {
             public static let shiftEnterNewline = "Shift + Return"
             public static let shiftEnterNewlineDesc = "Insert a new line"
             public static let escMinimise = "Escape"
-            public static let escMinimiseDesc = "Minimise panel when idle"
+            public static let escMinimiseDesc = "Take away an answer, then minimise the panel when idle"
             public static let cmdDToggle = "Command + D"
             public static let cmdDToggleDesc = "Switch between voice and typing"
         }

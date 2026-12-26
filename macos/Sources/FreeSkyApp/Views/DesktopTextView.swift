@@ -38,14 +38,12 @@ public struct DesktopTextView: View {
         self.onClose = onClose
     }
 
-    private var isAnswer: Bool { content.kind == .answer }
-
     public var body: some View {
         Group {
             if let scrollHeight {
                 ScrollView {
                     lines
-                        .frame(maxWidth: .infinity, alignment: isAnswer ? .leading : .center)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, Self.scrollFade)
                 }
                 .frame(height: scrollHeight)
@@ -83,7 +81,7 @@ public struct DesktopTextView: View {
     }
 
     private var lines: some View {
-        VStack(alignment: isAnswer ? .leading : .center, spacing: size * 0.5) {
+        VStack(alignment: .leading, spacing: size * 0.5) {
             ForEach(Array(content.blocks.enumerated()), id: \.offset) { index, block in
                 line(block)
                     .opacity(isWritten || reduceMotion || isStaticPreviewRender ? 1 : 0)
@@ -91,7 +89,7 @@ public struct DesktopTextView: View {
             }
         }
         .foregroundStyle(Color.white)
-        .multilineTextAlignment(isAnswer ? .leading : .center)
+        .multilineTextAlignment(.leading)
         .accessibilityElement(children: .combine)
     }
 

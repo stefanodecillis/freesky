@@ -17,8 +17,8 @@ private final class DesktopTextPanel: NSPanel {
     }
 }
 
-/// Writes on the desktop: an answer at the side, a question below like a subtitle. It takes the
-/// keyboard only when it is clicked, so it can appear while the owner types.
+/// Writes answers on the desktop, at the side. It takes the keyboard only when it is clicked, so it can
+/// appear while the owner types.
 @MainActor
 public final class DesktopTextController {
     private let viewModel: AppViewModel
@@ -62,7 +62,7 @@ public final class DesktopTextController {
         }
         panel.contentView = Self.host(view)
         panel.setFrame(
-            Self.frame(size, for: content.kind, in: visible, besides: viewModel.panelCorner), display: true
+            Self.frame(size, in: visible, besides: viewModel.panelCorner), display: true
         )
         panel.alphaValue = fades ? 0 : 1
         panel.orderFrontRegardless()
@@ -96,10 +96,9 @@ public final class DesktopTextController {
         onHover: @escaping (Bool) -> Void = { _ in },
         onClose: @escaping () -> Void = {}
     ) -> (DesktopTextView, NSSize) {
-        let isAnswer = content.kind == .answer
         // Lines of more than some fifty letters are hard to follow.
-        let width = isAnswer ? min(screen.width * 0.56, 1100) : min(screen.width * 0.6, 1000)
-        let room = screen.height * (isAnswer ? 0.8 : 0.4)
+        let width = min(screen.width * 0.56, 1100)
+        let room = screen.height * 0.8
         let outside = 2 * DesktopTextView.haze
         func needed(_ view: DesktopTextView) -> NSSize {
             let limit = NSSize(width: width + outside, height: .greatestFiniteMagnitude)
@@ -123,18 +122,8 @@ public final class DesktopTextController {
         return (view, needed(view))
     }
 
-    static func frame(
-        _ size: NSSize, for kind: DesktopText.Kind, in visible: NSRect, besides corner: TopCorner
-    ) -> NSRect {
+    static func frame(_ size: NSSize, in visible: NSRect, besides corner: TopCorner) -> NSRect {
         let haze = DesktopTextView.haze
-        guard kind == .answer else {
-            return NSRect(
-                x: (visible.midX - size.width / 2).rounded(),
-                y: (visible.minY + visible.height * 0.07 - haze).rounded(),
-                width: size.width,
-                height: size.height
-            )
-        }
         let margin = visible.width * 0.05
         let x = corner == .topLeft ? visible.maxX - margin + haze - size.width : visible.minX + margin - haze
         return NSRect(

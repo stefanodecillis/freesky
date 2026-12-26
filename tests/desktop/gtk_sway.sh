@@ -146,7 +146,7 @@ echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared ove
 
 # 7. Takeover state ("You have control" + "On hold: open Files" + Resume and Stop).
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-$ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
 python3 - <<'PY'
 import json, subprocess
@@ -157,7 +157,7 @@ for button in ["Resume the paused task", "Stop the running task"]:
 PY
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
-echo "[PASS] Sway: takeover shows 'You have control' + 'On hold: open Files' + Resume + Stop"
+echo "[PASS] Sway: takeover shows 'Paused for' + 'On hold: open Files' + Resume + Stop"
 
 # 8. Confirmation card: neutral category line, 400ms guard, default Don't allow.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
@@ -246,7 +246,7 @@ capture_theme() {
 
   if [[ "$mode" == "light" ]]; then
     "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-    $ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
+    $ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
     $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
     sleep 0.15
     grim "$SHOTS/sway_light_takeover.png"
@@ -293,7 +293,7 @@ $ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-$ATSPI wait-text --window "FreeSky command bar" --text "You have control" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "On hold: open Files" --timeout 5
 sleep 0.15
 grim "$SHOTS/sway_light_scale150_takeover.png"

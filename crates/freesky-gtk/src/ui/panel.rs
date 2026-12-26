@@ -40,31 +40,27 @@ pub struct PanelCallbacks {
     pub on_geometry_changed: Box<dyn Fn()>,
 }
 
-/// What the round button at the right does now.
+/// What the round button at the right does now. The microphone has a button of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Main {
-    StartMic,
-    StopMic,
     Send,
     Stop,
     Resume,
 }
 
 impl Main {
-    fn of(mode: BarMode, has_text: bool) -> Self {
+    fn of(mode: BarMode, has_text: bool) -> Option<Self> {
         match mode {
-            _ if has_text => Self::Send,
-            BarMode::Idle => Self::StartMic,
-            BarMode::Listening => Self::StopMic,
-            BarMode::Working | BarMode::Asking => Self::Stop,
-            BarMode::Paused => Self::Resume,
+            _ if has_text => Some(Self::Send),
+            BarMode::Idle | BarMode::Listening => None,
+            BarMode::Working | BarMode::Asking => Some(Self::Stop),
+            BarMode::Paused => Some(Self::Resume),
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
-            Self::StartMic => "audio-input-microphone-symbolic",
-            Self::StopMic | Self::Stop => "media-playback-stop-symbolic",
+            Self::Stop => "media-playback-stop-symbolic",
             Self::Send => "go-up-symbolic",
             Self::Resume => "media-playback-start-symbolic",
         }
@@ -72,8 +68,6 @@ impl Main {
 
     fn label(self) -> &'static str {
         match self {
-            Self::StartMic => strings::A11Y_MIC_START,
-            Self::StopMic => strings::A11Y_MIC_STOP,
             Self::Send => strings::A11Y_SEND,
             Self::Stop => strings::A11Y_STOP,
             Self::Resume => strings::A11Y_RESUME,
@@ -81,7 +75,9 @@ impl Main {
     }
 }
 
-const ALL: [Main; 5] = [Main::StartMic, Main::StopMic, Main::Send, Main::Stop, Main::Resume];
+const ALL: [Main; 3] = [Main::Send, Main::Stop, Main::Resume];
+const MIC_ON: &str = "microphone-sensitivity-high-symbolic";
+const MIC_OFF: &str = "microphone-sensitivity-muted-symbolic";
 
 pub struct PanelWindow {
     window: gtk4::ApplicationWindow,
@@ -97,9 +93,12 @@ pub struct PanelWindow {
     hint: gtk4::Label,
     dots: Dots,
     stop: gtk4::Button,
+    /// Mutes and unmutes, whatever else is going on.
+    mic: gtk4::Button,
+    listening: Rc<Cell<bool>>,
     main: gtk4::Button,
     icons: gtk4::Stack,
-    action: Rc<Cell<Main>>,
+    action: Rc<Cell<Option<Main>>>,
     corner: gtk4::Button,
     caption: gtk4::Revealer,
     caption_box: gtk4::Box,
@@ -121,7 +120,8 @@ impl PanelWindow {
         let escape_can_minimise = Rc::new(Cell::new(true));
         let last_policy = Rc::new(Cell::new(PanelKeyboardPolicy::OnDemand));
         let mode = Rc::new(Cell::new(BarMode::Idle));
-        let action = Rc::new(Cell::new(Main::StartMic));
+        let action = Rc::new(Cell::new(None));
+        let listening = Rc::new(Cell::new(false));
 
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
@@ -203,6 +203,15 @@ impl PanelWindow {
         });
         pill.append(&stop);
 
+        let mic = gtk4::Button::from_icon_name(MIC_OFF);
+        mic.add_css_class("bar-button");
+        mic.set_valign(gtk4::Align::Center);
+        mic.connect_clicked({
+            let (cb, listening) = (callbacks.clone(), listening.clone());
+            move |_| (cb.on_toggle_mic)(!listening.get())
+        });
+        pill.append(&mic);
+
         let icons = gtk4::Stack::builder()
             .transition_type(gtk4::StackTransitionType::Crossfade)
             .transition_duration(140)
@@ -212,14 +221,15 @@ impl PanelWindow {
         }
         let main = gtk4::Button::builder().child(&icons).valign(gtk4::Align::Center).build();
         main.add_css_class("bar-button");
+        main.add_css_class("filled");
+        main.set_visible(false);
         main.connect_clicked({
             let (cb, action, text_view) = (callbacks.clone(), action.clone(), text_view.clone());
             move |_| match action.get() {
-                Main::StartMic => (cb.on_toggle_mic)(true),
-                Main::StopMic => (cb.on_toggle_mic)(false),
-                Main::Send => submit(&text_view, &cb),
-                Main::Stop => (cb.on_stop)(),
-                Main::Resume => (cb.on_resume)(),
+                Some(Main::Send) => submit(&text_view, &cb),
+                Some(Main::Stop) => (cb.on_stop)(),
+                Some(Main::Resume) => (cb.on_resume)(),
+                None => {}
             }
         });
         pill.append(&main);
@@ -329,6 +339,8 @@ impl PanelWindow {
             hint,
             dots,
             stop,
+            mic,
+            listening,
             main,
             icons,
             action,
@@ -382,7 +394,8 @@ impl PanelWindow {
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed({
-            let (cb, escapes, mode) = (self.callbacks.clone(), self.escape_can_minimise.clone(), self.mode.clone());
+            let (cb, escapes) = (self.callbacks.clone(), self.escape_can_minimise.clone());
+            let listening = self.listening.clone();
             move |_, key, _, modifiers| {
                 if key == gdk::Key::Escape && escapes.get() {
                     (cb.on_escape)();
@@ -390,7 +403,7 @@ impl PanelWindow {
                 }
                 let is_d = matches!(key, gdk::Key::d | gdk::Key::D);
                 if is_d && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
-                    (cb.on_toggle_mic)(mode.get() != BarMode::Listening);
+                    (cb.on_toggle_mic)(!listening.get());
                     return glib::Propagation::Stop;
                 }
                 glib::Propagation::Proceed
@@ -543,6 +556,12 @@ impl PanelWindow {
         self.live_dot.set_tooltip_text(Some(recorded));
         self.live_dot.update_property(&[gtk4::accessible::Property::Label(recorded)]);
         self.stop.set_visible(bar.mode == BarMode::Paused);
+        self.listening.set(state.capturing_mic);
+        self.mic.set_icon_name(if state.capturing_mic { MIC_ON } else { MIC_OFF });
+        set_class(&self.mic, "muted", !state.capturing_mic);
+        let what_it_does = if state.capturing_mic { strings::A11Y_MIC_STOP } else { strings::A11Y_MIC_START };
+        self.mic.set_tooltip_text(Some(what_it_does));
+        self.mic.update_property(&[gtk4::accessible::Property::Label(what_it_does)]);
         self.show_answer.set_enabled(state.last_answer.is_some());
 
         if let Some(caption) = &bar.caption {
@@ -551,10 +570,10 @@ impl PanelWindow {
             self.caption_detail.set_visible(caption.detail.is_some());
             // One line is enough to see that it was understood.
             let is_request = caption.kind == CaptionKind::Request;
-            self.caption_text.set_lines(if is_request { 1 } else { 5 });
+            self.caption_text.set_lines(if is_request { 1 } else { 8 });
             set_class(&self.caption_box, "request", is_request);
             set_class(&self.caption_box, "problem", caption.kind == CaptionKind::Problem);
-            self.caption_close.set_visible(state.problem.is_some());
+            self.caption_close.set_visible(matches!(caption.kind, CaptionKind::Problem | CaptionKind::Word));
         }
         self.caption.set_reveal_child(bar.caption.is_some() && self.open.get());
 
@@ -580,8 +599,11 @@ impl PanelWindow {
     fn show_action(&self, has_text: bool) {
         let action = Main::of(self.mode.get(), has_text);
         self.action.set(action);
+        // Alone at the end of the pill, the microphone is what the bar is about.
+        set_class(&self.mic, "filled", action.is_none() && self.listening.get());
+        self.main.set_visible(action.is_some());
+        let Some(action) = action else { return };
         self.icons.set_visible_child_name(action.label());
-        set_class(&self.main, "filled", action != Main::StartMic);
         self.main.set_tooltip_text(Some(action.label()));
         self.main.update_property(&[gtk4::accessible::Property::Label(action.label())]);
     }
@@ -653,11 +675,11 @@ mod tests {
 
     #[test]
     fn a_running_task_can_always_be_stopped_with_the_round_button() {
-        assert_eq!(Main::of(BarMode::Working, false), Main::Stop);
-        assert_eq!(Main::of(BarMode::Asking, false), Main::Stop);
+        assert_eq!(Main::of(BarMode::Working, false), Some(Main::Stop));
+        assert_eq!(Main::of(BarMode::Asking, false), Some(Main::Stop));
         // Beside this one there is a button of its own for stopping.
-        assert_eq!(Main::of(BarMode::Paused, false), Main::Resume);
-        assert_eq!(Main::of(BarMode::Listening, false), Main::StopMic);
-        assert_eq!(Main::of(BarMode::Working, true), Main::Send, "a correction");
+        assert_eq!(Main::of(BarMode::Paused, false), Some(Main::Resume));
+        assert_eq!(Main::of(BarMode::Listening, false), None, "only the microphone");
+        assert_eq!(Main::of(BarMode::Working, true), Some(Main::Send), "a correction");
     }
 }

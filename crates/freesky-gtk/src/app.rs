@@ -354,7 +354,7 @@ fn init_runtime(
                     let state = state.clone();
                     let render = render.clone();
                     Box::new(move || {
-                        state.borrow_mut().dismiss_problem();
+                        state.borrow_mut().dismiss_caption();
                         render();
                     })
                 },
