@@ -15,8 +15,8 @@ final class BarPresentation {
 /// The bar: one dark pill to type or speak to, with a small label below it when there is something to
 /// say. While the agent works it is only a small sign with a button that stops, until somebody comes to it.
 struct FloatingPanelView: View {
-    static let pillWidth: CGFloat = 300
-    static let pillHeight: CGFloat = 40
+    nonisolated static let pillWidth: CGFloat = 300
+    nonisolated static let pillHeight: CGFloat = 40
 
     private struct Measures: Equatable {
         let width, height, button: CGFloat
