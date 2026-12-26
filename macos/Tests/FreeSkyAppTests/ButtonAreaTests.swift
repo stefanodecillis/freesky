@@ -15,6 +15,7 @@ final class ButtonAreaTests: XCTestCase {
             Text("OK").frame(width: size.width, height: size.height)
         }
         .buttonStyle(.area))
+        defer { window.orderOut(nil) }
 
         for place in [CGPoint(x: 3, y: 3), CGPoint(x: 197, y: 37), CGPoint(x: 40, y: 20), CGPoint(x: 100, y: 20)] {
             Self.click(at: place, in: window)
@@ -45,6 +46,8 @@ final class ButtonAreaTests: XCTestCase {
         let hosting = FirstClickHostingView(rootView: view.frame(width: size.width, height: size.height))
         hosting.frame = CGRect(origin: .zero, size: size)
         window.contentView = hosting
+        // A button in a window that is not shown does not react at all.
+        window.orderFrontRegardless()
         hosting.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         return window

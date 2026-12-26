@@ -187,7 +187,7 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 
     /// The window under a point and its owner, not counting FreeSky's click-through windows. Judging,
     /// clicking and noticing the owner all ask this, so that they never mean different windows.
-    static func owner(at point: Point, ignoring ignored: Set<UInt32>) -> (windowID: UInt32, pid: Int32)? {
+    public static func owner(at point: Point, ignoring ignored: Set<UInt32>) -> (windowID: UInt32, pid: Int32)? {
         let place = CGPoint(x: point.x, y: point.y)
         guard let hit = WindowServer.shared?.window(at: place) else { return nil }
         guard ignored.contains(hit.id) else { return (hit.id, hit.pid) }

@@ -171,7 +171,7 @@ final class AppViewModelTests: XCTestCase {
         vm.hurry = 100
         vm.apply(.question(text: "Which one?"))
         XCTAssertNil(vm.desktopText)
-        XCTAssertEqual(vm.bar.caption, .init(kind: .word, text: "Which one?", canBeDismissed: true))
+        XCTAssertEqual(vm.bar.caption, .init(kind: .word, text: "Which one?"))
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNotNil(vm.word, "It waits for the answer")
         vm.apply(.state(state: .executing))
@@ -318,9 +318,6 @@ final class AppViewModelTests: XCTestCase {
             Strings.Bar.working("opening Finder"),
             Strings.Bar.paused(seconds: nil),
             Strings.Bar.paused(seconds: 3),
-            Strings.Bar.tookOverWithPointer,
-            Strings.Bar.tookOverWithKeyboard,
-            Strings.Bar.onHold("clicking Send"),
             Strings.Panel.inputLabel,
             Strings.Panel.stop,
             Strings.Panel.resume,
