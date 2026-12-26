@@ -77,6 +77,10 @@ async fn main() {
                     say(json!({"asks": message, "risk": risk, "approved": approve}));
                     core.send(Command::Answer { id, approve });
                 }
+                Event::Question { text } => say(json!({"question": text})),
+                Event::Transcribed { speech_ms, characters, took_ms } => {
+                    say(json!({"written_ms": took_ms, "speech_ms": speech_ms, "characters": characters}));
+                }
                 Event::Problem { message, hint } => say(json!({"problem": message, "hint": hint})),
                 Event::TaskFinished { summary, note, answer, usage } => {
                     say(json!({"finished": summary, "note": note, "answer": answer, "usage": usage}));

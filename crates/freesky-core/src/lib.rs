@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -134,6 +134,8 @@ struct Shared {
     trouble: Mutex<Option<Trouble>>,
     config: RwLock<Arc<Config>>,
     overlays: Mutex<Vec<OverlayItem>>,
+    /// A task is under way, so whatever is said now is about that.
+    working: AtomicBool,
     ids: AtomicU64,
     /// Weak, so that the core ends with its last handle and not with its own tasks.
     inbox: mpsc::WeakUnboundedSender<Msg>,
@@ -167,6 +169,7 @@ impl Shared {
             config: RwLock::new(Arc::new(config)),
             overlays: Mutex::default(),
             ids: AtomicU64::new(1),
+            working: AtomicBool::new(false),
             inbox,
         }
     }

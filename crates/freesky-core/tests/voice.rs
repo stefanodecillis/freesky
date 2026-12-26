@@ -9,6 +9,7 @@ use freesky_api::{
     Command, Config, Event, SessionState,
     config::ModelRef,
     model::{LiveEvent, LiveInput, ModelError, ToolCall},
+    platform::HumanActivity,
     protocol::Speaker,
 };
 use serde_json::{Value, json};
@@ -179,22 +180,88 @@ async fn a_step_is_approved_by_voice_once_the_user_has_answered() {
 /// While the voice model is used up, its stand-in understands a plain yes.
 #[tokio::test(start_paused = true)]
 async fn a_plain_yes_is_an_approval_only_if_replies_are_spoken() {
-    for (aloud, clicks) in [(true, 1), (false, 0)] {
+    for (aloud, answer, clicks) in [(true, "sì", 1), (false, "sì", 0), (false, "no", 0)] {
         let mut config = speech_config(false);
         config.voice.replies_aloud = aloud;
         let mut rig = Rig::with(config, [vec![buy()], vec![finish()]]);
-        rig.models.transcripts.lock().unwrap().extend(["look at the shoes", "che belle", "sì"]);
+        rig.models.transcripts.lock().unwrap().extend(["look at the shoes", answer]);
         rig.core.send(Command::Activate);
         rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
         speak(&rig).await;
         rig.state(SessionState::AwaitingConfirmation).await;
         speak(&rig).await;
-        sleep(Duration::from_secs(1)).await;
-        assert_eq!(rig.desktop.clicks().len(), 0);
-        speak(&rig).await;
         sleep(Duration::from_secs(5)).await;
-        assert_eq!(rig.desktop.clicks().len(), clicks, "aloud: {aloud}");
+        assert_eq!(rig.desktop.clicks().len(), clicks, "{answer}, aloud: {aloud}");
+        while let Ok(event) = rig.events.try_recv() {
+            rig.seen.push(event);
+        }
+        let closed = rig.seen.iter().any(|e| matches!(e, Event::ConfirmationClosed { .. }));
+        assert_eq!(closed, aloud || answer == "no", "{answer}, aloud: {aloud}");
     }
+}
+
+/// "No, the other one": the agent drops what it was about to do and goes on with that.
+#[tokio::test(start_paused = true)]
+async fn what_is_said_during_a_task_steers_it() {
+    for while_asking in [false, true] {
+        let first = if while_asking { vec![buy()] } else { vec![Say::Pause(60_000), click(1, 1)] };
+        let mut rig = Rig::with(speech_config(false), [first, vec![finish()]]);
+        rig.models.transcripts.lock().unwrap().extend(["open the mail", "no, the calendar", "", "close it"]);
+        rig.core.send(Command::Activate);
+        rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+        speak(&rig).await;
+        rig.state(if while_asking { SessionState::AwaitingConfirmation } else { SessionState::Executing }).await;
+        rig.eventually("a request", |r| r.requests() == 1).await;
+        speak(&rig).await;
+        rig.until("the words", instruction("no, the calendar")).await;
+        rig.finished().await;
+        assert_eq!((rig.requests(), rig.desktop.clicks().len()), (2, 0));
+        let told = rig.told();
+        assert!(told.contains("open the mail") && told.contains("The user says: no, the calendar"), "{told}");
+        assert!(told.contains("while you were working"), "{told}");
+        // It went on listening all the time, and now it is about a new task again.
+        speak(&rig).await;
+        speak(&rig).await;
+        rig.until("the words", instruction("close it")).await;
+        rig.finished().await;
+        assert_eq!(rig.told().matches("while you were working").count(), 1);
+        assert!(rig.told().contains("Do not ask what was meant"), "it may have been a noise");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_said_after_a_question_is_its_answer() {
+    let ask = Say::Call("ask_user", json!({"question": "Which one?"}));
+    let mut rig = Rig::with(speech_config(false), [vec![ask], vec![finish()]]);
+    rig.models.transcripts.lock().unwrap().extend(["open the report", "that of today"]);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    speak(&rig).await;
+    rig.until("the question", |e| matches!(e, Event::Question { .. }).then_some(())).await;
+    speak(&rig).await;
+    rig.finished().await;
+    assert!(rig.told().contains("after your question") && rig.told().contains("that of today"));
+}
+
+/// The hand on the mouse comes first.
+#[tokio::test(start_paused = true)]
+async fn what_is_said_while_the_user_has_control_counts_when_it_goes_on() {
+    let mut rig = Rig::with(speech_config(false), [vec![Say::Hang], vec![finish()]]);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "I open it, you write"]);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    speak(&rig).await;
+    rig.eventually("a request", |r| r.requests() == 1).await;
+    sleep(Duration::from_secs(1)).await;
+    rig.desktop.human.send(HumanActivity::Pointer).unwrap();
+    rig.state(SessionState::HumanControl).await;
+    for _ in 0..3 {
+        rig.desktop.human.send(HumanActivity::Pointer).unwrap();
+        sleep(Duration::from_millis(100)).await;
+    }
+    speak(&rig).await;
+    rig.finished().await;
+    assert!(rig.told().contains("I open it, you write") && rig.requests() == 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -488,7 +555,7 @@ async fn a_limit_reached_in_the_middle_of_a_conversation_does_not_end_it() {
 #[tokio::test(start_paused = true)]
 async fn without_a_live_model_speech_becomes_an_instruction() {
     let mut rig = Rig::with(speech_config(false), [vec![Say::Hang]]);
-    rig.models.transcripts.lock().unwrap().extend(["open the mail", "what a day", "basta"]);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "basta"]);
     rig.core.send(Command::Activate);
     rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
     speak(&rig).await;
@@ -498,10 +565,6 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     })
     .await;
     rig.state(SessionState::Executing).await;
-    // Whatever is said in the room from now on is not another instruction, except for a stop.
-    speak(&rig).await;
-    sleep(Duration::from_secs(1)).await;
-    assert!(rig.models.transcripts.lock().unwrap().len() == 1 && rig.requests() == 1);
     speak(&rig).await;
     rig.state(SessionState::Idle).await;
     rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;

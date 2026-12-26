@@ -5,7 +5,10 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
     time::Duration,
 };
@@ -31,6 +34,9 @@ use crate::{Shared, in_words, safety::fold, session::Msg, store::Trouble, troubl
 const TRANSCRIBE_RATE: u32 = 16_000;
 /// How long a voice model without credit is left alone, if a transcriber can stand in for it.
 const NO_CREDIT_REST: Duration = Duration::from_secs(600);
+/// People stop to think in the middle of a sentence. "Open the browser ... and tell me the news" is one.
+const PAUSE: Duration = Duration::from_millis(2000);
+const PAUSE_DURING_TASK: Duration = Duration::from_millis(1000);
 const LEVEL_EVERY: Duration = Duration::from_millis(80);
 const PROGRESS_EVERY: Duration = Duration::from_secs(4);
 const FIRST_BACKOFF: Duration = Duration::from_millis(500);
@@ -377,14 +383,16 @@ impl Task {
         // Beside the microphone, so that nothing said during a request is lost.
         let listen = async {
             let mut detector = SpeechDetector::new(rate);
-            waiting.iter().filter_map(|sound| detector.feed(sound)).for_each(&said_now);
+            // A word to the agent while it works should reach it before it has gone much further.
+            let pause = || if self.shared.working.load(Relaxed) { PAUSE_DURING_TASK } else { PAUSE };
+            waiting.iter().filter_map(|sound| detector.feed(sound, PAUSE)).for_each(&said_now);
             loop {
                 tokio::select! {
                     // This side has no voice of its own.
                     Some(_) = notes.recv() => {}
                     Some(sound) = receiver.recv() => {
                         let sound = sound?;
-                        let speech = if sound.is_empty() { detector.finish() } else { detector.feed(&sound) };
+                        let speech = if sound.is_empty() { detector.finish() } else { detector.feed(&sound, pause()) };
                         speech.into_iter().for_each(&said_now);
                         talking.store(detector.is_speech(), SeqCst);
                     }
@@ -399,7 +407,14 @@ impl Task {
                 if said.is_empty() {
                     first = Some(begun);
                 }
-                match transcriber.transcribe(rate, speech, self.cancel.child_token()).await {
+                let (asked_at, speech_ms) = (Instant::now(), (speech.len() as u64 * 1000 / u64::from(rate)) as u32);
+                let written = transcriber.transcribe(rate, speech, self.cancel.child_token()).await;
+                if let Ok(text) = &written {
+                    let (characters, took_ms) =
+                        (text.trim().chars().count() as u32, asked_at.elapsed().as_millis() as u32);
+                    self.shared.events.emit(Event::Transcribed { speech_ms, characters, took_ms });
+                }
+                match written {
                     Ok(text) if means_stop(&text) => {
                         said.clear();
                         self.shared.emergency_stop();
@@ -700,10 +715,10 @@ impl SpeechDetector {
         Self { rate: rate as usize, noise: 0.004, heard: vec![], speaking: false, unbroken: 0, longest: 0, silent: 0 }
     }
 
-    fn feed(&mut self, chunk: &[i16]) -> Option<Vec<i16>> {
+    /// `pause`: so much silence ends an utterance.
+    fn feed(&mut self, chunk: &[i16], pause: Duration) -> Option<Vec<i16>> {
         let ms = |ms: usize| self.rate * ms / 1000;
-        // People stop to think in the middle of a sentence. "Open the browser ... and tell me the news" is one.
-        let (lead, pause, longest) = (ms(300), ms(2000), ms(60_000));
+        let (lead, pause, longest) = (ms(300), ms(pause.as_millis() as usize), ms(60_000));
         let level = loudness(chunk);
         let loud = level > (self.noise * 3.0).max(Self::LEAST_LEVEL);
         if !loud {
@@ -976,7 +991,7 @@ mod tests {
     fn utterances(sounds: &[(usize, f64)]) -> Vec<usize> {
         let mut detector = SpeechDetector::new(16_000);
         let all: Vec<i16> = sounds.iter().flat_map(|(ms, level)| sound(*ms, *level)).collect();
-        all.chunks(16 * 40).filter_map(|chunk| detector.feed(chunk)).map(|speech| speech.len() / 16).collect()
+        all.chunks(16 * 40).filter_map(|chunk| detector.feed(chunk, PAUSE)).map(|speech| speech.len() / 16).collect()
     }
 
     #[test]

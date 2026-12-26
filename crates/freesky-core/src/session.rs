@@ -2,7 +2,10 @@
 //! commands take effect at once; the gate does not even wait for that.
 
 use std::{
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -23,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Shared,
-    agent::{Access, End, Report, Run, Start},
+    agent::{Access, End, Report, Run, Start, When},
     consent::Talk,
     gate::Closure,
     history::History,
@@ -86,6 +89,8 @@ struct Session {
     capture_turn: Arc<tokio::sync::Mutex<()>>,
     voice: Option<Voice>,
     voice_turn: Arc<tokio::sync::Mutex<()>>,
+    /// The agent waits for an answer.
+    asked: bool,
     /// The session was closed, and has not been forgotten yet.
     closed_at: Option<Instant>,
 }
@@ -107,6 +112,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         capture_turn: Arc::default(),
         voice: None,
         voice_turn: Arc::default(),
+        asked: false,
         closed_at: None,
     };
     session.announce();
@@ -269,6 +275,7 @@ impl Session {
     }
 
     fn set_state(&mut self, state: SessionState) {
+        self.shared.working.store(!matches!(state, SessionState::Idle | SessionState::Listening), Ordering::Relaxed);
         if self.state != state {
             self.state = state;
             self.shared.events.emit(Event::State { state });
@@ -335,13 +342,32 @@ impl Session {
         if voice::means_stop(&text) {
             return self.shared.emergency_stop();
         }
-        let id = self.shared.next_id();
-        self.shared.events.emit(Event::Message { id, speaker: Speaker::User, text: text.clone(), done: true });
+        self.say(&text);
         self.start(Start::Instruct(text));
+    }
+
+    /// Something was said during a task.
+    fn steer(&mut self, text: String) {
+        self.say(&text);
+        if self.state != SessionState::HumanControl {
+            return self.start(Start::Heard(text, When::Working));
+        }
+        // The user's hand is on the mouse. It goes on with this once that rests.
+        self.pending = Some(match self.pending.take() {
+            Some(Start::Instruct(before)) => Start::Instruct(format!("{before} {text}")),
+            Some(Start::Heard(before, when)) => Start::Heard(format!("{before} {text}"), when),
+            Some(Start::Resume) | None => Start::Heard(text, When::Working),
+        });
+    }
+
+    fn say(&self, text: &str) {
+        let id = self.shared.next_id();
+        self.shared.events.emit(Event::Message { id, speaker: Speaker::User, text: text.into(), done: true });
     }
 
     fn start(&mut self, start: Start) {
         let Some(perception) = self.perception.clone() else { return };
+        self.asked = false;
         self.end_run();
         self.shared.executor.release();
         let Some(ticket) = self.shared.gate.open() else {
@@ -485,6 +511,7 @@ impl Session {
                 SessionState::Listening
             }
             End::Asked(text) => {
+                self.asked = true;
                 let question = format!("Ask the user, then pass their answer on with correct_task: {text}");
                 self.tell_voice(Note::Result { text: question, aloud: true });
                 let id = self.shared.next_id();
@@ -519,21 +546,30 @@ impl Session {
 
     fn heard(&mut self, heard: Heard) {
         match heard {
-            // Nobody decides here what is meant for us: a voice model would. So what is said or heard while
-            // the agent works does not become another request. A stop has been obeyed by now.
-            Heard::Speech { .. } if self.state == SessionState::Executing => {}
-            Heard::Speech { .. } if self.state == SessionState::HumanControl && self.may_resume => {}
             Heard::Speech { text, begun } if self.state == SessionState::AwaitingConfirmation => {
                 let asked = self.run.as_ref().and_then(|run| run.confirmation.as_ref());
                 // Whatever was said before the question is no answer to it.
                 let asked = asked.filter(|asked| asked.asked_at <= begun).map(|asked| asked.id);
-                if self.shared.config().voice.replies_aloud
-                    && let (Some(id), Some(approve)) = (asked, voice::yes_or_no(&text))
-                {
-                    self.answer(id, approve);
+                match (voice::yes_or_no(&text), asked) {
+                    (None, _) => self.steer(text),
+                    // Without spoken questions nobody expects a word in the room to approve something.
+                    (Some(true), _) if !self.shared.config().voice.replies_aloud => {}
+                    (Some(approve), Some(id)) => self.answer(id, approve),
+                    (Some(_), None) => {}
                 }
             }
-            Heard::Speech { text, .. } => self.instruct(text),
+            // A stop has been obeyed by now.
+            Heard::Speech { text, .. }
+                if self.state == SessionState::Executing
+                    || (self.state == SessionState::HumanControl && self.may_resume) =>
+            {
+                self.steer(text)
+            }
+            Heard::Speech { text, .. } => {
+                let when = if self.asked { When::Asked } else { When::Idle };
+                self.say(&text);
+                self.start(Start::Heard(text, when));
+            }
             Heard::Call { call, instruction } => {
                 let busy = matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation);
                 let asked = self.run.as_ref().and_then(|run| run.confirmation.as_ref()).map(|asked| asked.id);

@@ -176,9 +176,11 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
         tool("clear_overlays", "Remove everything you have drawn.", &[], Map::new(), Kind::Other),
         tool(
             "ask_user",
-            "Ask the user something only they can answer, and wait. Do not write the question as text as well.",
+            "Ask the user something only they can answer and without which their task cannot go on, and wait. It interrupts \
+             them, so first look for the answer on the screen or decide yourself. Never to find out what they want, to greet \
+             or to offer help.",
             &["question"],
-            fields(&[("question", text("One question"))]),
+            fields(&[("question", text("One short question"))]),
             Kind::Other,
         ),
         tool(
@@ -208,7 +210,7 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
                 (
                     "note",
                     text(
-                        "What the user would not expect and cannot see: that something could not be done, went differently, \
+                        "Only about a task they have given you. What the user would not expect and cannot see: that something could not be done, went differently, \
                          or needs their attention. One short sentence in their language. Leave empty if it went as they \
                          asked: that it is done they see themselves",
                     ),

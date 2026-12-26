@@ -64,7 +64,39 @@ const GRANT_LIFETIME: Duration = Duration::from_secs(60);
 
 pub(crate) enum Start {
     Instruct(String),
+    /// Nobody has decided whether it was meant for the agent, or whether it was speech at all.
+    Heard(String, When),
     Resume,
+}
+
+/// When the microphone has heard something.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum When {
+    Idle,
+    /// The agent has asked a question.
+    Asked,
+    Working,
+}
+
+impl When {
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Idle => {
+                "[The microphone has heard this. If it is clearly a request or a question to you, go ahead. If it is anything \
+                 else, such as a stray word, a greeting, a noise that was taken for words, or talk with somebody else, call \
+                 finish at once and leave everything empty. Do not ask what was meant.]"
+            }
+            Self::Asked => {
+                "[The microphone has heard this after your question. If it is clearly no answer to it, ask the same question \
+                 once more.]"
+            }
+            Self::Working => {
+                "[The microphone has heard this while you were working. Take it as a correction or an addition to the task, \
+                 and go on from what the screen shows now. If it is clearly not meant for you, go on with the task as if \
+                 nothing had been said.]"
+            }
+        }
+    }
 }
 
 pub(crate) enum Report {
@@ -172,12 +204,16 @@ impl Run {
     async fn work(&self, start: Start) -> End {
         // The previous run holds this until it has recorded how far it got.
         let mut history = self.history.lock().await;
+        let hint = if let Start::Heard(_, when) = &start { Some(when.hint()) } else { None };
         match start {
-            Start::Instruct(text) => {
+            Start::Instruct(text) | Start::Heard(text, _) => {
                 (history.steps, history.usage) = (0, Usage::default());
                 // Without it, a model takes the news of today for those of yesterday.
                 let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M");
                 self.talk.lock().unwrap().user(&text);
+                if let Some(hint) = hint {
+                    history.tell(hint);
+                }
                 history.tell(format!("[It is {now}.]\nThe user says: {text}"));
             }
             Start::Resume => history.tell(

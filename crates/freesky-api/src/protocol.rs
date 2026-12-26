@@ -151,6 +151,13 @@ pub enum Event {
     MicrophoneLevel {
         level: f32,
     },
+    /// Something was said, or sounded like it, and has been written down. Not what: this is for
+    /// the log, to see whether words get lost.
+    Transcribed {
+        speech_ms: u32,
+        characters: u32,
+        took_ms: u32,
+    },
     /// The agent has stopped because it needs to know something. The next instruction is the
     /// answer. The same text is in the conversation, as a message.
     Question {

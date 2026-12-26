@@ -357,6 +357,8 @@ impl ViewState {
                     effects.capture_changed = true;
                 }
             }
+            // For the log of the Mac application.
+            Event::Transcribed { .. } => {}
             Event::MicrophoneLevel { level } => {
                 self.mic_level = level.clamp(0.0, 1.0);
             }

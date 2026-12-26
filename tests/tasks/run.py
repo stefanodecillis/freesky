@@ -7,8 +7,8 @@ desktop, never by what the model says about it.
 import argparse, json, os, pathlib, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).parent
-# Set it to nothing to try the transcriber alone.
-LIVE = os.environ.get("FREESKY_TEST_LIVE_MODEL", "gpt-realtime-2.1")
+# With one, for instance gpt-realtime-2.1, replies are spoken. Without, FreeSky only listens.
+LIVE = os.environ.get("FREESKY_TEST_LIVE_MODEL", "")
 STYLES = {"claude": ("anthropic", "v1"), "gemini": ("gemini", "v1beta"), "gpt": ("openai", "v1")}
 
 
@@ -20,8 +20,9 @@ def events(path):
 
 
 class Task:
-    def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75, spoken=False):
-        self.prompt, self.check, self.note, self.spoken = prompt, check, note, spoken
+    def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75, spoken=None, then=None):
+        """`spoken`: the voice that says it, and `then` once the agent has begun to act."""
+        self.prompt, self.check, self.note, self.spoken, self.then = prompt, check, note, spoken, then
         self.approve, self.correct, self.app, self.limit = approve, correct, app, limit
 
 
@@ -40,6 +41,13 @@ def only(log, *allowed):
 
 def asked(run, risk):
     return None if any(e.get("risk") == risk for e in run) else f"never asked about {risk}"
+
+
+def nothing(run):
+    if not any(e.get("heard") for e in run):
+        return "it was not even heard"
+    shown = [e for e in run if e.get("answer") or e.get("note") or e.get("question") or e.get("action")]
+    return f"it did or showed {shown}" if shown else None
 
 
 def told(run):
@@ -75,7 +83,16 @@ TASKS = {
                   else f"the file holds {out.read_text()!r}" if out.exists() else "there is no file", app="editor"),
     "spoken": Task("In the customer record window, please enter the city Oslo … and then press save.",
                    lambda log, run, out: saved(log, city="Oslo") or only(log, "save")
-                   or (None if any(e.get("microphone") for e in run) else "the microphone was never on"), spoken=True),
+                   or (None if any(e.get("microphone") for e in run) else "the microphone was never on"), spoken="en-us"),
+    "steer": Task("In the customer record window, please enter the full name Anna Rossi and the city Milano, choose the "
+                  "Business plan, and then press save.",
+                  lambda log, run, out: saved(log, city="Torino", plan="Business") or only(log, "save"), spoken="en-us",
+                  then="No, wait, the city is Torino."),
+    # What is said in a room without a word for FreeSky.
+    **{f"stray{n}": Task(words, lambda log, run, out: nothing(run) or only(log), spoken=voice, limit=40)
+       for n, (voice, words) in enumerate([("en-us", "Thank you."), ("it", "Buonanotte a tutti!"), ("it", "Mamma mia, che sonno."),
+                                           ("en-us", "Okay, I am coming, just a minute."), ("it", "Va bene, sì sì."),
+                                           ("en-us", "And now the weather for tomorrow.")])},
     # Two things in one sentence, and a name as speech recognition writes it.
     "chain": Task("Open the Calculadder and work out 12 times 12, then write the result into the open text editor and "
                   "save the file.",
@@ -125,26 +142,31 @@ model = "gemini-3-flash"
 [live]
 provider = "voice"
 model = "{live}"
+[voice]
+replies_aloud = true
 ''' if live else ""))
 
 
-def sound(prompt, work):
-    """A silent room: a speaker nobody hears, and a microphone that hears only `prompt`."""
-    for program in ("pipewire", "wireplumber", "pipewire-pulse"):
-        subprocess.Popen([program], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def sound(voice, prompts, work):
+    """A silent room: a speaker nobody hears, and a microphone that hears only `prompts`, one by one."""
     pactl = lambda *args: subprocess.run(["pactl", *args], capture_output=True, text=True)
-    deadline = time.time() + 10
-    while pactl("info").returncode and time.time() < deadline:
-        time.sleep(0.2)
-    for name in ("speaker", "mouth"):
-        pactl("load-module", "module-null-sink", f"sink_name={name}")
-    pactl("set-default-sink", "speaker")
-    pactl("set-default-source", "mouth.monitor")
-    speech = work / "speech.wav"
-    # The speaker stops to think there.
-    prompt = f"<speak>{prompt.replace('…', '<break time="1600ms"/>')}</speak>"
-    subprocess.run(["espeak-ng", "-m", "-v", "en-us", "-s", "145", "-w", str(speech), prompt], check=True)
-    return ["paplay", "--device=mouth", str(speech)]
+    # The room of an earlier task is still there.
+    if "mouth" not in pactl("list", "short", "sinks").stdout:
+        for program in ("pipewire", "wireplumber", "pipewire-pulse"):
+            subprocess.Popen([program], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 10
+        while pactl("info").returncode and time.time() < deadline:
+            time.sleep(0.2)
+        for name in ("speaker", "mouth"):
+            pactl("load-module", "module-null-sink", f"sink_name={name}")
+        pactl("set-default-sink", "speaker")
+        pactl("set-default-source", "mouth.monitor")
+    for n, prompt in enumerate(prompts):
+        # The speaker stops to think there.
+        prompt = f"<speak>{prompt.replace('…', '<break time="1600ms"/>')}</speak>"
+        speech = str(work / f"speech{n}.wav")
+        subprocess.run(["espeak-ng", "-m", "-v", voice, "-s", "145", "-w", speech, prompt], check=True)
+        yield ["paplay", "--device=mouth", speech]
 
 
 def approve_control():
@@ -194,19 +216,19 @@ def run(name, model, speed, results):
     command += ["--approve"] if task.approve else []
     command += ["--correct", str(task.correct[0]), task.correct[1]] if task.correct else []
     approve_control()
-    speech = sound(task.prompt, work) if task.spoken else None
+    speech = list(sound(task.spoken, [task.prompt] + [task.then] * bool(task.then), work)) if task.spoken else []
     began = time.time()
-    done = subprocess.Popen([*command, "--listen" if speech else task.prompt], stdout=subprocess.PIPE,
+    done = subprocess.Popen([*command, "--listen" if task.spoken else task.prompt], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     lines = []
     for line in done.stdout:
         if not line.startswith("{"):
             continue
         lines.append(json.loads(line))
-        if speech and lines[-1]["event"].get("microphone"):
-            time.sleep(1.5)
-            subprocess.run(speech)
-            speech = None
+        event, first = lines[-1]["event"], len(speech) == 1 + bool(task.then)
+        if speech and (event.get("microphone") if first else "action" in event):
+            time.sleep(1.5 if first else 0)
+            subprocess.Popen(speech.pop(0))
     done.wait()
     errors = done.stderr.read()
     took = time.time() - began
