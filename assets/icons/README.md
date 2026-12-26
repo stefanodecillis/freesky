@@ -7,7 +7,8 @@ tile behind them comes from the application. `mark` is FreeSky's own pointer, fo
 After a change: `scripts/dev.sh scripts/icons.py`.
 
 The script writes the flags of arcs with spaces around them for macOS, which misreads `a5 5 0 014 3` in places
-and leaves out what follows without a word. A test there compares how much of each icon is drawn.
+and leaves out what follows without a word. It also ignores `fill-opacity` where the `fill` comes from the
+`<svg>`: write `opacity` there. A test on macOS compares how much of each icon is drawn.
 
 `claude`, `gemini`, `lmstudio`, `ollama`, `openai` and `openrouter` are the marks of these services, as
 drawn by [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, © LobeHub). They belong to their owners
