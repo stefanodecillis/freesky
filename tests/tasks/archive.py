@@ -1,7 +1,9 @@
 """An archive that shows one customer at a time, for a task that takes long. Writes down which were looked at."""
 import json, os, random, sys, time
 
-RECORDS = int(os.environ.get("FREESKY_TEST_RECORDS", 240))
+RECORDS = int(os.environ.get("FREESKY_TEST_RECORDS", 150))
+# Seconds each record takes to appear, as on a slow website.
+LOADING = float(os.environ.get("FREESKY_TEST_LOADING", 3))
 FIRST = ["Anna", "Bruno", "Carla", "Dario", "Elena", "Fabio", "Greta", "Hugo", "Irene", "Jonas", "Karin", "Luca", "Marta",
          "Nico", "Olga", "Paolo", "Rosa", "Sergio", "Tina", "Ugo"]
 LAST = ["Abate", "Berger", "Conti", "Dupont", "Esposito", "Fischer", "Greco", "Hansen", "Ivanov", "Jansen", "Keller",
@@ -47,13 +49,18 @@ def show(path):
         def go(step):
             at[0] = min(max(at[0] + step, 0), RECORDS - 1)
             place.set_label(f"Customer {at[0] + 1} of {RECORDS}")
+            name.set_label("Loading…")
+            note.set_label("")
+            if timer[0]:
+                GLib.source_remove(timer[0])
+            timer[0] = GLib.timeout_add(int(1000 * LOADING), loaded)
+
+        def loaded():
             name.set_label(everyone[at[0]][0])
             note.set_label(everyone[at[0]][1])
             back.set_sensitive(at[0] > 0)
             on.set_sensitive(at[0] < RECORDS - 1)
             # Who only rushes past has not looked.
-            if timer[0]:
-                GLib.source_remove(timer[0])
             timer[0] = GLib.timeout_add(500, seen)
 
         back, on = Gtk.Button(label="Previous"), Gtk.Button(label="Next")

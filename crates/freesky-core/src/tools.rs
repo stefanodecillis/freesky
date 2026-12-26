@@ -460,8 +460,10 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
              - A task may take hundreds of steps, and the user may have left. Work through all of it by yourself. Do not stop \
              halfway to report or to ask whether to go on. If one part cannot be done, write that down, go on with the others \
              and say so at the end.\n\
-             - You remember only your last steps in full. What you will need later goes into write_down as soon as you see it, \
-             in the same reply as your next step. A short task needs none of this.\n",
+             - You keep only the last two to six screenshots, and later only what you have written down. So write down what you \
+             will need as soon as you see it, in the same reply as your next step. If you go through many things, note each of \
+             them before you leave it, also those with nothing of interest: \"13 no, 14 no, 15 owes 230\". What is noted is \
+             done, never go back to it. A short task needs none of this.\n",
         );
     }
     text.push_str(
