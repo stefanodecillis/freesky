@@ -107,7 +107,7 @@ public struct ConfirmationCardView: View {
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: isDefault ? 0 : 1))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.area)
         .disabled(!isInteractive)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isDefault ? .isSelected : [])

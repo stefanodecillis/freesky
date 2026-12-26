@@ -154,6 +154,8 @@ public enum Command: Equatable, Hashable, Sendable {
     case testProvider(provider: String, model: String)
     case setOwnWindows(rects: [Rect])
     case dismissOverlay(id: UInt64)
+    /// The owner has pressed or scrolled there while something is drawn on the screen.
+    case touched(at: Point, scrolled: Bool)
     case requestPermission(permission: Permission)
     case resetMemory
 }
@@ -171,6 +173,8 @@ extension Command: Codable {
         case model
         case rects
         case permission
+        case at
+        case scrolled
     }
 
     public init(from decoder: Decoder) throws {
@@ -212,6 +216,11 @@ extension Command: Codable {
             self = .setOwnWindows(rects: try container.decode([Rect].self, forKey: .rects))
         case "dismiss_overlay":
             self = .dismissOverlay(id: try container.decode(UInt64.self, forKey: .id))
+        case "touched":
+            self = .touched(
+                at: try container.decode(Point.self, forKey: .at),
+                scrolled: try container.decode(Bool.self, forKey: .scrolled)
+            )
         case "request_permission":
             self = .requestPermission(permission: try container.decode(Permission.self, forKey: .permission))
         case "reset_memory":
@@ -265,6 +274,10 @@ extension Command: Codable {
         case .dismissOverlay(let id):
             try container.encode("dismiss_overlay", forKey: .type)
             try container.encode(id, forKey: .id)
+        case .touched(let at, let scrolled):
+            try container.encode("touched", forKey: .type)
+            try container.encode(at, forKey: .at)
+            try container.encode(scrolled, forKey: .scrolled)
         case .requestPermission(let permission):
             try container.encode("request_permission", forKey: .type)
             try container.encode(permission, forKey: .permission)

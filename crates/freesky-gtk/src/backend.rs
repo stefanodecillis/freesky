@@ -155,6 +155,7 @@ fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
         hides_own_windows: false,
         excludes_apps: desktop_env.eq_ignore_ascii_case("sway") || desktop_env.eq_ignore_ascii_case("hyprland"),
         overlays: layer_shell_supported,
+        own_keyboard: false,
     }
 }
 
@@ -496,6 +497,7 @@ impl DemoState {
                 self.emit(Event::Permission { permission, status: PermissionStatus::Granted });
             }
             Command::ResetMemory => drop(self.ev_tx.send(Event::MemoryCleared)),
+            Command::Touched { .. } => {}
         }
     }
 

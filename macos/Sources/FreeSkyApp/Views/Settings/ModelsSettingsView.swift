@@ -269,20 +269,22 @@ struct ModelsSettingsView: View {
                 HStack(spacing: 6) {
                     ForEach(modelSuggestions, id: \.self) { suggestion in
                         let selected = ref.wrappedValue.model == suggestion
-                        Button(suggestion) {
+                        Button {
                             var updated = ref.wrappedValue
                             updated.model = suggestion
                             ref.wrappedValue = updated
+                        } label: {
+                            Text(suggestion)
+                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? Color.white : palette.secondaryText)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(selected ? Color.accentColor : palette.subtleFill)
+                                )
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Color.white : palette.secondaryText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(selected ? Color.accentColor : palette.subtleFill)
-                        )
+                        .buttonStyle(.area)
                     }
                     Spacer(minLength: 0)
                 }

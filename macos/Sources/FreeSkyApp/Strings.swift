@@ -18,9 +18,6 @@ public enum Strings {
             guard let seconds, seconds > 0 else { return "You have control" }
             return "Paused for \(seconds) s"
         }
-        public static func onHold(_ summary: String) -> String { "On hold: \(summary)" }
-        public static let tookOverWithPointer = "You used the mouse where FreeSky is working"
-        public static let tookOverWithKeyboard = "You typed where FreeSky is working"
     }
 
     public enum Panel {

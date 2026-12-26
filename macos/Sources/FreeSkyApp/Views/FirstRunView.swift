@@ -97,7 +97,7 @@ public struct FirstRunView: View {
                         .fill(active ? Color.accentColor : palette.subtleFill)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.area)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -156,18 +156,20 @@ public struct FirstRunView: View {
                         HStack(spacing: 6) {
                             ForEach(setup.preset.suggestedModels, id: \.self) { suggestion in
                                 let selected = setup.model == suggestion
-                                Button(suggestion) {
+                                Button {
                                     setup.model = suggestion
+                                } label: {
+                                    Text(suggestion)
+                                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? Color.white : palette.secondaryText)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(
+                                            Capsule()
+                                                .fill(selected ? Color.accentColor : palette.subtleFill)
+                                        )
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? Color.white : palette.secondaryText)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    Capsule()
-                                        .fill(selected ? Color.accentColor : palette.subtleFill)
-                                )
+                                .buttonStyle(.area)
                             }
                         }
                     }
@@ -368,7 +370,7 @@ public struct FirstRunView: View {
                                 .fill(palette.subtleFill)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.area)
                 }
             }
         }

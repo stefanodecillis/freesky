@@ -22,6 +22,22 @@ enum BarStyle {
     }
 }
 
+/// Reacts over its whole outline. `.plain` reacts only where something is drawn, so that a click
+/// beside the text of a button does nothing.
+struct AreaButtonStyle<Area: Shape>: ButtonStyle {
+    let area: Area
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(area)
+            .opacity(configuration.isPressed ? 0.65 : 1)
+    }
+}
+
+extension ButtonStyle where Self == AreaButtonStyle<Rectangle> {
+    static var area: Self { AreaButtonStyle(area: Rectangle()) }
+}
+
 /// The small cross at the corner of what FreeSky shows, for whoever reaches for it.
 struct CornerButton: View {
     let label: String
@@ -40,7 +56,7 @@ struct CornerButton: View {
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.area)
         .help(label)
         .accessibilityLabel(label)
         // Out of sight, but still there for VoiceOver.

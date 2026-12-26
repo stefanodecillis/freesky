@@ -168,7 +168,7 @@ struct PrivacySettingsView: View {
                     .font(.system(size: 14))
                     .foregroundStyle(palette.secondaryText)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.area)
             .accessibilityLabel("\(Strings.Settings.Privacy.removeApp) \(info.displayName)")
         }
         .padding(.horizontal, 10)
@@ -271,7 +271,7 @@ struct PrivacySettingsView: View {
                                         .fill(palette.subtleFill)
                                 )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.area)
                         }
                     }
                 }

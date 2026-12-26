@@ -44,13 +44,6 @@ pub fn working(summary: &str) -> String {
     letters.next().map_or(STATUS_WORKING.into(), |first| first.to_uppercase().chain(letters).collect())
 }
 
-pub fn action_on_hold(summary: &str) -> String {
-    let trimmed = summary.trim();
-    if trimmed.is_empty() { ON_HOLD_PAUSED.to_string() } else { format!("On hold: {trimmed}") }
-}
-
-pub const ON_HOLD_PAUSED: &str = "Paused while you use the desktop";
-
 pub fn status_human_control_resuming(secs: u32) -> String {
     format!("Paused for {secs} s")
 }
@@ -436,7 +429,6 @@ mod tests {
             ONBOARDING_STEP_3_SUB,
             DESKTOP_UNAVAILABLE_HINT,
             SHORTCUTS_UNAVAILABLE_HINT,
-            ON_HOLD_PAUSED,
             MODELS_GET_KEY,
             MODELS_REFRESH_LIST,
             MODELS_LISTING,

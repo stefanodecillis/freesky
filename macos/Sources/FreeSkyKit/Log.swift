@@ -25,6 +25,7 @@ extension Command {
         case .testProvider(let provider, let model): "test \(provider) \(model)"
         case .requestPermission(let permission): "request permission \(permission.rawValue)"
         case .resetMemory: "reset_memory"
+        case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
         case .setOwnWindows, .dismissOverlay: nil
         }
     }

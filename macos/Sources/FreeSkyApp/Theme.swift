@@ -272,7 +272,7 @@ struct AdaptiveSegmentedControl<Option: Hashable>: View {
                                 .fill(isSelected ? selectedFill : Color.clear)
                         )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.area)
                 .accessibilityLabel("\(accessibilityLabel): \(pair.1)")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -320,7 +320,7 @@ struct AdaptiveStepper: View {
                         .foregroundStyle(value <= range.lowerBound ? palette.secondaryText : palette.primaryText)
                         .frame(width: 24, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.area)
                 .disabled(value <= range.lowerBound)
                 .accessibilityLabel("Decrease \(accessibilityLabel)")
 
@@ -336,7 +336,7 @@ struct AdaptiveStepper: View {
                         .foregroundStyle(value >= range.upperBound ? palette.secondaryText : palette.primaryText)
                         .frame(width: 24, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.area)
                 .disabled(value >= range.upperBound)
                 .accessibilityLabel("Increase \(accessibilityLabel)")
             }

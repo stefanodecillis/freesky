@@ -84,8 +84,7 @@ final class AppViewModelTests: XCTestCase {
         vm.noteLocalHumanActivity(.pointer)
         vm.apply(.state(state: .humanControl))
         expect(.paused, "Paused for 3 s", .resume)
-        XCTAssertEqual(vm.bar.caption?.text, "You used the mouse where FreeSky is working")
-        XCTAssertEqual(vm.bar.caption?.detail, "On hold: opening Finder")
+        XCTAssertNil(vm.bar.caption, "The bar says it already")
 
         vm.apply(.state(state: .awaitingConfirmation))
         expect(.asking, "Waiting for your answer", .stop)
@@ -97,32 +96,56 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.agentCursor)
     }
 
-    func testTheLabelBelowShowsOneThingAndTheMostImportantFirst() {
+    func testBelowTheBarIsOnlyWhatTheOwnerHasToKnow() {
         let vm = AppViewModel(core: RecordingCore())
         func caption() -> [String] { [vm.bar.caption.map { "\($0.kind)" } ?? "-", vm.bar.caption?.text ?? ""] }
+        vm.submitInstruction("open it")
         vm.apply(.message(id: 1, speaker: .user, text: "open it", done: true))
-        XCTAssertEqual(caption(), ["-", ""])
         vm.apply(.state(state: .executing))
-        XCTAssertEqual(caption(), ["-", ""], "A stray word leads to nothing, and is not shown")
         vm.apply(.actionStarted(id: 1, action: .openApp(name: "Mail"), summary: "opening Mail"))
-        XCTAssertEqual(caption(), ["request", "open it"], "As it was understood")
         vm.apply(.message(id: 2, speaker: .agent, text: "On it", done: true))
-        XCTAssertEqual(caption(), ["request", "open it"], "The agent does not chat")
+        XCTAssertEqual(caption(), ["-", ""])
+        vm.noteLocalHumanActivity(.keyboard)
+        vm.apply(.state(state: .humanControl))
+        XCTAssertEqual(caption(), ["-", ""])
+        vm.apply(.taskFinished(summary: "Opened it.", usage: Usage()))
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(caption(), ["-", ""], "That it is done can be seen")
+
+        vm.apply(.question(text: "Which one?"))
         vm.apply(.problem(message: "No sound", hint: "Look at the cable."))
         XCTAssertEqual(caption(), ["problem", "No sound"])
         vm.dismissProblem()
-        XCTAssertEqual(caption(), ["request", "open it"])
-
-        // That it is done can be seen.
-        vm.apply(.taskFinished(summary: "Opened it.", usage: Usage()))
-        vm.apply(.state(state: .listening))
-        XCTAssertEqual(caption(), ["-", ""])
-
-        // Whoever has typed it knows it.
-        vm.submitInstruction("close it")
-        vm.apply(.message(id: 3, speaker: .user, text: "close it", done: true))
+        XCTAssertEqual(caption(), ["word", "Which one?"])
+        vm.apply(.problem(message: "No sound", hint: nil))
         vm.apply(.state(state: .executing))
-        XCTAssertEqual(caption(), ["-", ""])
+        XCTAssertEqual(caption(), ["-", ""], "Both were about something earlier")
+    }
+
+    func testAClickOnWhatIsPointedAtIsPassedOn() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        var (drawn, followed) = ([Bool](), [Point]())
+        vm.onDrawings = { drawn.append($0) }
+        vm.onFollowed = { followed.append($0) }
+        let there = Point(x: 120, y: 110)
+        vm.showPanel()
+        vm.apply(.state(state: .listening))
+        vm.touched(at: there, scrolled: false)
+        XCTAssertFalse(core.commands.contains(.touched(at: there, scrolled: false)), "Nothing is drawn")
+
+        let box = OverlayItem(id: 1, shape: .highlight(bounds: Rect(x: 100, y: 100, w: 40, h: 20), label: "Click here"))
+        vm.apply(.overlays(items: [box]))
+        vm.apply(.question(text: "Please click there."))
+        vm.touched(at: Point(x: 300, y: 300), scrolled: false)
+        XCTAssertEqual(followed, [])
+        vm.touched(at: there, scrolled: false)
+        XCTAssertEqual(followed, [there])
+        XCTAssertTrue(core.commands.contains(.touched(at: there, scrolled: false)))
+        vm.apply(.overlays(items: []))
+        XCTAssertEqual(drawn, [true, false])
+        vm.apply(.state(state: .humanControl))
+        XCTAssertNil(vm.bar.caption, "The question is answered")
     }
 
     func testDesktopTextGoesByItselfOnceItHasBeenRead() async throws {
@@ -554,7 +577,7 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.areProtectedSettingsLocked)
     }
 
-    func testPanelSaysWhyItWaits() {
+    func testTheBarCountsDownWhileItWaits() {
         final class Clock: @unchecked Sendable { var now: TimeInterval = 100 }
         let clock = Clock()
         let vm = AppViewModel(core: RecordingCore(), clock: { clock.now })
@@ -563,23 +586,23 @@ final class AppViewModelTests: XCTestCase {
         // The activity is noticed before the core answers, or just after it.
         vm.apply(.state(state: .executing))
         vm.noteLocalHumanActivity(.pointer)
-        XCTAssertNil(vm.takeoverReasonLine, "Nothing waits yet")
+        XCTAssertNil(vm.resumeCountdownSecs, "Nothing waits yet")
         clock.now += 0.1
         vm.apply(.state(state: .humanControl))
-        XCTAssertEqual(vm.takeoverReasonLine, "You used the mouse where FreeSky is working")
         XCTAssertEqual(vm.resumeCountdownSecs, 3)
 
-        // Whatever the owner does last is what it waits for.
+        // It waits for whatever the owner does last.
         clock.now += 20
+        vm.resumeCountdownSecs = 1
         vm.noteLocalHumanActivity(.keyboard)
-        XCTAssertEqual(vm.takeoverReasonLine, "You typed where FreeSky is working")
+        XCTAssertEqual(vm.resumeCountdownSecs, 3)
 
         vm.apply(.state(state: .executing))
-        XCTAssertNil(vm.takeoverReasonLine)
+        XCTAssertNil(vm.resumeCountdownSecs)
         takeControl()
-        XCTAssertNil(vm.takeoverReasonLine)
+        XCTAssertNil(vm.resumeCountdownSecs)
         vm.noteLocalHumanActivity(.pointer)
-        XCTAssertNotNil(vm.takeoverReasonLine)
+        XCTAssertNotNil(vm.resumeCountdownSecs)
     }
 
     func testPauseAndTroubleDoNotPromiseToResume() {
@@ -594,7 +617,7 @@ final class AppViewModelTests: XCTestCase {
         vm.apply(.state(state: .humanControl))
         vm.noteLocalHumanActivity(.pointer)
         XCTAssertEqual(vm.bar.hint, "You have control")
-        XCTAssertNil(vm.takeoverReasonLine)
+        XCTAssertNil(vm.resumeCountdownSecs)
 
         // The same when the task could not go on, for example without a connection.
         vm.apply(.state(state: .executing))
@@ -603,7 +626,7 @@ final class AppViewModelTests: XCTestCase {
         clock.now += 10
         vm.noteLocalHumanActivity(.keyboard)
         XCTAssertEqual(vm.bar.hint, "You have control")
-        XCTAssertNil(vm.takeoverReasonLine)
+        XCTAssertNil(vm.resumeCountdownSecs)
     }
 
     func testOpenAtLoginShowsWhatMacOSSaysAndNotWhatTheFileSays() {

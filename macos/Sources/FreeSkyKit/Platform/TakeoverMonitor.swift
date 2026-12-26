@@ -83,11 +83,25 @@ public struct TakeoverDetector: Sendable {
         self.surroundings = surroundings
     }
 
+    private func isOurs(_ event: TapEvent) -> Bool {
+        event.eventSourceUserData == ownEventTag || event.sourcePID == ownPID
+    }
+
+    /// Where the owner has pressed or scrolled, in whatever application.
+    public func touch(_ event: TapEvent) -> (at: Point, scrolled: Bool)? {
+        guard !isOurs(event), case .pointer(let use) = event.kind else { return nil }
+        return switch use {
+        case .pressed: (event.location, false)
+        case .scrolled: (event.location, true)
+        case .moved, .dragged: nil
+        }
+    }
+
     public mutating func process(_ event: TapEvent) -> TakeoverDecision {
         if event.kind == .tapDisabled {
             return .reenableTap
         }
-        if event.eventSourceUserData == ownEventTag || event.sourcePID == ownPID {
+        if isOurs(event) {
             return .ignore
         }
 
@@ -242,19 +256,23 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
         var lastPointerReport: TimeInterval = -1
         let onActivity: @Sendable (HumanActivity) -> Void
         let onEmergencyStop: @Sendable () -> Void
+        let onTouch: @Sendable (Point, Bool) -> Void
 
         init(
             detector: TakeoverDetector,
             onActivity: @escaping @Sendable (HumanActivity) -> Void,
-            onEmergencyStop: @escaping @Sendable () -> Void
+            onEmergencyStop: @escaping @Sendable () -> Void,
+            onTouch: @escaping @Sendable (Point, Bool) -> Void
         ) {
             self.detector = detector
             self.onActivity = onActivity
             self.onEmergencyStop = onEmergencyStop
+            self.onTouch = onTouch
         }
     }
 
     private let surroundings: (any TakeoverSurroundings)?
+    private let onTouch: @Sendable (Point, Bool) -> Void
     private let lock = NSLock()
     private var thread: Thread?
     private var runLoop: CFRunLoop?
@@ -262,8 +280,13 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
     private var runLoopSource: CFRunLoopSource?
     private var retainedState: Unmanaged<TapState>?
 
-    public init(surroundings: (any TakeoverSurroundings)? = nil) {
+    /// `onTouch` hears of every press and every scroll of the owner, on the thread of the tap.
+    public init(
+        surroundings: (any TakeoverSurroundings)? = nil,
+        onTouch: @escaping @Sendable (Point, Bool) -> Void = { _, _ in }
+    ) {
         self.surroundings = surroundings
+        self.onTouch = onTouch
     }
 
     deinit {
@@ -291,7 +314,8 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
             let state = TapState(
                 detector: TakeoverDetector(surroundings: self.surroundings),
                 onActivity: onActivity,
-                onEmergencyStop: onEmergencyStop
+                onEmergencyStop: onEmergencyStop,
+                onTouch: self.onTouch
             )
             let retained = Unmanaged.passRetained(state)
 
@@ -414,15 +438,15 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
         if type == .scrollWheel, now - state.lastPointerReport < 0.05 {
             return Unmanaged.passUnretained(cgEvent)
         }
-        let decision = state.detector.process(
-            TapEvent(
-                kind: kind,
-                eventSourceUserData: cgEvent.getIntegerValueField(.eventSourceUserData),
-                sourcePID: Int32(truncatingIfNeeded: cgEvent.getIntegerValueField(.eventSourceUnixProcessID)),
-                location: Point(x: cgEvent.location.x, y: cgEvent.location.y),
-                timestamp: now
-            )
+        let event = TapEvent(
+            kind: kind,
+            eventSourceUserData: cgEvent.getIntegerValueField(.eventSourceUserData),
+            sourcePID: Int32(truncatingIfNeeded: cgEvent.getIntegerValueField(.eventSourceUnixProcessID)),
+            location: Point(x: cgEvent.location.x, y: cgEvent.location.y),
+            timestamp: now
         )
+        if let touch = state.detector.touch(event) { state.onTouch(touch.at, touch.scrolled) }
+        let decision = state.detector.process(event)
 
         switch decision {
         case .ignore:

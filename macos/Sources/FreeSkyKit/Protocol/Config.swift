@@ -233,7 +233,7 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
         delete: Decision = .automatic,
         purchase: Decision = .automatic,
         credential: Decision = .deny,
-        security: Decision = .deny,
+        security: Decision = .automatic,
         privileged: Decision = .deny,
         confirmUnknownTargets: Bool = false
     ) {

@@ -196,7 +196,7 @@ struct FloatingPanelView: View {
                 .background(Circle().fill(Color.white.opacity(isFilled ? 1 : 0)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.area)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -207,10 +207,9 @@ struct FloatingPanelView: View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(caption.text)
-                    .font(.system(size: caption.kind == .request ? 11.5 : 12.5))
-                    .foregroundStyle(Color.white.opacity(caption.kind == .request ? 0.74 : 1))
-                    // One line is enough to see that it was understood.
-                    .lineLimit(caption.kind == .request ? 1 : 8)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(8)
                 if let detail = caption.detail {
                     Text(detail)
                         .font(.system(size: 11.5))
@@ -219,24 +218,21 @@ struct FloatingPanelView: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            if caption.canBeDismissed {
-                Button {
-                    if caption.kind == .word {
-                        viewModel.dismissWord()
-                    } else {
-                        viewModel.dismissProblem()
-                        viewModel.hotKeyWarning = nil
-                    }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
+            Button {
+                if caption.kind == .word {
+                    viewModel.dismissWord()
+                } else {
+                    viewModel.dismissProblem()
+                    viewModel.hotKeyWarning = nil
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Strings.Panel.dismissProblem)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 16, height: 16)
             }
+            .buttonStyle(.area)
+            .accessibilityLabel(Strings.Panel.dismissProblem)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 5)

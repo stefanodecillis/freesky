@@ -21,13 +21,6 @@ pub const MAX_STORED_MESSAGES: usize = 20;
 /// keystrokes meant for another application from accepting or denying an action.
 pub const CONFIRMATION_INPUT_GUARD_MS: u64 = 400;
 
-/// Shown below the bar when an action is on hold. Never duplicates `"Working: ..."`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ActionBanner {
-    /// Task is paused waiting for confirmation or human control (no busy icon).
-    OnHold { text: String, show_resume: bool },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelMessage {
     pub id: u64,
@@ -75,20 +68,6 @@ fn reading_ms(notice: u64, text: &str) -> u64 {
     (notice + 500 * text.split_whitespace().count() as u64).min(180_000)
 }
 
-/// What the user has said, for the label below the bar: they see that it was understood.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Heard {
-    pub at_ms: u64,
-    pub text: String,
-}
-
-impl Heard {
-    /// As long as it takes to notice and read it.
-    fn is_over(&self, now_ms: u64) -> bool {
-        self.at_ms + (2500 + 55 * self.text.chars().count() as u64).clamp(4000, 12_000) <= now_ms
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarMode {
     Idle,
@@ -101,14 +80,12 @@ pub enum BarMode {
     Asking,
 }
 
+/// Whatever else there is to tell, the bar itself says or nobody has to know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptionKind {
     Problem,
-    /// What the agent needs to know, or what the user would not expect and cannot see.
+    /// What the agent needs to know, or why it could not do what it was asked for.
     Word,
-    /// What the user has asked for, as it was understood.
-    Request,
-    Hold,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,11 +161,6 @@ pub struct ViewState {
     /// To show it again after it was closed.
     pub last_answer: Option<String>,
     pub word: Option<Word>,
-    pub heard: Option<Heard>,
-    /// The present task has led to something. A stray word that has not is not worth showing.
-    has_acted: bool,
-    /// What was typed last. The user knows it without being told.
-    typed: String,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
     pub confirmation: Option<PendingConfirmation>,
@@ -237,9 +209,6 @@ impl ViewState {
             last_answer: None,
             canvas_until: None,
             word: None,
-            heard: None,
-            has_acted: false,
-            typed: String::new(),
             overlays: Vec::new(),
             agent_cursor: None,
             confirmation: None,
@@ -254,6 +223,7 @@ impl ViewState {
                 hides_own_windows: false,
                 excludes_apps: false,
                 overlays: layer_shell_available,
+                own_keyboard: false,
             },
             layer_shell_available,
             gnome_overlay_notice_pending: false,
@@ -281,8 +251,6 @@ impl ViewState {
                     self.problem = None;
                     self.canvas = None;
                     self.word = None;
-                } else {
-                    self.has_acted &= self.is_task_active();
                 }
                 match state {
                     SessionState::HumanControl => {
@@ -304,11 +272,6 @@ impl ViewState {
                 }
             }
             Event::Message { id, speaker, text, done } => {
-                // What the agent says while it works is for itself.
-                if speaker == Speaker::User {
-                    let new = done && text != self.typed;
-                    self.heard = new.then(|| Heard { at_ms: now_ms, text: text.clone() });
-                }
                 if let Some(existing) = self.messages.iter_mut().find(|m| m.id == id) {
                     existing.text = text;
                     existing.done = done;
@@ -321,7 +284,6 @@ impl ViewState {
                 }
             }
             Event::ActionStarted { id, action, summary } => {
-                self.has_acted = true;
                 self.current_action = Some(RunningAction { id, action, summary, outcome: None });
             }
             Event::ActionFinished { id, outcome } => {
@@ -456,7 +418,6 @@ impl ViewState {
     }
 
     fn caption(&self, mode: BarMode) -> Option<Caption> {
-        let caption = |kind, text: &str| Some(Caption { kind, text: text.into(), detail: None });
         if let Some(problem) = &self.problem {
             let (text, detail) = (problem.message.clone(), problem.hint.clone());
             return Some(Caption { kind: CaptionKind::Problem, text, detail });
@@ -465,35 +426,8 @@ impl ViewState {
         if mode == BarMode::Asking {
             return None;
         }
-        if let Some(ActionBanner::OnHold { text, .. }) = self.action_banner() {
-            return caption(CaptionKind::Hold, &text);
-        }
-        if let Some(word) = &self.word {
-            return caption(CaptionKind::Word, &word.text);
-        }
-        let heard = self.heard.as_ref().filter(|_| mode == BarMode::Working && self.has_acted)?;
-        caption(CaptionKind::Request, &heard.text)
-    }
-
-    /// Only when something is on hold. Never duplicates the running status line.
-    pub fn action_banner(&self) -> Option<ActionBanner> {
-        match self.session {
-            SessionState::Idle | SessionState::Listening | SessionState::Executing => None,
-            SessionState::AwaitingConfirmation => self
-                .current_action
-                .as_ref()
-                .filter(|a| a.outcome.is_none() && !a.summary.trim().is_empty())
-                .map(|a| ActionBanner::OnHold { text: strings::action_on_hold(&a.summary), show_resume: false }),
-            SessionState::HumanControl => {
-                let text = match &self.current_action {
-                    Some(a) if a.outcome.is_none() && !a.summary.trim().is_empty() => {
-                        strings::action_on_hold(&a.summary)
-                    }
-                    _ => strings::ON_HOLD_PAUSED.to_string(),
-                };
-                Some(ActionBanner::OnHold { text, show_resume: true })
-            }
-        }
+        let word = self.word.as_ref()?;
+        Some(Caption { kind: CaptionKind::Word, text: word.text.clone(), detail: None })
     }
 
     /// Whether a task or capture session is currently running and Stop must be reachable.
@@ -586,10 +520,6 @@ impl ViewState {
         self.canvas_until = read.map(|canvas| now_ms + reading_ms(30_000, &canvas.text));
     }
 
-    pub fn note_typed(&mut self, text: &str) {
-        self.typed = text.into();
-    }
-
     /// The canvas goes with the panel, and comes back with it.
     pub fn visible_canvas(&self) -> Option<&Canvas> {
         self.canvas.as_ref().filter(|_| self.panel_visible)
@@ -599,7 +529,7 @@ impl ViewState {
     pub fn expire(&mut self, now_ms: u64) -> bool {
         let read = self.canvas_until.take_if(|until| *until <= now_ms).is_some() && self.canvas.take().is_some();
         let word = self.word.take_if(|word| word.until.is_some_and(|until| until <= now_ms)).is_some();
-        self.heard.take_if(|heard| heard.is_over(now_ms)).is_some() | read | word
+        read | word
     }
 
     /// Nobody expects something they have closed to go on listening. A task that runs may finish,
@@ -729,72 +659,28 @@ mod tests {
     }
 
     #[test]
-    fn action_banner_never_duplicates_working_and_shows_on_hold() {
-        let mut s = ViewState::new(true, false);
-        s.apply_event(Event::State { state: SessionState::Executing }, 10);
-        s.apply_event(
-            Event::ActionStarted {
-                id: 1,
-                action: Action::OpenApp { name: "Files".into() },
-                summary: "opening Files".into(),
-            },
-            20,
-        );
-        // The running action is in the bar, never a second time below it.
-        assert_eq!(s.bar().hint, "Opening Files");
-        assert_eq!(s.action_banner(), None);
-
-        // During confirmation, the row says On hold without a busy state.
-        s.apply_event(
-            Event::ActionStarted {
-                id: 2,
-                action: Action::Keypress { keys: vec!["delete".into()] },
-                summary: "remove old screenshots".into(),
-            },
-            30,
-        );
-        s.apply_event(
-            Event::ConfirmationNeeded { id: 9, message: "Move screenshots to trash.".into(), risk: Risk::Delete },
-            40,
-        );
-        assert_eq!(
-            s.action_banner(),
-            Some(ActionBanner::OnHold { text: "On hold: remove old screenshots".into(), show_resume: false })
-        );
-
-        // During takeover, the row says On hold and exposes Resume.
-        s.apply_event(Event::State { state: SessionState::HumanControl }, 50);
-        assert_eq!(
-            s.action_banner(),
-            Some(ActionBanner::OnHold { text: "On hold: remove old screenshots".into(), show_resume: true })
-        );
-    }
-
-    #[test]
-    fn the_label_below_shows_one_thing_and_the_most_important_first() {
+    fn below_the_bar_is_only_what_the_user_has_to_know() {
         let mut s = ViewState::new(true, false);
         let caption = |s: &ViewState| s.bar().caption.map(|caption| (caption.kind, caption.text));
-        assert_eq!(caption(&s), None);
-        s.apply_event(Event::Message { id: 1, speaker: Speaker::User, text: "open it".into(), done: true }, 10);
-        assert_eq!(caption(&s), None);
+        let say = |id, speaker, text: &str| Event::Message { id, speaker, text: text.into(), done: true };
+        s.apply_event(say(1, Speaker::User, "open it"), 10);
         s.apply_event(Event::State { state: SessionState::Executing }, 20);
-        assert_eq!(caption(&s), None, "a stray word leads to nothing, and is not shown");
         let open = Action::OpenApp { name: "Mail".into() };
         s.apply_event(Event::ActionStarted { id: 1, action: open, summary: "opening Mail".into() }, 25);
-        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())), "as it was understood");
-        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "On it".into(), done: true }, 40);
-        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())), "the agent does not chat");
+        s.apply_event(say(2, Speaker::Agent, "On it"), 40);
+        assert_eq!((caption(&s), s.bar().hint), (None, "Opening Mail".into()));
+        s.apply_event(Event::State { state: SessionState::HumanControl }, 50);
+        assert_eq!((caption(&s), s.bar().mode), (None, BarMode::Paused), "the bar says it already");
+        s.apply_event(Event::State { state: SessionState::Listening }, 55);
+        assert_eq!(caption(&s), None);
 
+        s.apply_event(Event::Question { text: "Which one?".into() }, 60);
         s.apply_event(Event::Problem { message: "No sound".into(), hint: None }, 60);
         assert_eq!(caption(&s), Some((CaptionKind::Problem, "No sound".into())));
         s.dismiss_caption();
-        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())));
-        assert!(!s.expire(4000) && s.expire(4010));
+        assert_eq!(caption(&s), Some((CaptionKind::Word, "Which one?".into())));
+        s.dismiss_caption();
         assert_eq!(caption(&s), None);
-
-        s.note_typed("close it");
-        s.apply_event(Event::Message { id: 3, speaker: Speaker::User, text: "close it".into(), done: true }, 5000);
-        assert_eq!(caption(&s), None, "whoever has typed it knows it");
     }
 
     #[test]

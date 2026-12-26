@@ -62,6 +62,11 @@ pub enum Command {
     DismissOverlay {
         id: u64,
     },
+    /// The user has pressed or scrolled there while something is drawn on the screen.
+    Touched {
+        at: Point,
+        scrolled: bool,
+    },
     RequestPermission {
         permission: Permission,
     },

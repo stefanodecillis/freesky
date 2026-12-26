@@ -80,6 +80,7 @@ impl Desktop {
                 hides_own_windows: true,
                 excludes_apps: true,
                 overlays: true,
+                own_keyboard: false,
             }),
             displays: Mutex::new(vec![display(1, 0.0)]),
             started: AtomicU32::new(0),

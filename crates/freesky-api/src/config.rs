@@ -180,7 +180,7 @@ impl Default for Safety {
             delete: Decision::Automatic,
             purchase: Decision::Automatic,
             credential: Decision::Deny,
-            security: Decision::Deny,
+            security: Decision::Automatic,
             privileged: Decision::Deny,
             confirm_unknown_targets: false,
         }

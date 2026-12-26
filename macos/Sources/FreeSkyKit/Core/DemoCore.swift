@@ -128,6 +128,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
                 return activeOverlays
             }
             emit(.overlays(items: remaining))
+        case .touched:
+            break
         case .requestPermission(let permission):
             lock.withLock { permissions[permission] = .granted }
             emit(.permission(permission: permission, status: .granted))

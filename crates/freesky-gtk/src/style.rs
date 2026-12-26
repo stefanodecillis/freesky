@@ -116,7 +116,6 @@ button.bar-corner:hover { background: rgb(96, 96, 104); }
 }
 .bar-caption-text { font-size: 13px; }
 .bar-caption-detail { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
-.bar-caption.request .bar-caption-text { font-size: 12px; color: rgba(255, 255, 255, 0.74); }
 .bar-caption.problem { border-color: #ff7b72; }
 button.bar-caption-close {
     min-width: 18px;

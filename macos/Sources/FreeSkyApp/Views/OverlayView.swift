@@ -168,7 +168,7 @@ public struct OverlayView: View {
                         )
                         .background(Circle().fill(palette.subtleFill))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.area)
                 .accessibilityLabel(Strings.Overlay.dismissNote)
             }
             .padding(.leading, 12)

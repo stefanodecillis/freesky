@@ -166,6 +166,10 @@ pub struct Capabilities {
     /// Excluded applications can be blanked without stopping the whole capture.
     pub excludes_apps: bool,
     pub overlays: bool,
+    /// The agent has a keyboard of its own: its keys reach the application it works in, whatever
+    /// the user types to.
+    #[serde(default)]
+    pub own_keyboard: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

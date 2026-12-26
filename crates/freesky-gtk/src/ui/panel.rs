@@ -104,7 +104,6 @@ pub struct PanelWindow {
     caption_box: gtk4::Box,
     caption_text: gtk4::Label,
     caption_detail: gtk4::Label,
-    caption_close: gtk4::Button,
     gnome_notice: gtk4::Box,
     gnome_notes: gtk4::Box,
     show_answer: gio::SimpleAction,
@@ -274,6 +273,7 @@ impl PanelWindow {
         top.add_overlay(&close);
 
         let caption_text = label("bar-caption-text");
+        caption_text.set_lines(8);
         let caption_detail = label("bar-caption-detail");
         let words = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         words.set_hexpand(true);
@@ -349,7 +349,6 @@ impl PanelWindow {
             caption_box,
             caption_text,
             caption_detail,
-            caption_close,
             gnome_notice,
             gnome_notes,
             show_answer,
@@ -572,12 +571,7 @@ impl PanelWindow {
             self.caption_text.set_text(&caption.text);
             self.caption_detail.set_text(caption.detail.as_deref().unwrap_or_default());
             self.caption_detail.set_visible(caption.detail.is_some());
-            // One line is enough to see that it was understood.
-            let is_request = caption.kind == CaptionKind::Request;
-            self.caption_text.set_lines(if is_request { 1 } else { 8 });
-            set_class(&self.caption_box, "request", is_request);
             set_class(&self.caption_box, "problem", caption.kind == CaptionKind::Problem);
-            self.caption_close.set_visible(matches!(caption.kind, CaptionKind::Problem | CaptionKind::Word));
         }
         self.caption.set_reveal_child(bar.caption.is_some() && self.open.get());
 

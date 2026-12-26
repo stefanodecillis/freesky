@@ -10,11 +10,11 @@ use std::{
 };
 
 use freesky_api::{
-    Command, Config, Event, Risk, SessionState,
+    Command, Config, Event, Point, Rect, Risk, SessionState,
     config::ModelRef,
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
     platform::{HumanActivity, Permission},
-    protocol::Speaker,
+    protocol::{OverlayItem, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -43,6 +43,14 @@ const REMEMBERED: Duration = Duration::from_secs(5 * 60);
 /// The computer does not stay on for a user who does not come back, and not for ever in any case.
 const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
 const LONGEST_WORK: Duration = Duration::from_secs(12 * 3600);
+/// How long drawings stay after the task: long enough to find what they point at, and longer if the
+/// agent waits for the user to use it.
+const DRAWN: Duration = Duration::from_secs(60);
+const DRAWN_WHILE_ASKING: Duration = Duration::from_secs(5 * 60);
+/// A click beside a small button is meant for it.
+const NEAR: f64 = 12.0;
+/// If the agent otherwise never goes on by itself: the user has done what it asked for.
+const AFTER_CLICK: Duration = Duration::from_secs(3);
 
 pub(crate) enum Msg {
     Command(Command),
@@ -100,6 +108,8 @@ struct Session {
     awake_until: Option<Instant>,
     /// The session was closed, and has not been forgotten yet.
     closed_at: Option<Instant>,
+    /// When what is drawn on the screen goes by itself.
+    drawn_until: Option<Instant>,
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Msg>) {
@@ -122,12 +132,14 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         asked: false,
         awake_until: None,
         closed_at: None,
+        drawn_until: None,
     };
     session.announce();
     loop {
         let resume = session.resume_at();
         let forget = session.closed_at.map(|at| at + REMEMBERED);
         let awake = session.awake_until;
+        let drawn = session.drawn_until;
         tokio::select! {
             biased;
             msg = inbox.recv() => match msg {
@@ -137,6 +149,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
             () = sleep_until(resume.unwrap_or_else(Instant::now)), if resume.is_some() => session.resume_if_quiet(),
             () = sleep_until(forget.unwrap_or_else(Instant::now)), if forget.is_some() => session.forget(),
             () = sleep_until(awake.unwrap_or_else(Instant::now)), if awake.is_some() => session.stay_awake_until(None),
+            () = sleep_until(drawn.unwrap_or_else(Instant::now)), if drawn.is_some() => { session.wipe(); }
         }
     }
     session.shared.gate.stop();
@@ -262,7 +275,10 @@ impl Session {
                 });
             }
             Command::SetOwnWindows { rects } => self.shared.executor.set_own_windows(rects),
-            Command::DismissOverlay { id } => self.shared.change_overlays(|items| items.retain(|item| item.id != id)),
+            Command::DismissOverlay { id } => {
+                self.shared.change_overlays(|items| items.retain(|item| item.id != id));
+            }
+            Command::Touched { at, scrolled } => self.touched(at, scrolled),
             Command::RequestPermission { permission } => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
@@ -349,10 +365,44 @@ impl Session {
         if let Some(perception) = self.perception.take() {
             perception.stop();
         }
-        self.shared.change_overlays(Vec::clear);
+        self.wipe();
         let history = self.history.clone();
         tokio::spawn(async move { history.lock().await.forget_pictures() });
         self.set_state(SessionState::Idle);
+    }
+
+    /// Takes away what is drawn on the screen. `true` if there was something.
+    fn wipe(&mut self) -> bool {
+        self.drawn_until = None;
+        self.shared.change_overlays(Vec::clear)
+    }
+
+    /// Drawings point at places. Once the user has used the place, or has moved it by scrolling, they
+    /// only stand in the way.
+    fn touched(&mut self, at: Point, scrolled: bool) {
+        if matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation) {
+            return;
+        }
+        if scrolled {
+            self.wipe();
+            return;
+        }
+        let used = |item: &OverlayItem| match &item.shape {
+            OverlayShape::Highlight { bounds: b, .. } => {
+                Rect::new(b.x - NEAR, b.y - NEAR, b.w + 2.0 * NEAR, b.h + 2.0 * NEAR).contains(at)
+            }
+            OverlayShape::Arrow { to, .. } => to.distance(at) <= 3.0 * NEAR,
+            OverlayShape::Note { .. } => false,
+        };
+        if !self.shared.change_overlays(|items| items.retain(|item| !used(item))) || !self.asked {
+            return;
+        }
+        // That is the answer the agent waits for. It goes on once the hand rests, which may still have
+        // something to type there.
+        self.asked = false;
+        *self.human.last_seen.lock().unwrap() = Instant::now();
+        (self.pending, self.may_resume) = (Some(Start::Followed), true);
+        self.set_state(SessionState::HumanControl);
     }
 
     /// Whoever comes back after a while begins something new.
@@ -387,7 +437,7 @@ impl Session {
         self.pending = Some(match self.pending.take() {
             Some(Start::Instruct(before)) => Start::Instruct(format!("{before} {text}")),
             Some(Start::Heard(before, when)) => Start::Heard(format!("{before} {text}"), when),
-            Some(Start::Resume) | None => Start::Heard(text, When::Working),
+            Some(Start::Resume | Start::Followed) | None => Start::Heard(text, When::Working),
         });
     }
 
@@ -401,6 +451,7 @@ impl Session {
         self.asked = false;
         self.end_run();
         self.shared.executor.release();
+        let wiped = self.wipe();
         let Some(ticket) = self.shared.gate.open() else {
             // The user closed the gate a moment ago; the message saying so is on its way.
             self.pending = Some(start);
@@ -421,7 +472,7 @@ impl Session {
             moved: Mutex::default(),
             sent_on: AtomicBool::new(false),
             told_unread: AtomicBool::new(false),
-            told_waiting: AtomicBool::new(false),
+            wiped,
         };
         self.run = Some(Active { id, cancel, confirmation: None });
         let shared = self.shared.clone();
@@ -468,9 +519,10 @@ impl Session {
     }
 
     fn resume_at(&self) -> Option<Instant> {
-        let wait = self.shared.config().control.resume_after_secs?;
+        let wait = self.shared.config().control.resume_after_secs.map(|secs| Duration::from_secs(secs.into()));
+        let wait = wait.or_else(|| matches!(self.pending, Some(Start::Followed)).then_some(AFTER_CLICK))?;
         let waiting = self.state == SessionState::HumanControl && self.may_resume;
-        waiting.then(|| *self.human.last_seen.lock().unwrap() + Duration::from_secs(wait.into()))
+        waiting.then(|| *self.human.last_seen.lock().unwrap() + wait)
     }
 
     /// The user may have moved again since the timer was set.
@@ -561,6 +613,8 @@ impl Session {
         self.end_run();
         self.shared.gate.close();
         self.may_resume = false;
+        let stays = if self.asked { DRAWN_WHILE_ASKING } else { DRAWN };
+        self.drawn_until = (!self.shared.overlays.lock().unwrap().is_empty()).then(|| Instant::now() + stays);
         self.set_state(next);
         // The voice model has its turn again once it has rested.
         if self.voice.as_ref().is_some_and(Voice::microphone_on) && self.shared.voice_has_rested() {

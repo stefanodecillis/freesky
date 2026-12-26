@@ -40,6 +40,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .testProvider(provider: "openai", model: "gpt-6.1-terra"),
             .setOwnWindows(rects: [Rect(x: 100, y: 20, w: 420, h: 140)]),
             .dismissOverlay(id: 42),
+            .touched(at: Point(x: 10, y: 20.5), scrolled: true),
             .requestPermission(permission: .screenCapture),
             .resetMemory,
         ]

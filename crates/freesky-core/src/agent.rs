@@ -52,8 +52,6 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(500);
 const LONGEST_BACKOFF: Duration = Duration::from_secs(30);
 /// Thinking models can be silent for a long time, but not for this long.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
-/// Until then nobody wonders.
-const PATIENCE: Duration = Duration::from_secs(20);
 /// A provider that falls silent twice in a row is not going to answer the third time.
 const MAX_SILENCES: u32 = 2;
 const STUCK_AFTER: u32 = 3;
@@ -72,6 +70,8 @@ pub(crate) enum Start {
     /// Nobody has decided whether it was meant for the agent, or whether it was speech at all.
     Heard(String, When),
     Resume,
+    /// The user has clicked what the agent had pointed at.
+    Followed,
 }
 
 /// When the microphone has heard something.
@@ -153,8 +153,8 @@ pub(crate) struct Run {
     pub sent_on: AtomicBool,
     /// The model ended with mere text, and was told that nobody reads it.
     pub told_unread: AtomicBool,
-    /// The user knows that the provider is taking its time.
-    pub told_waiting: AtomicBool,
+    /// Something was drawn on the screen, and is gone now.
+    pub wiped: bool,
 }
 
 /// This run's claim on the desktop.
@@ -210,6 +210,9 @@ impl Run {
         // The previous run holds this until it has recorded how far it got.
         let mut history = self.history.lock().await;
         let hint = if let Start::Heard(_, when) = &start { Some(when.hint()) } else { None };
+        if self.wiped {
+            history.tell("[What you had drawn on the screen is gone.]");
+        }
         match start {
             Start::Instruct(text) | Start::Heard(text, _) => {
                 (history.steps, history.usage) = (0, Usage::default());
@@ -225,6 +228,7 @@ impl Run {
                 "[The user had control of the computer and may have changed something. Continue the task from what the screen \
                  shows now.]",
             ),
+            Start::Followed => history.tell("[The user has clicked where you pointed. Go on from what the screen shows now.]"),
         }
         let config = self.shared.config();
         let model = tokio::select! {
@@ -481,10 +485,10 @@ impl Run {
         let silent = || ModelError::Network("it stopped answering".into());
         // Until something arrives.
         reply.silent = true;
-        let mut stream = self.patiently(model.stream(request, halt.clone())).await.ok_or_else(silent)??;
+        let mut stream = timeout(SILENCE_LIMIT, model.stream(request, halt.clone())).await.map_err(|_| silent())??;
         loop {
             reply.silent = true;
-            let next = self.patiently(stream.next()).await.ok_or_else(silent)?;
+            let next = timeout(SILENCE_LIMIT, stream.next()).await.map_err(|_| silent())?;
             reply.silent = false;
             match next {
                 Some(event) => match event? {
@@ -506,20 +510,6 @@ impl Run {
                 None => return Err(ModelError::Network("the answer ended early".into())),
             }
         }
-    }
-
-    /// Waits for a provider, and tells the user once if that takes long.
-    async fn patiently<T>(&self, answer: impl Future<Output = T>) -> Option<T> {
-        tokio::pin!(answer);
-        if let Ok(answer) = timeout(PATIENCE, &mut answer).await {
-            return Some(answer);
-        }
-        if !self.told_waiting.swap(true, Ordering::Relaxed) {
-            let provider = &self.shared.config().agent.provider;
-            let hint = "It goes on by itself. If this happens often, choose a faster model.";
-            self.shared.events.problem((format!("Still waiting for {provider} to answer."), Some(hint.into())));
-        }
-        timeout(SILENCE_LIMIT - PATIENCE, answer).await.ok()
     }
 
     fn say(&self, id: u64, text: &str, done: bool) {
@@ -685,6 +675,8 @@ impl Run {
             self.look_away();
             return (self.perform(action, screens, acted).await, "Done.".into());
         }
+        // It pointed at something on a screen that is about to change.
+        self.shared.change_overlays(Vec::clear);
         // Only a picture of now tells whether the place is still the same.
         if let Err(outcome) = self.sees(screens).await {
             return (outcome, String::new());
@@ -950,8 +942,10 @@ impl Run {
         if hits(from, &now.under) || hits(to, &now.drop_under) {
             return Err(Verdict::own_window(OWN_WINDOW));
         }
-        let field_is_ours =
-            now.focused.as_ref().and_then(|e| e.bounds).is_some_and(|b| executor.in_own_window(b.center()));
+        // Something else can have the focus right behind our bar, such as the address field of a browser.
+        let field = now.focused.as_ref().and_then(|e| e.bounds);
+        let field_is_ours = !self.shared.platform.capabilities().own_keyboard
+            && field.is_some_and(|bounds| executor.encloses(bounds));
         // Some desktops do not say where a window is, only whose it is.
         let window_is_ours =
             active.is_some_and(|w| safety::is_ours(w) || w.bounds.is_some_and(|b| executor.is_own_window(b)));

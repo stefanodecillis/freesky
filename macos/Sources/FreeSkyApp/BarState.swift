@@ -14,19 +14,16 @@ public struct BarState: Equatable, Sendable {
     }
 
     public struct Caption: Equatable, Sendable {
+        /// Whatever else there is to tell, the bar itself says or nobody has to know.
         public enum Kind: Sendable {
             case problem
-            /// What the agent needs to know, or what the owner would not expect and cannot see.
+            /// What the agent needs to know, or why it could not do what it was asked for.
             case word
-            /// What the owner has asked for, as it was understood.
-            case request
-            case hold
         }
 
         public let kind: Kind
         public let text: String
         public var detail: String?
-        public var canBeDismissed = false
     }
 
     /// What the round button at the right does. The microphone has a button of its own.
@@ -72,25 +69,13 @@ extension AppViewModel {
     /// One thing at a time, the most important first.
     private func caption(_ mode: BarState.Mode) -> BarState.Caption? {
         if let problem {
-            return .init(kind: .problem, text: problem.message, detail: problem.hint, canBeDismissed: true)
+            return .init(kind: .problem, text: problem.message, detail: problem.hint)
         }
         if let hotKeyWarning {
-            return .init(kind: .problem, text: hotKeyWarning, canBeDismissed: true)
+            return .init(kind: .problem, text: hotKeyWarning)
         }
         // The question says it already.
         if mode == .asking { return nil }
-        if mode == .paused {
-            let held = currentAction.map(\.summary).flatMap { $0.isEmpty ? nil : Strings.Bar.onHold($0) }
-            guard let reason = takeoverReasonLine else {
-                return held.map { .init(kind: .hold, text: $0) }
-            }
-            return .init(kind: .hold, text: reason, detail: held)
-        }
-        if let word {
-            return .init(kind: .word, text: word.text, canBeDismissed: true)
-        }
-        // A stray word that leads to nothing is not worth showing.
-        guard mode == .working, hasActed, let heard else { return nil }
-        return .init(kind: .request, text: heard)
+        return word.map { .init(kind: .word, text: $0.text) }
     }
 }

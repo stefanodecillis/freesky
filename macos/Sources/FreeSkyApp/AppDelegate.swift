@@ -124,8 +124,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let vmBox = WeakViewModelBox()
+        /// Asked for every press and scroll of the owner, on the thread that hears of them.
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _isOn = false
+            var isOn: Bool {
+                get { lock.withLock { _isOn } }
+                set { lock.withLock { _isOn = newValue } }
+            }
+        }
+        let drawings = Flag()
         let coordinator = TakeoverCoordinator(
-            monitor: SystemTakeoverMonitor(surroundings: ownInput == nil ? nil : surroundings),
+            monitor: SystemTakeoverMonitor(surroundings: ownInput == nil ? nil : surroundings) { point, scrolled in
+                guard drawings.isOn else { return }
+                Task { @MainActor in vmBox.vm?.touched(at: point, scrolled: scrolled) }
+            },
             onActivity: { activity in
                 activeCore.reportHumanActivity(activity)
                 Task { @MainActor in
@@ -200,6 +213,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             for (permission, status) in statuses {
                 vm.apply(.permission(permission: permission, status: status))
             }
+        }
+        vm.onDrawings = { drawings.isOn = $0 }
+        // What the owner does next in that application shows that they are not done there yet.
+        vm.onFollowed = { point in
+            let owner = MacAgentInputSystem.owner(at: point, ignoring: overlayWindowRegistry.snapshot())
+            if let owner { targets.set(AgentTarget(pid: owner.pid, windowID: owner.windowID)) }
         }
         vm.onAgentCursor = { [weak overlay] point in overlay?.moveCursor(to: point) }
         vm.onTaskOver = {
@@ -319,10 +338,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.config.control.keepFocus
             _ = vm.configRevision
             _ = vm.resumeCountdownSecs
-            _ = vm.takeoverReason
-            _ = vm.heard
             _ = vm.word
-            _ = vm.hasActed
             _ = vm.draftText
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

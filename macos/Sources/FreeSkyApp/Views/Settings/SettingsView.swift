@@ -59,7 +59,7 @@ public struct SettingsView: View {
                             .fill(isSelected ? Color.accentColor : Color.clear)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.area)
                 .accessibilityLabel(section.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }

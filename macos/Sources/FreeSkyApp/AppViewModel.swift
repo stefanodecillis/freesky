@@ -166,18 +166,15 @@ public final class AppViewModel {
     public private(set) var lastAnswer: String?
     public private(set) var word: AgentWord?
     private var wordTask: Task<Void, Never>?
-    /// The present task has led to something.
-    public private(set) var hasActed = false
-    /// What the owner has said, for the label below the bar: they see that it was understood.
-    public private(set) var heard: String?
-    private var heardTask: Task<Void, Never>?
-    /// What was typed last. The owner knows it without being told.
-    private var typed: String?
     private var desktopTextTask: Task<Void, Never>?
     /// For the tests, which have no time to read.
     var hurry: Double = 1
     public var lastUsage: Usage?
-    public var overlays: [OverlayItem] = []
+    public var overlays: [OverlayItem] = [] {
+        didSet {
+            if overlays.isEmpty != oldValue.isEmpty { onDrawings?(!overlays.isEmpty) }
+        }
+    }
     public var agentCursor: Point? {
         didSet {
             if agentCursor != oldValue { onAgentCursor?(agentCursor) }
@@ -205,7 +202,7 @@ public final class AppViewModel {
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
     /// What the owner did that made the agent wait; nil after Pause or trouble, which do not end by themselves.
-    public private(set) var takeoverReason: HumanActivity?
+    private var takeoverReason: HumanActivity?
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -227,6 +224,10 @@ public final class AppViewModel {
     public var onPollPermissions: (() async -> Void)?
     public var onQuit: (() -> Void)?
     public var onAgentCursor: ((Point?) -> Void)?
+    /// Whether something is drawn on the screen.
+    public var onDrawings: ((Bool) -> Void)?
+    /// The owner has clicked where the agent asked them to.
+    public var onFollowed: ((Point) -> Void)?
     /// The task ended, however it ended.
     public var onTaskOver: (() -> Void)?
     /// Whether the Mac must stay on although nobody touches it.
@@ -305,16 +306,6 @@ public final class AppViewModel {
         sessionState == .executing
     }
 
-    /// Why the agent waits while the owner has control.
-    public var takeoverReasonLine: String? {
-        guard sessionState == .humanControl else { return nil }
-        switch takeoverReason {
-        case .pointer: return Strings.Bar.tookOverWithPointer
-        case .keyboard: return Strings.Bar.tookOverWithKeyboard
-        case .emergencyStop, nil: return nil
-        }
-    }
-
     public var canPanelKeepFocus: Bool {
         PanelFocusPolicy.canKeepKeyboardFocus(
             sessionState: sessionState,
@@ -347,10 +338,13 @@ public final class AppViewModel {
                 pauseRequested = false
             }
             if newState == .executing {
+                // About something earlier. What is still wrong will be said again.
+                problem = nil
                 dismissDesktopText()
                 dismissWord()
-            } else if !isTaskRunning {
-                hasActed = false
+            } else if previous == .listening && newState == .humanControl {
+                // The owner has done what it asked for.
+                dismissWord()
             }
             if newState == .idle {
                 currentAction = nil
@@ -375,10 +369,6 @@ public final class AppViewModel {
             }
 
         case .message(let id, let speaker, let text, let done):
-            // What the agent says while it works is for itself.
-            if speaker == .user {
-                hear(done && text != typed ? text : nil)
-            }
             if let index = messages.firstIndex(where: { $0.id == id }) {
                 messages[index].text = text
                 messages[index].done = done
@@ -390,7 +380,6 @@ public final class AppViewModel {
             }
 
         case .actionStarted(let id, let action, let summary):
-            hasActed = true
             currentAction = ActiveAction(id: id, action: action, summary: summary)
             lastActionOutcome = nil
 
@@ -557,7 +546,6 @@ public final class AppViewModel {
         guard !trimmed.isEmpty else { return }
         guard activateSessionIfAllowed() else { return }
         problem = nil
-        typed = trimmed
         draftText = ""
         _ = core.send(.instruct(text: trimmed))
     }
@@ -567,7 +555,6 @@ public final class AppViewModel {
         guard !trimmed.isEmpty else { return }
         guard activateSessionIfAllowed() else { return }
         problem = nil
-        typed = trimmed
         _ = core.send(.instruct(text: trimmed))
     }
 
@@ -673,16 +660,6 @@ public final class AppViewModel {
         hoverDesktopText(false)
     }
 
-    private func hear(_ text: String?) {
-        heardTask?.cancel()
-        heardTask = nil
-        let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        heard = text.isEmpty ? nil : text
-        guard !text.isEmpty else { return }
-        // As long as it takes to notice and read it.
-        heardTask = after(min(12, max(4, 2.5 + 0.055 * Double(text.count)))) { $0.heard = nil }
-    }
-
     /// Escape in the panel: what is written on the desktop goes first, then the panel.
     public func escape() {
         if visibleDesktopText != nil {
@@ -692,6 +669,15 @@ public final class AppViewModel {
         } else if canEscapeMinimise() {
             minimisePanel()
         }
+    }
+
+    /// Drawings go once the owner has used what they point at.
+    public func touched(at point: Point, scrolled: Bool) {
+        guard !visibleOverlays.isEmpty, !isTaskRunning else { return }
+        if !scrolled, word?.isQuestion == true, visibleOverlays.contains(where: { $0.shape.points(at: point) }) {
+            onFollowed?(point)
+        }
+        _ = core.send(.touched(at: point, scrolled: scrolled))
     }
 
     public func dismissOverlay(id: UInt64) {
@@ -836,6 +822,18 @@ public final class AppViewModel {
             try? await Task.sleep(nanoseconds: UInt64((remaining * 1_000_000_000).rounded(.up)))
             guard !Task.isCancelled else { return }
             self?.confirmationInputUnlocked = true
+        }
+    }
+}
+
+extension OverlayShape {
+    /// As near as the core counts it, see `touched` there.
+    func points(at point: Point) -> Bool {
+        switch self {
+        case .highlight(let bounds, _):
+            Rect(x: bounds.x - 12, y: bounds.y - 12, w: bounds.w + 24, h: bounds.h + 24).contains(point)
+        case .arrow(_, let to, _): hypot(to.x - point.x, to.y - point.y) <= 36
+        case .note: false
         }
     }
 }

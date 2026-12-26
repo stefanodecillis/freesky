@@ -310,7 +310,6 @@ fn init_runtime(
                     let state = state.clone();
                     Box::new(move |text| {
                         state.borrow_mut().draft_text.clear();
-                        state.borrow_mut().note_typed(&text);
                         if let Some(rt) = slot_submit.borrow().as_ref() {
                             rt.panel.let_go_of_keyboard();
                         }

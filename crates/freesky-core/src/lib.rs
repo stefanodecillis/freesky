@@ -278,13 +278,16 @@ impl Shared {
         });
     }
 
-    fn change_overlays(&self, f: impl FnOnce(&mut Vec<OverlayItem>)) {
+    /// `true` if that has changed something.
+    fn change_overlays(&self, f: impl FnOnce(&mut Vec<OverlayItem>)) -> bool {
         let mut items = self.overlays.lock().unwrap();
         let before = items.clone();
         f(&mut items);
-        if *items != before {
+        let changed = *items != before;
+        if changed {
             self.events.emit(Event::Overlays { items: items.clone() });
         }
+        changed
     }
 }
 

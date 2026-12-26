@@ -461,9 +461,8 @@ async fn a_lost_conversation_is_taken_up_again_while_the_agent_works_on() {
     }
     talk.rig.finished().await;
     assert_eq!((talk.rig.models.cancelled.load(SeqCst), talk.rig.desktop.clicks().len()), (0, 1));
-    // The silence of the agent's model is another matter.
-    let about_voice = |e: &Event| matches!(e, Event::Problem { message, .. } if !message.contains("Still waiting"));
-    assert!(!talk.rig.seen.iter().any(about_voice), "a hiccup is not worth a word");
+    let problem = |e: &Event| matches!(e, Event::Problem { .. });
+    assert!(!talk.rig.seen.iter().any(problem), "a hiccup is not worth a word");
     assert!(talk.rig.audio.microphone.lock().unwrap().is_some());
 }
 

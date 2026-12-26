@@ -275,6 +275,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
     public var hidesOwnWindows: Bool
     public var excludesApps: Bool
     public var overlays: Bool
+    /// The agent's keys reach the application it works in, whatever the owner types to.
+    public var ownKeyboard: Bool
 
     public init(
         desktop: String,
@@ -282,7 +284,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         globalEscape: Bool,
         hidesOwnWindows: Bool,
         excludesApps: Bool,
-        overlays: Bool
+        overlays: Bool,
+        ownKeyboard: Bool = false
     ) {
         self.desktop = desktop
         self.detectsTakeover = detectsTakeover
@@ -290,6 +293,7 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         self.hidesOwnWindows = hidesOwnWindows
         self.excludesApps = excludesApps
         self.overlays = overlays
+        self.ownKeyboard = ownKeyboard
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -299,6 +303,7 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         case hidesOwnWindows = "hides_own_windows"
         case excludesApps = "excludes_apps"
         case overlays
+        case ownKeyboard = "own_keyboard"
     }
 
     public static func currentMacOS() -> Capabilities {
@@ -310,7 +315,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
             globalEscape: true,
             hidesOwnWindows: true,
             excludesApps: true,
-            overlays: true
+            overlays: true,
+            ownKeyboard: WindowServer.shared != nil
         )
     }
 }

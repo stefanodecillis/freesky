@@ -8,8 +8,8 @@ use common::*;
 use freesky_api::{
     Action, Command, Event, Point, Rect, SessionState,
     model::{CoordinateSpace, ModelError, Part, Turn},
-    platform::{HumanActivity, WindowInfo},
-    protocol::ActionOutcome,
+    platform::{Element, HumanActivity, WindowInfo},
+    protocol::{ActionOutcome, OverlayShape},
 };
 use serde_json::json;
 use tokio::time::{Instant, sleep};
@@ -921,6 +921,96 @@ async fn drawings_are_shown_and_go_away() {
     rig.until("none is left", left(0)).await;
 }
 
+fn draw_there() -> Say {
+    Say::Call("highlight", json!({"x": 100, "y": 100, "width": 40, "height": 20, "label": "Click here"}))
+}
+
+fn drawn(rig: &mut Rig) -> usize {
+    while let Ok(event) = rig.events.try_recv() {
+        rig.seen.push(event);
+    }
+    let last = rig.seen.iter().rev().find_map(|e| if let Event::Overlays { items } = e { Some(items) } else { None });
+    last.map_or(0, Vec::len)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_click_on_what_is_pointed_at_answers_the_question() {
+    let ask = Say::Call("ask_user", json!({"question": "Please click there."}));
+    let mut rig = Rig::new([vec![draw_there(), ask], vec![finish()]]);
+    rig.begin("show me how to invite somebody");
+    rig.until("a question", |e| matches!(e, Event::Question { .. }).then_some(())).await;
+    rig.state(SessionState::Listening).await;
+    let bounds = rig.seen.iter().find_map(|e| match e {
+        Event::Overlays { items } => match items.first()?.shape {
+            OverlayShape::Highlight { bounds, .. } => Some(bounds),
+            _ => None,
+        },
+        _ => None,
+    });
+    let place = bounds.unwrap().center();
+
+    rig.core.send(Command::Touched { at: Point::new(place.x + 300.0, place.y), scrolled: false });
+    sleep(Duration::from_secs(10)).await;
+    assert_eq!((drawn(&mut rig), rig.requests()), (1, 1), "a click somewhere else is no answer");
+
+    rig.core.send(Command::Touched { at: place, scrolled: false });
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!((drawn(&mut rig), rig.requests()), (0, 1), "it goes at once, the agent waits for the hand");
+    rig.finished().await;
+    assert!(rig.told().contains("clicked where you pointed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn drawings_do_not_outstay_their_use() {
+    // Scrolling moves what they point at.
+    let mut rig = Rig::new([vec![draw_there()], vec![finish()]]);
+    rig.begin("where is it?");
+    rig.finished().await;
+    sleep(Duration::from_secs(50)).await;
+    assert_eq!(drawn(&mut rig), 1);
+    rig.core.send(Command::Touched { at: Point::new(5.0, 5.0), scrolled: true });
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(drawn(&mut rig), 0);
+
+    // Nobody touches anything.
+    let mut rig = Rig::new([vec![draw_there()], vec![finish()]]);
+    rig.begin("where is it?");
+    rig.finished().await;
+    sleep(Duration::from_secs(62)).await;
+    assert_eq!(drawn(&mut rig), 0);
+
+    // The agent goes on by itself, or with something new.
+    let mut rig = Rig::new([vec![draw_there()], vec![click(1, 1)], vec![draw_there()], vec![finish()], vec![finish()]]);
+    rig.begin("do it");
+    rig.eventually("the click", |r| !r.desktop.clicks().is_empty()).await;
+    assert_eq!(drawn(&mut rig), 0);
+    rig.finished().await;
+    assert_eq!(drawn(&mut rig), 1);
+    rig.instruct("and now something else");
+    rig.finished().await;
+    assert_eq!(drawn(&mut rig), 0);
+    assert!(rig.told().contains("drawn on the screen is gone"));
+}
+
+/// The address field of a browser lies behind the bar at the top of the screen.
+#[tokio::test(start_paused = true)]
+async fn a_field_behind_the_bar_can_be_typed_into() {
+    let bar = Rect::new(200.0, 0.0, 200.0, 60.0);
+    for (field, own_keyboard, types) in [
+        (Rect::new(100.0, 20.0, 400.0, 30.0), false, true),
+        (Rect::new(220.0, 20.0, 100.0, 30.0), false, false),
+        (Rect::new(220.0, 20.0, 100.0, 30.0), true, true),
+    ] {
+        let mut rig = Rig::new([vec![type_text("example.org")], vec![finish()]]);
+        rig.desktop.capabilities.lock().unwrap().own_keyboard = own_keyboard;
+        *rig.desktop.focused.lock().unwrap() = Some(Element { bounds: Some(field), ..element("text_field", "Address") });
+        rig.core.send(Command::SetOwnWindows { rects: vec![bar] });
+        rig.begin("go");
+        rig.finished().await;
+        assert_eq!(rig.desktop.typed() == "example.org", types, "{field:?} {own_keyboard}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn notes_reach_the_next_task_unless_memory_is_off() {
     let remember = || vec![Say::Call("remember", json!({"note": "Prefers metric units"}))];
@@ -1430,12 +1520,11 @@ async fn the_shortcuts_and_the_memory_are_locked_while_the_agent_works() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_silent_provider_is_named_soon_and_given_up_after_two_silences() {
+async fn a_silent_provider_is_given_up_after_two_silences() {
     let mut rig = Rig::new((0..7).map(|_| vec![Say::Hang]));
     rig.begin("go");
     let begun = Instant::now();
-    assert!(rig.problem().await.contains("Still waiting for mock"));
-    assert!((19..=22).contains(&begun.elapsed().as_secs()), "{:?}", begun.elapsed());
+    // More than any other wait in the tests.
     sleep(Duration::from_secs(100)).await;
     assert!(rig.problem().await.contains("stopped answering"), "nothing in between");
     assert!((175..=190).contains(&begun.elapsed().as_secs()), "{:?}", begun.elapsed());
