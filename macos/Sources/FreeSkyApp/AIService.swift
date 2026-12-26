@@ -8,9 +8,9 @@ public enum AIService: String, CaseIterable, Identifiable, Sendable {
     case gemini
     case openAI = "openai"
     case openRouter = "openrouter"
+    case server
     case ollama
     case lmStudio = "lmstudio"
-    case server
 
     public enum Way: Equatable, Sendable {
         case signIn

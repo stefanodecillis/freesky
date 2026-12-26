@@ -18,7 +18,8 @@ struct ConnectRequest: Identifiable, Equatable {
     }
 }
 
-/// Everything that can be connected, each with one button.
+/// Everything that can be connected, each with one button. Later on it is one menu: whoever has an AI
+/// comes to choose models, not to read this again.
 struct ServicesSection: View {
     let viewModel: AppViewModel
     @Binding var asking: ConnectRequest?
@@ -26,21 +27,36 @@ struct ServicesSection: View {
     var isFirstNamed = true
 
     var body: some View {
-        Section {
-            ForEach(AIService.offered(besides: viewModel.config.providers)) { service in
-                ServiceRow(service: service, title: service.name, detail: Strings.Connect.detail(service)) {
-                    if service == .chatGPT {
-                        button(service).leadingButton()
-                    } else {
-                        button(service)
+        let services = AIService.offered(besides: viewModel.config.providers)
+        if viewModel.config.providers.isEmpty {
+            Section {
+                ForEach(services) { service in
+                    ServiceRow(service: service, title: service.name, detail: Strings.Connect.detail(service)) {
+                        if service == .chatGPT {
+                            button(service).leadingButton()
+                        } else {
+                            button(service)
+                        }
                     }
                 }
+            } header: {
+                if isFirstNamed { Text(Strings.Connect.first) }
             }
-        } header: {
-            if !viewModel.config.providers.isEmpty {
-                Text(Strings.Connect.another)
-            } else if isFirstNamed {
-                Text(Strings.Connect.first)
+        } else {
+            Section {
+                HStack {
+                    RowLabel(Strings.Connect.another, Strings.Connect.anotherDetail)
+                    Spacer(minLength: 8)
+                    Menu(Strings.Connect.connect) {
+                        ForEach(services) { service in
+                            Button { asking = ConnectRequest(service) } label: {
+                                Label(service.name, systemImage: service.symbol)
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .accessibilityLabel(Strings.Connect.another)
+                }
             }
         }
     }

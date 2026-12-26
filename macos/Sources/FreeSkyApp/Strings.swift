@@ -110,6 +110,7 @@ public enum Strings {
     public enum Connect {
         public static let first = "Connect an AI"
         public static let another = "Connect another"
+        public static let anotherDetail = "ChatGPT, Claude, Gemini, your own server and more."
         public static let connected = "Connected"
         public static let ownServer = "Your own server"
         public static let connect = "Connect"
