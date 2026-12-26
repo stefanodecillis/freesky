@@ -9,11 +9,13 @@ final class WorkingWindow {
     static let room: CGFloat = 40
     /// So far it reaches over the upper edge of the pill, counted with the empty edge of its pictures.
     private static let overlap: CGFloat = 11
+    private static let fading: TimeInterval = 0.22
 
     private let ignoredWindowRegistry: IgnoredWindowRegistry?
     private let view: MotionView
     let window: NSWindow
     private(set) var isShown = false
+    private var leaving: Task<Void, Never>?
 
     init(animation: WorkingAnimation, ignoredWindowRegistry: IgnoredWindowRegistry?) {
         self.ignoredWindowRegistry = ignoredWindowRegistry
@@ -38,6 +40,7 @@ final class WorkingWindow {
     func show(over bar: NSWindow, margin: CGFloat) {
         guard !isShown else { return }
         isShown = true
+        leaving?.cancel()
         place(over: bar, margin: margin)
         window.level = bar.level
         bar.addChildWindow(window, ordered: .above)
@@ -56,20 +59,21 @@ final class WorkingWindow {
     func hide() {
         guard isShown else { return }
         isShown = false
-        fade(to: 0) { [weak self] in
-            guard let self, !self.isShown else { return }
+        fade(to: 0)
+        // Not when macOS reports the end of the fade: while the display is off, it does not.
+        leaving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.fading))
+            guard let self, !Task.isCancelled else { return }
             self.window.parent?.removeChildWindow(self.window)
             self.window.orderOut(nil)
             self.ignoredWindowRegistry?.set([], of: .animation)
         }
     }
 
-    private func fade(to opacity: CGFloat, then: (@MainActor @Sendable () -> Void)? = nil) {
+    private func fade(to opacity: CGFloat) {
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
+            context.duration = Self.fading
             window.animator().alphaValue = opacity
-        } completionHandler: {
-            MainActor.assumeIsolated { then?() }
         }
     }
 }

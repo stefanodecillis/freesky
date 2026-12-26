@@ -50,7 +50,7 @@ final class WorkingMotionTests: XCTestCase {
     }
     #endif
 
-    func testNobodyHasToWorkAroundTheAnimation() {
+    func testNobodyHasToWorkAroundTheAnimation() async throws {
         _ = NSApplication.shared
         let registry = IgnoredWindowRegistry()
         registry.set([7], of: .drawings)
@@ -79,8 +79,9 @@ final class WorkingMotionTests: XCTestCase {
         XCTAssertEqual(working.window.frame.origin.x, before.x - 100, accuracy: 1)
         XCTAssertEqual(working.window.frame.origin.y, before.y - 50, accuracy: 1)
 
+        // Also while the display is off, when macOS never tells that a fade has ended.
         working.hide()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        try await Task.sleep(for: .seconds(0.6))
         XCTAssertEqual(registry.snapshot(), [7])
         XCTAssertFalse(working.window.isVisible)
     }

@@ -76,7 +76,7 @@ public final class FloatingPanelController {
     /// The upper left corner between tasks, and how far below it the window hangs now.
     private var place = CGPoint.zero
     private var lowered: CGFloat = 0
-    private var moves = 0
+    private var settling: Task<Void, Never>?
     /// From the pointer to the origin of the window.
     private var dragOffset: CGSize?
     private var isVisible = false
@@ -216,8 +216,7 @@ public final class FloatingPanelController {
 
     /// Together with the animation, which hangs on this window.
     private func move(to frame: NSRect, animated: Bool) {
-        moves += 1
-        let thisMove = moves
+        settling?.cancel()
         guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
             tracker.publishCurrentFrames()
@@ -227,14 +226,15 @@ public final class FloatingPanelController {
             context.duration = Self.moving
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(frame, display: true)
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.moves == thisMove, self.dragOffset == nil else { return }
-                // What the bar shows may have changed on the way.
-                self.panel.setFrame(self.frame(height: self.fittedSize().height), display: true)
-                self.working.place(over: self.panel, margin: FloatingPanelView.margin)
-                self.tracker.publishCurrentFrames()
-            }
+        }
+        // Not when macOS reports the end of it: while the display is off, it does not.
+        settling = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.moving + 0.1))
+            guard let self, !Task.isCancelled, self.dragOffset == nil else { return }
+            // What the bar shows may have changed on the way.
+            self.panel.setFrame(self.frame(height: self.fittedSize().height), display: true)
+            self.working.place(over: self.panel, margin: FloatingPanelView.margin)
+            self.tracker.publishCurrentFrames()
         }
     }
 
