@@ -1,0 +1,387 @@
+//! Which models do what, what is connected, and what can be. The settings and the first setup show
+//! the same three groups.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use freesky_api::{Command, Config, model::Purpose};
+use gtk4::{glib, prelude::*};
+use libadwaita::prelude::*;
+
+use crate::{
+    ai::{self, Choice, ConnectedRow, Entry, SERVICES, Target, View},
+    state::ViewState,
+    strings,
+    ui::connect::ConnectDialog,
+};
+
+const PURPOSES: [Purpose; 3] = [Purpose::Tasks, Purpose::Listening, Purpose::Voice];
+
+struct ModelRow {
+    purpose: Purpose,
+    row: libadwaita::ComboRow,
+    test: gtk4::Button,
+    choices: RefCell<Vec<Choice>>,
+    selected: Cell<u32>,
+}
+
+pub struct AiGroups {
+    models: libadwaita::PreferencesGroup,
+    connected: libadwaita::PreferencesGroup,
+    connect: libadwaita::PreferencesGroup,
+    model_rows: Vec<ModelRow>,
+    connected_rows: RefCell<Vec<libadwaita::ActionRow>>,
+    /// By the ids of the services.
+    service_rows: Vec<(&'static str, libadwaita::ActionRow)>,
+    config: RefCell<Config>,
+    shown: RefCell<Option<View>>,
+    times_configured: Cell<u32>,
+    /// The rows are being changed by us and not by the user.
+    syncing: Cell<bool>,
+    dialog: RefCell<Option<Rc<ConnectDialog>>>,
+    send: Rc<dyn Fn(Command)>,
+}
+
+impl AiGroups {
+    pub fn new(send: Rc<dyn Fn(Command)>) -> Rc<Self> {
+        let models = libadwaita::PreferencesGroup::builder().title(strings::AI_MODELS).build();
+        let model_rows: Vec<_> = PURPOSES.into_iter().map(ModelRow::new).collect();
+        model_rows.iter().for_each(|row| models.add(&row.row));
+
+        let connect = libadwaita::PreferencesGroup::builder().title(strings::AI_CONNECT).build();
+        let (service_rows, buttons): (Vec<_>, Vec<_>) = SERVICES
+            .iter()
+            .map(|service| {
+                let (row, button) = row_to_connect(service.name, service.about, service.button);
+                connect.add(&row);
+                ((service.id, row), button)
+            })
+            .unzip();
+        let (server, server_button) = row_to_connect(strings::OWN_SERVER, strings::SERVICE_SERVER, strings::CONNECT);
+        connect.add(&server);
+
+        let this = Rc::new(Self {
+            models,
+            connected: libadwaita::PreferencesGroup::builder().title(strings::AI_CONNECTED).build(),
+            connect,
+            model_rows,
+            connected_rows: RefCell::default(),
+            service_rows,
+            config: RefCell::default(),
+            shown: RefCell::default(),
+            times_configured: Cell::new(0),
+            syncing: Cell::new(false),
+            dialog: RefCell::default(),
+            send,
+        });
+        for (service, button) in SERVICES.iter().zip(&buttons) {
+            this.opens(button, Target::Service(service));
+        }
+        this.opens(&server_button, Target::Server(String::new()));
+        for (n, row) in this.model_rows.iter().enumerate() {
+            this.listen(n, row);
+        }
+        this
+    }
+
+    pub fn groups(&self) -> [&libadwaita::PreferencesGroup; 3] {
+        [&self.models, &self.connected, &self.connect]
+    }
+
+    pub fn render(self: &Rc<Self>, state: &ViewState) {
+        let dialog = self.dialog.borrow().clone();
+        if let Some(dialog) = dialog {
+            dialog.show(state.connecting.as_ref());
+        }
+        let view = View::of(state);
+        // Settings that come back unchanged mean that a choice was refused, and the row shows it still.
+        let same_settings = self.times_configured.replace(state.times_configured) == state.times_configured;
+        if same_settings && self.shown.borrow().as_ref() == Some(&view) {
+            return;
+        }
+        *self.config.borrow_mut() = state.config.clone();
+
+        self.syncing.set(true);
+        let rows = [Some(&view.tasks), Some(&view.listening), view.voice.as_ref()];
+        for (widgets, row) in self.model_rows.iter().zip(rows) {
+            widgets.row.set_visible(row.is_some());
+            if let Some(row) = row {
+                widgets.show(row);
+            }
+        }
+        self.syncing.set(false);
+        let nothing = view.connected.is_empty();
+        // Before that there is nothing to choose from.
+        self.models.set_visible(!nothing);
+
+        if self.shown.borrow().as_ref().is_none_or(|shown| shown.connected != view.connected) {
+            self.connected_rows.borrow_mut().drain(..).for_each(|row| self.connected.remove(&row));
+            for connected in &view.connected {
+                let row = self.connected_row(connected);
+                self.connected.add(&row);
+                self.connected_rows.borrow_mut().push(row);
+            }
+            self.connected.set_visible(!nothing);
+        }
+        for (id, row) in &self.service_rows {
+            row.set_visible(view.to_connect.contains(id));
+        }
+        *self.shown.borrow_mut() = Some(view);
+    }
+
+    fn listen(self: &Rc<Self>, n: usize, row: &ModelRow) {
+        let purpose = row.purpose;
+        row.row.connect_selected_notify({
+            let this = Rc::downgrade(self);
+            move |row| {
+                let Some(this) = this.upgrade().filter(|this| !this.syncing.get()) else { return };
+                let model_row = &this.model_rows[n];
+                let entry = model_row.choices.borrow().get(row.selected() as usize).map(|choice| choice.entry.clone());
+                match entry {
+                    Some(Entry::Nothing) => this.choose(purpose, None),
+                    Some(Entry::Model(provider, model)) => this.choose(purpose, Some((provider, model))),
+                    Some(Entry::Other) => {
+                        // Until there is a name, it is still the one from before.
+                        this.syncing.set(true);
+                        row.set_selected(model_row.selected.get());
+                        this.syncing.set(false);
+                        this.ask_for_name(purpose);
+                    }
+                    None => {}
+                }
+            }
+        });
+        row.test.connect_clicked({
+            let this = Rc::downgrade(self);
+            move |_| {
+                let Some(this) = this.upgrade() else { return };
+                let model = ai::chosen(&this.config.borrow(), purpose).cloned();
+                if let Some(model) = model {
+                    (this.send)(Command::TestProvider { provider: model.provider, model: model.model });
+                }
+            }
+        });
+    }
+
+    fn choose(&self, purpose: Purpose, model: Option<(String, String)>) {
+        let mut config = self.config.borrow().clone();
+        ai::choose(&mut config, purpose, model);
+        if config != *self.config.borrow() {
+            (self.send)(Command::SetConfig { config: Box::new(config) });
+        }
+    }
+
+    fn ask_for_name(self: &Rc<Self>, purpose: Purpose) {
+        let config = self.config.borrow().clone();
+        let names: Vec<String> = config.providers.iter().map(ai::name_of).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let from = libadwaita::ComboRow::builder()
+            .title(strings::OTHER_MODEL_PROVIDER)
+            .model(&gtk4::StringList::new(&names))
+            .visible(names.len() > 1)
+            .build();
+        let now = ai::chosen(&config, purpose).map(|model| model.provider.as_str());
+        let now = config.providers.iter().position(|provider| Some(provider.id.as_str()) == now);
+        from.set_selected(now.unwrap_or(0) as u32);
+        let name = libadwaita::EntryRow::builder().title(strings::OTHER_MODEL_NAME).activates_default(true).build();
+        let group = libadwaita::PreferencesGroup::new();
+        group.add(&name);
+        group.add(&from);
+
+        let dialog = libadwaita::AlertDialog::new(Some(strings::OTHER_MODEL_TITLE), Some(strings::OTHER_MODEL_ABOUT));
+        dialog.set_extra_child(Some(&group));
+        dialog.add_responses(&[("cancel", strings::CANCEL), ("use", strings::OTHER_MODEL_USE)]);
+        dialog.set_response_appearance("use", libadwaita::ResponseAppearance::Suggested);
+        dialog.set_response_enabled("use", false);
+        dialog.set_default_response(Some("use"));
+        dialog.set_close_response("cancel");
+        dialog.set_focus(Some(&name));
+        name.connect_changed({
+            let dialog = dialog.downgrade();
+            move |name| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.set_response_enabled("use", !name.text().trim().is_empty());
+                }
+            }
+        });
+        dialog.connect_response(Some("use"), {
+            let this = Rc::downgrade(self);
+            move |_, _| {
+                let Some(this) = this.upgrade() else { return };
+                let Some(provider) = config.providers.get(from.selected() as usize) else { return };
+                this.choose(purpose, Some((provider.id.clone(), name.text().trim().into())));
+            }
+        });
+        dialog.present(Some(&self.models));
+    }
+
+    fn opens(self: &Rc<Self>, button: &gtk4::Button, target: Target) {
+        let this = Rc::downgrade(self);
+        button.connect_clicked(move |_| {
+            if let Some(this) = this.upgrade() {
+                this.open(target.clone());
+            }
+        });
+    }
+
+    fn open(self: &Rc<Self>, target: Target) {
+        // A second click on the way to the dialog.
+        if self.dialog.borrow().is_some() {
+            return;
+        }
+        let dialog = ConnectDialog::open(&self.connect, target, self.send.clone());
+        dialog.connect_closed({
+            let this = Rc::downgrade(self);
+            move || {
+                if let Some(this) = this.upgrade() {
+                    this.dialog.take();
+                }
+            }
+        });
+        *self.dialog.borrow_mut() = Some(dialog);
+    }
+
+    fn connected_row(self: &Rc<Self>, connected: &ConnectedRow) -> libadwaita::ActionRow {
+        let row = plain_row(&connected.name, &connected.about);
+        if connected.failed {
+            let provider = connected.id.clone();
+            let ask = move |this: &Rc<Self>| (this.send)(Command::ListModels { provider: provider.clone() });
+            self.add_button(&row, strings::TRY_AGAIN, ask);
+        }
+        if let Some(target) = connected.renew.clone() {
+            let signs_in = matches!(&target, Target::Service(service) if service.way == ai::Way::SignIn);
+            let label = if signs_in { strings::SIGN_IN } else { strings::NEW_KEY };
+            self.add_button(&row, label, move |this| this.open(target.clone()));
+        }
+        let (id, name) = (connected.id.clone(), connected.name.clone());
+        self.add_button(&row, strings::DISCONNECT, move |this| this.ask_to_disconnect(&id, &name));
+        row
+    }
+
+    fn add_button(self: &Rc<Self>, row: &libadwaita::ActionRow, label: &str, run: impl Fn(&Rc<Self>) + 'static) {
+        let this = Rc::downgrade(self);
+        button_in(row, label).connect_clicked(move |_| {
+            if let Some(this) = this.upgrade() {
+                run(&this);
+            }
+        });
+    }
+
+    fn ask_to_disconnect(self: &Rc<Self>, id: &str, name: &str) {
+        let dialog =
+            libadwaita::AlertDialog::new(Some(&strings::disconnect_title(name)), Some(strings::DISCONNECT_ABOUT));
+        dialog.add_responses(&[("cancel", strings::CANCEL), ("disconnect", strings::DISCONNECT)]);
+        dialog.set_response_appearance("disconnect", libadwaita::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(Some("disconnect"), {
+            let (send, provider) = (self.send.clone(), id.to_string());
+            move |_, _| send(Command::Disconnect { provider: provider.clone() })
+        });
+        dialog.present(Some(&self.connected));
+    }
+}
+
+impl ModelRow {
+    fn new(purpose: Purpose) -> Self {
+        let title = strings::purpose_title(purpose);
+        let words =
+            gtk4::PropertyExpression::new(gtk4::StringObject::static_type(), None::<&gtk4::Expression>, "string");
+        let row = libadwaita::ComboRow::builder()
+            .title(title)
+            .use_markup(false)
+            .enable_search(true)
+            .search_match_mode(gtk4::StringFilterMatchMode::Substring)
+            .expression(&words)
+            .build();
+        row.set_factory(Some(&names(None)));
+        row.set_list_factory(Some(&names(Some(&row))));
+        let test = button_in(&row, strings::TEST);
+        Self { purpose, row, test, choices: RefCell::default(), selected: Cell::new(0) }
+    }
+
+    fn show(&self, view: &ai::ModelRow) {
+        // Only if it is another one: this closes a list that is open.
+        if *self.choices.borrow() != view.choices {
+            let labels: Vec<&str> = view.choices.iter().map(|choice| choice.label.as_str()).collect();
+            self.row.set_model(Some(&gtk4::StringList::new(&labels)));
+            *self.choices.borrow_mut() = view.choices.clone();
+        }
+        self.selected.set(view.selected as u32);
+        self.row.set_selected(view.selected as u32);
+        self.row.set_subtitle(&view.about);
+        self.test.set_sensitive(view.can_test);
+    }
+}
+
+/// The labels a dropdown makes by itself cut names off after 20 letters. `list_of`: with a mark at
+/// the one that is chosen there.
+fn names(list_of: Option<&libadwaita::ComboRow>) -> gtk4::SignalListItemFactory {
+    let factory = gtk4::SignalListItemFactory::new();
+    let chosen = list_of.map(|row| row.property_expression_weak("selected-item"));
+    factory.connect_setup(move |_, item| {
+        let label = gtk4::Label::builder()
+            .xalign(if chosen.is_some() { 0.0 } else { 1.0 })
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(36)
+            .build();
+        let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        line.append(&label);
+        let own = gtk4::ListItem::this_expression("item");
+        let name = own.chain_property::<gtk4::StringObject>("string");
+        name.bind(&label, "label", Some(item));
+        if let Some(chosen) = &chosen {
+            let mark = gtk4::Image::from_icon_name("object-select-symbolic");
+            line.append(&mark);
+            let opacity =
+                glib::closure!(|_: Option<glib::Object>, own: Option<glib::Object>, chosen: Option<glib::Object>| {
+                    if own == chosen { 1.0_f64 } else { 0.0 }
+                });
+            let opacity = gtk4::ClosureExpression::new::<f64>([own.upcast_ref(), chosen.upcast_ref()], opacity);
+            opacity.bind(&mark, "opacity", Some(item));
+        } else {
+            // Or a long error beside it would leave no room for more than one letter.
+            let letters = glib::closure!(|_: Option<glib::Object>, name: Option<&str>| {
+                name.map_or(0, |name| name.chars().count().min(22) as i32)
+            });
+            name.chain_closure::<i32>(letters).bind(&label, "width-chars", Some(item));
+        }
+        if let Some(item) = item.downcast_ref::<gtk4::ListItem>() {
+            item.set_child(Some(&line));
+        }
+    });
+    factory
+}
+
+/// What a server says in an error may look like markup.
+fn plain_row(title: &str, subtitle: &str) -> libadwaita::ActionRow {
+    libadwaita::ActionRow::builder().use_markup(false).title(title).subtitle(subtitle).build()
+}
+
+fn button_in(row: &impl IsA<libadwaita::ActionRow>, label: &str) -> gtk4::Button {
+    let button = gtk4::Button::with_label(label);
+    button.set_valign(gtk4::Align::Center);
+    row.as_ref().add_suffix(&button);
+    name_button(&button, label, row);
+    button
+}
+
+/// Otherwise it is called by the text on it, which is the same in every row.
+fn name_button(button: &gtk4::Button, label: &str, row: &impl IsA<libadwaita::ActionRow>) {
+    let name = strings::button_of(label, &row.as_ref().title());
+    button.reset_relation(gtk4::AccessibleRelation::LabelledBy);
+    button.update_property(&[gtk4::accessible::Property::Label(&name)]);
+}
+
+/// The whole row is the button.
+fn row_to_connect(name: &str, about: &str, label: &str) -> (libadwaita::ActionRow, gtk4::Button) {
+    let row = plain_row(name, about);
+    let button = button_in(&row, label);
+    row.set_activatable_widget(Some(&button));
+    // The row has just given it its own name.
+    name_button(&button, label, &row);
+    (row, button)
+}

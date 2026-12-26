@@ -4,7 +4,8 @@
 
 use freesky_api::{
     Risk,
-    config::{ActionSpeed, ApiStyle, Decision, ModelSpeed},
+    config::{ActionSpeed, Decision, ModelSpeed},
+    model::Purpose,
     platform::{Permission, PermissionStatus},
 };
 
@@ -130,7 +131,7 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
-pub const NAV_MODELS: &str = "Models";
+pub const NAV_AI: &str = "AI";
 pub const NAV_CONTROL: &str = "Control";
 pub const NAV_VOICE: &str = "Voice";
 pub const NAV_PRIVACY: &str = "Privacy";
@@ -138,66 +139,100 @@ pub const NAV_SAFETY: &str = "Safety";
 pub const NAV_SHORTCUTS: &str = "Shortcuts";
 pub const NAV_INSTRUCTIONS: &str = "Instructions";
 
-// Settings -> Models
-pub const MODELS_PROVIDERS_GROUP: &str = "Providers";
-pub const MODELS_PROVIDERS_DESC: &str = "Add a model provider from a preset or enter a custom endpoint.";
-pub const MODELS_ADD_PROVIDER: &str = "Add provider";
-pub const MODELS_ADD_CUSTOM: &str = "Custom URL";
-pub const MODELS_PROVIDER_ID: &str = "Provider name";
-pub const MODELS_API_STYLE: &str = "API format";
-pub const MODELS_BASE_URL: &str = "Base URL";
-pub const MODELS_KEYLESS: &str = "No API key required (local server)";
-pub const MODELS_API_KEY: &str = "API key";
-pub const MODELS_SAVE_KEY: &str = "Save key";
-pub const MODELS_CLEAR_KEY: &str = "Clear";
-pub const MODELS_REMOVE_PROVIDER: &str = "Remove";
-pub const MODELS_ADD_CONFIRM: &str = "Add";
-pub const MODELS_CANCEL: &str = "Cancel";
-pub const MODELS_KEY_PRESENT: &str = "Key saved in credential store";
-pub const MODELS_KEY_MISSING: &str = "No key saved";
-pub const MODELS_KEY_NONE_NEEDED: &str = "Local provider, no key needed";
-pub const MODELS_ROLES_GROUP: &str = "Model roles";
-pub const MODELS_ROLES_DESC: &str = "Choose which model handles screen actions, live voice, and transcription.";
-pub const MODELS_ROLE_AGENT: &str = "Agent model";
-pub const MODELS_ROLE_AGENT_SUB: &str = "Sees the screen and controls the desktop";
-pub const MODELS_ROLE_VOICE: &str = "Voice model (optional)";
-pub const MODELS_ROLE_VOICE_SUB: &str = "Speaks with you if replies are spoken, see Voice";
-pub const MODELS_ROLE_TRANSCRIPTION: &str = "Transcription model (optional)";
-pub const MODELS_ROLE_TRANSCRIPTION_SUB: &str = "Writes down what you say, for the agent";
-pub const MODELS_PROVIDER_LABEL: &str = "Provider";
-pub const MODELS_MODEL_NAME: &str = "Model name";
-pub const MODELS_SUGGESTIONS: &str = "Suggestions";
-pub const MODELS_NONE: &str = "None";
-pub const MODELS_TEST: &str = "Test";
-pub const MODELS_TESTING: &str = "Testing connection...";
-pub const MODELS_GET_KEY: &str = "Get API key";
-pub const MODELS_REFRESH_LIST: &str = "Refresh models";
-pub const MODELS_LISTING: &str = "Loading models...";
+// Settings -> AI
+pub const AI_MODELS: &str = "Models";
+pub const AI_CONNECTED: &str = "Connected";
+pub const AI_CONNECT: &str = "Connect";
+pub const NONE: &str = "None";
+pub const NOT_CHOSEN: &str = "Not chosen yet";
+pub const OTHER_MODEL: &str = "Other…";
+pub const OTHER_MODEL_TITLE: &str = "Another model";
+pub const OTHER_MODEL_ABOUT: &str = "Enter its name as the provider writes it.";
+pub const OTHER_MODEL_NAME: &str = "Name of the model";
+pub const OTHER_MODEL_PROVIDER: &str = "From";
+pub const OTHER_MODEL_USE: &str = "Use";
+pub const TEST: &str = "Test";
+pub const TESTING: &str = "Testing…";
 
-pub fn models_listed_count(count: usize) -> String {
-    format!("Loaded {count} models from provider")
-}
+pub const SERVICE_CHATGPT: &str = "Use your plan. Sign in with your browser.";
+pub const SERVICE_CLAUDE: &str = "Needs an API key. Anthropic does not let other apps use a Claude subscription.";
+pub const SERVICE_GEMINI: &str = "Needs an API key. Google does not let other apps use a Gemini subscription.";
+pub const SERVICE_OPENAI: &str = "Needs an API key. You pay for what you use.";
+pub const SERVICE_OPENROUTER: &str = "Models of many makers. Sign in with your browser.";
+pub const SERVICE_SERVER: &str = "For example LiteLLM or vLLM.";
+pub const OWN_SERVER: &str = "Your own server";
+pub const A_SERVER: &str = "a server";
+pub const CONNECT: &str = "Connect";
+pub const CONTINUE_WITH_CHATGPT: &str = "Continue with ChatGPT";
+pub const SIGN_IN: &str = "Sign in";
+pub const NEW_KEY: &str = "New key";
+pub const TRY_AGAIN: &str = "Try again";
+pub const DISCONNECT: &str = "Disconnect";
+pub const DISCONNECT_ABOUT: &str =
+    "FreeSky forgets its key or sign-in. Whatever uses one of its models needs another one then.";
+pub const CANCEL: &str = "Cancel";
 
-pub fn models_key_env(var: &str) -> String {
-    format!("Read from environment variable {var}")
-}
+pub const CHATGPT_PLAN: &str = "ChatGPT plan";
+pub const API_KEY: &str = "API key";
+pub const ON_THIS_COMPUTER: &str = "On this computer";
 
-pub fn models_test_ok(model: &str, latency_ms: u32) -> String {
-    format!("{model} responded in {latency_ms} ms")
-}
+pub const ADDRESS: &str = "Address";
+pub const KEY_IF_NEEDED: &str = "Key, if it needs one";
+pub const SERVER_ABOUT: &str = "The address is enough, such as my-server:8080.";
+pub const GET_KEY: &str = "Get an API key";
+pub const CONNECTING: &str = "Connecting…";
+pub const CHECKING: &str = "Checking whether it works…";
+pub const IN_THE_BROWSER: &str = "Continue in your browser. FreeSky waits here until you are done.";
+pub const OPEN_AGAIN: &str = "Open the page again";
+pub const COPY_LINK: &str = "Copy the link";
+pub const NO_BROWSER: &str = "The browser did not open. Copy the link and open it yourself.";
 
-pub fn models_test_err(model: &str, err: &str, latency_ms: u32) -> String {
-    format!("{model} failed after {latency_ms} ms: {err}")
-}
-
-pub fn api_style_label(style: ApiStyle) -> &'static str {
-    match style {
-        ApiStyle::OpenaiChat => "OpenAI-compatible (/chat/completions)",
-        ApiStyle::Openai => "OpenAI (/responses and /realtime)",
-        ApiStyle::Anthropic => "Anthropic",
-        ApiStyle::Gemini => "Google Gemini",
-        ApiStyle::Auto => "Each maker's own",
+pub fn purpose_title(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Tasks => "Tasks",
+        Purpose::Listening => "Listening",
+        Purpose::Voice => "Voice",
     }
+}
+
+pub fn purpose_about(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Tasks => "Sees the screen and acts",
+        Purpose::Listening => "Writes down what you say",
+        Purpose::Voice => "Speaks with you",
+    }
+}
+
+/// Several rows have the same button, and a screen reader reads only the button.
+pub fn button_of(button: &str, row: &str) -> String {
+    format!("{button}: {row}")
+}
+
+pub fn model_of(model: &str, provider: &str) -> String {
+    format!("{model} · {provider}")
+}
+
+pub fn key_from(variable: &str) -> String {
+    format!("API key from {variable}")
+}
+
+pub fn asking_for_models(kind: &str) -> String {
+    format!("{kind}. Asking for its models…")
+}
+
+pub fn test_passed(latency_ms: u32) -> String {
+    match latency_ms {
+        0..1000 => format!("It works, and answered in {latency_ms} ms."),
+        _ => format!("It works, and answered in {:.1} s.", f64::from(latency_ms) / 1000.0),
+    }
+}
+
+pub fn connect_title(name: &str) -> String {
+    format!("Connect {name}")
+}
+
+pub fn disconnect_title(name: &str) -> String {
+    format!("Disconnect {name}?")
 }
 
 // Settings -> Control
@@ -310,8 +345,8 @@ pub const INSTRUCTIONS_DESC: &str =
 
 // First run
 pub const ONBOARDING_TITLE: &str = "Set up FreeSky";
-pub const ONBOARDING_STEP_1_TITLE: &str = "Choose a model and key";
-pub const ONBOARDING_STEP_1_SUB: &str = "Select a provider and enter your API key. Local servers do not need a key.";
+pub const ONBOARDING_STEP_1_TITLE: &str = "Connect an AI";
+pub const ONBOARDING_STEP_1_SUB: &str = "FreeSky works with one you already use. You can change this later.";
 pub const ONBOARDING_STEP_2_TITLE: &str = "Allow screen and input control";
 pub const ONBOARDING_STEP_2_SUB: &str =
     "FreeSky needs permission to see the screen and send clicks or keystrokes. Your system will ask to confirm.";
@@ -378,6 +413,17 @@ pub const DEMO_QUESTION: &str = "There are two files called \"Report\". Do you w
 pub const DEMO_SENT: &str = "The message to Ada is sent.";
 pub const DEMO_CONFIRM_SEND_MSG: &str = "Send the draft message to the project channel.";
 
+/// As the core says it.
+pub const DEMO_WRONG_KEY: &str = "The provider does not accept this key.";
+pub const DEMO_WRONG_KEY_HINT: &str = "Copy it again, from its beginning to its end.";
+pub const DEMO_NOBODY_THERE: &str = "Nothing answers at this address.";
+pub const DEMO_NOBODY_THERE_HINT: &str =
+    "Check the address, that the server is running, and that this computer is in its network.";
+
+pub fn demo_no_key(provider: &str) -> String {
+    format!("There is no API key for {provider}.")
+}
+
 pub const CLI_ASK_WHILE_WORKING: &str =
     "FreeSky is working. Type the correction in its panel, or run \"freesky stop\" first.";
 pub const DESKTOP_UNAVAILABLE_HINT: &str = "FreeSky needs a Wayland session of GNOME, KDE Plasma, Sway or Hyprland.";
@@ -417,8 +463,6 @@ mod tests {
             CONFIRM_DENY,
             CONFIRM_ALLOW_ONCE,
             CONFIRM_GUARD_HINT,
-            MODELS_PROVIDERS_DESC,
-            MODELS_ROLES_DESC,
             SAFETY_LEGEND_ALLOW,
             SAFETY_LEGEND_ASK,
             SAFETY_LEGEND_AUTOMATIC,
@@ -430,9 +474,20 @@ mod tests {
             ONBOARDING_STEP_3_SUB,
             DESKTOP_UNAVAILABLE_HINT,
             SHORTCUTS_UNAVAILABLE_HINT,
-            MODELS_GET_KEY,
-            MODELS_REFRESH_LIST,
-            MODELS_LISTING,
+            OTHER_MODEL_ABOUT,
+            TESTING,
+            SERVICE_CHATGPT,
+            SERVICE_CLAUDE,
+            SERVICE_GEMINI,
+            SERVICE_OPENAI,
+            SERVICE_OPENROUTER,
+            SERVICE_SERVER,
+            DISCONNECT_ABOUT,
+            SERVER_ABOUT,
+            GET_KEY,
+            CHECKING,
+            IN_THE_BROWSER,
+            NO_BROWSER,
             DEMO_CONFIRM_DELETE_MSG,
             DEMO_CONFIRM_SEND_MSG,
             DEMO_ANSWER,

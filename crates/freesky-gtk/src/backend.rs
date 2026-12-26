@@ -10,118 +10,14 @@ use std::{
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{ApiStyle, ModelRef, Provider},
-    model::Usage,
+    model::{ModelInfo, Purpose, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ActionOutcome, ConnectStep, Connection, OverlayItem, OverlayShape, Speaker},
 };
-use freesky_providers::Preset;
 use futures_util::stream::{self, BoxStream};
-use gtk4::glib;
 use tokio::{sync::mpsc, task::JoinHandle};
 
-use crate::strings;
-
-/// Role a model can fill in Settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelRole {
-    Agent,
-    Voice,
-    Transcription,
-}
-
-/// Converts a `freesky_providers::Preset` into a persisted `Provider` config entry.
-pub fn preset_to_provider(preset: &Preset) -> Provider {
-    Provider {
-        id: preset.id.to_string(),
-        style: preset.style,
-        base_url: preset.base_url.to_string(),
-        key_env: None,
-        keyless: preset.keyless,
-        account: None,
-    }
-}
-
-/// Built-in presets with fixed endpoints (excludes the blank `"custom"` template).
-pub fn selectable_presets() -> Vec<&'static Preset> {
-    freesky_providers::presets().iter().filter(|p| p.id != "custom").collect()
-}
-
-/// Finds a built-in preset matching a provider ID.
-pub fn preset_by_id(id: &str) -> Option<&'static Preset> {
-    freesky_providers::presets().iter().find(|p| p.id == id)
-}
-
-/// Human-readable display name for a configured provider (e.g. `"Anthropic"` instead of `"anthropic"`).
-pub fn provider_display_name(provider_id: &str) -> String {
-    preset_by_id(provider_id).map(|p| p.name.to_string()).unwrap_or_else(|| provider_id.to_string())
-}
-
-/// Suggested models for a role, combining live models from `freesky_providers::list_models`
-/// (when available) with built-in preset suggestions from `freesky_providers::presets()`.
-pub fn suggested_models_for(provider: Option<&Provider>, role: ModelRole, fetched: Option<&[String]>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let static_list: &[&str] = provider
-        .and_then(|p| preset_by_id(&p.id))
-        .map(|preset| match role {
-            ModelRole::Agent => preset.suggested_models,
-            ModelRole::Voice => preset.live_models,
-            ModelRole::Transcription => preset.transcription_models,
-        })
-        .unwrap_or(&[]);
-
-    for item in static_list {
-        out.push((*item).to_string());
-    }
-    if let Some(live) = fetched {
-        for model in live {
-            if !out.contains(model) {
-                out.push(model.clone());
-            }
-            if out.len() >= 12 {
-                break;
-            }
-        }
-    }
-    out
-}
-
-/// Queries `freesky_providers::list_models` off the UI thread and invokes `on_done`
-/// on the GTK main loop.
-pub fn fetch_models_async(
-    provider: Provider,
-    key: Option<String>,
-    on_done: impl FnOnce(Result<Vec<String>, String>) + 'static,
-) {
-    let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<String>, String>>();
-    std::thread::Builder::new()
-        .name("freesky-list-models".into())
-        .spawn(move || {
-            let res = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())
-                .and_then(|rt| {
-                    rt.block_on(async move {
-                        let models = freesky_providers::list_models(&provider, key).await.map_err(|e| e.to_string())?;
-                        Ok(models.into_iter().map(|model| model.id).collect())
-                    })
-                });
-            let _ = tx.send(res);
-        })
-        .ok();
-
-    let mut cb = Some(on_done);
-    glib::timeout_add_local(Duration::from_millis(80), move || match rx.try_recv() {
-        Ok(result) => {
-            if let Some(f) = cb.take() {
-                f(result);
-            }
-            glib::ControlFlow::Break
-        }
-        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
-    });
-}
+use crate::{ai, strings};
 
 pub type EventStream = BoxStream<'static, Event>;
 
@@ -201,7 +97,7 @@ impl DemoBackend {
         let mut config = Config::default();
         config.general.onboarded = true;
         config.providers =
-            ["anthropic", "openai", "ollama"].into_iter().filter_map(preset_by_id).map(preset_to_provider).collect();
+            ["anthropic", "openai", "ollama"].into_iter().filter_map(freesky_providers::service).collect();
         config.agent = ModelRef { provider: "anthropic".into(), model: "claude-sonnet-5-6".into(), coordinates: None };
 
         let caps = detect_capabilities(layer_shell_supported);
@@ -217,9 +113,16 @@ impl DemoBackend {
         let _ = ev_tx.send(Event::State { state: SessionState::Idle });
 
         runtime.spawn(async move {
-            let mut state = DemoState::new(config, ev_tx);
-            while let Some(cmd) = cmd_rx.recv().await {
-                state.handle(cmd);
+            let (done, mut connected) = mpsc::unbounded_channel();
+            let mut state = DemoState::new(config, ev_tx, done);
+            loop {
+                tokio::select! {
+                    command = cmd_rx.recv() => match command {
+                        Some(command) => state.handle(command),
+                        None => return,
+                    },
+                    Some(provider) = connected.recv() => state.connected(provider),
+                }
             }
         });
 
@@ -245,6 +148,9 @@ struct DemoState {
     active_task: Option<JoinHandle<()>>,
     mic_task: Option<JoinHandle<()>>,
     pending_confirm: Option<PendingDemoConfirm>,
+    connecting: Option<JoinHandle<()>>,
+    /// Takes what [`Self::connect`] has connected.
+    done: mpsc::UnboundedSender<Provider>,
     overlays: Arc<Mutex<Vec<OverlayItem>>>,
     own_windows: Vec<Rect>,
     capturing_screen: bool,
@@ -257,7 +163,7 @@ struct PendingDemoConfirm {
 }
 
 impl DemoState {
-    fn new(config: Config, ev_tx: mpsc::UnboundedSender<Event>) -> Self {
+    fn new(config: Config, ev_tx: mpsc::UnboundedSender<Event>, done: mpsc::UnboundedSender<Provider>) -> Self {
         let mut keys = BTreeMap::new();
         keys.insert("anthropic".into(), true);
         Self {
@@ -268,6 +174,8 @@ impl DemoState {
             active_task: None,
             mic_task: None,
             pending_confirm: None,
+            connecting: None,
+            done,
             overlays: Arc::new(Mutex::new(Vec::new())),
             own_windows: Vec::new(),
             capturing_screen: false,
@@ -275,36 +183,99 @@ impl DemoState {
         }
     }
 
-    /// Everything works in the demo, and what an unknown server offers is made up.
+    /// Everything works in the demo, except with a key called "wrong" or at an address called
+    /// "nowhere". What an unknown server offers is made up.
     fn connect(&mut self, to: Connection) {
-        let provider = match to {
-            Connection::Service { service, .. } => freesky_providers::service(&service),
-            Connection::Server { address, key } => Some(Provider {
-                id: "my-server".into(),
-                style: ApiStyle::Auto,
-                base_url: format!("https://{}/v1", address.trim()),
-                key_env: None,
-                keyless: key.is_none(),
-                account: None,
-            }),
+        self.cancel_connect();
+        let (provider, key) = match to {
+            Connection::Service { service, key } => (freesky_providers::service(&service), key),
+            Connection::Server { address, key } => {
+                let server = Provider {
+                    id: "my-server".into(),
+                    style: ApiStyle::Auto,
+                    base_url: format!("https://{}/v1", address.trim()),
+                    key_env: None,
+                    keyless: key.is_none(),
+                    account: None,
+                };
+                (Some(server), key)
+            }
         };
         let Some(provider) = provider else { return };
+        let (events, done) = (self.ev_tx.clone(), self.done.clone());
+        self.connecting = Some(tokio::spawn(async move {
+            let step = |step| drop(events.send(Event::Connecting { step }));
+            if key.is_none() && !provider.keyless {
+                step(ConnectStep::Browser { url: "https://example.org/".into() });
+                tokio::time::sleep(Duration::from_secs(4)).await;
+            }
+            step(ConnectStep::Checking);
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            let failed =
+                |message: &str, hint: &str| ConnectStep::Failed { message: message.into(), hint: Some(hint.into()) };
+            if provider.base_url.contains("nowhere") {
+                step(failed(strings::DEMO_NOBODY_THERE, strings::DEMO_NOBODY_THERE_HINT));
+            } else if key.as_deref() == Some("wrong") {
+                step(failed(strings::DEMO_WRONG_KEY, strings::DEMO_WRONG_KEY_HINT));
+            } else {
+                let _ = done.send(provider);
+            }
+        }));
+    }
+
+    /// `true` if an attempt was under way.
+    fn cancel_connect(&mut self) -> bool {
+        self.connecting.take().filter(|attempt| !attempt.is_finished()).inspect(JoinHandle::abort).is_some()
+    }
+
+    fn connected(&mut self, provider: Provider) {
         let id = provider.id.clone();
-        self.config.providers.retain(|known| known.id != id);
-        self.config.providers.push(provider);
         self.keys.insert(id.clone(), true);
+        match self.config.providers.iter_mut().find(|known| known.id == id) {
+            Some(known) => *known = provider,
+            None => self.config.providers.push(provider),
+        }
+        let models = Self::offers(&id);
+        for purpose in [Purpose::Tasks, Purpose::Listening, Purpose::Voice] {
+            if ai::chosen(&self.config, purpose).is_none()
+                && let Some(best) = freesky_providers::best_for(&models, purpose)
+            {
+                ai::choose(&mut self.config, purpose, Some((id.clone(), best.id.clone())));
+            }
+        }
         self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
         self.emit(Event::KeyStatus { provider: id.clone(), present: true });
-        self.list(id.clone());
+        self.emit(Event::Models { provider: id.clone(), models, error: None });
         self.emit(Event::Connecting { step: ConnectStep::Done { provider: id } });
     }
 
-    fn list(&self, provider: String) {
-        let mut models = freesky_providers::known_models(&provider);
-        if models.is_empty() {
-            models = ["anthropic", "openai", "gemini"].into_iter().flat_map(freesky_providers::known_models).collect();
+    fn disconnect(&mut self, id: &str) {
+        self.config.providers.retain(|known| known.id != id);
+        self.config.live.take_if(|model| model.provider == id);
+        self.config.transcriber.take_if(|model| model.provider == id);
+        if self.config.agent.provider == id {
+            self.config.agent = ModelRef::default();
         }
-        self.emit(Event::Models { provider, models, error: None });
+        self.keys.remove(id);
+        self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
+    }
+
+    fn offers(provider: &str) -> Vec<ModelInfo> {
+        let known = freesky_providers::known_models;
+        match known(provider) {
+            models if models.is_empty() => ["anthropic", "openai", "gemini"].into_iter().flat_map(known).collect(),
+            models => models,
+        }
+    }
+
+    fn list(&self, provider: String) {
+        let found = self.config.providers.iter().find(|known| known.id == provider);
+        let has_key = found.is_some_and(|known| known.keyless) || self.keys.get(&provider) == Some(&true);
+        let (models, error) = match has_key {
+            true => (Self::offers(&provider), None),
+            false => (vec![], Some(strings::demo_no_key(&provider))),
+        };
+        self.emit(Event::Models { provider, models, error });
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -505,7 +476,7 @@ impl DemoState {
                 let provider_cfg = self.config.providers.iter().find(|p| p.id == provider).cloned();
                 let has_key = self.keys.get(&provider).copied().unwrap_or(false);
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(180)).await;
+                    tokio::time::sleep(Duration::from_millis(700)).await;
                     let error = match provider_cfg {
                         None => Some("Provider is not configured.".into()),
                         Some(p) if p.base_url.trim().is_empty() => Some("Enter a base URL for this provider.".into()),
@@ -515,7 +486,7 @@ impl DemoState {
                         Some(_) if model.trim().is_empty() => Some("Enter a model name to test.".into()),
                         Some(_) => None,
                     };
-                    let _ = tx.send(Event::ProviderTested { provider, model, error, latency_ms: 182 });
+                    let _ = tx.send(Event::ProviderTested { provider, model, error, latency_ms: 712 });
                 });
             }
             Command::SetOwnWindows { rects } => {
@@ -532,15 +503,14 @@ impl DemoState {
                 self.emit(Event::Permission { permission, status: PermissionStatus::Granted });
             }
             Command::ResetMemory => drop(self.ev_tx.send(Event::MemoryCleared)),
-            Command::Touched { .. } | Command::CancelConnect => {}
-            Command::Connect { to } => {
-                self.emit(Event::Connecting { step: ConnectStep::Checking });
-                self.connect(to);
+            Command::Touched { .. } => {}
+            Command::Connect { to } => self.connect(to),
+            Command::CancelConnect => {
+                if self.cancel_connect() {
+                    self.emit(Event::Connecting { step: ConnectStep::Cancelled });
+                }
             }
-            Command::Disconnect { provider } => {
-                self.config.providers.retain(|known| known.id != provider);
-                self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
-            }
+            Command::Disconnect { provider } => self.disconnect(&provider),
             Command::ListModels { provider } => self.list(provider),
         }
     }

@@ -73,13 +73,41 @@ impl AppRuntime {
         self.report_own_windows();
     }
 
-    fn open_first_window(&self) {
+    /// From the page about AI, in the settings or the first setup.
+    fn send(self: &Rc<Self>, command: Command) {
+        self.state.borrow_mut().sent(&command);
+        self.backend.send(command);
+        // Not at once: the button that was pressed may go with it.
+        let this = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = this.upgrade() {
+                this.render_all();
+            }
+        });
+    }
+
+    fn open_settings(self: &Rc<Self>) {
+        self.settings.present();
+        self.ask_for_lists();
+    }
+
+    fn open_onboarding(self: &Rc<Self>) {
+        self.onboarding.present();
+        self.ask_for_lists();
+    }
+
+    fn ask_for_lists(self: &Rc<Self>) {
+        let unknown = self.state.borrow().unknown_lists();
+        unknown.into_iter().for_each(|provider| self.send(Command::ListModels { provider }));
+    }
+
+    fn open_first_window(self: &Rc<Self>) {
         if !self.state.borrow().configured {
             self.opening.set(true);
             return;
         }
         if self.state.borrow().needs_onboarding() {
-            self.onboarding.present();
+            self.open_onboarding();
             self.report_own_windows();
         } else {
             // The user is working in another window and keeps the keyboard.
@@ -358,12 +386,12 @@ fn init_runtime(
                 },
                 on_open_settings: Box::new(move || {
                     if let Some(rt) = slot_settings.borrow().as_ref() {
-                        rt.settings.present();
+                        rt.open_settings();
                     }
                 }),
                 on_open_first_run: Box::new(move || {
                     if let Some(rt) = slot_onboard.borrow().as_ref() {
-                        rt.onboarding.present();
+                        rt.open_onboarding();
                     }
                 }),
                 on_quit: { Box::new(move || quit(&app_quit, &slot_quit)) },
@@ -454,6 +482,15 @@ fn init_runtime(
         OverlayManager::new(app, layer_shell, move |id| backend.send(Command::DismissOverlay { id }))
     };
 
+    let send: Rc<dyn Fn(Command)> = {
+        let slot = runtime_slot.clone();
+        Rc::new(move |command| {
+            if let Some(rt) = slot.borrow().as_ref() {
+                rt.send(command);
+            }
+        })
+    };
+
     // Standalone Settings window
     let settings = {
         let backend = backend.clone();
@@ -465,14 +502,7 @@ fn init_runtime(
                     let backend = backend.clone();
                     Box::new(move |cfg| backend.send(Command::SetConfig { config: Box::new(cfg) }))
                 },
-                on_set_key: {
-                    let backend = backend.clone();
-                    Box::new(move |provider, key| backend.send(Command::SetKey { provider, key }))
-                },
-                on_test_provider: {
-                    let backend = backend.clone();
-                    Box::new(move |provider, model| backend.send(Command::TestProvider { provider, model }))
-                },
+                on_command: send.clone(),
                 on_reset_memory: {
                     let backend = backend.clone();
                     Box::new(move || backend.send(Command::ResetMemory))
@@ -491,19 +521,7 @@ fn init_runtime(
         OnboardingWindow::new(
             app,
             OnboardingCallbacks {
-                on_save_model: {
-                    let backend = backend.clone();
-                    Box::new(move |cfg, key| {
-                        backend.send(Command::SetConfig { config: Box::new(cfg) });
-                        if let Some((provider, secret)) = key {
-                            backend.send(Command::SetKey { provider, key: Some(secret) });
-                        }
-                    })
-                },
-                on_test_provider: {
-                    let backend = backend.clone();
-                    Box::new(move |provider, model| backend.send(Command::TestProvider { provider, model }))
-                },
+                on_command: send,
                 on_request_permission: {
                     let backend = backend.clone();
                     Box::new(move |permission| backend.send(Command::RequestPermission { permission }))
@@ -556,6 +574,7 @@ fn init_runtime(
                 break;
             };
             let now_ms = rt.now_ms();
+            let was_configured = rt.state.borrow().configured;
             let effects = rt.state.borrow_mut().apply_event(event, now_ms);
             if effects.session_over {
                 rt.backend.send(Command::Deactivate);
@@ -563,6 +582,10 @@ fn init_runtime(
             rt.render_all();
             if effects.config_changed {
                 rt.follow_autostart();
+            }
+            // The window was there before the settings that say whom to ask.
+            if effects.config_changed && !was_configured && (rt.settings.is_visible() || rt.onboarding.is_visible()) {
+                rt.ask_for_lists();
             }
             if rt.state.borrow().configured && rt.opening.take() {
                 rt.open_first_window();
@@ -601,8 +624,8 @@ fn init_runtime(
                     }
                     rt.render_all();
                 }
-                TrayChoice::Settings => rt.settings.present(),
-                TrayChoice::FirstRun => rt.onboarding.present(),
+                TrayChoice::Settings => rt.open_settings(),
+                TrayChoice::FirstRun => rt.open_onboarding(),
                 TrayChoice::Quit => {
                     drop(rt);
                     return quit();
@@ -679,7 +702,7 @@ fn dispatch_cli(rt: &Rc<AppRuntime>, action: CliAction, background: bool, first_
         }
         CliAction::Settings => {
             rt.render_all();
-            rt.settings.present();
+            rt.open_settings();
             rt.report_own_windows();
         }
         CliAction::Help | CliAction::Version => {}
