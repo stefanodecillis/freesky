@@ -103,13 +103,20 @@ async fn connect(shared: &Arc<Shared>, to: &Connection) -> Result<Connected, Tro
         }
     };
     shared.connecting(ConnectStep::Checking);
+    let with_key = secret.is_some();
     let failed = |error: ModelError| match to {
         Connection::Service { service, .. } => service_trouble(&error, &services.name(service), &provider),
-        Connection::Server { .. } => server_trouble(&error, secret.is_some()),
+        Connection::Server { .. } => server_trouble(&error, with_key),
     };
+    let mut secret = secret;
     let key = match &secret {
-        Some(secret) if provider.account.is_some() => Some(services.usable_key(secret).await.map_err(failed)?.0),
-        secret => secret.clone(),
+        Some(kept) if provider.account.is_some() => {
+            let (key, renewed) = services.usable_key(kept).await.map_err(failed)?;
+            // The one before is worth nothing any more.
+            secret = renewed.or(secret);
+            Some(key)
+        }
+        key => key.clone(),
     };
     let models = services.models(&provider, key.as_deref()).await.map_err(failed)?;
     if models.is_empty() {
@@ -207,18 +214,20 @@ pub(crate) fn remove(config: &mut Config, id: &str) {
 pub(crate) fn forget(shared: &Arc<Shared>, provider: Provider) {
     let shared = shared.clone();
     tokio::spawn(async move {
+        let secret = shared.secrets.get(&provider.id).await.ok().flatten();
+        // First, so that it does not hit what is stored if the user connects it again at once.
+        if let Err(error) = shared.secrets.delete(&provider.id).await {
+            let hint = "Unlock the system's credential store and try again.";
+            let message = format!("The key for {} could not be deleted: {error}.", provider.id);
+            shared.events.problem((message, Some(hint.into())));
+        }
         if provider.account.is_some()
-            && let Ok(Some(secret)) = shared.secrets.get(&provider.id).await
+            && let Some(secret) = secret
             && shared.services.sign_out(&secret).await.is_err()
         {
             let name = shared.services.name(&provider.id);
             let hint = format!("FreeSky is signed out here. To be sure, remove it in the settings of {name} too.");
             shared.events.problem((format!("{name} could not be told."), Some(hint)));
-        }
-        if let Err(error) = shared.secrets.delete(&provider.id).await {
-            let hint = "Unlock the system's credential store and try again.";
-            let message = format!("The key for {} could not be deleted: {error}.", provider.id);
-            shared.events.problem((message, Some(hint.into())));
         }
     });
 }

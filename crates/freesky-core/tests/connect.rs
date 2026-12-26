@@ -125,7 +125,7 @@ async fn an_account_is_signed_in_to_with_the_browser_and_out_again() {
     rig.core.send(service("chatgpt", None));
     let (result, page) = outcome(&mut rig).await;
     assert_eq!((result, page.as_deref()), (Ok("chatgpt".into()), Some("https://chatgpt.example/sign-in")));
-    assert_eq!(secret(&rig, "chatgpt").as_deref(), Some("account"));
+    assert_eq!(secret(&rig, "chatgpt").as_deref(), Some("account 1"), "renewed while it was tried out");
 
     // Each use renews it as far as it needs to.
     rig.begin("go");

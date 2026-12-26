@@ -170,7 +170,7 @@ async fn spawn_chunked_sse_server(
 fn presets_and_surface_validation() {
     let list = presets();
     let ids: Vec<&str> = list.iter().map(|p| p.id).collect();
-    assert_eq!(ids, vec!["openai", "anthropic", "gemini", "openrouter", "ollama", "lmstudio", "custom"]);
+    assert_eq!(ids, vec!["anthropic", "openai", "gemini", "openrouter", "ollama", "lmstudio", "custom"]);
     assert!(list.iter().find(|p| p.id == "ollama").unwrap().keyless);
     assert!(list.iter().find(|p| p.id == "lmstudio").unwrap().keyless);
     assert!(!list.iter().find(|p| p.id == "openai").unwrap().key_url.is_empty());

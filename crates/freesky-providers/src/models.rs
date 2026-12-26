@@ -611,6 +611,15 @@ mod tests {
         Mock::given(path("/v1beta/models")).respond_with(list(&models)).mount(&google).await;
         assert_eq!(find_server(&google.uri(), Some("k")).await.unwrap().style, ApiStyle::Gemini);
 
+        // Who sends us on to another host does not get the key there.
+        let (moved, stranger) = (MockServer::start().await, MockServer::start().await);
+        let there = stranger.uri().replace("127.0.0.1", "localhost");
+        let on = ResponseTemplate::new(307).insert_header("location", format!("{there}/v1/models").as_str());
+        Mock::given(method("GET")).respond_with(on).mount(&moved).await;
+        Mock::given(method("GET")).respond_with(list(&plain)).mount(&stranger).await;
+        assert!(find_server(&moved.uri(), Some("k")).await.is_err());
+        assert!(stranger.received_requests().await.unwrap().is_empty());
+
         // A web page, and nobody.
         let page = MockServer::start().await;
         Mock::given(method("GET"))

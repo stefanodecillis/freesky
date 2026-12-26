@@ -35,6 +35,13 @@ pub(crate) fn build_client() -> Result<reqwest::Client, ModelError> {
     reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            // The key goes along, whatever its header is called.
+            let from = attempt.previous().last();
+            let same = from.is_some_and(|from| from.host() == attempt.url().host());
+            let open = attempt.url().scheme() == "http" && from.is_some_and(|from| from.scheme() == "https");
+            if same && !open && attempt.previous().len() < 5 { attempt.follow() } else { attempt.stop() }
+        }))
         .user_agent(concat!("freesky/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| ModelError::Network(format!("failed to create HTTP client: {e}")))
