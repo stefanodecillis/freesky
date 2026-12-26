@@ -96,13 +96,16 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
     public var keepFocus: Bool
     public var resumeAfterSecs: UInt32?
     public var maxTurns: UInt32
+    /// Tasks go on past `maxTurns`, and the Mac stays awake meanwhile.
+    public var longTasks: Bool
 
     public init(
         actionSpeed: ActionSpeed = .balanced,
         modelSpeed: ModelSpeed = .default,
         keepFocus: Bool = false,
         resumeAfterSecs: UInt32? = 3,
-        maxTurns: UInt32 = 100
+        maxTurns: UInt32 = 100,
+        longTasks: Bool = false
     ) {
         self.actionSpeed = actionSpeed
         self.modelSpeed = modelSpeed
@@ -110,6 +113,7 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
         // Both 0 and nil represent "never resume automatically".
         self.resumeAfterSecs = (resumeAfterSecs == 0) ? nil : resumeAfterSecs
         self.maxTurns = maxTurns
+        self.longTasks = longTasks
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -118,6 +122,7 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
         case keepFocus = "keep_focus"
         case resumeAfterSecs = "resume_after_secs"
         case maxTurns = "max_turns"
+        case longTasks = "long_tasks"
     }
 
     public init(from decoder: Decoder) throws {
@@ -133,6 +138,7 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
             resumeAfterSecs = defaults.resumeAfterSecs
         }
         maxTurns = try container.decodeIfPresent(UInt32.self, forKey: .maxTurns) ?? defaults.maxTurns
+        longTasks = try container.decodeIfPresent(Bool.self, forKey: .longTasks) ?? defaults.longTasks
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -143,6 +149,7 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
         // Write 0 rather than null because TOML cannot store null.
         try container.encode(resumeAfterSecs ?? 0, forKey: .resumeAfterSecs)
         try container.encode(maxTurns, forKey: .maxTurns)
+        try container.encode(longTasks, forKey: .longTasks)
     }
 }
 

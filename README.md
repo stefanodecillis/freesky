@@ -97,6 +97,15 @@ Two models share the work, because none is good at seeing and hearing:
   If you turn on *Speak replies aloud* in Settings, Voice, a **voice** model holds the conversation
   instead: `gpt-realtime` or Gemini Live. When its limit is used up, the other one stands in.
 
+### Long tasks
+
+FreeSky stops after 100 steps, a few minutes, and asks whether to go on. For more, turn on *Long
+tasks* in Settings, Control. It then works on by itself, writes down what it finds so that it still
+knows it an hour later, and keeps the computer awake and unlocked until the task is done, or for up to
+30 minutes when it needs an answer from you. Closing the lid still ends the task, and on Sway and
+Hyprland the screen stays on only while the bar is open. A long task uses a good deal of your model's
+limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thing without effect.
+
 ## What leaves your computer
 
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with

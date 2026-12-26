@@ -71,6 +71,7 @@ Add Calculator under Settings, Privacy (**Choose application...**), hide Calcula
 | Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type", its dots move with your voice; it hears you and starts |
 | Type on the keyboard, cough, say "good night" to somebody else | Nothing appears on the screen |
 | Ask for something with several steps, then say "no, the other one" | It drops what it was doing and goes on with that |
+| Turn on *Long tasks* in Settings, Control, start one, and run `pmset -g assertions` in a terminal | FreeSky holds `PreventUserIdleDisplaySleep` until the task is done, and not after it |
 | Ask it to delete a scratch file for good | It does so without a question |
 | In Settings, Safety, set Delete to *Ask* and try again. Say "yes" when it asks. | The card says that you can say yes or no. It deletes the file, without a click. |
 | Click the microphone button during a task, twice | It is muted, then it listens again. The task goes on. |

@@ -217,6 +217,9 @@ pub const CONTROL_KEEP_FOCUS_SUB: &str =
     "Type corrections while the agent works. It then has to click into a field before it can type.";
 pub const CONTROL_RESUME_AFTER: &str = "Resume after manual input";
 pub const CONTROL_RESUME_AFTER_SUB: &str = "How long to wait after you stop touching the mouse or keyboard";
+pub const CONTROL_LONG_TASKS: &str = "Long tasks";
+pub const CONTROL_LONG_TASKS_SUB: &str = "Work on without stopping at the limit below, and keep the computer awake and unlocked meanwhile. Uses more of your model's limit. FreeSky still asks after 1,000 turns.";
+pub const LONG_TASK_RUNS: &str = "FreeSky is working on a long task";
 pub const CONTROL_MAX_TURNS: &str = "Maximum turns per task";
 pub const CONTROL_MAX_TURNS_SUB: &str = "Stop and ask if a task takes more model turns than this";
 pub const RESUME_MANUAL: &str = "Wait for manual resume";

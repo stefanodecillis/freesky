@@ -229,6 +229,8 @@ public final class AppViewModel {
     public var onAgentCursor: ((Point?) -> Void)?
     /// The task ended, however it ended.
     public var onTaskOver: (() -> Void)?
+    /// Whether the Mac must stay on although nobody touches it.
+    public var onStayAwake: ((Bool) -> Void)?
 
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
@@ -298,7 +300,7 @@ public final class AppViewModel {
     }
 
     /// True while the agent is actively executing and the core refuses edits to guarded settings
-    /// (safety, privacy, models, keys, custom instructions, max_turns).
+    /// (safety, privacy, models, keys, custom instructions, max_turns, long_tasks).
     public var areProtectedSettingsLocked: Bool {
         sessionState == .executing
     }
@@ -494,6 +496,9 @@ public final class AppViewModel {
 
         case .transcribed:
             break
+
+        case .stayAwake(let on):
+            onStayAwake?(on)
 
         case .sessionForgotten:
             dismissDesktopText()

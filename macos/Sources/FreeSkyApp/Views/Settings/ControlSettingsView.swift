@@ -103,11 +103,29 @@ struct ControlSettingsView: View {
 
                     Divider().overlay(palette.separator)
 
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(Strings.Settings.Control.longTasks, isOn: Binding(
+                            get: { viewModel.config.control.longTasks },
+                            set: { next in viewModel.updateConfig { $0.control.longTasks = next } }
+                        ))
+                        .font(.system(size: 13, weight: .medium))
+                        .disabled(locked)
+
+                        Text(Strings.Settings.Control.longTasksHint)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Divider().overlay(palette.separator)
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(Strings.Settings.Control.maxTurns)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(locked ? palette.secondaryText : palette.primaryText)
+                                .foregroundStyle(
+                                    locked || viewModel.config.control.longTasks ? palette.secondaryText : palette.primaryText
+                                )
                             Spacer()
                             AdaptiveStepper(
                                 value: Binding(
@@ -118,7 +136,7 @@ struct ControlSettingsView: View {
                                 step: 5,
                                 accessibilityLabel: Strings.Settings.Control.maxTurns
                             )
-                            .disabled(locked)
+                            .disabled(locked || viewModel.config.control.longTasks)
                         }
 
                         if locked {

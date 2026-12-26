@@ -48,6 +48,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionCoordinator: PermissionCoordinator?
     private var keyWindowObservers: [NSObjectProtocol] = []
     private var screenLock: ScreenLock?
+    private let wakefulness = Wakefulness()
     private var isShuttingDown = false
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -208,6 +209,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 targets.clear()
             }
         }
+        vm.onStayAwake = { [wakefulness] on in wakefulness.keep(on) }
         screenLock = ScreenLock { [weak vm] in vm?.screenWasLocked() }
         vm.onQuit = {
             NSApp.terminate(nil)
@@ -237,6 +239,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         isShuttingDown = true
         keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
         screenLock?.stop()
+        wakefulness.keep(false)
         hotKeyController?.unregisterAll()
         takeoverCoordinator?.stop()
         captureObserver?.stop()

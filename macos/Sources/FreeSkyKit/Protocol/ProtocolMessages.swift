@@ -296,6 +296,8 @@ public enum Event: Equatable, Hashable, Sendable {
     case providerTested(provider: String, model: String, error: String?, latencyMs: UInt32)
     /// The session was closed some time ago, and what was said and answered in it is gone.
     case sessionForgotten
+    /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
+    case stayAwake(on: Bool)
     case memoryCleared
     case problem(message: String, hint: String?)
 }
@@ -315,6 +317,7 @@ extension Event: Codable {
         case outcome
         case items
         case at
+        case on
         case message
         case risk
         case screen
@@ -417,6 +420,8 @@ extension Event: Codable {
             )
         case "session_forgotten":
             self = .sessionForgotten
+        case "stay_awake":
+            self = .stayAwake(on: try container.decode(Bool.self, forKey: .on))
         case "memory_cleared":
             self = .memoryCleared
         case "problem":
@@ -511,6 +516,9 @@ extension Event: Codable {
             try container.encode(latencyMs, forKey: .latencyMs)
         case .sessionForgotten:
             try container.encode("session_forgotten", forKey: .type)
+        case .stayAwake(let on):
+            try container.encode("stay_awake", forKey: .type)
+            try container.encode(on, forKey: .on)
         case .memoryCleared:
             try container.encode("memory_cleared", forKey: .type)
         case .problem(let message, let hint):

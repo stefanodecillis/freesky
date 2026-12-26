@@ -106,6 +106,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .providerTested(provider: "openai", model: "gpt-6.1-terra", error: nil, latencyMs: 118),
             .transcribed(speechMs: 3400, characters: 12, tookMs: 900),
             .sessionForgotten,
+            .stayAwake(on: true),
             .memoryCleared,
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]
@@ -193,6 +194,9 @@ final class ProtocolSerializationTests: XCTestCase {
         let partial = try decodeJSON(Config.self, #"{"control":{"max_turns":5}}"#)
         XCTAssertEqual(partial.control.maxTurns, 5)
         XCTAssertFalse(partial.control.keepFocus)
+        XCTAssertFalse(partial.control.longTasks)
+        XCTAssertTrue(try decodeJSON(Config.self, #"{"control":{"long_tasks":true}}"#).control.longTasks)
+        XCTAssertEqual(try canonicalJSON(Control(longTasks: true))["long_tasks"] as? Bool, true)
         XCTAssertEqual(partial.control.resumeAfterSecs, 3)
 
         // Both 0 and null for resume_after_secs mean "never resume automatically", and encoding writes 0.

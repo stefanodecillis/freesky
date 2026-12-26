@@ -179,6 +179,9 @@ public enum Strings {
             public static let resumeManual = "Wait for Resume"
             public static func resumeSeconds(_ secs: UInt32) -> String { "After \(secs) seconds" }
             public static let resumeHint = "Clicking, scrolling or typing where FreeSky is working pauses it at once. Everywhere else you can work on."
+            public static let longTasks = "Long tasks"
+            public static let longTasksHint = "Works on without stopping at the limit below, and keeps the Mac awake and unlocked meanwhile. Uses more of your model's limit. FreeSky still asks after 1,000 steps."
+            public static let longTaskRuns = "FreeSky is working on a long task"
             public static let maxTurns = "Maximum steps per task"
             public static let launchAtLogin = "Open FreeSky at login"
             public static let launchAtLoginNeedsApproval =

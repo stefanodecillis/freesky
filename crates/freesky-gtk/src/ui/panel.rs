@@ -467,6 +467,10 @@ impl PanelWindow {
         widgets.into_iter().filter(shown).filter_map(place).map(rect).collect()
     }
 
+    pub fn window(&self) -> &gtk4::ApplicationWindow {
+        &self.window
+    }
+
     pub fn is_visible(&self) -> bool {
         self.open.get()
     }

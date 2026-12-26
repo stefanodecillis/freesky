@@ -45,6 +45,8 @@ struct AppRuntime {
     opening: Cell<bool>,
     /// What the autostart entry was last made to say.
     autostart: Cell<Option<bool>>,
+    /// Keeps the computer awake, and whether the panel was open when it was asked for.
+    awake: Cell<Option<(u32, bool)>>,
     _hold: gio::ApplicationHoldGuard,
 }
 
@@ -142,6 +144,24 @@ impl AppRuntime {
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);
         self.onboarding.render(&snapshot);
+        self.keep_awake(snapshot.stays_awake);
+    }
+
+    /// Some desktops tie the wish to a window, and forget it when that is closed.
+    fn keep_awake(&self, wanted: bool) {
+        let open = self.panel.is_visible();
+        let Some(app) = self.panel.window().application() else { return };
+        if self.awake.get().map(|(_, open)| open) == wanted.then_some(open) {
+            return;
+        }
+        if let Some((held, _)) = self.awake.take() {
+            app.uninhibit(held);
+        }
+        if wanted {
+            let window = open.then(|| self.panel.window());
+            let held = app.inhibit(window, gtk4::ApplicationInhibitFlags::IDLE, Some(strings::LONG_TASK_RUNS));
+            self.awake.set(Some((held, open)));
+        }
     }
 
     fn report_own_windows(&self) {
@@ -524,6 +544,7 @@ fn init_runtime(
         started_at,
         opening: Cell::new(false),
         autostart: Cell::new(None),
+        awake: Cell::new(None),
         _hold: hold,
     });
 

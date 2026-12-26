@@ -71,6 +71,7 @@ pub struct SettingsWindow {
     model_speed_row: libadwaita::ComboRow,
     keep_focus_row: libadwaita::SwitchRow,
     resume_after_row: libadwaita::ComboRow,
+    long_tasks_row: libadwaita::SwitchRow,
     max_turns_row: libadwaita::SpinRow,
 
     // Voice page
@@ -129,8 +130,15 @@ impl SettingsWindow {
         // Build each preferences page
         let (models_page, providers_group, agent_role, voice_role, transcription_role, test_status_label) =
             build_models_page(&config, &syncing, &callbacks);
-        let (control_page, action_speed_row, model_speed_row, keep_focus_row, resume_after_row, max_turns_row) =
-            build_control_page(&config, &syncing, &callbacks);
+        let (
+            control_page,
+            action_speed_row,
+            model_speed_row,
+            keep_focus_row,
+            resume_after_row,
+            long_tasks_row,
+            max_turns_row,
+        ) = build_control_page(&config, &syncing, &callbacks);
         let (voice_page, listen_on_open_row, replies_aloud_row, voice_name_row) =
             build_voice_page(&config, &syncing, &callbacks);
         let (privacy_page, excluded_group, remember_row, memory_status_label) =
@@ -278,6 +286,7 @@ impl SettingsWindow {
             model_speed_row,
             keep_focus_row,
             resume_after_row,
+            long_tasks_row,
             max_turns_row,
             listen_on_open_row,
             replies_aloud_row,
@@ -355,7 +364,9 @@ impl SettingsWindow {
         let resume_idx =
             RESUME_OPTIONS.iter().position(|opt| *opt == state.config.control.resume_after_secs).unwrap_or(3) as u32;
         self.resume_after_row.set_selected(resume_idx);
+        self.long_tasks_row.set_active(state.config.control.long_tasks);
         self.max_turns_row.set_value(f64::from(state.config.control.max_turns));
+        self.max_turns_row.set_sensitive(!state.config.control.long_tasks);
 
         // Voice
         self.listen_on_open_row.set_active(state.config.voice.listen_on_open);
@@ -976,6 +987,7 @@ fn build_control_page(
     libadwaita::ComboRow,
     libadwaita::SwitchRow,
     libadwaita::ComboRow,
+    libadwaita::SwitchRow,
     libadwaita::SpinRow,
 ) {
     let page = libadwaita::PreferencesPage::new();
@@ -1079,6 +1091,25 @@ fn build_control_page(
     }
     group.add(&resume_after_row);
 
+    let long_tasks_row = libadwaita::SwitchRow::builder()
+        .title(strings::CONTROL_LONG_TASKS)
+        .subtitle(strings::CONTROL_LONG_TASKS_SUB)
+        .build();
+    {
+        let cfg_ref = config.clone();
+        let sync = syncing.clone();
+        let cb = callbacks.clone();
+        long_tasks_row.connect_active_notify(move |row| {
+            if *sync.borrow() {
+                return;
+            }
+            let mut next = cfg_ref.borrow().clone();
+            next.control.long_tasks = row.is_active();
+            (cb.on_config_changed)(next);
+        });
+    }
+    group.add(&long_tasks_row);
+
     let max_turns_adj = gtk4::Adjustment::new(100.0, 5.0, 500.0, 5.0, 20.0, 0.0);
     let max_turns_row = libadwaita::SpinRow::builder()
         .title(strings::CONTROL_MAX_TURNS)
@@ -1101,7 +1132,7 @@ fn build_control_page(
     group.add(&max_turns_row);
 
     page.add(&group);
-    (page, action_speed_row, model_speed_row, keep_focus_row, resume_after_row, max_turns_row)
+    (page, action_speed_row, model_speed_row, keep_focus_row, resume_after_row, long_tasks_row, max_turns_row)
 }
 
 fn build_voice_page(

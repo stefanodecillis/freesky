@@ -172,6 +172,8 @@ pub struct ViewState {
     pub configured: bool,
     /// How often the notes were deleted, as confirmed by the core.
     pub times_forgotten: u32,
+    /// The computer must stay on although nobody touches it.
+    pub stays_awake: bool,
     pub draft_text: String,
     pub messages: Vec<PanelMessage>,
     pub current_action: Option<RunningAction>,
@@ -226,6 +228,7 @@ impl ViewState {
             panel_visible: false,
             configured: false,
             times_forgotten: 0,
+            stays_awake: false,
             draft_text: String::new(),
             messages: Vec::new(),
             current_action: None,
@@ -403,6 +406,7 @@ impl ViewState {
                 (self.canvas, self.last_answer, self.word) = (None, None, None);
                 self.messages.clear();
             }
+            Event::StayAwake { on } => self.stays_awake = on,
             // The settings window claims it by itself for now.
             Event::MemoryCleared => self.times_forgotten += 1,
             Event::Problem { message, hint } => {

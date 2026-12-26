@@ -54,6 +54,7 @@ extension Event {
         case .problem(let message, let hint): "problem: \(message) \(hint ?? "")"
         case .configChanged: "config changed"
         case .sessionForgotten: "session forgotten"
+        case .stayAwake(let on): "stay awake \(on)"
         case .memoryCleared: "memory cleared"
         case .capabilities, .microphoneLevel, .agentCursor, .overlays: nil
         }

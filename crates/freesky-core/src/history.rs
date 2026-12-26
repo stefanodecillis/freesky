@@ -3,6 +3,8 @@
 use freesky_api::model::{Part, ToolCall, ToolResult, Turn, Usage};
 use serde_json::Value;
 
+use crate::tools::WRITE_DOWN;
+
 /// Pictures are dropped in batches: removing one per turn would change the start of
 /// every request and defeat the provider's prompt cache.
 const MAX_PICTURES: usize = 6;
@@ -11,12 +13,16 @@ const OLD_PICTURE: &str = "[an earlier picture, no longer kept]";
 const MAX_EXCHANGES: usize = 60;
 const KEEP_EXCHANGES: usize = 40;
 const MAX_LOG_LINES: usize = 200;
+/// Characters, about 15,000 tokens. The oldest go first.
+const MAX_WRITTEN: usize = 60_000;
 
 #[derive(Default)]
 pub(crate) struct History {
     turns: Vec<Turn>,
     /// One line per action of exchanges that are no longer kept in full.
     log: Vec<String>,
+    /// What the agent has written down in those exchanges, word for word.
+    written: Vec<String>,
     /// Model turns and tokens spent on the current task.
     pub steps: u32,
     pub usage: Usage,
@@ -58,10 +64,14 @@ impl History {
         let mut asked = History { turns: self.turns.clone(), ..History::default() };
         asked.say(now.iter().cloned());
         let mut turns = asked.turns;
-        if !self.log.is_empty()
-            && let Some(Turn::User(first)) = turns.first_mut()
-        {
-            first.push(Part::Text(format!("[Earlier steps, shortened]\n{}", self.log.join("\n"))));
+        if let Some(Turn::User(first)) = turns.first_mut() {
+            for (title, lines) in
+                [("Earlier steps, shortened", &self.log), ("What you have written down", &self.written)]
+            {
+                if !lines.is_empty() {
+                    first.push(Part::Text(format!("[{title}]\n{}", lines.join("\n"))));
+                }
+            }
         }
         turns
     }
@@ -102,10 +112,14 @@ impl History {
                 Turn::Assistant { calls, .. } if folding > 0 => {
                     folding -= 1;
                     inside = true;
-                    self.log.extend(calls.iter().map(|call| {
-                        let why = call.arguments.get("why").and_then(Value::as_str).unwrap_or_default();
-                        format!("- {} {why}", call.name).trim_end().to_string()
-                    }));
+                    for call in calls {
+                        let text = |name: &str| call.arguments.get(name).and_then(Value::as_str).unwrap_or_default();
+                        if call.name == WRITE_DOWN {
+                            self.written.push(format!("- {}", text("text")));
+                        } else {
+                            self.log.push(format!("- {} {}", call.name, text("why")).trim_end().to_string());
+                        }
+                    }
                 }
                 Turn::ToolResults { then, .. } if inside => {
                     inside = false;
@@ -124,6 +138,10 @@ impl History {
         }
         let old = self.log.len().saturating_sub(MAX_LOG_LINES);
         self.log.drain(..old);
+        let mut room = MAX_WRITTEN;
+        let fits = |line: &&String| room.checked_sub(line.len()).inspect(|left| room = *left).is_some();
+        let kept = self.written.iter().rev().take_while(fits).count();
+        self.written.drain(..self.written.len() - kept);
     }
 }
 
@@ -186,5 +204,31 @@ mod tests {
         history.forget_pictures();
         assert_eq!(pictures(&history.turns), 0);
         assert!(history.log.len() <= MAX_LOG_LINES);
+    }
+
+    #[test]
+    fn what_was_written_down_outlasts_the_steps() {
+        let mut history = History::default();
+        let write = |history: &mut History, id: usize, text: &str| {
+            let call = ToolCall { id: id.to_string(), name: WRITE_DOWN.into(), arguments: json!({"text": text}) };
+            let result =
+                ToolResult { call_id: id.to_string(), name: WRITE_DOWN.into(), text: "Ok.".into(), is_error: false };
+            history.exchange(String::new(), vec![call], None, vec![result]);
+        };
+        history.tell("the instruction");
+        write(&mut history, 1000, "Anna owes 340 euro");
+        for n in 0..400 {
+            step(&mut history, n);
+            let told = format!("{:?}", history.request(&[]));
+            assert_eq!(told.matches("Anna owes 340 euro").count(), 1, "after {n} steps");
+        }
+        assert!(!format!("{:?}", history.log).contains(WRITE_DOWN));
+
+        for n in 0..200 {
+            write(&mut history, n, &"è".repeat(1000));
+            history.request(&[]);
+        }
+        let kept: usize = history.written.iter().map(String::len).sum();
+        assert!((MAX_WRITTEN / 2..=MAX_WRITTEN).contains(&kept), "{kept}");
     }
 }

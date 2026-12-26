@@ -78,6 +78,9 @@ pub struct Control {
     pub resume_after_secs: Option<u32>,
     /// A task that needs more model turns than this stops and asks.
     pub max_turns: u32,
+    /// Tasks may take as long as they need: `max_turns` does not count, the agent writes down what it
+    /// finds, and the computer stays awake.
+    pub long_tasks: bool,
 }
 
 mod zero_is_none {
@@ -100,6 +103,7 @@ impl Default for Control {
             keep_focus: false,
             resume_after_secs: Some(3),
             max_turns: 100,
+            long_tasks: false,
         }
     }
 }

@@ -682,6 +682,87 @@ async fn a_task_that_takes_too_long_asks() {
     rig.eventually("it goes on", |r| r.requests() == 6).await;
 }
 
+fn long_tasks() -> freesky_api::Config {
+    let mut config = config();
+    config.control.long_tasks = true;
+    config.control.max_turns = 3;
+    config
+}
+
+/// Whether the computer has to stay on, as far as the core has said by now.
+fn awake(rig: &mut Rig) -> bool {
+    while let Ok(event) = rig.events.try_recv() {
+        rig.seen.push(event);
+    }
+    rig.seen.iter().rev().find_map(|e| if let Event::StayAwake { on } = e { Some(*on) } else { None }).unwrap_or(false)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_task_goes_on_and_keeps_the_computer_awake_until_it_is_done() {
+    let answer = vec![Say::Call("finish", json!({"summary": "Done", "answer": "42"}))];
+    let steps = (1..9).map(|n| vec![Say::Pause(60_000), click(n * 40, 1)]);
+    let mut rig = Rig::with(long_tasks(), steps.chain([answer]));
+    rig.begin("go");
+    sleep(Duration::from_secs(7 * 60)).await;
+    assert!(awake(&mut rig));
+    rig.finished().await;
+    rig.state(SessionState::Listening).await;
+    assert_eq!(rig.requests(), 9);
+    assert!(!awake(&mut rig));
+
+    let mut rig = Rig::new([vec![click(1, 1)], vec![finish()]]);
+    rig.begin("go");
+    rig.finished().await;
+    rig.state(SessionState::Listening).await;
+    assert!(!rig.seen.iter().any(|e| matches!(e, Event::StayAwake { .. })), "off by default");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_computer_waits_for_the_user_but_not_for_ever() {
+    let ask = || vec![Say::Call("ask_user", json!({"question": "Which one?"}))];
+    let mut rig = Rig::with(long_tasks(), [ask()]);
+    rig.begin("go");
+    sleep(Duration::from_secs(28 * 60)).await;
+    assert!(awake(&mut rig));
+    sleep(Duration::from_secs(4 * 60)).await;
+    assert!(!awake(&mut rig));
+
+    let mut rig = Rig::with(long_tasks(), [ask()]);
+    rig.begin("go");
+    rig.until("a question", |e| matches!(e, Event::Question { .. }).then_some(())).await;
+    assert!(awake(&mut rig));
+    rig.core.send(Command::Deactivate);
+    rig.state(SessionState::Idle).await;
+    sleep(Duration::from_millis(10)).await;
+    assert!(!awake(&mut rig), "closed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_task_outlasts_a_lost_connection() {
+    for (config, survives) in [(config(), false), (long_tasks(), true)] {
+        let lost = (0..8).map(|_| vec![Say::Fail(ModelError::Network("no route".into()))]);
+        let mut rig = Rig::with(config, lost.chain([vec![finish()]]));
+        rig.begin("go");
+        let finished = rig
+            .until("an end", |e| match e {
+                Event::TaskFinished { .. } => Some(true),
+                Event::Problem { .. } => Some(false),
+                _ => None,
+            })
+            .await;
+        assert_eq!(finished, survives);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_never_works_is_given_up() {
+    let mut rig = Rig::with(long_tasks(), (0..30).map(|_| vec![click(50, 50)]));
+    rig.desktop.reacts.store(false, SeqCst);
+    rig.begin("go");
+    rig.until("a question", |e| matches!(e, Event::Question { .. }).then_some(())).await;
+    assert_eq!(rig.requests(), 10);
+}
+
 #[tokio::test(start_paused = true)]
 async fn repeating_without_effect_is_pointed_out() {
     let mut rig = Rig::new([vec![click(50, 50)], vec![click(51, 50)], vec![click(50, 51)], vec![finish()]]);

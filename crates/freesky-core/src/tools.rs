@@ -17,6 +17,7 @@ pub(crate) enum Step {
     },
     Ask(String),
     Remember(String),
+    WriteDown,
     Finish {
         summary: String,
         answer: Option<String>,
@@ -40,7 +41,10 @@ const RISKS: [(&str, Risk); 10] = [
     ("privileged", Risk::Privileged),
 ];
 
-pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> Vec<ToolSpec> {
+/// Its text outlasts the step, see [`crate::history::History`].
+pub(crate) const WRITE_DOWN: &str = "write_down";
+
+pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool, long: bool) -> Vec<ToolSpec> {
     let unit = match space {
         CoordinateSpace::Pixels => "pixels of the screenshot",
         CoordinateSpace::Normalized1000 => "0 to 1000 across the screenshot",
@@ -236,6 +240,16 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
             Kind::Other,
         ));
     }
+    if long {
+        tools.push(tool(
+            WRITE_DOWN,
+            "Write down for yourself what you will need later in this task, before the step you saw it in is forgotten. The \
+             user does not see it.",
+            &["text"],
+            fields(&[("text", text("Facts, names and numbers as they are; what is done, and what comes next"))]),
+            Kind::Other,
+        ));
+    }
     tools
 }
 
@@ -306,6 +320,7 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "clear_overlays" => Action::ClearOverlays,
         "ask_user" => return args.text("question").map(Step::Ask),
         "remember" => return args.text("note").map(Step::Remember),
+        WRITE_DOWN => return args.text("text").map(|_| Step::WriteDown),
         "finish" => {
             let something = |text: &String| {
                 let text = text.trim().trim_end_matches('.').to_lowercase();
@@ -391,6 +406,7 @@ pub(crate) struct PromptParts<'a> {
     pub instructions: &'a str,
     pub notes: &'a [String],
     pub overlays: bool,
+    pub long: bool,
 }
 
 pub(crate) fn prompt(parts: &PromptParts) -> String {
@@ -437,6 +453,16 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
         );
     } else {
         text.push_str("- If they ask how or where, or want to learn, explain in words, one step at a time, with ask_user. Drawing on the screen is not possible here.\n");
+    }
+    if parts.long {
+        text.push_str(
+            "\nLong tasks\n\
+             - A task may take hundreds of steps, and the user may have left. Work through all of it by yourself. Do not stop \
+             halfway to report or to ask whether to go on. If one part cannot be done, write that down, go on with the others \
+             and say so at the end.\n\
+             - You remember only your last steps in full. What you will need later goes into write_down as soon as you see it, \
+             in the same reply as your next step. A short task needs none of this.\n",
+        );
     }
     text.push_str(
         "\nEnding\n\
@@ -549,14 +575,15 @@ mod tests {
             object.get("items").into_iter().for_each(check);
             object.get("properties").into_iter().flat_map(|p| p.as_object().unwrap().values()).for_each(check);
         }
-        let tools = specs(CoordinateSpace::Pixels, 2, true);
-        assert_eq!(tools.len(), 16);
+        let tools = specs(CoordinateSpace::Pixels, 2, true, true);
+        assert_eq!(tools.len(), 17);
         for tool in &tools {
             check(&tool.parameters);
             let has_position = tool.parameters["properties"].get("x").is_some()
                 || tool.parameters["properties"].get("from_x").is_some();
             assert_eq!(tool.parameters["properties"].get("display").is_some(), has_position, "{}", tool.name);
         }
-        assert!(!specs(CoordinateSpace::Pixels, 1, false).iter().any(|t| t.name == "remember"));
+        let few = specs(CoordinateSpace::Pixels, 1, false, false);
+        assert!(!few.iter().any(|t| t.name == "remember" || t.name == WRITE_DOWN));
     }
 }

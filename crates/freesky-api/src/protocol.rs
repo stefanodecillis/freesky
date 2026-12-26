@@ -197,6 +197,11 @@ pub enum Event {
     },
     /// The session was closed some time ago, and what was said and answered in it is gone.
     SessionForgotten,
+    /// Whether the display and the computer must stay on although nobody touches them, because of a
+    /// long task. Off until this says otherwise.
+    StayAwake {
+        on: bool,
+    },
     /// The notes really are gone, after [`Command::ResetMemory`].
     MemoryCleared,
     /// `hint` says what the user can do about it.

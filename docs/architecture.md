@@ -56,6 +56,18 @@ asked or has control, and while nothing is going on, nothing is recorded (`Watch
 `perception.rs`). No input goes out before there is a picture of now: it tells whether the
 place of a click is still the same, and later what the click has changed.
 
+## Long tasks
+
+A request carries the last 40 to 60 exchanges and the last 2 to 6 pictures; older steps shrink to a
+line each (`history.rs`). So a task can take any number of steps, but what was read long ago is gone.
+With `control.long_tasks` the agent gets a tool, `write_down`, whose text is kept word for word when
+its step is dropped. The setting also replaces `max_turns` by 1,000, and lets the agent sit out about
+five minutes without a connection.
+
+The core says when the computer has to stay on (`Event::StayAwake`): while the agent works, and for 30
+minutes when a question interrupts the task. Once the task is done, it may sleep at once. The
+applications pass that on to the system.
+
 ## Everything runs at once
 
 ```

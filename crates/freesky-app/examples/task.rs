@@ -80,6 +80,7 @@ async fn main() {
                         core.send(Command::Answer { id, approve });
                     }
                 }
+                Event::StayAwake { on } => say(json!({"awake": on})),
                 Event::Question { text } => say(json!({"question": text})),
                 Event::Transcribed { speech_ms, characters, took_ms } => {
                     say(json!({"written_ms": took_ms, "speech_ms": speech_ms, "characters": characters}));

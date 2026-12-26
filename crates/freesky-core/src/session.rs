@@ -40,6 +40,9 @@ use crate::{
 const GRACE: Duration = Duration::from_millis(400);
 /// For how long a session that was closed can be taken up again.
 const REMEMBERED: Duration = Duration::from_secs(5 * 60);
+/// The computer does not stay on for a user who does not come back, and not for ever in any case.
+const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
+const LONGEST_WORK: Duration = Duration::from_secs(12 * 3600);
 
 pub(crate) enum Msg {
     Command(Command),
@@ -58,7 +61,8 @@ struct Human {
 fn guarded(config: &Config) -> impl PartialEq {
     let Config { general, control, privacy, safety, agent, live, transcriber, providers, .. } = config.clone();
     let models = (agent, live, transcriber, providers);
-    let rules = (general.custom_instructions, control.max_turns, general.shortcut, general.stop_shortcut);
+    let limits = (control.max_turns, control.long_tasks);
+    let rules = (general.custom_instructions, limits, general.shortcut, general.stop_shortcut);
     (safety, privacy, models, rules)
 }
 
@@ -92,6 +96,8 @@ struct Session {
     voice_turn: Arc<tokio::sync::Mutex<()>>,
     /// The agent waits for an answer.
     asked: bool,
+    /// Until then the computer has to stay on.
+    awake_until: Option<Instant>,
     /// The session was closed, and has not been forgotten yet.
     closed_at: Option<Instant>,
 }
@@ -114,12 +120,14 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         voice: None,
         voice_turn: Arc::default(),
         asked: false,
+        awake_until: None,
         closed_at: None,
     };
     session.announce();
     loop {
         let resume = session.resume_at();
         let forget = session.closed_at.map(|at| at + REMEMBERED);
+        let awake = session.awake_until;
         tokio::select! {
             biased;
             msg = inbox.recv() => match msg {
@@ -128,6 +136,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
             },
             () = sleep_until(resume.unwrap_or_else(Instant::now)), if resume.is_some() => session.resume_if_quiet(),
             () = sleep_until(forget.unwrap_or_else(Instant::now)), if forget.is_some() => session.forget(),
+            () = sleep_until(awake.unwrap_or_else(Instant::now)), if awake.is_some() => session.stay_awake_until(None),
         }
     }
     session.shared.gate.stop();
@@ -281,6 +290,27 @@ impl Session {
             self.state = state;
             self.shared.events.emit(Event::State { state });
         }
+        self.watch_over();
+    }
+
+    /// A long task runs while nobody touches the computer. If that went to sleep or locked itself, the
+    /// task would end, also while it waits for an answer. Once the task is done, the computer may sleep.
+    fn watch_over(&mut self) {
+        let enough = match self.state {
+            _ if !self.shared.config().control.long_tasks => None,
+            SessionState::Executing => Some(LONGEST_WORK),
+            SessionState::AwaitingConfirmation | SessionState::HumanControl => Some(LONGEST_WAIT),
+            SessionState::Listening if self.asked => Some(LONGEST_WAIT),
+            SessionState::Listening | SessionState::Idle => None,
+        };
+        self.stay_awake_until(enough.map(|enough| Instant::now() + enough));
+    }
+
+    fn stay_awake_until(&mut self, until: Option<Instant>) {
+        if self.awake_until.is_some() != until.is_some() {
+            self.shared.events.emit(Event::StayAwake { on: until.is_some() });
+        }
+        self.awake_until = until;
     }
 
     fn allow_hand(&self) {
@@ -650,6 +680,7 @@ impl Session {
             return self.refuse_while_working();
         }
         *self.shared.config.write().unwrap() = Arc::new(config.clone());
+        self.watch_over();
         let (shared, saved) = (self.shared.clone(), config.clone());
         let saved = spawn_blocking(move || shared.store.save(&saved)).await.unwrap_or_else(|e| Err(e.to_string()));
         if let Err(reason) = saved {

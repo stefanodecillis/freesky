@@ -44,6 +44,10 @@ use crate::{
 
 const MAX_OUTPUT_TOKENS: u32 = 8192;
 const MAX_RETRIES: u32 = 5;
+/// About five minutes. Nobody may be there to go on with a long task by hand.
+const MAX_RETRIES_OF_LONG_TASKS: u32 = 15;
+/// Model turns. Even a long task asks some time, or one that goes round in circles would use up everything.
+const LONGEST_TASK: u32 = 1000;
 const FIRST_BACKOFF: Duration = Duration::from_millis(500);
 const LONGEST_BACKOFF: Duration = Duration::from_secs(30);
 /// Thinking models can be silent for a long time, but not for this long.
@@ -53,6 +57,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// A provider that falls silent twice in a row is not going to answer the third time.
 const MAX_SILENCES: u32 = 2;
 const STUCK_AFTER: u32 = 3;
+const GIVE_UP_AFTER: u32 = 10;
 /// Characters. More than this is no remark but something to read.
 const LONG_REPLY: usize = 280;
 /// How long the focus may take to follow a Tab, and how long we wait to see whether Enter moves it.
@@ -235,12 +240,18 @@ impl Run {
         let mut streak = 0;
         let (mut failures, mut silences) = (0, 0);
         let mut since = None;
+        let long = config.control.long_tasks;
+        let (most, retries) =
+            if long { (LONGEST_TASK, MAX_RETRIES_OF_LONG_TASKS) } else { (config.control.max_turns, MAX_RETRIES) };
         loop {
-            if history.steps >= config.control.max_turns {
+            if history.steps >= most {
                 return End::Asked(format!(
                     "I have taken {} steps and am not done yet. Should I go on?",
                     history.steps
                 ));
+            }
+            if streak >= GIVE_UP_AFTER {
+                return End::Asked("I keep trying the same thing, and nothing changes. What should I do?".into());
             }
             let screens = tokio::select! {
                 biased;
@@ -320,13 +331,13 @@ impl Run {
                 failures += 1;
                 silences = if reply.silent { silences + 1 } else { 0 };
                 let transient = error.is_transient() && used_up(&error).is_none();
-                if !transient || failures > MAX_RETRIES || silences >= MAX_SILENCES {
+                if !transient || failures > retries || silences >= MAX_SILENCES {
                     let trouble = trouble(&error, &config.agent.provider);
                     return End::Failed { trouble, resumable: transient };
                 }
                 let wait = match error {
                     ModelError::RateLimited { retry_after: Some(wait) } => wait,
-                    _ => FIRST_BACKOFF * 2u32.pow(failures - 1),
+                    _ => FIRST_BACKOFF * 2u32.pow((failures - 1).min(10)),
                 };
                 tokio::select! {
                     biased;
@@ -416,7 +427,7 @@ impl Run {
         let config = self.shared.config();
         let capabilities = self.shared.platform.capabilities();
         let space = model.coordinates.unwrap_or_else(|| vision.coordinate_space());
-        let mut tools = tools::specs(space, displays, config.privacy.remember);
+        let mut tools = tools::specs(space, displays, config.privacy.remember, config.control.long_tasks);
         if !capabilities.overlays {
             tools.retain(|t| !["highlight", "arrow", "note", "clear_overlays"].contains(&t.name.as_str()));
         }
@@ -426,6 +437,7 @@ impl Run {
             instructions: &config.general.custom_instructions,
             notes: &notes,
             overlays: capabilities.overlays,
+            long: config.control.long_tasks,
         });
         Asked { space, system, tools }
     }
@@ -582,6 +594,7 @@ impl Run {
                 }
                 return self.shared.store.remember(&note).map(|()| "Remembered.".into());
             }
+            Step::WriteDown => return Ok("Written down.".into()),
             Step::Finish { .. } if !acted.inputs.is_empty() => {
                 return Err("Not yet: look at the screen after your last action first, then finish.".into());
             }
