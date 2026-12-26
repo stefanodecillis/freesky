@@ -1,10 +1,12 @@
 //! Gives the real agent one task on the real desktop, without a window, and prints
 //! what happened as JSON lines. Used by `tests/tasks`.
 //!
-//!     task <config dir> [--approve] [--correct <seconds> <text>] [--limit <seconds>] <task>
+//!     task <config dir> [--approve] [--follow] [--correct <seconds> <text>] [--limit <seconds>] <task>
 //!
 //! With `--listen` the task is spoken: the microphone is switched on instead, and it also has to hear
 //! the answer to a question about a step.
+//!
+//! With `--follow` somebody clicks where the agent points, once it asks them to.
 //!
 //! Typed text and pictures are left out of the output.
 
@@ -13,19 +15,26 @@
 async fn main() {
     use std::{sync::Arc, time::Duration};
 
-    use freesky_api::{Action, Command, Event, SessionState, platform::APP_ID, protocol::Speaker};
+    use freesky_api::{
+        Action, Command, Event, MouseButton, SessionState,
+        platform::{APP_ID, InputEvent, Platform},
+        protocol::{OverlayShape, Speaker},
+    };
     use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform};
     use serde_json::json;
     use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
     let mut args = std::env::args().skip(1);
     let directory = args.next().expect("the config directory is missing");
-    let (mut approve, mut listen, mut correction, mut limit, mut task) = (false, false, None, 60, None);
+    let (mut approve, mut listen, mut follow, mut correction, mut limit, mut task) =
+        (false, false, false, None, 60, None);
+    let mut marked = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().expect("a value is missing");
         match arg.as_str() {
             "--approve" => approve = true,
             "--listen" => listen = true,
+            "--follow" => follow = true,
             "--limit" => limit = value().parse().expect("seconds"),
             "--correct" => correction = Some((value().parse::<f64>().expect("seconds"), value())),
             _ => task = Some(arg),
@@ -37,9 +46,9 @@ async fn main() {
     let say = |value: serde_json::Value| {
         println!("{}", json!({"ms": begun.elapsed().as_millis() as u64, "event": value}));
     };
-    say(json!({"capabilities": freesky_api::platform::Platform::capabilities(&*platform)}));
+    say(json!({"capabilities": platform.capabilities()}));
     let (core, mut events) =
-        freesky_app::start(platform, Arc::new(LinuxAudio::default()), Arc::new(Keyring), directory.into());
+        freesky_app::start(platform.clone(), Arc::new(LinuxAudio::default()), Arc::new(Keyring), directory.into());
     core.send(Command::Activate);
     if listen {
         core.send(Command::SetMicrophone { on: true });
@@ -81,7 +90,25 @@ async fn main() {
                     }
                 }
                 Event::StayAwake { on } => say(json!({"awake": on})),
-                Event::Question { text } => say(json!({"question": text})),
+                Event::Overlays { items } => {
+                    say(json!({"marks": items.len()}));
+                    marked = items.iter().find_map(|item| match item.shape {
+                        OverlayShape::Highlight { bounds, .. } => Some(bounds.center()),
+                        OverlayShape::Arrow { to, .. } => Some(to),
+                        OverlayShape::Note { .. } => None,
+                    });
+                }
+                Event::Question { text } => {
+                    say(json!({"question": text}));
+                    if let Some(at) = marked.filter(|_| follow) {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let button = |down| InputEvent::Button { button: MouseButton::Left, down, at, click_count: 1 };
+                        for step in [InputEvent::PointerMove { to: at }, button(true), button(false)] {
+                            platform.input(step).await.expect("the click");
+                        }
+                        core.send(Command::Touched { at, scrolled: false });
+                    }
+                }
                 Event::Transcribed { speech_ms, characters, took_ms } => {
                     say(json!({"written_ms": took_ms, "speech_ms": speech_ms, "characters": characters}));
                 }
@@ -97,7 +124,11 @@ async fn main() {
                     say(json!({"state": state}));
                     worked |= state == SessionState::Executing;
                     // Refused by the user, or waiting for an answer nobody will give.
-                    if worked && state == SessionState::Listening && correction.is_none() {
+                    if worked
+                        && state == SessionState::Listening
+                        && correction.is_none()
+                        && !(follow && marked.is_some())
+                    {
                         // The microphone never stops reporting how loud it is.
                         let soon = Instant::now() + Duration::from_millis(300);
                         while let Ok(Some(event)) = timeout_at(soon, events.recv()).await {

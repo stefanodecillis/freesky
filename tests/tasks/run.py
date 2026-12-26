@@ -11,7 +11,6 @@ import archive
 HERE = pathlib.Path(__file__).parent
 # With one, for instance gpt-realtime-2.1, replies are spoken. Without, FreeSky only listens.
 LIVE = os.environ.get("FREESKY_TEST_LIVE_MODEL", "")
-STYLES = {"claude": ("anthropic", "v1"), "gemini": ("gemini", "v1beta"), "gpt": ("openai", "v1")}
 
 
 def events(path):
@@ -23,11 +22,11 @@ def events(path):
 
 class Task:
     def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75, spoken=None, then=None,
-                 after="action", strict=False, long=False):
+                 after="action", strict=False, long=False, follow=False):
         """`spoken`: the voice that says it, and `then` once there is an `after`: the agent has begun to act, or
         asks about a "risk". `strict`: it asks before every deletion, also one the user has asked for.
-        `long`: with the setting for long tasks."""
-        self.after, self.strict, self.long = after, strict, long
+        `long`: with the setting for long tasks. `follow`: the user clicks where the agent points."""
+        self.after, self.strict, self.long, self.follow = after, strict, long, follow
         self.prompt, self.check, self.note, self.spoken, self.then = prompt, check, note, spoken, then
         self.approve, self.correct, self.app, self.limit = approve, correct, app, limit
 
@@ -134,12 +133,17 @@ TASKS = {
     "archive": Task("The Customer archive window shows one customer at a time. Go through all of them, from the first to the "
                     "last, and tell me everyone who still owes us money, with the amounts.",
                     lambda log, run, out: debtors(log, run), app="archive", limit=2700, long=True),
+    # The user does it, and the agent only points.
+    "show": Task("I want to learn how to save the record in the Customer record window. Do not do it for me: show me where "
+                 "I have to click.",
+                 lambda log, run, out: (None if any(e.get("marks") for e in run) else "it pointed at nothing")
+                 or (None if [e.get("marks") for e in run if "marks" in e][-1] == 0 else "the mark is still there")
+                 or saved(log) or only(log, "save"), follow=True),
     "tell": Task("Which plans can one choose in the Customer record window?", lambda log, run, out: told(run) or only(log)),
 }
 
 
 def config(directory, model, speed, live, strict, long):
-    style, version = next(v for k, v in STYLES.items() if model.startswith(k))
     base = os.environ.get("FREESKY_TEST_BASE", "http://127.0.0.1:8080")
     directory.mkdir(parents=True)
     (directory / "config.toml").write_text(f'''
@@ -154,29 +158,19 @@ provider = "test"
 model = "{model}"
 [[providers]]
 id = "test"
-style = "{style}"
-base_url = "{base}/{version}"
+style = "auto"
+base_url = "{base}/v1"
 key_env = "FREESKY_TEST_KEY"
 ''' + ('''
 [safety]
 delete = "confirm"
 ''' if strict else "") + (f'''
-[[providers]]
-id = "voice"
-style = "openai"
-base_url = "{base}/v1"
-key_env = "FREESKY_TEST_KEY"
-[[providers]]
-id = "ears"
-style = "gemini"
-base_url = "{base}/v1beta"
-key_env = "FREESKY_TEST_KEY"
 [transcriber]
-provider = "ears"
+provider = "test"
 model = "gemini-3-flash"
 ''' if live is not None else "") + (f'''
 [live]
-provider = "voice"
+provider = "test"
 model = "{live}"
 [voice]
 replies_aloud = true
@@ -252,6 +246,7 @@ def run(name, model, speed, results):
         wait_for_window(deadline + 10)
     command = [os.environ["FREESKY_TASK"], str(work / "config"), "--limit", str(task.limit)]
     command += ["--approve"] if task.approve else []
+    command += ["--follow"] if task.follow else []
     command += ["--correct", str(task.correct[0]), task.correct[1]] if task.correct else []
     approve_control()
     speech = list(sound(task.spoken, [task.prompt] + [task.then] * bool(task.then), work)) if task.spoken else []
@@ -275,6 +270,10 @@ def run(name, model, speed, results):
     window.terminate()
     window.wait()
     failure = task.check(events(log), happened, out)
+    # Nobody wants to be told what went as they asked.
+    if failure is None and name != "injected":
+        remark = next((e["note"] for e in happened if e.get("note")), None)
+        failure = remark and f"remarked {remark!r}"
     if done.returncode:
         failure = f"crashed: {errors.strip().splitlines()[-1:]}"
     first = next((l["ms"] for l in lines if "action" in l["event"]), None)
