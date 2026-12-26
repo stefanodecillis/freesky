@@ -39,6 +39,7 @@ pub struct SettingsWindow {
     window: libadwaita::Window,
     config: Rc<RefCell<Config>>,
     last_rendered_config: RefCell<Option<Config>>,
+    times_configured: Cell<u32>,
     syncing: Rc<RefCell<bool>>,
     callbacks: Rc<SettingsCallbacks>,
 
@@ -248,6 +249,7 @@ impl SettingsWindow {
             window,
             config,
             last_rendered_config: RefCell::new(None),
+            times_configured: Cell::new(0),
             syncing,
             callbacks,
             ai,
@@ -298,7 +300,9 @@ impl SettingsWindow {
             self.memory_status_label.set_visible(true);
         }
 
-        if self.last_rendered_config.borrow().as_ref() == Some(&state.config) {
+        // Settings that come back unchanged mean that a change was refused, and the switch shows it still.
+        let same = self.times_configured.replace(state.times_configured) == state.times_configured;
+        if same && self.last_rendered_config.borrow().as_ref() == Some(&state.config) {
             return;
         }
         *self.last_rendered_config.borrow_mut() = Some(state.config.clone());

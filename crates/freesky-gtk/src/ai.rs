@@ -176,6 +176,8 @@ pub struct ModelRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectedRow {
     pub id: String,
+    /// `None` for a server.
+    pub service: Option<&'static str>,
     pub name: String,
     pub about: String,
     /// `about` says why there are no models.
@@ -294,6 +296,7 @@ fn connected_row(state: &ViewState, provider: &Provider) -> ConnectedRow {
     };
     ConnectedRow {
         id: provider.id.clone(),
+        service: service_of(provider).map(|service| service.id),
         name: name_of(provider),
         about,
         failed: trouble.is_some(),

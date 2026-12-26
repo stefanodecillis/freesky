@@ -14,7 +14,7 @@ use crate::{
     ai::{self, Choice, ConnectedRow, Entry, SERVICES, Target, View},
     state::ViewState,
     strings,
-    ui::connect::ConnectDialog,
+    ui::{connect::ConnectDialog, mark::mark},
 };
 
 const PURPOSES: [Purpose; 3] = [Purpose::Tasks, Purpose::Listening, Purpose::Voice];
@@ -51,16 +51,19 @@ impl AiGroups {
         model_rows.iter().for_each(|row| models.add(&row.row));
 
         let connect = libadwaita::PreferencesGroup::builder().title(strings::AI_CONNECT).build();
+        let (server, server_button) =
+            row_to_connect(None, strings::OWN_SERVER, strings::SERVICE_SERVER, strings::CONNECT);
         let (service_rows, buttons): (Vec<_>, Vec<_>) = SERVICES
             .iter()
             .map(|service| {
-                let (row, button) = row_to_connect(service.name, service.about, service.button);
+                let (row, button) = row_to_connect(Some(service.id), service.name, service.about, service.button);
+                if service.way == ai::Way::Nothing && server.parent().is_none() {
+                    connect.add(&server);
+                }
                 connect.add(&row);
                 ((service.id, row), button)
             })
             .unzip();
-        let (server, server_button) = row_to_connect(strings::OWN_SERVER, strings::SERVICE_SERVER, strings::CONNECT);
-        connect.add(&server);
 
         let this = Rc::new(Self {
             models,
@@ -245,6 +248,7 @@ impl AiGroups {
 
     fn connected_row(self: &Rc<Self>, connected: &ConnectedRow) -> libadwaita::ActionRow {
         let row = plain_row(&connected.name, &connected.about);
+        row.add_prefix(&mark(connected.service));
         if connected.failed {
             let provider = connected.id.clone();
             let ask = move |this: &Rc<Self>| (this.send)(Command::ListModels { provider: provider.clone() });
@@ -377,8 +381,14 @@ fn name_button(button: &gtk4::Button, label: &str, row: &impl IsA<libadwaita::Ac
 }
 
 /// The whole row is the button.
-fn row_to_connect(name: &str, about: &str, label: &str) -> (libadwaita::ActionRow, gtk4::Button) {
+fn row_to_connect(
+    service: Option<&str>,
+    name: &str,
+    about: &str,
+    label: &str,
+) -> (libadwaita::ActionRow, gtk4::Button) {
     let row = plain_row(name, about);
+    row.add_prefix(&mark(service));
     let button = button_in(&row, label);
     row.set_activatable_widget(Some(&button));
     // The row has just given it its own name.

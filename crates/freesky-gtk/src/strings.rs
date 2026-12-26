@@ -132,7 +132,7 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
 pub const NAV_AI: &str = "AI";
-pub const NAV_CONTROL: &str = "Control";
+pub const NAV_CONTROL: &str = "Tasks";
 pub const NAV_VOICE: &str = "Voice";
 pub const NAV_PRIVACY: &str = "Privacy";
 pub const NAV_SAFETY: &str = "Safety";

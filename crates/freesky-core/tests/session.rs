@@ -6,7 +6,8 @@ use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 use common::*;
 use freesky_api::{
-    Action, Command, Event, Point, Rect, SessionState,
+    Action, Command, Config, Event, Point, Rect, SessionState,
+    config::ModelRef,
     model::{CoordinateSpace, ModelError, Part, Turn},
     platform::{Element, HumanActivity, WindowInfo},
     protocol::{ActionOutcome, OverlayShape},
@@ -1103,6 +1104,19 @@ async fn a_model_can_be_tested() {
             })
             .await;
         assert_eq!(error.is_some(), expected, "{error:?}");
+    }
+
+    // For each of its jobs, and only for those.
+    for (agent, seen) in [("eyes", 1), ("other", 0)] {
+        let ears = ModelRef { provider: "mock".into(), model: "eyes".into(), coordinates: None };
+        let mut config = Config { transcriber: Some(ears), ..config() };
+        config.agent.model = agent.into();
+        let mut rig = Rig::with(config, [vec![Say::Text("OK")]]);
+        rig.models.transcripts.lock().unwrap().push_back("");
+        rig.core.send(Command::TestProvider { provider: "mock".into(), model: "eyes".into() });
+        rig.until("the result", |e| matches!(e, Event::ProviderTested { error: None, .. }).then_some(())).await;
+        assert!(rig.models.transcripts.lock().unwrap().is_empty());
+        assert_eq!(rig.requests(), seen);
     }
 }
 

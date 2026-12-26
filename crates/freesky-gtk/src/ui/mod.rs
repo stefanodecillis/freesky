@@ -7,6 +7,7 @@ mod connect;
 mod dots;
 pub mod indicator;
 mod keyboard;
+mod mark;
 pub mod onboarding;
 pub mod overlay;
 pub mod panel;

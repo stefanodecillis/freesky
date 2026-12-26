@@ -874,13 +874,19 @@ async fn test_model(shared: &Shared, provider: &str, model: &str) -> Result<(), 
         if let Some(model) = config.live.as_ref().filter(is) {
             let live = shared.models.live(&found, model, key.as_deref())?;
             let setup = LiveSetup { instructions: String::new(), tools: vec![], voice: None, speak: false };
-            return live.connect(setup, cancel).await.map(drop);
+            live.connect(setup, cancel.clone()).await?;
         }
         if let Some(model) = config.transcriber.as_ref().filter(is) {
             let transcriber = shared.models.transcriber(&found, model, key.as_deref())?;
-            return transcriber.transcribe(16_000, vec![0; 16_000], cancel).await.map(drop);
+            transcriber.transcribe(16_000, vec![0; 16_000], cancel.clone()).await?;
         }
-        let agent = Some(&config.agent).filter(is).unwrap_or(&wanted);
+        // One model can have several jobs. Without any it is tried out for tasks.
+        let has_another = [&config.live, &config.transcriber].into_iter().flatten().any(|model| is(&model));
+        let agent = match Some(&config.agent).filter(is) {
+            Some(agent) => agent,
+            None if has_another => return Ok(()),
+            None => &wanted,
+        };
         let vision = shared.models.vision(&found, agent, key.as_deref(), config.control.model_speed)?;
         let mut data = Vec::new();
         jpeg_encoder::Encoder::new(&mut data, 80)

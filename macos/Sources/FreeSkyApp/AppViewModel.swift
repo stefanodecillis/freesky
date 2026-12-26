@@ -771,6 +771,10 @@ public final class AppViewModel {
     }
 
     public func choose(_ model: ModelRef?, for purpose: Purpose) {
+        // What was set by hand for this model stays.
+        if let model, let old = chosenModel(for: purpose), (old.provider, old.model) == (model.provider, model.model) {
+            return
+        }
         updateConfig { config in
             switch purpose {
             case .tasks: config.agent = model ?? ModelRef()
