@@ -73,6 +73,12 @@ final class WorkingMotionTests: XCTestCase {
         XCTAssertEqual(working.window.frame.origin.x, before.x - 100, accuracy: 1)
         XCTAssertEqual(working.window.frame.origin.y, before.y - 50, accuracy: 1)
 
+        // And back to its place, should the two have come apart.
+        working.window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        working.place(over: bar, margin: 14)
+        XCTAssertEqual(working.window.frame.origin.x, before.x - 100, accuracy: 1)
+        XCTAssertEqual(working.window.frame.origin.y, before.y - 50, accuracy: 1)
+
         working.hide()
         RunLoop.main.run(until: Date().addingTimeInterval(0.6))
         XCTAssertEqual(registry.snapshot(), [7])

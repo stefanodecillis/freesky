@@ -38,14 +38,19 @@ final class WorkingWindow {
     func show(over bar: NSWindow, margin: CGFloat) {
         guard !isShown else { return }
         isShown = true
-        let side = WorkingMotion.side
-        window.setFrameOrigin(CGPoint(
-            x: (bar.frame.midX - side / 2).rounded(), y: bar.frame.maxY - margin - Self.overlap
-        ))
+        place(over: bar, margin: margin)
         window.level = bar.level
         bar.addChildWindow(window, ordered: .above)
         fade(to: 1)
         ignoredWindowRegistry?.set([UInt32(window.windowNumber)], of: .animation)
+    }
+
+    /// It moves with the bar, but not exactly if the bar changes its height on the way.
+    func place(over bar: NSWindow, margin: CGFloat) {
+        guard isShown else { return }
+        window.setFrameOrigin(CGPoint(
+            x: (bar.frame.midX - WorkingMotion.side / 2).rounded(), y: bar.frame.maxY - margin - Self.overlap
+        ))
     }
 
     func hide() {

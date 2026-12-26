@@ -232,6 +232,7 @@ public final class FloatingPanelController {
                 guard let self, self.moves == thisMove, self.dragOffset == nil else { return }
                 // What the bar shows may have changed on the way.
                 self.panel.setFrame(self.frame(height: self.fittedSize().height), display: true)
+                self.working.place(over: self.panel, margin: FloatingPanelView.margin)
                 self.tracker.publishCurrentFrames()
             }
         }

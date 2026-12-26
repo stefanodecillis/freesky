@@ -118,7 +118,7 @@ pub fn cloud(canvas: &mut Canvas, t: f32) {
         .map(|(x, y)| ((x - 9.4) * grown, (y - 9.4) * grown))
         .map(|(x, y)| (x * cos - y * sin, x * sin + y * cos))
         .into();
-    let ink = linear(mark[0], mark[2], &[(0.0, (6, 92, 158), 0.86), (1.0, (8, 44, 140), 0.86)]);
+    let ink = linear(mark[0], mark[2], &[(0.0, (3, 58, 118), 0.92), (1.0, (4, 22, 96), 0.92)]);
     canvas.fill(&mark, ink.clone());
     // Round corners.
     canvas.stroke_with(&mark, ink, 3.4, true);
