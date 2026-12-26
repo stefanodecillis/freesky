@@ -561,9 +561,14 @@ mod tests {
         let all = |address: &str| candidates(address).unwrap();
         assert_eq!(all(" proxy.example.org/ ")[0], "https://proxy.example.org/v1");
         assert!(all("proxy.example.org").iter().all(|url| url.starts_with("https://")), "a key is not sent openly");
-        for near in
-            ["localhost:8080", "192.168.1.5:8080", "100.101.1.2:8080", "my-server:8080", "nas.local", "box.example.ts.net"]
-        {
+        for near in [
+            "localhost:8080",
+            "192.168.1.5:8080",
+            "100.101.1.2:8080",
+            "my-server:8080",
+            "nas.local",
+            "box.example.ts.net",
+        ] {
             assert_eq!(all(near)[0], format!("http://{near}/v1"));
         }
         assert_eq!(all("http://example.org/v1"), ["http://example.org/v1"]);

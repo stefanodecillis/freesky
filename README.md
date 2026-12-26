@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="72" height="72" alt="">
+<img src="assets/icon-1024.png" width="112" height="112" alt="">
 
 # FreeSky
 
@@ -105,6 +105,8 @@ each model the way its maker meant it. Nothing is kept until the provider has an
 
 A ChatGPT plan cannot listen or speak. For your voice, connect Gemini or OpenAI as well.
 
+![The page where an AI is connected](docs/screenshots/macos/settings-ai-dark.png)
+
 ### Models
 
 Two models share the work, because none is good at seeing and hearing:
@@ -165,4 +167,5 @@ Do not leave it alone with anything you could not afford to lose.
 [CONTRIBUTING.md](CONTRIBUTING.md) how to run the tests, including the ones that give a
 real model real tasks.
 
-MIT licence. FreeSky is an independent project and is not affiliated with OpenAI.
+MIT licence. FreeSky is an independent project and is not affiliated with any of the services it can be
+connected to. Their names and marks belong to them, see [assets/icons](assets/icons/README.md).
