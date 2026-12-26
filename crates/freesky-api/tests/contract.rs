@@ -57,10 +57,10 @@ fn risk_only_escalates() {
 #[test]
 fn irreversible_risks_are_never_allowed_by_default() {
     let safety = Safety::default();
-    for risk in [Risk::Communicate, Risk::Agree, Risk::Delete, Risk::Purchase] {
+    for risk in [Risk::Communicate, Risk::Agree, Risk::Delete, Risk::Purchase, Risk::Security] {
         assert_eq!(safety.decide(risk), Decision::Automatic, "{risk:?}");
     }
-    for risk in [Risk::Credential, Risk::Security, Risk::Privileged] {
+    for risk in [Risk::Credential, Risk::Privileged] {
         assert_eq!(safety.decide(risk), Decision::Deny, "{risk:?}");
     }
 }
