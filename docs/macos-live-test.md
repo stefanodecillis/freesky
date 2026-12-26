@@ -80,6 +80,7 @@ Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Co
 | In Settings, Safety, set Delete to *Ask* and try again. Say "yes" when it asks. | The card says that you can say yes or no. It deletes the file, without a click. |
 | Click the microphone button during a task, twice | It is muted, then it listens again. The task goes on. |
 | Close the bar while the microphone is on | It stops listening, and the microphone sign of macOS goes away |
+| Play music, turn the microphone on, then close the bar | The music is a little quieter while FreeSky listens, and as loud as before a few seconds after |
 
 With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 

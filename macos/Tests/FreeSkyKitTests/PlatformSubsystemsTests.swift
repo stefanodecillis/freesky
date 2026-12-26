@@ -512,6 +512,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         var isEngineRunning = false
         var isPlayerPlaying = false
         var isVoiceProcessingEnabled = false
+        var timeSinceDeviceChange = TimeInterval.infinity
         var samplePosition = PlayerSamplePosition(sampleTime: 0, sampleRate: 48_000)
         var failStartEngine = false
         var log: [String] = []
@@ -740,6 +741,91 @@ final class PlatformSubsystemsTests: XCTestCase {
         clock.now += 60
         controller.recover()
         XCTAssertFalse(driver.isEngineRunning, "Nobody wants the microphone any more")
+    }
+
+    /// While voice processing is on, macOS turns down all other apps, whether the engine runs or not.
+    func testVoiceProcessingGoesWhenNothingNeedsItAndComesBackWithTheMicrophone() async throws {
+        let driver = FakeAudioDriver()
+        let controller = AudioController(driver: driver, permission: AlwaysAuthorizedMic(), idleBeforeRelease: 60)
+        try await controller.startInput(rate: 24_000) { _ in }
+        controller.release()
+        XCTAssertTrue(driver.isVoiceProcessingEnabled, "The microphone is on")
+        XCTAssertTrue(driver.isEngineRunning)
+
+        await controller.stopInput()
+        driver.log.removeAll()
+        controller.release()
+        XCTAssertEqual(driver.log, ["setVoiceProcessing:false", "reconnectPlayerToMixer"])
+        controller.release()
+        XCTAssertEqual(driver.log.count, 2, "Once is enough")
+
+        try await controller.startInput(rate: 24_000) { _ in }
+        XCTAssertTrue(driver.isVoiceProcessingEnabled)
+        XCTAssertTrue(driver.isEngineRunning)
+
+        // A reply goes on when the microphone is muted. Nothing else stops the engine after it.
+        try controller.play(rate: 24_000, samples: [1, 2])
+        await controller.stopInput()
+        controller.release()
+        XCTAssertTrue(driver.isVoiceProcessingEnabled, "The reply is still playing")
+        XCTAssertTrue(driver.isEngineRunning)
+        driver.pendingCompletions.removeFirst()()
+        controller.release()
+        XCTAssertFalse(driver.isPlayerPlaying)
+        XCTAssertFalse(driver.isEngineRunning)
+        XCTAssertFalse(driver.isVoiceProcessingEnabled)
+
+        // The microphone does not start, but voice processing already has.
+        driver.failStartEngine = true
+        do {
+            try await controller.startInput(rate: 24_000) { _ in }
+            XCTFail("Expected startInput to throw")
+        } catch {}
+        XCTAssertTrue(driver.isVoiceProcessingEnabled)
+        await controller.stopInput()
+        controller.release()
+        XCTAssertFalse(driver.isVoiceProcessingEnabled)
+    }
+
+    /// Switched off while macOS changes to other headphones, voice processing can hang or crash.
+    func testVoiceProcessingWaitsUntilTheAudioDevicesHaveSettled() async throws {
+        let driver = FakeAudioDriver()
+        let controller = AudioController(driver: driver, permission: AlwaysAuthorizedMic(), idleBeforeRelease: 60)
+        try await controller.startInput(rate: 24_000) { _ in }
+        await controller.stopInput()
+        driver.timeSinceDeviceChange = AudioController.quietAfterDeviceChange - 0.05
+        controller.release()
+        XCTAssertTrue(driver.isVoiceProcessingEnabled)
+        driver.timeSinceDeviceChange = AudioController.quietAfterDeviceChange
+        try await waitUntil { !driver.isVoiceProcessingEnabled }
+    }
+
+    func testEveryEndOfSoundReleasesVoiceProcessingByItself() async throws {
+        let driver = FakeAudioDriver()
+        let controller = AudioController(driver: driver, permission: AlwaysAuthorizedMic(), idleBeforeRelease: 0.05)
+        try await controller.startInput(rate: 24_000) { _ in }
+        await controller.stopInput()
+        try await waitUntil { !driver.isVoiceProcessingEnabled }
+
+        try await controller.startInput(rate: 24_000) { _ in }
+        try controller.play(rate: 24_000, samples: [1, 2])
+        await controller.stopInput()
+        driver.pendingCompletions.removeFirst()()
+        try await waitUntil { !driver.isVoiceProcessingEnabled }
+
+        try await controller.startInput(rate: 24_000) { _ in }
+        try controller.play(rate: 24_000, samples: [1, 2])
+        await controller.stopInput()
+        _ = await controller.stopPlayback()
+        try await waitUntil { !driver.isVoiceProcessingEnabled }
+    }
+
+    private func waitUntil(_ condition: () -> Bool, line: UInt = #line) async throws {
+        let deadline = Date().addingTimeInterval(2)
+        while !condition(), Date() < deadline {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(condition(), "Nothing happened in two seconds", line: line)
     }
 
     /// `AVAudioConverter` makes silence out of more than two channels unless told which one to take.
