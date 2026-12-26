@@ -58,6 +58,15 @@ void freesky_push_frame(FreeSky *core, uint32_t display, uint64_t seq, uint32_t 
 void freesky_push_audio(FreeSky *core, const int16_t *samples, size_t count);
 void freesky_human_activity(FreeSky *core, int32_t kind);
 
+// What moves above the bar while the agent works: a loop of pictures, all on one sheet, along the
+// rows from the top.
+enum { FREESKY_MOTION_COLUMNS = 16, FREESKY_MOTION_ROWS = 15, FREESKY_MOTION_FRAMES_PER_SECOND = 30 };
+// Draws the sheet of a `WorkingAnimation` (its plain name, such as "cloud") with pictures of `size` x
+// `size` pixels, as RGBA with the colours multiplied by the opacity, without gaps between the lines.
+// Needs no core. Takes a good part of a second. Returns false if the name is unknown or `length` is
+// not the size of the sheet.
+_Bool freesky_motion_sheet(const char *animation, uint32_t size, uint8_t *pixels, size_t length);
+
 #ifdef __cplusplus
 }
 #endif

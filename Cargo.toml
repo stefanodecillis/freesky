@@ -13,6 +13,7 @@ freesky-api = { path = "crates/freesky-api" }
 freesky-app = { path = "crates/freesky-app" }
 freesky-core = { path = "crates/freesky-core" }
 freesky-linux = { path = "crates/freesky-linux" }
+freesky-motion = { path = "crates/freesky-motion" }
 freesky-providers = { path = "crates/freesky-providers" }
 async-trait = "0.1.92"
 futures-util = "0.3.34"
@@ -31,6 +32,16 @@ await_holding_lock = "deny"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Pixel by pixel: unoptimised, the pictures of one animation take most of a minute.
+[profile.dev.package.freesky-motion]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

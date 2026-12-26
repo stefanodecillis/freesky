@@ -1,0 +1,17 @@
+[package]
+name = "freesky-motion"
+description = "The animations that FreeSky shows while it works"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+freesky-api.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+
+[dev-dependencies]
+tiny-skia = { version = "0.12", features = ["png-format"] }
+
+[lints]
+workspace = true

@@ -31,6 +31,8 @@ pub struct General {
     pub custom_instructions: String,
     pub launch_at_login: bool,
     pub onboarded: bool,
+    /// Moves above the bar while the agent works.
+    pub working_animation: WorkingAnimation,
 }
 
 impl Default for General {
@@ -42,8 +44,26 @@ impl Default for General {
             custom_instructions: String::new(),
             launch_at_login: false,
             onboarded: false,
+            working_animation: WorkingAnimation::default(),
         }
     }
+}
+
+/// Drawn by `freesky-motion`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkingAnimation {
+    #[default]
+    Cloud,
+    Globe,
+    Crystal,
+    Eye,
+    Orb,
+}
+
+impl WorkingAnimation {
+    /// In the order in which they are offered.
+    pub const ALL: [Self; 5] = [Self::Cloud, Self::Globe, Self::Crystal, Self::Eye, Self::Orb];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

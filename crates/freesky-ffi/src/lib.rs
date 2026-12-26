@@ -14,6 +14,7 @@ use freesky_api::{
     platform::{Capabilities, HumanActivity},
 };
 use freesky_app::CoreHandle;
+use freesky_motion::WorkingAnimation;
 use tokio::{runtime::Runtime, task::JoinHandle};
 
 use host::{FreeSkyHost, HostPlatform};
@@ -197,4 +198,21 @@ pub unsafe extern "C" fn freesky_human_activity(core: *const FreeSky, kind: i32)
         }
         _ => {}
     }
+}
+
+/// # Safety
+/// `animation` must be NUL-terminated; `pixels` must have room for `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn freesky_motion_sheet(
+    animation: *const c_char,
+    size: u32,
+    pixels: *mut u8,
+    length: usize,
+) -> bool {
+    let name = unsafe { read(animation) }.unwrap_or_default();
+    let Ok(animation) = serde_json::from_value::<WorkingAnimation>(name.into()) else { return false };
+    if pixels.is_null() || length != freesky_motion::sheet_length(size) {
+        return false;
+    }
+    freesky_motion::draw_sheet(animation, size, unsafe { std::slice::from_raw_parts_mut(pixels, length) })
 }

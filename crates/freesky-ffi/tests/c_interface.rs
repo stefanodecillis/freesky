@@ -10,8 +10,8 @@ use std::{
 };
 
 use freesky_ffi::{
-    FreeSky, freesky_emergency_stop, freesky_push_frame, freesky_reply, freesky_send, freesky_shutdown, freesky_start,
-    host::FreeSkyHost,
+    FreeSky, freesky_emergency_stop, freesky_motion_sheet, freesky_push_frame, freesky_reply, freesky_send,
+    freesky_shutdown, freesky_start, host::FreeSkyHost,
 };
 
 #[derive(Default)]
@@ -199,6 +199,19 @@ fn nonsense_is_refused() {
     unsafe { freesky_shutdown(core) };
 }
 
+#[test]
+fn an_animation_is_drawn_without_a_core() {
+    let size = 16;
+    let mut pixels = vec![0; (16 * size * 15 * size * 4) as usize];
+    let mut draw = |name: &CStr, short: usize| unsafe {
+        freesky_motion_sheet(name.as_ptr(), size, pixels.as_mut_ptr(), pixels.len() - short)
+    };
+    assert!(!draw(c"dragon", 0), "nobody knows this one");
+    assert!(!draw(c"cloud", 4), "not the size of the sheet");
+    assert!(draw(c"cloud", 0));
+    assert!(pixels.iter().any(|byte| *byte > 0));
+}
+
 /// The header is written by hand, so check that it declares exactly what is exported.
 #[test]
 fn the_header_matches() {
@@ -214,6 +227,14 @@ fn the_header_matches() {
         names.dedup();
         names
     };
-    let code: String = include_str!("../include/freesky.h").lines().filter(|l| !l.trim().starts_with("//")).collect();
+    let header = include_str!("../include/freesky.h");
+    let numbers = format!(
+        "FREESKY_MOTION_COLUMNS = {}, FREESKY_MOTION_ROWS = {}, FREESKY_MOTION_FRAMES_PER_SECOND = {}",
+        freesky_motion::COLUMNS,
+        freesky_motion::ROWS,
+        freesky_motion::FRAMES_PER_SECOND
+    );
+    assert!(header.contains(&numbers), "{numbers}");
+    let code: String = header.lines().filter(|l| !l.trim().starts_with("//")).collect();
     assert_eq!(names(&code, "freesky_"), names(include_str!("../src/lib.rs"), "extern \"C\" fn freesky_"));
 }

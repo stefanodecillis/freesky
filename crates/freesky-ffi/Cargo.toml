@@ -13,6 +13,7 @@ crate-type = ["lib", "staticlib"]
 async-trait.workspace = true
 freesky-api.workspace = true
 freesky-app.workspace = true
+freesky-motion.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
