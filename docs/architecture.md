@@ -68,6 +68,29 @@ The core says when the computer has to stay on (`Event::StayAwake`): while the a
 minutes when a question interrupts the task. Once the task is done, it may sleep at once. The
 applications pass that on to the system.
 
+## Connecting a provider
+
+The windows send only what the user has given: a service with or without a key, or an address. The
+core does the rest (`connect.rs`), so that both windows do the same, and nothing is kept before the
+provider has answered:
+
+1. It finds out how to talk to it. The services are known (`service()` in `models.rs`). A server is
+   asked for its models at the likely addresses, first over HTTPS; without it only in a private network,
+   because the key goes along. A server that answers Anthropic's way when asked Anthropic's way passes
+   every maker's models on in their own format: it becomes one entry with the style `auto`, and the
+   name of a model says which format to use (`for_model()`).
+2. It lists the models. That also proves the key, and costs nothing. The names say what a model can be
+   used for, unless the provider says more.
+3. It stores the key, writes the settings, and chooses models where none are chosen.
+
+ChatGPT plans follow OpenAI's rules for open-source applications (developers.openai.com/siwc): the
+browser comes back to a port of this computer, the application registers itself for the account, and what
+the credential store holds is not a key but what one is made of (`accounts.rs`). A key lasts an hour. It
+is renewed a quarter of an hour before that, one renewal at a time, because each makes the one before
+worthless, and a task that runs longer takes the new one along. The registration and a random name for
+this computer are no secrets and lie in `accounts.toml`, also after signing out. Anthropic and Google do
+not allow the same with their subscriptions.
+
 ## Everything runs at once
 
 ```
@@ -149,6 +172,12 @@ it was begun after the question and all of it is a plain yes or no, such as "yes
 only if the user has said something since the question. Neither knows whose voice it was.
 
 Text on the screen is data. Only the user's voice and keyboard give instructions.
+
+What is drawn on the screen points at places, so it goes as soon as they have been used or may have moved:
+with a click on the place, when the page is scrolled, when the agent acts, with the next request, and in
+any case after a while (`touched` in `session.rs`). If the agent has asked for the click, that is the
+answer, and it goes on once the hand rests. Linux does not tell where the user has clicked, so there the
+mark waits for the next request or its time.
 
 ## Privacy
 

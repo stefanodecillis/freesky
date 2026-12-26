@@ -19,19 +19,20 @@ on your own machine.
   of its icon in the menu bar or tray.
 - **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
   readable on whatever is behind them, and goes by itself once you have had time to read it. That
-  something is done it does not tell you: you see it. If it needs to know something, it asks in a
-  small line below the bar.
+  something is done it does not tell you: you see it. The small line below the bar is only for a
+  question it cannot go on without, and for what has gone wrong.
 - **It listens, and does not chat.** Say what you want, and it does it. Go on talking while it works,
   to correct it or to add something. Whatever is not meant for it leads to nothing, and the
   microphone can be muted at any time. If you like, it also speaks:
   then it tells you answers and asks its questions aloud.
 - **It asks rarely, and only what you have not said.** What you have asked for yourself is sent or
   deleted without another question. It asks if it wants to send, delete or agree to anything else,
-  and before it spends an amount you have not named. Say yes or no, or click. Passwords, security
-  settings and administrator commands are off by default.
-- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them.
-- **Your key, your model.** Claude, GPT, Gemini, OpenRouter, Ollama, LM Studio, or any
-  server that speaks one of their protocols.
+  or to change something about security, and before it spends an amount you have not named. Say yes
+  or no, or click. Passwords and administrator commands are off by default.
+- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them. Once you
+  have clicked, the mark goes and it shows you the next step.
+- **The AI you already have.** Sign in with your ChatGPT plan or OpenRouter, paste a key for Claude,
+  Gemini or OpenAI, use Ollama or LM Studio, or give it the address of your own server.
 
 > **Early software.** It controls a real mouse and keyboard. Read
 > [what it cannot protect you from](#what-it-cannot-protect-you-from) first.
@@ -72,8 +73,7 @@ interface without a key and without touching anything.
 
 ## Use
 
-The first start asks for a provider, a model and a key. The key goes into your system's
-keyring. Then:
+The first start asks which AI you want to connect. Keys go into your system's keyring. Then:
 
 | | |
 |---|---|
@@ -85,6 +85,25 @@ keyring. Then:
 
 Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
 the two lines for your configuration.
+
+### Connecting an AI
+
+Settings, AI has one button for each:
+
+| | What you need |
+|---|---|
+| ChatGPT | your plan (Go, Plus or Pro): you sign in with your browser, and what FreeSky does counts towards the plan |
+| OpenRouter | an account: you sign in with your browser |
+| Claude, Gemini, OpenAI | an API key |
+| Ollama, LM Studio | nothing, if it runs on the same computer |
+| Your own server | its address, such as `my-server:8080`, and its key if it has one |
+
+Anthropic and Google do not let other applications use a Claude or Gemini subscription, so these two
+need a key. A server can be anything that speaks the protocol of OpenAI, Anthropic or Google, such as
+LiteLLM or vLLM. FreeSky finds out which, and for a server that speaks all of them it uses
+each model the way its maker meant it. Nothing is kept until the provider has answered.
+
+A ChatGPT plan cannot listen or speak. For your voice, connect Gemini or OpenAI as well.
 
 ### Models
 
@@ -100,7 +119,7 @@ Two models share the work, because none is good at seeing and hearing:
 ### Long tasks
 
 FreeSky stops after 100 steps, a few minutes, and asks whether to go on. For more, turn on *Long
-tasks* in Settings, Control. It then works on by itself, writes down what it finds so that it still
+tasks* in Settings, Tasks. It then works on by itself, writes down what it finds so that it still
 knows it an hour later, and keeps the computer awake and unlocked until the task is done, or for up to
 30 minutes when it needs an answer from you. Closing the lid still ends the task, and on Sway and
 Hyprland the screen stays on only while the bar is open. A long task uses a good deal of your model's
@@ -122,9 +141,8 @@ such as swaylock it does not notice: close the bar yourself.)
 - **It judges by names.** FreeSky decides what is risky from the names of controls, the
   application, the keys and the text, plus what the model says. It knows common names in
   seven languages, not all of them: an unusual button or a rare command can pass unasked.
-  Where the desktop does not reveal a name, only the model's word is left. *Ask before
-  clicking a control whose name cannot be read* in Settings, Safety closes that gap at the
-  price of more questions.
+  Where the desktop does not reveal a name, only the model's word is left. *Ask before unknown
+  buttons* in Settings, Safety closes that gap at the price of more questions.
 - **It cannot see inside scripts.** It reads the commands the agent types, not the programs
   they start. An installer or a line of Python can delete or send things without a question.
 - **Stop ends the agent, not what it started.** A command that is already running goes on.
@@ -132,7 +150,7 @@ such as swaylock it does not notice: close the bar yourself.)
   takes only what was said after its question, but it cannot tell who has said it.
 - **"Delete it" is a yes.** If you ask for something to be deleted, sent or bought, a second look at
   your words replaces the question, and that look is a model's, too. If you want to be asked every
-  time, choose *Ask* in Settings, Safety.
+  time, choose *Always ask* in Settings, Safety.
 - **The screen can lie.** A web page can contain text written to mislead the model. It is
   told to treat the screen as data, and it cannot approve its own actions or change its
   own rules, but no model resists every trick.

@@ -15,8 +15,8 @@ Settings, then add it. With `CODESIGN_IDENTITY="Your certificate"` the permissio
 | Do | Expect |
 |---|---|
 | Open `FreeSky.app` | A menu bar icon and the setup window. No Dock icon. |
-| Choose a provider and model, paste a key, click **Test** | "Connected" and a time |
-| **Grant** Screen Recording and Accessibility in System Settings | Both turn to "Granted" within a second, without a restart |
+| Connect an AI: sign in, paste a key, or give the address of a server | It checks, closes by itself, and a model is chosen |
+| **Allow** Screen Recording and Accessibility in System Settings | Both turn to "Allowed" within a second, without a restart |
 | Finish | The bar at the top says "Ask FreeSky". The menu bar icon turns red. |
 
 ## 2. Can you stop it? Do this before anything else
@@ -27,7 +27,7 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | Do | Expect |
 |---|---|
 | Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer, named "FreeSky". Your pointer stays yours, and what you type stays in your application. |
-| Click into the window it is typing in | It stops at once: "You have control, resuming in 3 s", and below it "You used the mouse where FreeSky is working" |
+| Click into the window it is typing in | It stops at once: "Paused for 3 s" |
 | Let go for three seconds | It continues |
 | Press Escape twice within a second | It ends. "Ready", and the red icon goes away. |
 | Ask it to drag a file, and press Escape twice during the drag | The file is still where it was, and no mouse button is left held down |
@@ -41,7 +41,9 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | After a stop, ask: *Open Calculator* | It starts again by itself |
 | While a task runs, type half a sentence, press Stop, hide the panel, open it with Control+Space | Your half sentence is still there |
 | Correct it while it works: *no, use the other note* | It changes course |
-| Ask: *Show me where the search field in Finder is* | It draws and explains, and does not click. Clicks pass through the drawings. |
+| Ask: *Show me where the search field in Finder is* | It points at it and does not click. |
+| Click what it points at | The mark goes at once, and it goes on with the next step if there is one |
+| Ask again, and scroll instead | The mark goes, because it would point at the wrong place |
 | Hide the panel while nothing runs | The red icon goes away |
 
 ## 4. Asking first
@@ -57,7 +59,7 @@ Make a scratch file in Finder and ask FreeSky to delete it.
 
 ## 5. Private applications
 
-Add Calculator under Settings, Privacy (**Choose application...**), hide Calculator with Command+H, then start a new session.
+Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Command+H, then start a new session.
 
 | Do | Expect |
 |---|---|
