@@ -209,7 +209,7 @@ private struct ConnectedRow: View {
 
     var body: some View {
         let service = AIService.of(provider)
-        LabeledContent {
+        ServiceRow(service: service, title: provider.displayName, detail: detail(service)) {
             HStack(spacing: 8) {
                 if needsKey {
                     Button(service == .chatGPT ? Strings.Connect.signIn : Strings.Connect.enterKey, action: onRepair)
@@ -220,11 +220,6 @@ private struct ConnectedRow: View {
                 }
                 Button(Strings.Connect.disconnect, action: onLeave)
                     .accessibilityLabel("\(Strings.Connect.disconnect) \(provider.displayName)")
-            }
-        } label: {
-            HStack(spacing: 10) {
-                IconTile(symbol: service.symbol, tint: service.tint, size: 30)
-                RowLabel(provider.displayName, detail(service))
             }
         }
     }

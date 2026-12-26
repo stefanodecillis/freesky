@@ -297,19 +297,24 @@ final class AppViewModelTests: XCTestCase {
             Strings.Confirmation.title,
             Strings.Confirmation.dontAllow,
             Strings.Confirmation.allowOnce,
-            Strings.Settings.savesImmediately,
             Strings.Settings.lockedWhileWorking,
-            Strings.Settings.Control.keepFocusHint,
-            Strings.Settings.Control.resumeHint,
-            Strings.Settings.Control.launchAtLoginNeedsApproval,
-            Strings.Settings.Control.launchAtLoginFailed,
-            Strings.Settings.Privacy.localOnlyNote,
-            Strings.Settings.Shortcuts.doubleEscapeNote,
-            Strings.FirstRun.modelSubtitle,
+            Strings.Tasks.longDetail,
+            Strings.Tasks.takeoverDetail,
+            Strings.Tasks.keepFocusDetail,
+            Strings.General.openAtLoginNeedsApproval,
+            Strings.General.openAtLoginFailed,
+            Strings.General.escapeTwice,
+            Strings.Safety.intro,
+            Strings.Privacy.staysHere,
+            Strings.Connect.planInUseDetail,
+            Strings.Connect.leaveDetail,
+            Strings.Models.otherDetail,
+            Strings.FirstRun.aiSubtitle,
             Strings.FirstRun.permissionsSubtitle,
-            Strings.FirstRun.firstTaskSubtitle,
+            Strings.FirstRun.taskSubtitle,
         ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
-          + ActionSpeed.allCases.map(Strings.Settings.Control.actionSpeedHint)
+          + ActionSpeed.allCases.map(Strings.Tasks.detail)
+          + AIService.allCases.flatMap { [Strings.Connect.detail($0), Strings.Connect.explanation($0)] }
 
         for text in sampleStrings {
             XCTAssertFalse(text.contains("!"), "Unexpected exclamation mark in: \(text)")

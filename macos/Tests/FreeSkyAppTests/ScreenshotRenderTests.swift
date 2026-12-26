@@ -7,8 +7,9 @@ import XCTest
 @testable import FreeSkyApp
 @testable import FreeSkyKit
 
-/// Renders every major FreeSky interface state to PNG off-screen using SwiftUI's `ImageRenderer`
-/// (no window, no app launch) in both Light and Dark modes into `docs/screenshots/macos/`.
+/// Renders every major FreeSky interface state to PNG in both Light and Dark modes into
+/// `docs/screenshots/macos/`: the bar and what lies on the desktop with SwiftUI's `ImageRenderer`,
+/// and everything made of system forms from real windows that never come onto a screen.
 @MainActor
 final class ScreenshotRenderTests: XCTestCase {
     private var outputDirectory: URL {
@@ -86,16 +87,21 @@ final class ScreenshotRenderTests: XCTestCase {
 
             // 4. Settings, setup and connecting, each in the window it has.
             for section in SettingsSection.allCases {
-                let window = SettingsWindowController.makeWindow(makeSettingsViewModel(section: section))
+                let window = SettingsWindowController.makeWindow(
+                    makeSettingsViewModel(section: section), in: OutsideWindow(), forPicture: true
+                )
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
             }
             let locked = makeSettingsViewModel(section: .safety)
             locked.apply(.state(state: .executing))
             try renderWindow(
-                SettingsWindowController.makeWindow(locked), name: "settings-safety-locked-\(suffix).png", scheme: scheme
+                SettingsWindowController.makeWindow(locked, in: OutsideWindow(), forPicture: true),
+                name: "settings-safety-locked-\(suffix).png", scheme: scheme
             )
             for (step, name) in [(FirstRunStep.ai, "ai"), (.permissions, "permissions"), (.task, "task")] {
-                let window = FirstRunWindowController.makeWindow(makeFirstRunViewModel(), step: step) { _ in }
+                let window = FirstRunWindowController.makeWindow(
+                    makeFirstRunViewModel(), step: step, in: OutsideWindow(), forPicture: true
+                ) { _ in }
                 try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
             }
             try renderSheet(.claude, name: "connect-key-\(suffix).png", scheme: scheme)
@@ -235,9 +241,11 @@ final class ScreenshotRenderTests: XCTestCase {
         _ service: AIService, name: String, scheme: ColorScheme, _ prepare: (AppViewModel) -> Void = { _ in }
     ) throws {
         let vm = AppViewModel(core: SilentCore())
-        let sheet = NSHostingView(rootView: ConnectSheet(viewModel: vm, request: ConnectRequest(service)))
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
+        let sheet = NSHostingView(
+            rootView: ConnectSheet(viewModel: vm, request: ConnectRequest(service)).environment(\.isStaticPreviewRender, true)
+        )
+        let window = OutsideWindow()
+        window.styleMask = .borderless
         window.isReleasedWhenClosed = false
         window.contentView = sheet
         try renderWindow(window, name: name, scheme: scheme) {
@@ -247,22 +255,82 @@ final class ScreenshotRenderTests: XCTestCase {
         }
     }
 
-    /// As it is on the screen, though outside of it. Only what lies behind the glass is missing.
+    /// As it is on the screen, though outside of it. Glass is missing, which only the window server
+    /// draws: buttons have the style from before it, and the sidebar lies on the plain window.
     private func renderWindow(
         _ window: NSWindow, name: String, scheme: ColorScheme, _ prepare: () -> Void = {}
     ) throws {
-        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let appearance = try XCTUnwrap(NSAppearance(named: scheme == .dark ? .darkAqua : .aqua))
+        window.appearance = appearance
+        // Should a window ever get onto a screen after all, there is still nothing to see.
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
         window.setFrameOrigin(NSPoint(x: -6000, y: -6000))
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         prepare()
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(window.frame) }, name)
+        XCTAssertFalse(NSApp.isActive, name)
+
         let view = try XCTUnwrap(window.contentView?.superview)
-        let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        let sidebar = sidebarList(in: view)
+        if let sidebar {
+            // The chosen row is of glass too while something else has the keyboard.
+            window.makeFirstResponder(sidebar)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        let picture = try bitmap(view.bounds.size)
         view.cacheDisplay(in: view.bounds, to: picture)
-        XCTAssertGreaterThan(picture.pixelsWide, 300, name)
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: picture))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        if let sidebar {
+            let list = try bitmap(sidebar.bounds.size)
+            sidebar.cacheDisplay(in: sidebar.bounds, to: list)
+            if scheme == .dark { lightenText(of: list) }
+            list.draw(in: sidebar.convert(sidebar.bounds, to: view))
+        }
+        appearance.performAsCurrentDrawingAppearance {
+            NSColor.windowBackgroundColor.setFill()
+            view.bounds.fill(using: .destinationOver)
+        }
+        context.flushGraphics()
+        XCTAssertGreaterThan(picture.pixelsWide, 600, name)
         let data = try XCTUnwrap(picture.representation(using: .png, properties: [:]))
         try data.write(to: outputDirectory.appendingPathComponent(name))
+    }
+
+    /// Sharp on every Mac, whatever screen it has.
+    private func bitmap(_ size: NSSize) throws -> NSBitmapImageRep {
+        let picture = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        picture.size = size
+        return picture
+    }
+
+    /// Text on dark glass is drawn in black, and the window server makes it light.
+    private func lightenText(of picture: NSBitmapImageRep) {
+        guard let data = picture.bitmapData else { return }
+        for y in 0..<picture.pixelsHigh {
+            for x in 0..<picture.pixelsWide {
+                let pixel = data + y * picture.bytesPerRow + x * 4
+                if pixel[3] > 0, pixel[0] == 0, pixel[1] == 0, pixel[2] == 0 {
+                    // The colours are multiplied by the opacity.
+                    for part in 0..<3 { pixel[part] = UInt8(Int(pixel[3]) * 9 / 10) }
+                }
+            }
+        }
+    }
+
+    /// What lies on glass is left out with it, but can be drawn by itself.
+    private func sidebarList(in view: NSView) -> NSTableView? {
+        if let list = view as? NSTableView { return list }
+        return view.subviews.lazy.compactMap { self.sidebarList(in: $0) }.first
     }
 
     private func renderDirect<V: View>(_ content: V, name: String, scheme: ColorScheme) throws {
@@ -347,6 +415,16 @@ final class ScreenshotRenderTests: XCTestCase {
         vm.apply(.permission(permission: .microphone, status: .notDetermined))
         return vm
     }
+}
+
+/// Stays outside of every screen, where AppKit would bring a window with a title bar back, and never
+/// takes the keyboard. It says that it has it, because controls are grey otherwise.
+private final class OutsideWindow: NSWindow {
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
 }
 
 /// Answers nothing, so that a picture shows what the test has put there.

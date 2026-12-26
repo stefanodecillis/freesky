@@ -83,7 +83,7 @@ public struct FirstRunView: View {
                 ModelRow(viewModel: viewModel, purpose: .listening)
             }
         }
-        ServicesSection(viewModel: viewModel, asking: $asking)
+        ServicesSection(viewModel: viewModel, asking: $asking, isFirstNamed: false)
     }
 
     private var permissions: some View {
@@ -98,6 +98,7 @@ public struct FirstRunView: View {
         Section {
             TextField(Strings.FirstRun.taskPlaceholder, text: $draft, prompt: Text(Strings.FirstRun.taskPlaceholder))
                 .labelsHidden()
+                .textFieldStyle(.roundedBorder)
                 .onSubmit(run)
             ForEach(Strings.FirstRun.examples, id: \.self) { example in
                 Button { draft = example } label: {

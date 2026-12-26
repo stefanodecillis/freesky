@@ -28,15 +28,14 @@ public final class SettingsWindowController {
     }
 
     /// With the sidebar up to the upper edge, as macOS makes them.
-    static func makeWindow(_ viewModel: AppViewModel) -> NSWindow {
-        let hosting = NSHostingController(rootView: SettingsView(viewModel: viewModel))
-        hosting.sceneBridgingOptions = [.title, .toolbars]
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: SettingsView.size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+    static func makeWindow(
+        _ viewModel: AppViewModel, in window: NSWindow = NSWindow(), forPicture: Bool = false
+    ) -> NSWindow {
+        let hosting = NSHostingController(
+            rootView: SettingsView(viewModel: viewModel).environment(\.isStaticPreviewRender, forPicture)
         )
+        hosting.sceneBridgingOptions = [.title, .toolbars]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.contentViewController = hosting
         window.toolbarStyle = .unified
         window.title = Strings.Settings.windowTitle
@@ -79,14 +78,11 @@ public final class FirstRunWindowController {
     }
 
     static func makeWindow(
-        _ viewModel: AppViewModel, step: FirstRunStep, onFinish: @escaping (String?) -> Void
+        _ viewModel: AppViewModel, step: FirstRunStep, in window: NSWindow = NSWindow(), forPicture: Bool = false,
+        onFinish: @escaping (String?) -> Void
     ) -> NSWindow {
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: FirstRunView.size),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.setContentSize(FirstRunView.size)
         window.title = Strings.FirstRun.windowTitle
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -94,6 +90,7 @@ public final class FirstRunWindowController {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
             rootView: FirstRunView(viewModel: viewModel, initialStep: step, onFinish: onFinish)
+                .environment(\.isStaticPreviewRender, forPicture)
         )
         return window
     }

@@ -289,7 +289,6 @@ public enum Strings {
             "Answers and questions are spoken, and you can answer and approve by voice. Otherwise FreeSky only listens, and answers appear on the screen."
         public static let voice = "Voice"
         public static let usual = "Default"
-        public static let microphone = "Microphone"
     }
 
     public enum Safety {
