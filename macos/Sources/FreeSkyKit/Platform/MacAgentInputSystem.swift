@@ -606,13 +606,18 @@ public final class SystemTakeoverSurroundings: TakeoverSurroundings, @unchecked 
     private let targets: AgentTargetStore
     private let frontmost: FrontmostTracker
     private let ignoredWindows: IgnoredWindowRegistry
+    private let hotKeys: HotKeyController
     private let lock = NSLock()
     private var hasKeyboard = false
 
-    public init(targets: AgentTargetStore, frontmost: FrontmostTracker, ignoredWindows: IgnoredWindowRegistry) {
+    public init(
+        targets: AgentTargetStore, frontmost: FrontmostTracker, ignoredWindows: IgnoredWindowRegistry,
+        hotKeys: HotKeyController
+    ) {
         self.targets = targets
         self.frontmost = frontmost
         self.ignoredWindows = ignoredWindows
+        self.hotKeys = hotKeys
     }
 
     public var targetPID: Int32? { targets.current?.pid }
@@ -624,5 +629,9 @@ public final class SystemTakeoverSurroundings: TakeoverSurroundings, @unchecked 
 
     public func pidUnderPointer(at point: Point) -> Int32? {
         MacAgentInputSystem.owner(at: point, ignoring: ignoredWindows.snapshot())?.pid
+    }
+
+    public func isMuteShortcut(keyCode: UInt16, modifiers: ShortcutModifiers) -> Bool {
+        hotKeys.isMuteShortcut(keyCode: keyCode, modifiers: modifiers)
     }
 }

@@ -949,6 +949,63 @@ final class PlatformSubsystemsTests: XCTestCase {
         }
     }
 
+    /// As macOS does it within one application. It does not say that another one has the keys.
+    private final class OneProcessHotKeyBackend: HotKeyBackend, @unchecked Sendable {
+        var taken: [HotKeySlot: [UInt32]] = [:]
+        func setHandler(_ handler: @escaping @Sendable (HotKeySlot) -> Void) {}
+        func register(slot: HotKeySlot, keyCode: UInt32, carbonModifiers: UInt32) throws {
+            let keys = [keyCode, carbonModifiers]
+            if taken.values.contains(keys) { throw CarbonHotKeyError(status: OSStatus(eventHotKeyExistsErr)) }
+            taken[slot] = keys
+        }
+        func unregister(slot: HotKeySlot) { taken[slot] = nil }
+    }
+
+    func testTheMuteShortcutIsTakenOnlyWhileTheBarIsOpen() throws {
+        let backend = OneProcessHotKeyBackend()
+        let controller = HotKeyController(backend: backend, layout: MappedKeyboardLayout.usQWERTY)
+        var general = General()
+        func mutes(_ modifiers: ShortcutModifiers) -> Bool {
+            controller.isMuteShortcut(keyCode: UInt16(kVK_Space), modifiers: modifiers)
+        }
+
+        XCTAssertEqual(controller.register(general, isBarOpen: false), [])
+        XCTAssertEqual(Set(backend.taken.keys), [.togglePanel, .emergencyStop])
+        XCTAssertFalse(mutes([.option, .shift]))
+
+        XCTAssertNil(controller.barChanged(isOpen: true, general))
+        XCTAssertEqual(backend.taken[.toggleMicrophone], [UInt32(kVK_Space), UInt32(optionKey | shiftKey)])
+        XCTAssertTrue(mutes([.option, .shift]))
+        XCTAssertFalse(mutes([.option]))
+
+        // New settings while it is open.
+        XCTAssertEqual(controller.register(general, isBarOpen: true), [])
+        XCTAssertNotNil(backend.taken[.toggleMicrophone])
+
+        XCTAssertNil(controller.barChanged(isOpen: false, general))
+        XCTAssertEqual(Set(backend.taken.keys), [.togglePanel, .emergencyStop])
+        XCTAssertFalse(mutes([.option, .shift]))
+
+        // The settings say at once that two are the same, not only when the bar opens.
+        general.shortcut = general.muteShortcut
+        let problems = controller.register(general, isBarOpen: false)
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertTrue(try XCTUnwrap(problems.first).contains("Option Shift Space"))
+        XCTAssertNotNil(controller.barChanged(isOpen: true, general))
+    }
+
+    func testAShortcutMayTakeTheKeysAnotherGivesUp() {
+        let backend = OneProcessHotKeyBackend()
+        let controller = HotKeyController(backend: backend, layout: MappedKeyboardLayout.usQWERTY)
+        var general = General()
+        XCTAssertEqual(controller.register(general, isBarOpen: true), [])
+        general.shortcut = general.muteShortcut
+        XCTAssertEqual(controller.register(general, isBarOpen: true).count, 1)
+        general.muteShortcut = "ctrl+alt+m"
+        XCTAssertEqual(controller.register(general, isBarOpen: true), [])
+        XCTAssertEqual(backend.taken.count, 3)
+    }
+
     // MARK: - NativeCore Bridge: Shutdown Replies & Event Decode Error Logging
 
     func testNativeCoreBridgeHandlesShutdownRepliesAndLogsMalformedEventTypeOnly() async throws {

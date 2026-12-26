@@ -559,6 +559,9 @@ final class TakeoverRuleTests: XCTestCase {
         var ownWindowHasKeyboard = false
         var under: Int32? = 50
         func pidUnderPointer(at point: Point) -> Int32? { under }
+        func isMuteShortcut(keyCode: UInt16, modifiers: ShortcutModifiers) -> Bool {
+            keyCode == 49 && modifiers == [.option, .shift]
+        }
     }
 
     private let around = Around()
@@ -612,7 +615,24 @@ final class TakeoverRuleTests: XCTestCase {
         XCTAssertEqual(detector.process(TapEvent(kind: .modifierChanged, timestamp: 1)), .ignore)
         around.frontmostPID = 70
         XCTAssertEqual(detector.process(key()), .activity(.keyboard))
-        XCTAssertEqual(detector.process(TapEvent(kind: .modifierChanged, timestamp: 1)), .activity(.keyboard))
+    }
+
+    func testMutingDoesNotCount() {
+        var detector = detector()
+        around.frontmostPID = 70
+        func space(_ modifiers: ShortcutModifiers) -> TapEvent {
+            TapEvent(
+                kind: .keyboard(keyCode: 49, isKeyDown: true, isAutoRepeat: false), modifiers: modifiers, timestamp: 1
+            )
+        }
+        // The keys that are held for it go down first.
+        XCTAssertEqual(detector.process(TapEvent(kind: .modifierChanged, timestamp: 1)), .ignore)
+        XCTAssertEqual(detector.process(space([.option, .shift])), .ignore)
+        XCTAssertEqual(detector.process(space([.shift])), .activity(.keyboard))
+        // Where the agent shares the owner's keyboard, a key that is held changes what it types.
+        var shared = TakeoverDetector(ownPID: 1)
+        XCTAssertEqual(shared.process(TapEvent(kind: .modifierChanged, timestamp: 1)), .activity(.keyboard))
+        XCTAssertEqual(shared.process(space([.option, .shift])), .activity(.keyboard))
     }
 
     func testTypingToFreeSkyDoesNotCount() {

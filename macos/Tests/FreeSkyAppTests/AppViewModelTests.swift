@@ -240,11 +240,15 @@ final class AppViewModelTests: XCTestCase {
         let core = RecordingCore()
         let vm = AppViewModel(core: core)
         vm.apply(.state(state: .executing))
+        vm.isPanelVisible = true
         vm.apply(.capturing(screen: false, microphone: true))
         vm.toggleMicrophone()
         vm.apply(.capturing(screen: false, microphone: false))
         vm.toggleMicrophone()
         XCTAssertEqual(core.commands, [.setMicrophone(on: false), .setMicrophone(on: true)])
+        vm.isPanelVisible = false
+        vm.toggleMicrophone()
+        XCTAssertEqual(core.commands.count, 2, "A closed bar must not begin to listen")
     }
 
     func testDraftSurvivesMinimiseAndStopAndFocusHonoursKeepFocus() {
@@ -448,6 +452,10 @@ final class AppViewModelTests: XCTestCase {
 
         XCTAssertEqual(initialConfigs.count, 1, "Initial onboarding decision must run only once")
         XCTAssertEqual(shortcutUpdates.map(\.shortcut), ["ctrl+alt+p"])
+
+        updated.general.muteShortcut = "ctrl+alt+m"
+        vm.apply(.configChanged(config: updated))
+        XCTAssertEqual(shortcutUpdates.map(\.muteShortcut), ["alt+shift+space", "ctrl+alt+m"])
     }
 
     func testSubmitDraftAndSubmitInstructionSendActivateFirst() {
@@ -507,6 +515,7 @@ final class AppViewModelTests: XCTestCase {
                 slot: .emergencyStop,
                 core: core,
                 onTogglePanel: {},
+                onToggleMicrophone: {},
                 onStopUI: { startedMainActorStop.fulfill() }
             )
             return core.emergencyStopCount

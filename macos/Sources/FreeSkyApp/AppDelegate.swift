@@ -11,12 +11,17 @@ public enum HotKeyActionRouter {
         slot: HotKeySlot,
         core: any FreeSkyCore,
         onTogglePanel: @escaping @MainActor () -> Void,
+        onToggleMicrophone: @escaping @MainActor () -> Void,
         onStopUI: @escaping @MainActor () -> Void
     ) {
         switch slot {
         case .togglePanel:
             Task { @MainActor in
                 onTogglePanel()
+            }
+        case .toggleMicrophone:
+            Task { @MainActor in
+                onToggleMicrophone()
             }
         case .emergencyStop:
             core.emergencyStop()
@@ -73,8 +78,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Else it shares the owner's, and then everything the owner does counts as taking over.
         let ownInput = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
             .map { AgentInputBackend(system: $0, targets: targets) }
+        let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
+        self.hotKeyController = hotKeys
         let surroundings = SystemTakeoverSurroundings(
-            targets: targets, frontmost: frontmost, ignoredWindows: overlayWindowRegistry
+            targets: targets, frontmost: frontmost, ignoredWindows: overlayWindowRegistry, hotKeys: hotKeys
         )
         observeKeyWindow { surroundings.ownWindowHasKeyboard = $0 }
 
@@ -184,20 +191,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settingsController = settings
         self.firstRunController = firstRun
 
-        let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
         hotKeys.setHandler { [weak vm] slot in
             HotKeyActionRouter.handle(
                 slot: slot,
                 core: activeCore,
                 onTogglePanel: { vm?.togglePanel() },
+                onToggleMicrophone: { vm?.toggleMicrophone() },
                 onStopUI: { vm?.stopTask() }
             )
         }
-        self.hotKeyController = hotKeys
 
         vm.onShowSettings = { [weak settings] in settings?.show() }
         vm.onShowFirstRun = { [weak firstRun] in firstRun?.show() }
-        vm.onRequestPanelVisibility = { [weak panel] visible in panel?.setVisible(visible) }
+        vm.onRequestPanelVisibility = { [weak panel, weak hotKeys, weak vm] visible in
+            panel?.setVisible(visible)
+            guard let vm, let problem = hotKeys?.barChanged(isOpen: visible, vm.config.general) else { return }
+            vm.hotKeyWarning = problem
+        }
         vm.onKeyboardWanted = { [weak panel] in panel?.takeKeyboard() }
         vm.onRequestCornerChange = { [weak panel] corner in panel?.snapToCorner(corner, animated: true) }
         vm.onShortcutsChanged = { [weak self] general in self?.registerGlobalShortcuts(general) }
@@ -314,17 +324,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func registerGlobalShortcuts(_ general: General) {
         guard let hotKeyController, let viewModel else { return }
-        var warnings: [String] = []
-        do {
-            try hotKeyController.register(slot: .togglePanel, shortcut: general.shortcut)
-        } catch {
-            warnings.append(error.localizedDescription)
-        }
-        do {
-            try hotKeyController.register(slot: .emergencyStop, shortcut: general.stopShortcut)
-        } catch {
-            warnings.append(error.localizedDescription)
-        }
+        let warnings = hotKeyController.register(general, isBarOpen: viewModel.isPanelVisible)
         viewModel.hotKeyWarning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
     }
 

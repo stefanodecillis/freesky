@@ -384,6 +384,7 @@ final class ScreenshotRenderTests: XCTestCase {
             general: General(
                 shortcut: "ctrl+space",
                 stopShortcut: "ctrl+alt+escape",
+                muteShortcut: "alt+shift+space",
                 customInstructions: "Prefer keyboard shortcuts over menu clicks when possible. Use ISO dates (YYYY-MM-DD).",
                 launchAtLogin: false,
                 onboarded: true
