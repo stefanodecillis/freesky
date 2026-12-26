@@ -3,7 +3,7 @@
 //! Kept strictly free of GTK types so all state transitions, guards, and
 //! presentation rules are covered by fast unit tests.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
@@ -106,9 +106,7 @@ pub struct BarView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderTestResult {
-    pub provider: String,
-    pub model: String,
+pub struct TestResult {
     pub error: Option<String>,
     pub latency_ms: u32,
 }
@@ -174,11 +172,15 @@ pub struct ViewState {
     pub gnome_overlay_notice_pending: bool,
     pub gnome_overlay_notice_dismissed: bool,
     pub config: Config,
-    pub key_present: BTreeMap<String, bool>,
+    /// How often the core has told the settings. It repeats the old ones when it refuses a change.
+    pub times_configured: u32,
     pub permissions: HashMap<Permission, PermissionStatus>,
-    pub provider_test: Option<ProviderTestResult>,
+    /// By provider and model. `None` while the test is under way.
+    pub tests: BTreeMap<(String, String), Option<TestResult>>,
     /// What each provider offers, best first, or why that is not known.
     pub models: BTreeMap<String, Result<Vec<ModelInfo>, String>>,
+    /// Whose list has been asked for and has not come yet.
+    pub listing: BTreeSet<String>,
     /// How far the last attempt to connect a provider has come.
     pub connecting: Option<ConnectStep>,
     pub problem: Option<ProblemNotice>,
@@ -234,15 +236,38 @@ impl ViewState {
             gnome_overlay_notice_pending: false,
             gnome_overlay_notice_dismissed: false,
             config: Config::default(),
-            key_present: BTreeMap::new(),
+            times_configured: 0,
             permissions,
-            provider_test: None,
+            tests: BTreeMap::new(),
             models: BTreeMap::new(),
+            listing: BTreeSet::new(),
             connecting: None,
             problem: None,
             own_windows: Vec::new(),
             demo_mode,
         }
+    }
+
+    /// What the windows show as under way before the core has said anything about it.
+    pub fn sent(&mut self, command: &Command) {
+        match command {
+            // How an earlier attempt has ended says nothing about this one.
+            Command::Connect { .. } => self.connecting = None,
+            Command::ListModels { provider } => {
+                self.models.remove(provider);
+                self.listing.insert(provider.clone());
+            }
+            Command::TestProvider { provider, model } => {
+                self.tests.insert((provider.clone(), model.clone()), None);
+            }
+            _ => {}
+        }
+    }
+
+    /// The providers to ask for their models when a window opens that shows them.
+    pub fn unknown_lists(&self) -> Vec<String> {
+        let known = |id: &String| self.models.get(id).is_some_and(Result::is_ok) || self.listing.contains(id);
+        self.config.providers.iter().map(|provider| provider.id.clone()).filter(|id| !known(id)).collect()
     }
 
     /// Updates state in response to one protocol `Event`.
@@ -362,22 +387,33 @@ impl ViewState {
             }
             Event::ConfigChanged { config } => {
                 self.configured = true;
+                self.times_configured += 1;
                 self.config = *config;
+                let connected = |id: &String| self.config.providers.iter().any(|provider| provider.id == *id);
+                self.models.retain(|id, _| connected(id));
+                self.listing.retain(connected);
+                self.tests.retain(|(id, _), _| connected(id));
                 effects.config_changed = true;
             }
-            Event::KeyStatus { provider, present } => {
-                self.key_present.insert(provider, present);
-            }
+            // Whether a key works, the list of models tells.
+            Event::KeyStatus { .. } => {}
             Event::ProviderTested { provider, model, error, latency_ms } => {
-                self.provider_test = Some(ProviderTestResult { provider, model, error, latency_ms });
+                self.tests.insert((provider, model), Some(TestResult { error, latency_ms }));
             }
             Event::SessionForgotten => {
                 (self.canvas, self.last_answer, self.word) = (None, None, None);
                 self.messages.clear();
             }
             Event::StayAwake { on } => self.stays_awake = on,
-            Event::Connecting { step } => self.connecting = Some(step),
+            Event::Connecting { step } => {
+                if let ConnectStep::Done { provider } = &step {
+                    // It may have another key now.
+                    self.tests.retain(|(id, _), _| id != provider);
+                }
+                self.connecting = Some(step);
+            }
             Event::Models { provider, models, error } => {
+                self.listing.remove(&provider);
                 self.models.insert(provider, error.map_or(Ok(models), Err));
             }
             // The settings window claims it by itself for now.
@@ -918,6 +954,44 @@ mod tests {
         config.general.onboarded = true;
         s.apply_event(Event::ConfigChanged { config: Box::new(config) }, 0);
         assert!(s.configured && !s.needs_onboarding());
+    }
+
+    #[test]
+    fn lists_are_asked_for_once_and_again_when_they_failed() {
+        let mut s = ViewState::new(true, false);
+        let providers = ["openai", "ollama"].into_iter().filter_map(freesky_providers::service).collect();
+        let mut config = Config { providers, ..Config::default() };
+        s.apply_event(Event::ConfigChanged { config: Box::new(config.clone()) }, 0);
+        assert_eq!(s.unknown_lists(), ["openai", "ollama"]);
+        for provider in s.unknown_lists() {
+            s.sent(&Command::ListModels { provider });
+        }
+        assert!(s.unknown_lists().is_empty(), "they are on their way");
+        let answer = |provider: &str, error: Option<&str>| Event::Models {
+            provider: provider.into(),
+            models: vec![],
+            error: error.map(String::from),
+        };
+        s.apply_event(answer("openai", None), 1);
+        s.apply_event(answer("ollama", Some("It is not running.")), 1);
+        assert_eq!(s.unknown_lists(), ["ollama"]);
+        s.sent(&Command::ListModels { provider: "ollama".into() });
+        assert_eq!(s.models.get("ollama"), None, "the old reason is gone while it is asked again");
+
+        config.providers.remove(0);
+        s.apply_event(Event::ConfigChanged { config: Box::new(config) }, 2);
+        assert!(s.models.is_empty(), "nothing is left of what is disconnected");
+    }
+
+    #[test]
+    fn a_new_attempt_to_connect_does_not_begin_with_the_end_of_the_last() {
+        let mut s = ViewState::new(true, false);
+        let failed = ConnectStep::Failed { message: "No.".into(), hint: None };
+        s.apply_event(Event::Connecting { step: failed.clone() }, 0);
+        assert_eq!(s.connecting, Some(failed));
+        let to = freesky_api::protocol::Connection::Service { service: "ollama".into(), key: None };
+        s.sent(&Command::Connect { to });
+        assert_eq!(s.connecting, None);
     }
 
     #[test]

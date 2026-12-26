@@ -132,7 +132,6 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
 /* While the bar is put away and something is still being recorded */
 .freesky-capture-pill {
     margin: 10px;
-    padding: 3px 4px 3px 12px;
     border-radius: 999px;
     color: #ffffff;
     background-color: rgba(28, 28, 32, 0.96);
@@ -140,6 +139,8 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 .freesky-capture-pill button { color: #ffffff; background: transparent; }
+/* The room around the words belongs to the button, or a click there would do nothing. */
+.freesky-capture-pill button.flat { padding: 8px 10px 8px 22px; border-radius: 999px; }
 .freesky-live-dot {
     min-width: 7px;
     min-height: 7px;
@@ -150,6 +151,7 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
 .freesky-live-dot.lit { background-color: #ff6159; }
 .freesky-capture-label { font-size: 13px; }
 button.freesky-capture-stop {
+    margin: 3px 4px 3px 0;
     padding: 2px 10px;
     min-height: 22px;
     border-radius: 999px;
@@ -235,6 +237,9 @@ button.freesky-overlay-close {
 button.freesky-overlay-close:hover {
     background-color: var(--card-bg-color);
 }
+
+/* In line with the text around it */
+button.freesky-link { padding-left: 0; padding-right: 0; }
 
 /* Code snippet box in Shortcuts settings */
 .freesky-code-box {

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use freesky_api::{
     Command, Config, Event,
     platform::{APP_ID, PlatformError},
+    protocol::ConnectStep,
 };
 use freesky_app::CoreHandle;
 use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform, Shortcut, Shortcuts};
@@ -77,11 +78,16 @@ impl Backend for CoreBackend {
                 }
                 waiting.push(command);
             }
-            Link::Failed(error) => {
-                if matches!(command, Command::Instruct { .. } | Command::TestProvider { .. }) {
-                    self.shared.unavailable(error);
+            Link::Failed(error) => match command {
+                Command::Instruct { .. } | Command::TestProvider { .. } => self.shared.unavailable(error),
+                // The dialog waits for an answer.
+                Command::Connect { .. } => {
+                    let (message, hint) = unavailable(error);
+                    let step = ConnectStep::Failed { message, hint: Some(hint) };
+                    let _ = self.shared.events.send(Event::Connecting { step });
                 }
-            }
+                _ => {}
+            },
         }
     }
 
@@ -103,9 +109,8 @@ impl Shared {
     }
 
     fn unavailable(&self, error: &PlatformError) {
-        let message = format!("FreeSky cannot work on this desktop: {error}.");
-        let hint = Some(strings::DESKTOP_UNAVAILABLE_HINT.into());
-        let _ = self.events.send(Event::Problem { message, hint });
+        let (message, hint) = unavailable(error);
+        let _ = self.events.send(Event::Problem { message, hint: Some(hint) });
     }
 
     async fn run(self: Arc<Self>) {
@@ -140,6 +145,10 @@ impl Shared {
             }
         }
     }
+}
+
+fn unavailable(error: &PlatformError) -> (String, String) {
+    (format!("FreeSky cannot work on this desktop: {error}."), strings::DESKTOP_UNAVAILABLE_HINT.into())
 }
 
 /// Keeps the desktop's global shortcuts in step with the settings.

@@ -3,6 +3,7 @@
 //! Runtime dependencies on Linux include GTK 4, libadwaita, gtk4-layer-shell,
 //! `adwaita-icon-theme`, and `librsvg2-common` (for SVG symbolic icons).
 
+pub mod ai;
 pub mod app;
 mod autostart;
 pub mod backend;

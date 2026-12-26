@@ -1,32 +1,27 @@
 //! Three-step first-run setup:
-//! 1. Choose a model and key
+//! 1. Connect an AI
 //! 2. Allow screen and input control (the system asks)
 //! 3. Try a first task
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use freesky_api::{
-    Config,
-    config::ModelRef,
+    Command,
     platform::{Permission, PermissionStatus},
 };
 use gtk4::prelude::*;
 use libadwaita::prelude::*;
 
-use crate::{
-    backend::{preset_to_provider, selectable_presets},
-    state::ViewState,
-    strings,
-};
+use crate::{ai::is_ready, state::ViewState, strings, ui::ai::AiGroups};
 
-const ONBOARDING_WIDTH: i32 = 520;
-const ONBOARDING_HEIGHT: i32 = 470;
-
-pub type SaveModelCallback = Box<dyn Fn(Config, Option<(String, String)>)>;
+const ONBOARDING_WIDTH: i32 = 560;
+/// Cuts through a row of the list, which shows that there are more.
+const ONBOARDING_HEIGHT: i32 = 640;
+const STEP_MARGIN: i32 = 24;
 
 pub struct OnboardingCallbacks {
-    pub on_save_model: SaveModelCallback,
-    pub on_test_provider: Box<dyn Fn(String, String)>,
+    /// From the step about AI.
+    pub on_command: Rc<dyn Fn(Command)>,
     pub on_request_permission: Box<dyn Fn(Permission)>,
     pub on_finish: Box<dyn Fn(Option<String>)>,
     pub on_geometry_changed: Box<dyn Fn()>,
@@ -36,8 +31,8 @@ pub struct OnboardingWindow {
     window: libadwaita::Window,
     stack: gtk4::Stack,
     step_label: gtk4::Label,
-    config: Rc<RefCell<Config>>,
-    test_label: gtk4::Label,
+    ai: Rc<AiGroups>,
+    continue_btn: gtk4::Button,
     screen_status: gtk4::Label,
     screen_btn: gtk4::Button,
     input_status: gtk4::Label,
@@ -47,7 +42,6 @@ pub struct OnboardingWindow {
 impl OnboardingWindow {
     pub fn new(app: &libadwaita::Application, callbacks: OnboardingCallbacks) -> Rc<Self> {
         let callbacks = Rc::new(callbacks);
-        let config = Rc::new(RefCell::new(Config::default()));
 
         let window = libadwaita::Window::builder()
             .application(app)
@@ -72,91 +66,33 @@ impl OnboardingWindow {
         stack.set_transition_type(gtk4::StackTransitionType::SlideLeftRight);
         stack.set_transition_duration(180);
 
-        // --- Step 1: Choose a model and key ---
+        // --- Step 1: Connect an AI ---
         let step1 = make_step_box(strings::ONBOARDING_STEP_1_TITLE, strings::ONBOARDING_STEP_1_SUB);
-        let group1 = libadwaita::PreferencesGroup::new();
-
-        let presets = selectable_presets();
-        let preset_names: Vec<&str> = presets.iter().map(|p| p.name).collect();
-        let preset_combo = libadwaita::ComboRow::builder()
-            .title(strings::MODELS_PROVIDER_LABEL)
-            .model(&gtk4::StringList::new(&preset_names))
+        let ai = AiGroups::new(callbacks.on_command.clone());
+        let groups = gtk4::Box::new(gtk4::Orientation::Vertical, 24);
+        groups.set_margin_start(STEP_MARGIN);
+        groups.set_margin_end(STEP_MARGIN);
+        groups.set_margin_top(4);
+        groups.set_margin_bottom(4);
+        ai.groups().into_iter().for_each(|group| groups.append(group));
+        let scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .vexpand(true)
+            .child(&groups)
             .build();
-        let first_model = presets.first().and_then(|p| p.suggested_models.first()).copied().unwrap_or("");
-        let model_row = libadwaita::EntryRow::builder().title(strings::MODELS_MODEL_NAME).text(first_model).build();
-        let key_row = libadwaita::PasswordEntryRow::builder().title(strings::MODELS_API_KEY).build();
-
-        let key_link =
-            gtk4::LinkButton::with_label(presets.first().map(|p| p.key_url).unwrap_or(""), strings::MODELS_GET_KEY);
-        key_link.set_halign(gtk4::Align::Start);
-        key_link.set_visible(presets.first().is_some_and(|p| !p.key_url.is_empty()));
-
-        {
-            let model_row = model_row.clone();
-            let key_row = key_row.clone();
-            let key_link = key_link.clone();
-            preset_combo.connect_selected_notify(move |combo| {
-                let all = selectable_presets();
-                if let Some(preset) = all.get(combo.selected() as usize) {
-                    model_row.set_text(preset.suggested_models.first().copied().unwrap_or(""));
-                    key_row.set_visible(!preset.keyless);
-                    if !preset.key_url.is_empty() {
-                        key_link.set_uri(preset.key_url);
-                        key_link.set_visible(true);
-                    } else {
-                        key_link.set_visible(false);
-                    }
-                }
-            });
+        scroll.add_css_class("undershoot-top");
+        scroll.add_css_class("undershoot-bottom");
+        // The list goes up to the edge of the window, or it would cut off the shadows of its rows.
+        for words in [step1.first_child(), step1.last_child()].into_iter().flatten() {
+            words.set_margin_start(STEP_MARGIN);
+            words.set_margin_end(STEP_MARGIN);
         }
-
-        group1.add(&preset_combo);
-        group1.add(&model_row);
-        group1.add(&key_row);
-        step1.append(&group1);
-
-        let test_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        let test_btn = gtk4::Button::with_label(strings::MODELS_TEST);
-        let test_label = gtk4::Label::new(None);
-        test_label.set_xalign(0.0);
-        test_label.set_wrap(true);
-        test_label.set_hexpand(true);
-        test_label.add_css_class("caption");
-        test_row.append(&test_btn);
-        test_row.append(&key_link);
-        test_row.append(&test_label);
-        step1.append(&test_row);
-
-        {
-            let combo = preset_combo.clone();
-            let model = model_row.clone();
-            let key = key_row.clone();
-            let cfg_ref = config.clone();
-            let cb = callbacks.clone();
-            let lbl = test_label.clone();
-            test_btn.connect_clicked(move |_| {
-                let all = selectable_presets();
-                let Some(preset) = all.get(combo.selected() as usize) else {
-                    return;
-                };
-                let model_name = model.text().trim().to_string();
-                let mut next = cfg_ref.borrow().clone();
-                if !next.providers.iter().any(|p| p.id == preset.id) {
-                    next.providers.push(preset_to_provider(preset));
-                }
-                next.agent = ModelRef { provider: preset.id.into(), model: model_name.clone(), coordinates: None };
-                let key_val = (!preset.keyless && !key.text().trim().is_empty())
-                    .then(|| (preset.id.to_string(), key.text().to_string()));
-                (cb.on_save_model)(next, key_val);
-                lbl.set_text(strings::MODELS_TESTING);
-                (cb.on_test_provider)(preset.id.to_string(), model_name);
-            });
-        }
+        step1.set_margin_start(0);
+        step1.set_margin_end(0);
+        step1.append(&scroll);
 
         let nav1 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         nav1.set_halign(gtk4::Align::End);
-        nav1.set_vexpand(true);
-        nav1.set_valign(gtk4::Align::End);
         let skip1 = gtk4::Button::with_label(strings::ONBOARDING_SKIP);
         let next1 = gtk4::Button::with_label(strings::ONBOARDING_CONTINUE);
         next1.add_css_class("suggested-action");
@@ -169,35 +105,16 @@ impl OnboardingWindow {
             });
         }
         {
-            let combo = preset_combo.clone();
-            let model = model_row.clone();
-            let key = key_row.clone();
-            let cfg_ref = config.clone();
-            let cb = callbacks.clone();
             let stack = stack.clone();
             let step_lbl = step_label.clone();
             next1.connect_clicked(move |_| {
-                let all = selectable_presets();
-                if let Some(preset) = all.get(combo.selected() as usize) {
-                    let mut next = cfg_ref.borrow().clone();
-                    if !next.providers.iter().any(|p| p.id == preset.id) {
-                        next.providers.push(preset_to_provider(preset));
-                    }
-                    next.agent = ModelRef {
-                        provider: preset.id.into(),
-                        model: model.text().trim().to_string(),
-                        coordinates: None,
-                    };
-                    let key_val = (!preset.keyless && !key.text().trim().is_empty())
-                        .then(|| (preset.id.to_string(), key.text().to_string()));
-                    (cb.on_save_model)(next, key_val);
-                }
                 stack.set_visible_child_name("step2");
                 step_lbl.set_text(&strings::onboarding_step_label(2, 3));
             });
         }
         nav1.append(&skip1);
         nav1.append(&next1);
+        nav1.set_margin_end(STEP_MARGIN);
         step1.append(&nav1);
 
         // --- Step 2: Allow screen and input control ---
@@ -249,7 +166,6 @@ impl OnboardingWindow {
         examples.set_row_spacing(8);
         for example in strings::ONBOARDING_EXAMPLES {
             let btn = gtk4::Button::with_label(example);
-            btn.add_css_class("freesky-chip");
             let entry = task_entry.clone();
             let text = (*example).to_string();
             btn.connect_clicked(move |_| entry.set_text(&text));
@@ -326,8 +242,8 @@ impl OnboardingWindow {
             window,
             stack,
             step_label,
-            config,
-            test_label,
+            ai,
+            continue_btn: next1,
             screen_status,
             screen_btn,
             input_status,
@@ -341,16 +257,13 @@ impl OnboardingWindow {
         self.window.present();
     }
 
-    pub fn render(&self, state: &ViewState) {
-        *self.config.borrow_mut() = state.config.clone();
+    pub fn is_visible(&self) -> bool {
+        self.window.is_visible()
+    }
 
-        if let Some(res) = &state.provider_test {
-            if let Some(err) = &res.error {
-                self.test_label.set_text(&strings::models_test_err(&res.model, err, res.latency_ms));
-            } else {
-                self.test_label.set_text(&strings::models_test_ok(&res.model, res.latency_ms));
-            }
-        }
+    pub fn render(&self, state: &ViewState) {
+        self.ai.render(state);
+        self.continue_btn.set_sensitive(is_ready(&state.config));
 
         let screen =
             state.permissions.get(&Permission::ScreenCapture).copied().unwrap_or(PermissionStatus::NotDetermined);
@@ -366,8 +279,8 @@ fn make_step_box(title: &str, subtitle: &str) -> gtk4::Box {
     let bx = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
     bx.set_margin_top(20);
     bx.set_margin_bottom(20);
-    bx.set_margin_start(24);
-    bx.set_margin_end(24);
+    bx.set_margin_start(STEP_MARGIN);
+    bx.set_margin_end(STEP_MARGIN);
 
     let title_lbl = gtk4::Label::new(Some(title));
     title_lbl.add_css_class("title-2");
