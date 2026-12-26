@@ -85,22 +85,22 @@ button.bar-button:hover { background-color: rgba(255, 255, 255, 0.14); }
 button.bar-button.filled { background-color: #ffffff; color: #1c1c20; }
 button.bar-button.filled:hover { background-color: #e6e0fb; }
 
-.bar-corner, .bar-corner > button {
+button.bar-corner {
     min-width: 18px;
     min-height: 18px;
     padding: 0;
     border-radius: 999px;
     -gtk-icon-size: 10px;
 }
-button.bar-corner, .bar-corner > button {
+button.bar-corner {
     color: #ffffff;
     background: rgb(66, 66, 72);
     border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow: none;
 }
-button.bar-corner:hover, .bar-corner > button:hover { background: rgb(96, 96, 104); }
+button.bar-corner:hover { background: rgb(96, 96, 104); }
 .bar-corner { opacity: 0; transition: opacity 160ms ease-out 80ms; }
-.bar-top:hover .bar-corner, .bar-top:focus-within .bar-corner, .bar-corner:focus-within { opacity: 1; }
+.bar-top:hover .bar-corner, .canvas-layers:hover .bar-corner, .bar-corner:focus-visible { opacity: 1; }
 .bar-top.closed .bar-corner { opacity: 0; }
 
 /* What there is to say, in a label below. */
@@ -211,18 +211,8 @@ button.freesky-capture-stop {
 .canvas-d6 { animation-delay: 300ms; }
 .canvas-d7 { animation-delay: 350ms; }
 @keyframes canvas-in { from { opacity: 0; } to { opacity: 1; } }
-.canvas-actions { margin-top: 10px; }
-.canvas-actions button {
-    font-size: 15px;
-    font-weight: 600;
-    padding: 6px 16px;
-    border-radius: 999px;
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.10);
-    border: 1px solid rgba(255, 255, 255, 0.38);
-    box-shadow: none;
-}
-.canvas-actions button:hover { background: rgba(255, 255, 255, 0.22); }
+.canvas-layers { transition: opacity 240ms ease-in; }
+.leaving .canvas-layers { opacity: 0; }
 
 .freesky-confirm-card.high-risk { border-color: #ff6159; }
 .freesky-risk-badge { font-size: 12px; font-weight: 600; color: #f0b040; }
@@ -274,9 +264,7 @@ button.freesky-overlay-close:hover {
 /* Clear visible focus outline on every interactive control */
 button.bar-button:focus-visible,
 button.bar-corner:focus-visible,
-.bar-corner > button:focus-visible,
 .freesky-confirm-card button:focus-visible,
-.canvas-actions button:focus-visible,
 .freesky-capture-pill button:focus-visible,
 button.freesky-overlay-close:focus-visible {
     outline: 2px solid var(--accent-color);
@@ -302,9 +290,13 @@ pub fn init_styling() {
     }
 }
 
+/// Where our icons are for the rest of the desktop, too.
+pub fn icon_directory() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("freesky-icons")
+}
+
 fn ensure_runtime_icon_theme() -> Option<PathBuf> {
-    let base =
-        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("freesky-icons");
+    let base = icon_directory();
 
     // Remove any stale fallback directories so the system icon themes remain untouched.
     let _ = std::fs::remove_dir_all(base.join("Adwaita"));

@@ -301,7 +301,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.sessionState
             _ = vm.currentAction
             _ = vm.messages
-            _ = vm.refusedNotice
             _ = vm.problem
             _ = vm.hotKeyWarning
             _ = vm.capturingScreen
@@ -315,7 +314,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.configRevision
             _ = vm.resumeCountdownSecs
             _ = vm.takeoverReason
-            _ = vm.said
+            _ = vm.heard
             _ = vm.draftText
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

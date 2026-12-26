@@ -9,36 +9,45 @@ final class PanelMenuTests: XCTestCase {
         menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
     }
 
+    private func menu(_ vm: AppViewModel) -> NSMenu {
+        let menu = NSMenu()
+        PanelMenu.fill(menu, for: vm)
+        return menu
+    }
+
     func testMenuOffersWhatTheStateAllowsAndDoesIt() throws {
         let vm = AppViewModel(core: DemoCore())
         vm.apply(.state(state: .listening))
-        let rest = ["-", Strings.Panel.openSettings, Strings.Panel.openFirstRun, "-", Strings.Panel.quit]
-        XCTAssertEqual(titles(PanelMenu.make(for: vm)), [Strings.Panel.position] + rest)
-        let places = try XCTUnwrap(PanelMenu.make(for: vm).items.first?.submenu)
+        XCTAssertEqual(titles(menu(vm)), [
+            Strings.MenuBar.idleStatus, "-", Strings.MenuBar.showPanel, Strings.Panel.position, "-",
+            Strings.Panel.openSettings, Strings.Panel.openFirstRun, "-", Strings.Panel.quit,
+        ])
+        let places = try XCTUnwrap(menu(vm).item(withTitle: Strings.Panel.position)?.submenu)
         XCTAssertEqual(places.items.filter { $0.state == .on }.map(\.title), [Strings.Panel.centre])
         vm.apply(.taskFinished(summary: "", answer: "42", usage: Usage()))
-        XCTAssertEqual(titles(PanelMenu.make(for: vm)).first, Strings.Panel.showLastAnswer)
+        XCTAssertTrue(titles(menu(vm)).contains(Strings.Panel.showLastAnswer))
         vm.apply(.state(state: .executing))
-        XCTAssertEqual(titles(PanelMenu.make(for: vm)).first, Strings.Panel.pause)
+        XCTAssertEqual(titles(menu(vm))[1...2], [Strings.MenuBar.stopSession, Strings.Panel.pause])
         vm.apply(.state(state: .humanControl))
-        XCTAssertEqual(titles(PanelMenu.make(for: vm)).first, Strings.Panel.resume)
+        XCTAssertEqual(titles(menu(vm))[2], Strings.Panel.resume)
 
         var opened = 0
         vm.onShowSettings = { opened += 1 }
-        let menu = PanelMenu.make(for: vm)
+        let menu = menu(vm)
         // It is the application that sends the action.
         _ = NSApplication.shared
         menu.performActionForItem(at: try XCTUnwrap(titles(menu).firstIndex(of: Strings.Panel.openSettings)))
         XCTAssertEqual(opened, 1)
     }
 
-    /// Else it reaches over the edge of the screen, where macOS loses it if another screen follows.
-    func testMenuEndsWhereTheButtonEnds() {
-        let button = NSRect(x: 0, y: 0, width: 24, height: 24)
-        let flipped = MenuAnchor.origin(below: button, isFlipped: true, menuWidth: 128)
-        XCTAssertEqual(flipped.x + 128, button.maxX)
-        XCTAssertGreaterThan(flipped.y, button.maxY)
-        XCTAssertLessThan(MenuAnchor.origin(below: button, isFlipped: false, menuWidth: 128).y, button.minY)
+    /// Another application is active nearly always when somebody reaches for the bar.
+    func testThePointerIsNoticedWhileAnotherApplicationIsActive() throws {
+        let area = PointerArea.Area(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        area.updateTrackingAreas()
+        area.updateTrackingAreas()
+        XCTAssertEqual(area.trackingAreas.count, 1)
+        XCTAssertTrue(try XCTUnwrap(area.trackingAreas.first).options.contains(.activeAlways))
+        XCTAssertNil(area.hitTest(NSPoint(x: 5, y: 5)))
     }
 
     /// It changes many times a second, and nothing else has to be drawn again for it.
@@ -56,11 +65,6 @@ final class PanelMenuTests: XCTestCase {
         XCTAssertFalse(redrawn)
         vm.apply(.capturing(screen: true, microphone: false))
         XCTAssertTrue(redrawn, "the test does not notice anything")
-    }
-
-    func testMenuKeepsClearOfTheEdgeOfTheScreen() {
-        XCTAssertEqual(MenuAnchor.shift(buttonRight: 1148, screenRight: 1920), 0)
-        XCTAssertEqual(MenuAnchor.shift(buttonRight: 1913, screenRight: 1920), 23)
     }
 
     func testBarGivesTheKeyboardBackAndCanTakeItAgain() {

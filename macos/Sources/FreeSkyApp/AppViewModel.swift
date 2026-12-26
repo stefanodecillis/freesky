@@ -148,7 +148,6 @@ public final class AppViewModel {
     public var messages: [TranscriptItem] = []
     public var currentAction: ActiveAction?
     public var lastActionOutcome: ActionOutcome?
-    public var refusedNotice: String?
     public var lastTaskSummary: String?
     public private(set) var desktopText: DesktopText?
     /// The writing on the desktop goes with the panel, and comes back with it.
@@ -157,9 +156,14 @@ public final class AppViewModel {
     public var visibleOverlays: [OverlayItem] { isPanelVisible ? overlays : [] }
     /// To show it again after it was closed.
     public private(set) var lastAnswer: String?
-    /// A word from the agent, for the label below the bar.
-    public private(set) var said: String?
-    private var saidTask: Task<Void, Never>?
+    /// What the owner has said, for the label below the bar: they see that it was understood.
+    public private(set) var heard: String?
+    private var heardTask: Task<Void, Never>?
+    /// What was typed last. The owner knows it without being told.
+    private var typed: String?
+    private var desktopTextTask: Task<Void, Never>?
+    /// For the tests, which have no time to read.
+    var readingTime: (DesktopText) -> TimeInterval? = \.lasts
     public var lastUsage: Usage?
     public var overlays: [OverlayItem] = []
     public var agentCursor: Point? {
@@ -329,13 +333,11 @@ public final class AppViewModel {
                 pauseRequested = false
             }
             if newState == .executing {
-                desktopText = nil
-                say(nil)
+                dismissDesktopText()
             }
             if newState == .idle {
                 currentAction = nil
                 agentCursor = nil
-                refusedNotice = nil
                 stopCountdown()
             } else if newState == .listening {
                 currentAction = nil
@@ -356,7 +358,10 @@ public final class AppViewModel {
             }
 
         case .message(let id, let speaker, let text, let done):
-            say(speaker == .agent ? text : nil)
+            // What the agent says while it works is for itself.
+            if speaker == .user {
+                hear(done && text != typed ? text : nil)
+            }
             if let index = messages.firstIndex(where: { $0.id == id }) {
                 messages[index].text = text
                 messages[index].done = done
@@ -370,21 +375,12 @@ public final class AppViewModel {
         case .actionStarted(let id, let action, let summary):
             currentAction = ActiveAction(id: id, action: action, summary: summary)
             lastActionOutcome = nil
-            refusedNotice = nil
 
         case .actionFinished(let id, let outcome):
             if currentAction?.id == id {
                 currentAction = nil
             }
             lastActionOutcome = outcome
-            switch outcome {
-            case .refused(let message):
-                refusedNotice = message.isEmpty ? nil : message
-            case .done:
-                refusedNotice = nil
-            case .failed, .cancelled:
-                break
-            }
 
         case .overlays(let items):
             overlays = items
@@ -417,18 +413,16 @@ public final class AppViewModel {
             microphoneLevel = max(0, min(1, level))
 
         case .question(let text):
-            // It came as a message, too.
-            say(nil)
-            desktopText = DesktopText(kind: .question, text: text)
+            write(DesktopText(kind: .question, text: text))
 
         case .taskFinished(let summary, let note, let answer, let usage):
             lastTaskSummary = summary
-            if let answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                say(nil)
+            let isSomething = { (text: String) in !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if let answer, isSomething(answer) {
                 lastAnswer = answer
-                desktopText = DesktopText(kind: .answer, text: answer)
-            } else {
-                say(note)
+                write(DesktopText(kind: .answer, text: answer))
+            } else if let note, isSomething(note) {
+                write(DesktopText(kind: .notice, text: note))
             }
             lastUsage = usage
             currentAction = nil
@@ -479,6 +473,11 @@ public final class AppViewModel {
                 latencyMs: error == nil ? latencyMs : nil
             )
 
+        case .sessionForgotten:
+            dismissDesktopText()
+            lastAnswer = nil
+            messages = []
+
         case .memoryCleared:
             memoryResetNoticeVisible = true
 
@@ -507,8 +506,6 @@ public final class AppViewModel {
 
     public func minimisePanel() {
         isPanelVisible = false
-        // Whoever puts FreeSky away has read it.
-        say(nil)
         // Nobody expects something they have closed to go on listening. A task that runs may
         // finish, but it does so without the microphone, and the session ends with it.
         if isTaskRunning {
@@ -524,7 +521,7 @@ public final class AppViewModel {
         guard !trimmed.isEmpty else { return }
         guard activateSessionIfAllowed() else { return }
         problem = nil
-        refusedNotice = nil
+        typed = trimmed
         draftText = ""
         _ = core.send(.instruct(text: trimmed))
     }
@@ -534,7 +531,7 @@ public final class AppViewModel {
         guard !trimmed.isEmpty else { return }
         guard activateSessionIfAllowed() else { return }
         problem = nil
-        refusedNotice = nil
+        typed = trimmed
         _ = core.send(.instruct(text: trimmed))
     }
 
@@ -603,25 +600,44 @@ public final class AppViewModel {
     }
 
     public func dismissDesktopText() {
+        desktopTextTask?.cancel()
         desktopText = nil
     }
 
     public func showLastAnswer() {
-        desktopText = lastAnswer.map { DesktopText(kind: .answer, text: $0) }
+        guard let lastAnswer else { return }
+        if !isPanelVisible { showPanel() }
+        write(DesktopText(kind: .answer, text: lastAnswer))
     }
 
-    private func say(_ text: String?) {
-        saidTask?.cancel()
-        saidTask = nil
+    /// Whoever has the pointer on it is still reading.
+    public func hoverDesktopText(_ isInside: Bool) {
+        desktopTextTask?.cancel()
+        guard !isInside, let desktopText, let lasts = readingTime(desktopText) else { return }
+        desktopTextTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(lasts))
+            guard !Task.isCancelled else { return }
+            self?.desktopText = nil
+        }
+    }
+
+    private func write(_ text: DesktopText) {
+        desktopText = text
+        hoverDesktopText(false)
+    }
+
+    private func hear(_ text: String?) {
+        heardTask?.cancel()
+        heardTask = nil
         let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        said = text.isEmpty ? nil : text
+        heard = text.isEmpty ? nil : text
         guard !text.isEmpty else { return }
         // As long as it takes to notice and read it.
         let lasts = min(12, max(4, 2.5 + 0.055 * Double(text.count)))
-        saidTask = Task { [weak self] in
+        heardTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(lasts))
             guard !Task.isCancelled else { return }
-            self?.said = nil
+            self?.heard = nil
         }
     }
 

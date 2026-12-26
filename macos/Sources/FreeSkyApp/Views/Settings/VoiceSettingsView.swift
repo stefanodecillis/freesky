@@ -29,13 +29,13 @@ struct VoiceSettingsView: View {
                     Divider().overlay(palette.separator)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Toggle(Strings.Settings.Voice.speakReplies, isOn: Binding(
-                            get: { viewModel.config.voice.speakReplies },
-                            set: { next in viewModel.updateConfig { $0.voice.speakReplies = next } }
+                        Toggle(Strings.Settings.Voice.repliesAloud, isOn: Binding(
+                            get: { viewModel.config.voice.repliesAloud },
+                            set: { next in viewModel.updateConfig { $0.voice.repliesAloud = next } }
                         ))
                         .font(.system(size: 13, weight: .medium))
 
-                        Text(Strings.Settings.Voice.speakRepliesHint)
+                        Text(Strings.Settings.Voice.repliesAloudHint)
                             .font(.system(size: 12))
                             .foregroundStyle(palette.secondaryText)
                     }

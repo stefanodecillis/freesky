@@ -51,6 +51,7 @@ extension Event {
             "tested \(provider) \(model): \(error ?? "fine") after \(latency) ms"
         case .problem(let message, let hint): "problem: \(message) \(hint ?? "")"
         case .configChanged: "config changed"
+        case .sessionForgotten: "session forgotten"
         case .memoryCleared: "memory cleared"
         case .capabilities, .microphoneLevel, .agentCursor, .overlays: nil
         }

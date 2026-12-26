@@ -35,6 +35,8 @@ use crate::{
 /// The hand that pressed Enter or Approve is still moving. For this long after an
 /// explicit go-ahead, that is not a takeover. A stop is never delayed.
 const GRACE: Duration = Duration::from_millis(400);
+/// For how long a session that was closed can be taken up again.
+const REMEMBERED: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) enum Msg {
     Command(Command),
@@ -60,7 +62,13 @@ fn guarded(config: &Config) -> impl PartialEq {
 struct Active {
     id: u64,
     cancel: CancellationToken,
-    confirmation: Option<(u64, oneshot::Sender<bool>)>,
+    confirmation: Option<Confirmation>,
+}
+
+struct Confirmation {
+    id: u64,
+    reply: oneshot::Sender<bool>,
+    asked_at: Instant,
 }
 
 struct Session {
@@ -78,8 +86,8 @@ struct Session {
     capture_turn: Arc<tokio::sync::Mutex<()>>,
     voice: Option<Voice>,
     voice_turn: Arc<tokio::sync::Mutex<()>>,
-    /// The microphone is off only until the task has ended.
-    listen_again: bool,
+    /// The session was closed, and has not been forgotten yet.
+    closed_at: Option<Instant>,
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Msg>) {
@@ -99,11 +107,12 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         capture_turn: Arc::default(),
         voice: None,
         voice_turn: Arc::default(),
-        listen_again: false,
+        closed_at: None,
     };
     session.announce();
     loop {
         let resume = session.resume_at();
+        let forget = session.closed_at.map(|at| at + REMEMBERED);
         tokio::select! {
             biased;
             msg = inbox.recv() => match msg {
@@ -111,6 +120,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
                 None => break,
             },
             () = sleep_until(resume.unwrap_or_else(Instant::now)), if resume.is_some() => session.resume_if_quiet(),
+            () = sleep_until(forget.unwrap_or_else(Instant::now)), if forget.is_some() => session.forget(),
         }
     }
     session.shared.gate.stop();
@@ -210,7 +220,7 @@ impl Session {
         match command {
             Command::Activate => self.activate(),
             // The gate is closed and the session idle by now, see `CoreHandle::send`.
-            Command::Deactivate => (self.history, self.talk) = (Arc::default(), Arc::default()),
+            Command::Deactivate => {}
             Command::Stop => self.shared.emergency_stop(),
             Command::Instruct { text } => {
                 self.allow_hand();
@@ -222,10 +232,7 @@ impl Session {
                 self.resume();
             }
             Command::Answer { id, approve } => self.answer(id, approve),
-            Command::SetMicrophone { on } => {
-                self.listen_again = false;
-                self.set_microphone(on);
-            }
+            Command::SetMicrophone { on } => self.set_microphone(on),
             Command::SetConfig { config } => self.set_config(*config).await,
             Command::SetKey { .. } if self.state == SessionState::Executing => self.refuse_while_working(),
             Command::SetKey { provider, key } => self.set_key(provider, key),
@@ -276,6 +283,7 @@ impl Session {
         if self.state != SessionState::Idle {
             return;
         }
+        self.closed_at = None;
         let config = self.shared.config();
         *self.shared.events.0.watching_since.lock().unwrap() = None;
         self.perception = Some(Arc::new(Perception::start(
@@ -297,7 +305,9 @@ impl Session {
         self.shared.executor.forget_lines();
         self.pending = None;
         self.voice = None;
-        self.listen_again = false;
+        if self.state != SessionState::Idle {
+            self.closed_at = Some(Instant::now());
+        }
         if let Some(perception) = self.perception.take() {
             perception.stop();
         }
@@ -305,6 +315,13 @@ impl Session {
         let history = self.history.clone();
         tokio::spawn(async move { history.lock().await.forget_pictures() });
         self.set_state(SessionState::Idle);
+    }
+
+    /// Whoever comes back after a while begins something new.
+    fn forget(&mut self) {
+        self.closed_at = None;
+        (self.history, self.talk) = (Arc::default(), Arc::default());
+        self.shared.events.emit(Event::SessionForgotten);
     }
 
     fn instruct(&mut self, text: String) {
@@ -346,6 +363,7 @@ impl Session {
             grant: Mutex::default(),
             moved: Mutex::default(),
             sent_on: AtomicBool::new(false),
+            told_unread: AtomicBool::new(false),
             told_waiting: AtomicBool::new(false),
         };
         self.run = Some(Active { id, cancel, confirmation: None });
@@ -363,7 +381,7 @@ impl Session {
     fn end_run(&mut self) {
         if let Some(run) = self.run.take() {
             run.cancel.cancel();
-            if let Some((id, _)) = run.confirmation {
+            if let Some(Confirmation { id, .. }) = run.confirmation {
                 self.shared.events.emit(Event::ConfirmationClosed { id });
             }
         }
@@ -407,7 +425,7 @@ impl Session {
 
     fn answer(&mut self, id: u64, approve: bool) {
         let Some(run) = &mut self.run else { return };
-        let Some((_, reply)) = run.confirmation.take_if(|(asked, _)| *asked == id) else { return };
+        let Some(Confirmation { reply, .. }) = run.confirmation.take_if(|asked| asked.id == id) else { return };
         self.shared.events.emit(Event::ConfirmationClosed { id });
         if approve {
             self.allow_hand();
@@ -418,7 +436,8 @@ impl Session {
             // It records the refusal and ends by itself.
             self.run = None;
             self.shared.gate.close();
-            self.tell_voice(Note::Result("The user said no to a step, so the task has stopped.".into()));
+            let text = "The user said no to a step, so the task has stopped.".into();
+            self.tell_voice(Note::Result { text, aloud: false });
             self.set_state(SessionState::Listening);
         }
     }
@@ -431,16 +450,14 @@ impl Session {
                 }
                 let id = self.shared.next_id();
                 if let Some(run) = &mut self.run {
-                    run.confirmation = Some((id, reply));
+                    run.confirmation = Some(Confirmation { id, reply, asked_at: Instant::now() });
                 }
-                self.tell_voice(Note::Progress(format!(
-                    "Waiting for the user to approve or refuse with the button: {message}"
-                )));
+                self.tell_voice(Note::Approval(format!("The next step needs the user's yes or no: {message}")));
                 self.shared.events.emit(Event::ConfirmationNeeded { id, message, risk });
                 self.set_state(SessionState::AwaitingConfirmation);
             }
             Report::ConfirmationMoot => {
-                if let Some((id, _)) = self.run.as_mut().and_then(|run| run.confirmation.take()) {
+                if let Some(Confirmation { id, .. }) = self.run.as_mut().and_then(|run| run.confirmation.take()) {
                     self.shared.events.emit(Event::ConfirmationClosed { id });
                     self.set_state(SessionState::Executing);
                 }
@@ -455,23 +472,29 @@ impl Session {
             // Whoever cancelled it has set the state.
             End::Cancelled => return,
             End::Finished { summary, note, answer, usage } => {
-                let answer_too =
-                    answer.as_ref().map_or(String::new(), |answer| format!(" The answer, on the screen: {answer}"));
-                self.tell_voice(Note::Result(format!("The task has ended: {summary}{answer_too}")));
+                let news = match (&answer, &note) {
+                    (Some(answer), _) => format!(
+                        " Tell the user the answer in a sentence or two. All of it is on their screen: {answer}"
+                    ),
+                    (None, Some(note)) => format!(" Tell the user this: {note}"),
+                    (None, None) => String::new(),
+                };
+                let aloud = !news.is_empty();
+                self.tell_voice(Note::Result { text: format!("The task has ended: {summary}{news}"), aloud });
                 self.shared.events.emit(Event::TaskFinished { summary, note, answer, usage });
                 SessionState::Listening
             }
             End::Asked(text) => {
-                self.tell_voice(Note::Result(format!(
-                    "Ask the user, then pass their answer on with correct_task: {text}"
-                )));
+                let question = format!("Ask the user, then pass their answer on with correct_task: {text}");
+                self.tell_voice(Note::Result { text: question, aloud: true });
                 let id = self.shared.next_id();
                 self.shared.events.emit(Event::Message { id, speaker: Speaker::Agent, text: text.clone(), done: true });
                 self.shared.events.emit(Event::Question { text });
                 SessionState::Listening
             }
             End::Failed { trouble: (message, hint), resumable } => {
-                self.tell_voice(Note::Result(format!("The task could not go on. {message}")));
+                let text = format!("The task could not go on. Tell the user why: {message}");
+                self.tell_voice(Note::Result { text, aloud: true });
                 let hint = if resumable { Some(join(hint, "Then press Resume.")) } else { hint };
                 self.shared.events.problem((message, hint));
                 if resumable { SessionState::HumanControl } else { SessionState::Listening }
@@ -481,7 +504,9 @@ impl Session {
         self.shared.gate.close();
         self.may_resume = false;
         self.set_state(next);
-        if std::mem::take(&mut self.listen_again) {
+        // The voice model has its turn again once it has rested.
+        if self.voice.as_ref().is_some_and(Voice::microphone_on) && self.shared.voice_has_rested() {
+            self.voice = None;
             self.set_microphone(true);
         }
     }
@@ -494,15 +519,24 @@ impl Session {
 
     fn heard(&mut self, heard: Heard) {
         match heard {
-            Heard::Speech(text) => {
-                // Nobody decides here what is meant for us: a voice model would. So what is said or
-                // heard while the agent works does not become another request.
-                self.set_microphone(false);
-                self.listen_again = true;
-                self.instruct(text);
+            // Nobody decides here what is meant for us: a voice model would. So what is said or heard while
+            // the agent works does not become another request. A stop has been obeyed by now.
+            Heard::Speech { .. } if self.state == SessionState::Executing => {}
+            Heard::Speech { .. } if self.state == SessionState::HumanControl && self.may_resume => {}
+            Heard::Speech { text, begun } if self.state == SessionState::AwaitingConfirmation => {
+                let asked = self.run.as_ref().and_then(|run| run.confirmation.as_ref());
+                // Whatever was said before the question is no answer to it.
+                let asked = asked.filter(|asked| asked.asked_at <= begun).map(|asked| asked.id);
+                if self.shared.config().voice.replies_aloud
+                    && let (Some(id), Some(approve)) = (asked, voice::yes_or_no(&text))
+                {
+                    self.answer(id, approve);
+                }
             }
+            Heard::Speech { text, .. } => self.instruct(text),
             Heard::Call { call, instruction } => {
                 let busy = matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation);
+                let asked = self.run.as_ref().and_then(|run| run.confirmation.as_ref()).map(|asked| asked.id);
                 let (result, begins) = match (call.name.as_str(), instruction) {
                     ("start_task" | "correct_task", Some(text)) => {
                         self.start(Start::Instruct(text));
@@ -520,6 +554,13 @@ impl Session {
                     ("pause_task", _) => (Err("No task is running."), false),
                     ("resume_task", _) => (Err("No task is paused."), false),
                     ("stop_task", _) => return self.shared.emergency_stop(),
+                    (name @ (voice::APPROVE | "refuse_step"), _) => match asked {
+                        Some(id) => {
+                            self.answer(id, name == voice::APPROVE);
+                            (Ok("Passed on."), false)
+                        }
+                        None => (Err("No step waits for an approval."), false),
+                    },
                     _ => (Err("There is no such tool."), false),
                 };
                 self.tell_voice(Note::Answer { call, result: result.map(String::from).map_err(String::from), begins });

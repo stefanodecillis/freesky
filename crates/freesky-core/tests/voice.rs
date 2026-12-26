@@ -19,9 +19,10 @@ fn speech_config(live: bool) -> Config {
     config.voice.listen_on_open = true;
     let model = Some(ModelRef { provider: "mock".into(), model: "ears".into(), coordinates: None });
     if live {
-        config.live = model
+        config.live = model;
+        config.voice.replies_aloud = true;
     } else {
-        config.transcriber = model
+        config.transcriber = model;
     }
     config
 }
@@ -51,8 +52,9 @@ impl Conversation {
 
     /// The next thing the provider receives that is neither sound nor a picture.
     async fn receives(&mut self) -> LiveInput {
+        let limit = tokio::time::Instant::now() + Duration::from_secs(120);
         loop {
-            let input = tokio::time::timeout(Duration::from_secs(60), self.ends.input.recv()).await;
+            let input = tokio::time::timeout_at(limit, self.ends.input.recv()).await;
             match input.expect("nothing arrived").expect("the conversation was closed") {
                 LiveInput::Audio(_) | LiveInput::Image(_) => {}
                 other => return other,
@@ -73,6 +75,15 @@ fn sound(ms: usize, level: f64) -> Vec<Vec<i16>> {
     samples.chunks(640).map(<[i16]>::to_vec).collect()
 }
 
+fn finish_with(answer: &str) -> Say {
+    Say::Call("finish", json!({"left": "", "answer": answer, "note": "", "summary": "Looked it up."}))
+}
+
+/// FreeSky asks before it does this.
+fn buy() -> Say {
+    Say::Call("click", json!({"x": 1, "y": 1, "risk": "purchase"}))
+}
+
 async fn speak(rig: &Rig) {
     let microphone = rig.audio.microphone.lock().unwrap().clone().expect("the microphone is off");
     for chunk in sound(300, 0.001).into_iter().chain(sound(800, 0.3)).chain(sound(2400, 0.001)) {
@@ -84,9 +95,11 @@ async fn speak(rig: &Rig) {
 
 #[tokio::test(start_paused = true)]
 async fn the_live_model_starts_a_task_and_hears_how_it_went() {
-    let mut talk = Conversation::new([vec![click(1, 1), Say::Pause(10_000)], vec![finish()]]).await;
+    let mut talk =
+        Conversation::new([vec![click(1, 1), Say::Pause(10_000)], vec![finish()], vec![finish_with("12 °C")]]).await;
     let names: Vec<_> = talk.rig.models.setups.lock().unwrap()[0].tools.iter().map(|t| t.name.clone()).collect();
-    assert_eq!(names, ["start_task", "correct_task", "pause_task", "resume_task", "stop_task"]);
+    assert_eq!(names[..5], ["start_task", "correct_task", "pause_task", "resume_task", "stop_task"]);
+    assert_eq!(names[5..], ["approve_step", "refuse_step", "wait_for_user"]);
 
     talk.calls("a", "start_task", json!({"instruction": "open the mail"})).await;
     talk.rig.state(SessionState::Executing).await;
@@ -95,8 +108,93 @@ async fn the_live_model_starts_a_task_and_hears_how_it_went() {
     let (id, text, speak) = talk.result().await;
     assert!(id == "a" && text.contains("Click") && !speak, "{text}");
     let (id, text, speak) = talk.result().await;
-    assert!(id == "a" && text.contains("All done.") && speak, "{text}");
+    assert!(id == "a" && text.contains("All done.") && !speak, "that it is done they see: {text}");
     assert!(talk.rig.told().contains("The user says: open the mail"));
+
+    talk.calls("b", "start_task", json!({"instruction": "how warm is it?"})).await;
+    talk.result().await;
+    let (id, text, speak) = talk.result().await;
+    assert!(id == "b" && text.contains("12 °C") && speak, "{text}");
+}
+
+/// Otherwise there is nobody who could say anything.
+#[tokio::test(start_paused = true)]
+async fn without_spoken_replies_there_is_no_conversation() {
+    let mut config = both();
+    config.voice.replies_aloud = false;
+    let mut rig = Rig::with(config, [vec![finish_with("12 °C")]]);
+    rig.models.transcripts.lock().unwrap().push_back("how warm is it?");
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    speak(&rig).await;
+    rig.until("the instruction", instruction("how warm is it?")).await;
+    rig.finished().await;
+    assert!(rig.models.setups.lock().unwrap().is_empty() && rig.audio.played.lock().unwrap().is_empty());
+
+    // With nothing but a voice model, that one listens, and has no voice.
+    let mut config = speech_config(true);
+    config.voice.replies_aloud = false;
+    let rig = Rig::with(config, []);
+    rig.core.send(Command::Activate);
+    rig.eventually("a conversation", |r| r.models.live.lock().unwrap().is_some()).await;
+    let setup = &rig.models.setups.lock().unwrap()[0];
+    assert!(!setup.speak && setup.instructions.contains("You have no voice"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_noise_is_answered_with_silence() {
+    let mut talk = Conversation::new([]).await;
+    talk.calls("a", "wait_for_user", json!({})).await;
+    let (id, _, speak) = talk.result().await;
+    assert!(id == "a" && !speak);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_is_approved_by_voice_once_the_user_has_answered() {
+    for (answer, tool, clicks) in [("sì, vai", "approve_step", 1), ("no", "refuse_step", 0)] {
+        let mut talk = Conversation::new([vec![buy()], vec![finish()]]).await;
+        talk.calls("a", "start_task", json!({"instruction": "look at the shoes"})).await;
+        // Said before the question, so it is no answer to it.
+        talk.happens(LiveEvent::UserTranscript { text: "sì".into(), done: true }).await;
+        talk.result().await;
+        talk.rig.state(SessionState::AwaitingConfirmation).await;
+        let (_, question, speak) = talk.result().await;
+        assert!(question.contains("yes or no") && speak, "{question}");
+        talk.calls("b", "approve_step", json!({})).await;
+        let (id, text, _) = talk.result().await;
+        assert!(id == "b" && text.contains("has not said anything"), "{text}");
+        assert_eq!(talk.rig.desktop.clicks().len(), 0);
+
+        talk.happens(LiveEvent::UserTranscript { text: answer.into(), done: true }).await;
+        talk.calls("c", tool, json!({})).await;
+        while talk.result().await.0 != "c" {}
+        talk.rig
+            .until("the end of the question", |e| matches!(e, Event::ConfirmationClosed { .. }).then_some(()))
+            .await;
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(talk.rig.desktop.clicks().len(), clicks, "{answer}");
+    }
+}
+
+/// While the voice model is used up, its stand-in understands a plain yes.
+#[tokio::test(start_paused = true)]
+async fn a_plain_yes_is_an_approval_only_if_replies_are_spoken() {
+    for (aloud, clicks) in [(true, 1), (false, 0)] {
+        let mut config = speech_config(false);
+        config.voice.replies_aloud = aloud;
+        let mut rig = Rig::with(config, [vec![buy()], vec![finish()]]);
+        rig.models.transcripts.lock().unwrap().extend(["look at the shoes", "che belle", "sì"]);
+        rig.core.send(Command::Activate);
+        rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+        speak(&rig).await;
+        rig.state(SessionState::AwaitingConfirmation).await;
+        speak(&rig).await;
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(rig.desktop.clicks().len(), 0);
+        speak(&rig).await;
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(rig.desktop.clicks().len(), clicks, "aloud: {aloud}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -243,7 +341,7 @@ async fn an_error_is_a_report_and_not_the_end() {
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_conversation_is_taken_up_again_while_the_agent_works_on() {
-    let mut talk = Conversation::new([vec![Say::Pause(60_000), click(1, 1)], vec![finish()]]).await;
+    let mut talk = Conversation::new([vec![Say::Pause(60_000), click(1, 1)], vec![finish_with("It is filed.")]]).await;
     talk.calls("a", "start_task", json!({"instruction": "file the report"})).await;
     talk.rig.state(SessionState::Executing).await;
     sleep(Duration::from_secs(20)).await;
@@ -257,7 +355,7 @@ async fn a_lost_conversation_is_taken_up_again_while_the_agent_works_on() {
     let mut talk = Conversation { rig, ends };
     // The new connection never made the call, so the result comes as a note.
     match talk.receives().await {
-        LiveInput::Text(text) => assert!(text.contains("All done."), "{text}"),
+        LiveInput::Text(text) => assert!(text.contains("It is filed."), "{text}"),
         other => panic!("{other:?}"),
     }
     talk.rig.finished().await;
@@ -390,7 +488,7 @@ async fn a_limit_reached_in_the_middle_of_a_conversation_does_not_end_it() {
 #[tokio::test(start_paused = true)]
 async fn without_a_live_model_speech_becomes_an_instruction() {
     let mut rig = Rig::with(speech_config(false), [vec![Say::Hang]]);
-    rig.models.transcripts.lock().unwrap().extend(["open the mail", "basta"]);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "what a day", "basta"]);
     rig.core.send(Command::Activate);
     rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
     speak(&rig).await;
@@ -400,10 +498,10 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
     })
     .await;
     rig.state(SessionState::Executing).await;
-    // Whatever is said in the room from now on is not another instruction.
-    rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
-    rig.core.send(Command::SetMicrophone { on: true });
-    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    // Whatever is said in the room from now on is not another instruction, except for a stop.
+    speak(&rig).await;
+    sleep(Duration::from_secs(1)).await;
+    assert!(rig.models.transcripts.lock().unwrap().len() == 1 && rig.requests() == 1);
     speak(&rig).await;
     rig.state(SessionState::Idle).await;
     rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
@@ -411,7 +509,7 @@ async fn without_a_live_model_speech_becomes_an_instruction() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn it_listens_again_when_the_task_has_ended() {
+async fn it_goes_on_listening_when_the_task_has_ended() {
     let mut rig = Rig::with(speech_config(false), [vec![finish()], vec![finish()], vec![Say::Pause(10_000), finish()]]);
     rig.models.transcripts.lock().unwrap().extend(["open the mail", "close it", "open it"]);
     let on = |r: &Rig| r.audio.microphone.lock().unwrap().is_some();

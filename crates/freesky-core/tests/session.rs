@@ -42,6 +42,36 @@ async fn a_task_runs_from_instruction_to_result() {
     assert!(!rig.desktop.capturing.load(SeqCst));
 }
 
+/// Whether a text is an answer or only "done", the model has to say.
+#[tokio::test(start_paused = true)]
+async fn a_reply_without_calls_is_not_the_end_yet() {
+    let mut rig = Rig::new([vec![Say::Text("Fatto!")], vec![finish()]]);
+    rig.begin("open the mail");
+    rig.finished().await;
+    assert_eq!(rig.requests(), 2);
+    assert!(rig.told().contains("does not see what you write"));
+    assert!(rig.seen.iter().any(|e| matches!(e, Event::TaskFinished { note: None, answer: None, .. })));
+}
+
+/// Closed for a moment is not the end, closed for long is.
+#[tokio::test(start_paused = true)]
+async fn a_closed_session_is_forgotten_after_a_while() {
+    let mut rig = Rig::new([vec![finish()], vec![finish()], vec![finish()]]);
+    for (task, minutes) in [("open the mail", 4), ("and the first one", 6), ("something else", 0)] {
+        rig.begin(task);
+        rig.finished().await;
+        rig.core.send(Command::Deactivate);
+        rig.state(SessionState::Idle).await;
+        sleep(Duration::from_secs(minutes * 60)).await;
+        while let Ok(event) = rig.events.try_recv() {
+            rig.seen.push(event);
+        }
+        assert_eq!(rig.seen.contains(&Event::SessionForgotten), minutes == 6, "{task}");
+        rig.seen.clear();
+        assert_eq!(rig.told().contains("open the mail"), task != "something else", "{task}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn calls_run_while_the_model_is_still_answering() {
     let mut rig = Rig::new([vec![click(1, 1), Say::Pause(20_000), click(2, 2)]]);
@@ -140,7 +170,12 @@ async fn touching_the_mouse_takes_over_and_letting_go_gives_back() {
 async fn an_answer_is_handed_over_apart_from_the_summary() {
     let answered =
         |answer: &str| Say::Call("finish", json!({"left": "", "answer": answer, "summary": "I looked it up."}));
-    let mut rig = Rig::new([vec![answered("- One\n- Two")], vec![answered("None.")], vec![Say::Text(LONG)]]);
+    let mut rig = Rig::new([
+        vec![answered("- One\n- Two")],
+        vec![answered("None.")],
+        vec![Say::Text(LONG)],
+        vec![Say::Text(LONG)],
+    ]);
     for wanted in [Some("• One\n• Two"), None, Some(LONG)] {
         rig.begin("what is new?");
         let answer = |e: &Event| match e {

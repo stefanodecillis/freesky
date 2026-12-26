@@ -152,11 +152,19 @@ async fn openai_realtime_full_protocol_queueing_silent_tool_and_interruption() {
         ws.send(Message::text(json!({ "type": "input_audio_buffer.speech_started" }).to_string())).await.unwrap();
         ws.send(Message::text(json!({ "type": "input_audio_buffer.speech_stopped" }).to_string())).await.unwrap();
         ws.send(Message::text(
+            json!({ "type": "conversation.item.input_audio_transcription.completed", "transcript": "..." }).to_string(),
+        ))
+        .await
+        .unwrap();
+        let early = tokio::time::timeout(Duration::from_millis(80), ws.next()).await;
+        assert!(early.is_err(), "a noise got a reply");
+        ws.send(Message::text(
             json!({ "type": "conversation.item.input_audio_transcription.completed", "transcript": "open browser" })
                 .to_string(),
         ))
         .await
         .unwrap();
+        assert_eq!(recv_client_json(&mut ws).await["type"], "response.create");
 
         ws.send(Message::text(json!({ "type": "response.created" }).to_string())).await.unwrap();
         ws.send(Message::text(
@@ -270,6 +278,7 @@ async fn openai_realtime_full_protocol_queueing_silent_tool_and_interruption() {
 
     assert_eq!(session.events.recv().await.unwrap().unwrap(), LiveEvent::SpeechStarted);
     assert_eq!(session.events.recv().await.unwrap().unwrap(), LiveEvent::SpeechStopped);
+    assert!(matches!(session.events.recv().await, Some(Ok(LiveEvent::UserTranscript { text, .. })) if text == "..."));
     assert_eq!(
         session.events.recv().await.unwrap().unwrap(),
         LiveEvent::UserTranscript { text: "open browser".into(), done: true }
@@ -325,8 +334,9 @@ async fn openai_realtime_full_protocol_queueing_silent_tool_and_interruption() {
     assert_eq!(upd["session"]["audio"]["input"]["format"], json!({ "type": "audio/pcm", "rate": 24000 }));
     assert_eq!(
         upd["session"]["audio"]["input"]["turn_detection"],
-        json!({ "type": "semantic_vad", "eagerness": "low" })
+        json!({ "type": "semantic_vad", "eagerness": "low", "create_response": false })
     );
+    assert_eq!(upd["session"]["audio"]["input"]["noise_reduction"]["type"], "far_field");
     assert!(upd["session"]["audio"]["input"]["transcription"].is_object());
     assert_eq!(upd["session"]["audio"]["output"]["format"], json!({ "type": "audio/pcm", "rate": 24000 }));
     assert_eq!(upd["session"]["audio"]["output"]["voice"], json!("marin"));

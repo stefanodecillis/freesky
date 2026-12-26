@@ -21,14 +21,11 @@ pub const MAX_STORED_MESSAGES: usize = 20;
 /// keystrokes meant for another application from accepting or denying an action.
 pub const CONFIRMATION_INPUT_GUARD_MS: u64 = 400;
 
-/// Non-redundant status row shown below the latest reply only when an action is
-/// on hold or finished with a notable outcome. Never duplicates `"Working: ..."`.
+/// Shown below the bar when an action is on hold. Never duplicates `"Working: ..."`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActionBanner {
     /// Task is paused waiting for confirmation or human control (no busy icon).
     OnHold { text: String, show_resume: bool },
-    /// Completed with a notable outcome (failed, refused, or stopped).
-    Outcome { text: String, is_error: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,9 +58,23 @@ pub enum CanvasKind {
     Answer,
     /// What the agent wants to know.
     Question,
+    /// What the user would not expect and cannot see.
+    Notice,
 }
 
-/// Written on the desktop until the user closes it or goes on.
+impl CanvasKind {
+    /// Long enough to notice and read it. A question waits for its answer.
+    fn lasts_ms(self, text: &str) -> Option<u64> {
+        let reading = 500 * text.split_whitespace().count() as u64;
+        match self {
+            Self::Answer => Some((30_000 + reading).min(180_000)),
+            Self::Notice => Some(10_000 + reading),
+            Self::Question => None,
+        }
+    }
+}
+
+/// Written on the desktop until it has been read, the user closes it, or goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Canvas {
     /// Tells it from the same words written again.
@@ -72,14 +83,14 @@ pub struct Canvas {
     pub text: String,
 }
 
-/// A word from the agent while it works, for the label below the bar.
+/// What the user has said, for the label below the bar: they see that it was understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Said {
+pub struct Heard {
     pub at_ms: u64,
     pub text: String,
 }
 
-impl Said {
+impl Heard {
     /// As long as it takes to notice and read it.
     fn is_over(&self, now_ms: u64) -> bool {
         self.at_ms + (2500 + 55 * self.text.chars().count() as u64).clamp(4000, 12_000) <= now_ms
@@ -101,8 +112,6 @@ pub enum BarMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptionKind {
     Problem,
-    /// What the agent says, or what it could not do.
-    Said,
     /// What the user has asked for, as it was understood.
     Request,
     Hold,
@@ -174,9 +183,13 @@ pub struct ViewState {
     pub current_action: Option<RunningAction>,
     pub last_task_summary: Option<String>,
     pub canvas: Option<Canvas>,
+    /// When it goes by itself. Not while the pointer is on it.
+    canvas_until: Option<u64>,
     /// To show it again after it was closed.
     pub last_answer: Option<String>,
-    pub said: Option<Said>,
+    pub heard: Option<Heard>,
+    /// What was typed last. The user knows it without being told.
+    typed: String,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
     pub confirmation: Option<PendingConfirmation>,
@@ -222,7 +235,9 @@ impl ViewState {
             last_task_summary: None,
             canvas: None,
             last_answer: None,
-            said: None,
+            canvas_until: None,
+            heard: None,
+            typed: String::new(),
             overlays: Vec::new(),
             agent_cursor: None,
             confirmation: None,
@@ -263,7 +278,6 @@ impl ViewState {
                     // About something earlier. What is still wrong will be said again.
                     self.problem = None;
                     self.canvas = None;
-                    self.said = None;
                 }
                 match state {
                     SessionState::HumanControl => {
@@ -285,9 +299,10 @@ impl ViewState {
                 }
             }
             Event::Message { id, speaker, text, done } => {
-                match speaker {
-                    Speaker::User => self.said = None,
-                    Speaker::Agent => self.say(&text, now_ms),
+                // What the agent says while it works is for itself.
+                if speaker == Speaker::User {
+                    let new = done && text != self.typed;
+                    self.heard = new.then(|| Heard { at_ms: now_ms, text: text.clone() });
                 }
                 if let Some(existing) = self.messages.iter_mut().find(|m| m.id == id) {
                     existing.text = text;
@@ -346,18 +361,15 @@ impl ViewState {
                 self.mic_level = level.clamp(0.0, 1.0);
             }
             Event::Question { text } => {
-                // It came as a message, too.
-                self.said = None;
-                self.canvas = Some(Canvas { id: now_ms, kind: CanvasKind::Question, text });
+                self.write(CanvasKind::Question, text, now_ms);
             }
             Event::TaskFinished { summary, note, answer, .. } => {
-                match answer.filter(|answer| !answer.trim().is_empty()) {
-                    Some(text) => {
-                        self.said = None;
-                        self.last_answer = Some(text.clone());
-                        self.canvas = Some(Canvas { id: now_ms, kind: CanvasKind::Answer, text });
-                    }
-                    None => self.say(&note.unwrap_or_default(), now_ms),
+                let something = |text: &String| !text.trim().is_empty();
+                if let Some(text) = answer.filter(something) {
+                    self.last_answer = Some(text.clone());
+                    self.write(CanvasKind::Answer, text, now_ms);
+                } else if let Some(text) = note.filter(something) {
+                    self.write(CanvasKind::Notice, text, now_ms);
                 }
                 self.last_task_summary = Some(summary);
                 self.agent_cursor = None;
@@ -380,6 +392,10 @@ impl ViewState {
             }
             Event::ProviderTested { provider, model, error, latency_ms } => {
                 self.provider_test = Some(ProviderTestResult { provider, model, error, latency_ms });
+            }
+            Event::SessionForgotten => {
+                (self.canvas, self.last_answer) = (None, None);
+                self.messages.clear();
             }
             // The settings window claims it by itself for now.
             Event::MemoryCleared => self.times_forgotten += 1,
@@ -439,23 +455,17 @@ impl ViewState {
         if mode == BarMode::Asking {
             return None;
         }
-        match self.action_banner() {
-            Some(ActionBanner::OnHold { text, .. }) => return caption(CaptionKind::Hold, &text),
-            Some(ActionBanner::Outcome { text, is_error: true }) => return caption(CaptionKind::Problem, &text),
-            _ => {}
+        if let Some(ActionBanner::OnHold { text, .. }) = self.action_banner() {
+            return caption(CaptionKind::Hold, &text);
         }
-        if let Some(said) = &self.said {
-            return caption(CaptionKind::Said, &said.text);
-        }
-        let request = || self.messages.iter().rev().find(|message| message.speaker == Speaker::User);
-        (mode == BarMode::Working).then(request).flatten().and_then(|m| caption(CaptionKind::Request, &m.text))
+        let heard = self.heard.as_ref().filter(|_| mode == BarMode::Working)?;
+        caption(CaptionKind::Request, &heard.text)
     }
 
-    /// Secondary row shown below the latest reply only when something is on hold
-    /// or finished with an error/cancellation. Never duplicates the running status line.
+    /// Only when something is on hold. Never duplicates the running status line.
     pub fn action_banner(&self) -> Option<ActionBanner> {
         match self.session {
-            SessionState::Executing => None,
+            SessionState::Idle | SessionState::Listening | SessionState::Executing => None,
             SessionState::AwaitingConfirmation => self
                 .current_action
                 .as_ref()
@@ -470,18 +480,6 @@ impl ViewState {
                 };
                 Some(ActionBanner::OnHold { text, show_resume: true })
             }
-            SessionState::Idle | SessionState::Listening => match self.current_action.as_ref()?.outcome.as_ref()? {
-                ActionOutcome::Failed { message } => {
-                    Some(ActionBanner::Outcome { text: strings::outcome_failed(message), is_error: true })
-                }
-                ActionOutcome::Refused { message } => {
-                    Some(ActionBanner::Outcome { text: strings::outcome_refused(message), is_error: true })
-                }
-                ActionOutcome::Cancelled if self.session == SessionState::Idle => {
-                    Some(ActionBanner::Outcome { text: strings::OUTCOME_CANCELLED.to_string(), is_error: false })
-                }
-                ActionOutcome::Done | ActionOutcome::Cancelled => None,
-            },
         }
     }
 
@@ -556,13 +554,25 @@ impl ViewState {
         self.problem = None;
     }
 
-    fn say(&mut self, text: &str, now_ms: u64) {
-        let text = text.trim();
-        self.said = (!text.is_empty()).then(|| Said { at_ms: now_ms, text: text.into() });
+    fn write(&mut self, kind: CanvasKind, text: String, now_ms: u64) {
+        self.canvas_until = kind.lasts_ms(&text).map(|lasts| now_ms + lasts);
+        self.canvas = Some(Canvas { id: now_ms, kind, text });
     }
 
     pub fn show_last_answer(&mut self, now_ms: u64) {
-        self.canvas = self.last_answer.clone().map(|text| Canvas { id: now_ms, kind: CanvasKind::Answer, text });
+        if let Some(text) = self.last_answer.clone() {
+            self.write(CanvasKind::Answer, text, now_ms);
+        }
+    }
+
+    /// Whoever has the pointer on it is still reading.
+    pub fn hover_canvas(&mut self, on: bool, now_ms: u64) {
+        let lasts = self.canvas.as_ref().filter(|_| !on).and_then(|canvas| canvas.kind.lasts_ms(&canvas.text));
+        self.canvas_until = lasts.map(|lasts| now_ms + lasts);
+    }
+
+    pub fn note_typed(&mut self, text: &str) {
+        self.typed = text.into();
     }
 
     /// The canvas goes with the panel, and comes back with it.
@@ -570,17 +580,16 @@ impl ViewState {
         self.canvas.as_ref().filter(|_| self.panel_visible)
     }
 
-    /// `true` if a word has been there long enough and is gone now.
-    pub fn expire_said(&mut self, now_ms: u64) -> bool {
-        self.said.take_if(|said| said.is_over(now_ms)).is_some()
+    /// `true` if something has been there long enough and is gone now.
+    pub fn expire(&mut self, now_ms: u64) -> bool {
+        let read = self.canvas_until.take_if(|until| *until <= now_ms).is_some() && self.canvas.take().is_some();
+        self.heard.take_if(|heard| heard.is_over(now_ms)).is_some() || read
     }
 
     /// Nobody expects something they have closed to go on listening. A task that runs may finish,
     /// but it does so without the microphone, and the session ends with it.
     pub fn panel_hidden(&mut self) -> Vec<Command> {
         self.panel_visible = false;
-        // Whoever puts FreeSky away has read what it said.
-        self.said = None;
         match self.session {
             SessionState::Idle => vec![],
             SessionState::Listening => vec![Command::Deactivate],
@@ -752,16 +761,39 @@ mod tests {
         assert_eq!(caption(&s), None);
         s.apply_event(Event::State { state: SessionState::Executing }, 20);
         assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())), "as it was understood");
-        s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "On".into(), done: false }, 30);
         s.apply_event(Event::Message { id: 2, speaker: Speaker::Agent, text: "On it".into(), done: true }, 40);
-        assert_eq!(caption(&s), Some((CaptionKind::Said, "On it".into())));
-        assert!(!s.expire_said(4000) && s.expire_said(4040));
-        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())));
+        assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())), "the agent does not chat");
 
-        s.apply_event(Event::Problem { message: "No sound".into(), hint: None }, 6000);
+        s.apply_event(Event::Problem { message: "No sound".into(), hint: None }, 60);
         assert_eq!(caption(&s), Some((CaptionKind::Problem, "No sound".into())));
         s.dismiss_problem();
         assert_eq!(caption(&s), Some((CaptionKind::Request, "open it".into())));
+        assert!(!s.expire(4000) && s.expire(4010));
+        assert_eq!(caption(&s), None);
+
+        s.note_typed("close it");
+        s.apply_event(Event::Message { id: 3, speaker: Speaker::User, text: "close it".into(), done: true }, 5000);
+        assert_eq!(caption(&s), None, "whoever has typed it knows it");
+    }
+
+    #[test]
+    fn what_is_written_on_the_desktop_goes_by_itself_once_it_has_been_read() {
+        let mut s = ViewState::new(true, false);
+        s.panel_visible = true;
+        s.write(CanvasKind::Answer, "It is 12.".into(), 0);
+        assert!(!s.expire(31_000));
+        s.hover_canvas(true, 31_000);
+        assert!(!s.expire(500_000), "still being read");
+        s.hover_canvas(false, 500_000);
+        assert!(!s.expire(531_000) && s.expire(532_000));
+        assert_eq!(s.visible_canvas(), None);
+
+        s.write(CanvasKind::Question, "Which one?".into(), 0);
+        s.hover_canvas(false, 10);
+        assert!(!s.expire(10_000_000), "it waits for the answer");
+        s.last_answer = Some("It is 12.".into());
+        s.apply_event(Event::SessionForgotten, 20);
+        assert_eq!((s.visible_canvas(), &s.last_answer), (None, &None));
     }
 
     #[test]
@@ -873,7 +905,8 @@ mod tests {
         s.apply_event(finished(None, Some(" ")), 10);
         assert_eq!((written(&s), s.bar().caption), (None, None));
         s.apply_event(finished(Some("The name is missing."), None), 10);
-        assert_eq!((written(&s), s.bar().caption.unwrap().text), (None, "The name is missing.".into()));
+        assert_eq!(written(&s), Some((CanvasKind::Notice, "The name is missing.".into())));
+        assert_eq!(s.bar().caption, None);
         s.apply_event(finished(None, Some("- One")), 20);
         assert_eq!((written(&s), s.bar().caption), (answer.clone(), None));
 

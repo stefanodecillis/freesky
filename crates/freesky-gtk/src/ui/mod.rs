@@ -9,6 +9,7 @@ pub mod onboarding;
 pub mod overlay;
 pub mod panel;
 pub mod settings;
+pub mod tray;
 
 use freesky_api::Rect;
 use gtk4::{gdk, prelude::*};

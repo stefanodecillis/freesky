@@ -25,6 +25,7 @@ use crate::{
         overlay::OverlayManager,
         panel::{PanelCallbacks, PanelWindow},
         settings::{SettingsCallbacks, SettingsWindow},
+        tray::{Tray, TrayChoice},
     },
 };
 
@@ -38,6 +39,7 @@ struct AppRuntime {
     overlays: Rc<OverlayManager>,
     settings: Rc<SettingsWindow>,
     onboarding: Rc<OnboardingWindow>,
+    tray: Tray,
     started_at: Instant,
     /// Asked to open before the settings had arrived, which decide what to open.
     opening: Cell<bool>,
@@ -51,6 +53,14 @@ struct AppRuntime {
 fn instruct(backend: &dyn Backend, text: String) {
     backend.send(Command::Activate);
     backend.send(Command::Instruct { text });
+}
+
+fn quit(app: &libadwaita::Application, slot: &RefCell<Option<Rc<AppRuntime>>>) {
+    // Drop the hold guard before quitting so GApplication exits cleanly.
+    if let Some(rt) = slot.borrow_mut().take() {
+        rt.backend.send(Command::Deactivate);
+    }
+    app.quit();
 }
 
 impl AppRuntime {
@@ -116,7 +126,9 @@ impl AppRuntime {
         self.panel.render(&snapshot);
         self.indicator.render(&snapshot);
         self.confirmation.render(snapshot.confirmation.as_ref());
-        self.canvas.render(snapshot.visible_canvas(), self.panel.monitor());
+        let working = snapshot.session == SessionState::Executing;
+        self.canvas.render(snapshot.visible_canvas(), self.panel.monitor(), working);
+        self.tray.render(&snapshot);
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);
         self.onboarding.render(&snapshot);
@@ -268,6 +280,7 @@ fn init_runtime(
                     let state = state.clone();
                     Box::new(move |text| {
                         state.borrow_mut().draft_text.clear();
+                        state.borrow_mut().note_typed(&text);
                         if let Some(rt) = slot_submit.borrow().as_ref() {
                             rt.panel.let_go_of_keyboard();
                         }
@@ -324,15 +337,7 @@ fn init_runtime(
                         rt.onboarding.present();
                     }
                 }),
-                on_quit: {
-                    let backend = backend.clone();
-                    Box::new(move || {
-                        backend.send(Command::Deactivate);
-                        // Drop the hold guard before quitting so GApplication exits cleanly.
-                        slot_quit.borrow_mut().take();
-                        app_quit.quit();
-                    })
-                },
+                on_quit: { Box::new(move || quit(&app_quit, &slot_quit)) },
                 on_dismiss_note: {
                     let backend = backend.clone();
                     Box::new(move |id| backend.send(Command::DismissOverlay { id }))
@@ -394,6 +399,7 @@ fn init_runtime(
 
     let canvas = {
         let state = state.clone();
+        let hovered = state.clone();
         let render = render_now.clone();
         CanvasView::new(
             app,
@@ -401,6 +407,10 @@ fn init_runtime(
             move || {
                 state.borrow_mut().canvas = None;
                 render();
+            },
+            {
+                let state = hovered;
+                move |on| state.borrow_mut().hover_canvas(on, started_at.elapsed().as_millis() as u64)
             },
             {
                 let geom = report_geom.clone();
@@ -489,6 +499,7 @@ fn init_runtime(
         )
     };
 
+    let (tray, mut choices) = Tray::start();
     let rt = Rc::new(AppRuntime {
         backend: backend.clone(),
         state,
@@ -499,6 +510,7 @@ fn init_runtime(
         overlays,
         settings,
         onboarding,
+        tray,
         started_at,
         opening: Cell::new(false),
         autostart: Cell::new(None),
@@ -540,6 +552,35 @@ fn init_runtime(
         }
     });
 
+    let rt_weak = Rc::downgrade(&rt);
+    let quit = {
+        let (app, slot) = (app.clone(), runtime_slot);
+        move || quit(&app, &slot)
+    };
+    glib::MainContext::default().spawn_local(async move {
+        while let Some(choice) = choices.next().await {
+            let Some(rt) = rt_weak.upgrade() else { break };
+            match choice {
+                TrayChoice::Toggle => rt.toggle(),
+                TrayChoice::Stop => rt.backend.send(Command::Stop),
+                TrayChoice::ShowAnswer => {
+                    let now_ms = rt.now_ms();
+                    rt.state.borrow_mut().show_last_answer(now_ms);
+                    if !rt.panel.is_visible() {
+                        rt.toggle();
+                    }
+                    rt.render_all();
+                }
+                TrayChoice::Settings => rt.settings.present(),
+                TrayChoice::FirstRun => rt.onboarding.present(),
+                TrayChoice::Quit => {
+                    drop(rt);
+                    return quit();
+                }
+            }
+        }
+    });
+
     // Tick the human-control countdown once per second while paused.
     let rt_tick = Rc::downgrade(&rt);
     glib::timeout_add_local(Duration::from_secs(1), move || {
@@ -549,7 +590,7 @@ fn init_runtime(
         let now_ms = rt.now_ms();
         let changed = {
             let mut state = rt.state.borrow_mut();
-            state.tick_human_control_second() | state.expire_said(now_ms)
+            state.tick_human_control_second() | state.expire(now_ms)
         };
         if changed {
             rt.render_all();

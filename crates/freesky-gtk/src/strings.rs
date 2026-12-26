@@ -71,13 +71,15 @@ pub const A11Y_SEND: &str = "Send instruction";
 pub const A11Y_STOP: &str = "Stop the running task";
 pub const A11Y_RESUME: &str = "Resume the paused task";
 pub const A11Y_MINIMISE: &str = "Minimise panel";
-pub const A11Y_MENU: &str = "Open menu";
 pub const A11Y_CAPTURE_PILL: &str = "Capture status indicator";
 pub const A11Y_CAPTURE_STOP: &str = "Stop capture and active task";
 
 pub const SPEAKER_USER: &str = "You";
 pub const SPEAKER_AGENT: &str = "FreeSky";
 
+pub const MENU_SHOW: &str = "Show FreeSky";
+pub const MENU_HIDE: &str = "Hide FreeSky";
+pub const MENU_STOP: &str = "Stop session";
 pub const MENU_LAST_ANSWER: &str = "Show last answer";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
@@ -92,20 +94,8 @@ pub const CAPTURING_MIC: &str = "Microphone on";
 pub const CAPTURING_BOTH: &str = "Screen and microphone";
 pub const NOT_CAPTURING: &str = "Nothing is recorded";
 
-// Action outcomes
-pub fn outcome_failed(message: &str) -> String {
-    format!("Failed: {message}")
-}
-
-pub fn outcome_refused(message: &str) -> String {
-    format!("Not done. {message}")
-}
-
-pub const OUTCOME_CANCELLED: &str = "Stopped";
-
 // Confirmation card
 pub const CANVAS_TITLE: &str = "FreeSky canvas";
-pub const CANVAS_COPY: &str = "Copy";
 pub const CANVAS_CLOSE: &str = "Close";
 
 pub const CONFIRM_TITLE: &str = "Approval required";
@@ -177,9 +167,9 @@ pub const MODELS_ROLES_DESC: &str = "Choose which model handles screen actions, 
 pub const MODELS_ROLE_AGENT: &str = "Agent model";
 pub const MODELS_ROLE_AGENT_SUB: &str = "Sees the screen and controls the desktop";
 pub const MODELS_ROLE_VOICE: &str = "Voice model (optional)";
-pub const MODELS_ROLE_VOICE_SUB: &str = "Holds a spoken conversation while the agent works";
+pub const MODELS_ROLE_VOICE_SUB: &str = "Speaks with you if replies are spoken, see Voice";
 pub const MODELS_ROLE_TRANSCRIPTION: &str = "Transcription model (optional)";
-pub const MODELS_ROLE_TRANSCRIPTION_SUB: &str = "Converts speech to text when no voice model is set";
+pub const MODELS_ROLE_TRANSCRIPTION_SUB: &str = "Writes down what you say, for the agent";
 pub const MODELS_PROVIDER_LABEL: &str = "Provider";
 pub const MODELS_MODEL_NAME: &str = "Model name";
 pub const MODELS_SUGGESTIONS: &str = "Suggestions";
@@ -254,7 +244,8 @@ pub const VOICE_GROUP: &str = "Voice input and replies";
 pub const VOICE_LISTEN_ON_OPEN: &str = "Listen when bar opens";
 pub const VOICE_LISTEN_ON_OPEN_SUB: &str = "Turn on the microphone immediately when you open FreeSky";
 pub const VOICE_SPEAK_REPLIES: &str = "Speak replies aloud";
-pub const VOICE_SPEAK_REPLIES_SUB: &str = "Read short status updates when a voice model is configured";
+pub const VOICE_SPEAK_REPLIES_SUB: &str = "Off: FreeSky only listens, and what you wanted to know appears on the screen. On: the voice \
+    model tells you answers and asks you questions, and you can answer and approve by voice";
 pub const VOICE_NAME: &str = "Voice name";
 pub const VOICE_NAME_PLACEHOLDER: &str = "Provider default";
 

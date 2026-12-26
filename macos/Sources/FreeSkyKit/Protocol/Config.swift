@@ -148,18 +148,19 @@ public struct Control: Codable, Equatable, Hashable, Sendable {
 
 public struct Voice: Codable, Equatable, Hashable, Sendable {
     public var listenOnOpen: Bool
-    public var speakReplies: Bool
+    /// Answers, questions and requests for approval are spoken, and can be answered by voice.
+    public var repliesAloud: Bool
     public var voice: String?
 
-    public init(listenOnOpen: Bool = false, speakReplies: Bool = true, voice: String? = nil) {
+    public init(listenOnOpen: Bool = false, repliesAloud: Bool = false, voice: String? = nil) {
         self.listenOnOpen = listenOnOpen
-        self.speakReplies = speakReplies
+        self.repliesAloud = repliesAloud
         self.voice = voice
     }
 
     private enum CodingKeys: String, CodingKey {
         case listenOnOpen = "listen_on_open"
-        case speakReplies = "speak_replies"
+        case repliesAloud = "replies_aloud"
         case voice
     }
 
@@ -167,14 +168,14 @@ public struct Voice: Codable, Equatable, Hashable, Sendable {
         let defaults = Voice()
         let container = try decoder.container(keyedBy: CodingKeys.self)
         listenOnOpen = try container.decodeIfPresent(Bool.self, forKey: .listenOnOpen) ?? defaults.listenOnOpen
-        speakReplies = try container.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? defaults.speakReplies
+        repliesAloud = try container.decodeIfPresent(Bool.self, forKey: .repliesAloud) ?? defaults.repliesAloud
         voice = try container.decodeIfPresent(String.self, forKey: .voice)
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(listenOnOpen, forKey: .listenOnOpen)
-        try container.encode(speakReplies, forKey: .speakReplies)
+        try container.encode(repliesAloud, forKey: .repliesAloud)
         try container.encode(voice, forKey: .voice)
     }
 }

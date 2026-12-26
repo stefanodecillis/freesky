@@ -1,7 +1,7 @@
 //! Answers and questions, written large on the desktop itself: no window around it, only a
 //! dark haze that keeps the letters readable on whatever is behind them.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use freesky_api::Rect;
 use gtk4::{cairo, gdk, glib, prelude::*};
@@ -9,12 +9,16 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     state::{Canvas, CanvasKind},
-    strings,
+    strings, style,
     ui::monitor_geometry,
 };
 
 /// The haze needs this much room around the text to fade away.
 const HAZE: i32 = 90;
+/// So much of it still belongs to the text for the pointer: the button to close it is there.
+const REACH: i32 = 30;
+/// The same as in the style sheet.
+const LEAVING: Duration = Duration::from_millis(240);
 /// From a few words to a page. The largest that fits is taken.
 const SIZES: [(&str, f64); 6] = [
     ("canvas-1", 46.0),
@@ -31,10 +35,9 @@ pub struct CanvasView {
     window: gtk4::Window,
     sheet: gtk4::Box,
     layer_shell: bool,
-    on_close: Rc<dyn Fn()>,
     /// Where it stands on its monitor.
     monitor: RefCell<Option<gdk::Monitor>>,
-    shown: RefCell<Option<Canvas>>,
+    shown: Rc<RefCell<Option<Canvas>>>,
 }
 
 impl CanvasView {
@@ -42,6 +45,7 @@ impl CanvasView {
         app: &libadwaita::Application,
         layer_shell: bool,
         on_close: impl Fn() + 'static,
+        on_hover: impl Fn(bool) + 'static,
         on_geometry_changed: impl Fn() + 'static,
     ) -> Rc<Self> {
         let on_close: Rc<dyn Fn()> = Rc::new(on_close);
@@ -69,6 +73,24 @@ impl CanvasView {
         layers.set_child(Some(&haze));
         layers.add_overlay(&sheet);
         layers.set_measure_overlay(&sheet, true);
+        layers.add_css_class("canvas-layers");
+        // Like at the bar: there for whoever reaches for it.
+        let close = gtk4::Button::from_icon_name("window-close-symbolic");
+        close.add_css_class("bar-corner");
+        close.set_halign(gtk4::Align::Start);
+        close.set_valign(gtk4::Align::Start);
+        close.set_margin_start(HAZE - REACH + 2);
+        close.set_margin_top(HAZE - REACH + 2);
+        close.set_tooltip_text(Some(strings::CANVAS_CLOSE));
+        close.update_property(&[gtk4::accessible::Property::Label(strings::CANVAS_CLOSE)]);
+        close.connect_clicked({
+            let on_close = on_close.clone();
+            move |_| on_close()
+        });
+        layers.add_overlay(&close);
+        let pointer = gtk4::EventControllerMotion::new();
+        pointer.connect_contains_pointer_notify(move |pointer| on_hover(pointer.contains_pointer()));
+        layers.add_controller(pointer);
         window.set_child(Some(&layers));
 
         let keys = gtk4::EventControllerKey::new();
@@ -99,8 +121,9 @@ impl CanvasView {
                 surface.connect_layout(move |surface, width, height| {
                     // Beside the text, a click is for what is behind the haze.
                     if window.upgrade().is_some_and(|window| window.is_visible()) {
-                        let inside = |length: i32| (length - 2 * HAZE).max(1);
-                        let text = cairo::RectangleInt::new(HAZE, HAZE, inside(width), inside(height));
+                        let edge = HAZE - REACH;
+                        let inside = |length: i32| (length - 2 * edge).max(1);
+                        let text = cairo::RectangleInt::new(edge, edge, inside(width), inside(height));
                         surface.set_input_region(Some(&cairo::Region::create_rectangle(&text)));
                     }
                     moved();
@@ -109,16 +132,31 @@ impl CanvasView {
             }
         });
         window.connect_unmap(move |_| on_geometry_changed());
-        Rc::new(Self { window, sheet, layer_shell, on_close, monitor: RefCell::default(), shown: RefCell::new(None) })
+        Rc::new(Self { window, sheet, layer_shell, monitor: RefCell::default(), shown: Rc::default() })
     }
 
-    /// `monitor`: where FreeSky's panel is.
-    pub fn render(&self, canvas: Option<&Canvas>, monitor: Option<gdk::Monitor>) {
+    /// `monitor`: where FreeSky's panel is. `working`: the next thing to happen may be a picture of
+    /// the screen for the agent, so nothing may linger.
+    pub fn render(&self, canvas: Option<&Canvas>, monitor: Option<gdk::Monitor>, working: bool) {
+        if canvas.is_none() && working {
+            self.window.set_visible(false);
+        }
         if self.shown.borrow().as_ref() == canvas {
             return;
         }
         *self.shown.borrow_mut() = canvas.cloned();
-        let Some(canvas) = canvas else { return self.window.set_visible(false) };
+        let Some(canvas) = canvas else {
+            self.window.add_css_class("leaving");
+            let (window, shown) = (self.window.clone(), self.shown.clone());
+            let after = if style::animations_enabled() { LEAVING } else { Duration::ZERO };
+            glib::timeout_add_local_once(after, move || {
+                if shown.borrow().is_none() {
+                    window.set_visible(false);
+                }
+            });
+            return;
+        };
+        self.window.remove_css_class("leaving");
         let monitor = monitor.or_else(|| gdk::Display::default()?.monitors().item(0)?.downcast().ok());
         let screen = monitor.as_ref().map_or(Rect::new(0.0, 0.0, 1280.0, 800.0), monitor_geometry);
         *self.monitor.borrow_mut() = monitor.clone();
@@ -140,11 +178,10 @@ impl CanvasView {
             .child(&text)
             .build();
         self.sheet.append(&scroller);
-        self.sheet.append(&self.actions(is_answer, &canvas.text));
 
         // Lines of more than some fifty letters are hard to follow.
         let width = if is_answer { (screen.w * 0.56).min(1100.0) } else { (screen.w * 0.6).min(1000.0) };
-        let room = screen.h * if is_answer { 0.74 } else { 0.4 };
+        let room = screen.h * if is_answer { 0.8 } else { 0.4 };
         let mut wide = width;
         let mut size = SIZES[SIZES.len() - 1].0;
         for (name, letters) in SIZES {
@@ -171,23 +208,6 @@ impl CanvasView {
         // Without this it keeps the size of what was there before.
         self.window.set_default_size(-1, -1);
         self.window.present();
-    }
-
-    fn actions(&self, with_copy: bool, text: &str) -> gtk4::Box {
-        let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-        actions.add_css_class("canvas-actions");
-        actions.set_halign(if with_copy { gtk4::Align::Start } else { gtk4::Align::Center });
-        if with_copy {
-            let copy = gtk4::Button::with_label(strings::CANVAS_COPY);
-            let text = text.to_string();
-            copy.connect_clicked(move |button| button.clipboard().set_text(&text));
-            actions.append(&copy);
-        }
-        let close = gtk4::Button::with_label(strings::CANVAS_CLOSE);
-        let on_close = self.on_close.clone();
-        close.connect_clicked(move |_| on_close());
-        actions.append(&close);
-        actions
     }
 
     pub fn desktop_rect(&self) -> Option<Rect> {

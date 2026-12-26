@@ -16,8 +16,6 @@ public struct BarState: Equatable, Sendable {
     public struct Caption: Equatable, Sendable {
         public enum Kind: Sendable {
             case problem
-            /// What the agent says, or what it could not do.
-            case said
             /// What the owner has asked for, as it was understood.
             case request
             case hold
@@ -87,13 +85,7 @@ extension AppViewModel {
             }
             return .init(kind: .hold, text: reason, detail: held)
         }
-        if let refusedNotice {
-            return .init(kind: .problem, text: refusedNotice)
-        }
-        if let said {
-            return .init(kind: .said, text: said)
-        }
-        guard mode == .working, let request = messages.last(where: { $0.speaker == .user })?.text else { return nil }
-        return .init(kind: .request, text: request)
+        guard mode == .working, let heard else { return nil }
+        return .init(kind: .request, text: heard)
     }
 }

@@ -162,8 +162,8 @@ pub enum Event {
         /// differently. That something is done they see for themselves, so it is not said.
         #[serde(default)]
         note: Option<String>,
-        /// What the user wanted to know, for them to read at their leisure: shown large, and
-        /// kept until they close it. `None` if there was nothing to tell.
+        /// What the user wanted to know: shown large, for long enough to read it. `None` if there
+        /// was nothing to tell.
         #[serde(default)]
         answer: Option<String>,
         usage: Usage,
@@ -188,6 +188,8 @@ pub enum Event {
         error: Option<String>,
         latency_ms: u32,
     },
+    /// The session was closed some time ago, and what was said and answered in it is gone.
+    SessionForgotten,
     /// The notes really are gone, after [`Command::ResetMemory`].
     MemoryCleared,
     /// `hint` says what the user can do about it.

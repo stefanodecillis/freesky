@@ -292,6 +292,8 @@ public enum Event: Equatable, Hashable, Sendable {
     case configChanged(config: Config)
     case keyStatus(provider: String, present: Bool)
     case providerTested(provider: String, model: String, error: String?, latencyMs: UInt32)
+    /// The session was closed some time ago, and what was said and answered in it is gone.
+    case sessionForgotten
     case memoryCleared
     case problem(message: String, hint: String?)
 }
@@ -402,6 +404,8 @@ extension Event: Codable {
                 error: try container.decodeIfPresent(String.self, forKey: .error),
                 latencyMs: try container.decode(UInt32.self, forKey: .latencyMs)
             )
+        case "session_forgotten":
+            self = .sessionForgotten
         case "memory_cleared":
             self = .memoryCleared
         case "problem":
@@ -489,6 +493,8 @@ extension Event: Codable {
             try container.encode(model, forKey: .model)
             try container.encode(error, forKey: .error)
             try container.encode(latencyMs, forKey: .latencyMs)
+        case .sessionForgotten:
+            try container.encode("session_forgotten", forKey: .type)
         case .memoryCleared:
             try container.encode("memory_cleared", forKey: .type)
         case .problem(let message, let hint):

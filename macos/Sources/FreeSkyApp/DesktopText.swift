@@ -1,12 +1,15 @@
 import Foundation
 
-/// An answer or a question, written large on the desktop until the owner closes it or goes on.
+/// An answer or a question, written large on the desktop until it has been read, the owner closes it,
+/// or goes on.
 public struct DesktopText: Equatable, Sendable {
     public enum Kind: Sendable {
         /// What the owner wanted to know.
         case answer
         /// What the agent wants to know.
         case question
+        /// What the owner would not expect and cannot see.
+        case notice
     }
 
     public let kind: Kind
@@ -15,6 +18,16 @@ public struct DesktopText: Equatable, Sendable {
     public init(kind: Kind, text: String) {
         self.kind = kind
         self.text = text
+    }
+
+    /// Long enough to notice and read it, in seconds. A question waits for its answer.
+    public var lasts: TimeInterval? {
+        let reading = 0.5 * Double(text.split(whereSeparator: \.isWhitespace).count)
+        return switch kind {
+        case .answer: min(180, 30 + reading)
+        case .notice: 10 + reading
+        case .question: nil
+        }
     }
 
     enum Block: Equatable {

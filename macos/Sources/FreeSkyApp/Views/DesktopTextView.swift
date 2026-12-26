@@ -4,6 +4,8 @@ import SwiftUI
 public struct DesktopTextView: View {
     /// The room the haze needs around the text to fade away.
     public static let haze: CGFloat = 90
+    /// So much of it still belongs to the text for the pointer: the button to close it is there.
+    private static let reach: CGFloat = 30
     /// From a few words to a page. The largest that fits is taken.
     public static let sizes: [CGFloat] = [46, 39, 33, 28, 24, 21]
 
@@ -14,31 +16,32 @@ public struct DesktopTextView: View {
     let size: CGFloat
     /// Set if the text is longer than the screen even in the smallest letters. Then it scrolls.
     let scrollHeight: CGFloat?
-    let onCopy: () -> Void
+    let onHover: (Bool) -> Void
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
     @State private var isWritten = false
+    @State private var isHovered = false
 
     public init(
         content: DesktopText,
         size: CGFloat,
         scrollHeight: CGFloat? = nil,
-        onCopy: @escaping () -> Void = {},
+        onHover: @escaping (Bool) -> Void = { _ in },
         onClose: @escaping () -> Void = {}
     ) {
         self.content = content
         self.size = size
         self.scrollHeight = scrollHeight
-        self.onCopy = onCopy
+        self.onHover = onHover
         self.onClose = onClose
     }
 
     private var isAnswer: Bool { content.kind == .answer }
 
     public var body: some View {
-        VStack(alignment: isAnswer ? .leading : .center, spacing: 14) {
+        Group {
             if let scrollHeight {
                 ScrollView {
                     lines
@@ -50,14 +53,16 @@ public struct DesktopTextView: View {
             } else {
                 lines
             }
-            HStack(spacing: 10) {
-                if isAnswer {
-                    button(Strings.DesktopText.copy, action: onCopy)
-                }
-                button(Strings.DesktopText.close, action: onClose)
-            }
         }
-        .padding(Self.haze)
+        .padding(Self.reach)
+        .overlay(alignment: .topLeading) {
+            CornerButton(label: Strings.DesktopText.close, isShown: isHovered, action: onClose).offset(x: 2, y: 2)
+        }
+        .onPointer { isInside in
+            isHovered = isInside
+            onHover(isInside)
+        }
+        .padding(Self.haze - Self.reach)
         .background(Haze(fade: Self.haze))
         .onAppear { isWritten = true }
     }
@@ -123,21 +128,6 @@ public struct DesktopTextView: View {
     static func styled(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-    }
-
-    private func button(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(Color.white.opacity(0.12)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
     }
 }
 

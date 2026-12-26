@@ -35,20 +35,28 @@ public final class DesktopTextController {
     }
 
     public func sync() {
+        // Nothing may linger: the next thing to happen may be a picture of the screen for the agent.
+        if viewModel.visibleDesktopText == nil, viewModel.sessionState == .executing { hide() }
         guard viewModel.visibleDesktopText != shown else { return }
         shown = viewModel.visibleDesktopText
+        let fades = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard let content = shown else {
-            // At once: the next thing to happen may be a picture of the screen for the agent.
-            panel?.orderOut(nil)
-            tracker.publishCurrentFrames()
+            guard fades, let panel, panel.isVisible else { return hide() }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.24
+                panel.animator().alphaValue = 0
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    if let self, self.shown == nil { self.hide() }
+                }
+            }
             return
         }
 
         let panel = self.panel ?? makePanel()
         let visible = (screen() ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-        let (view, size) = Self.fitted(content, in: visible.size) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(content.text, forType: .string)
+        let (view, size) = Self.fitted(content, in: visible.size) { [weak self] isInside in
+            self?.viewModel.hoverDesktopText(isInside)
         } onClose: { [weak self] in
             self?.viewModel.dismissDesktopText()
         }
@@ -56,7 +64,6 @@ public final class DesktopTextController {
         panel.setFrame(
             Self.frame(size, for: content.kind, in: visible, besides: viewModel.panelCorner), display: true
         )
-        let fades = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.alphaValue = fades ? 0 : 1
         panel.orderFrontRegardless()
         if fades {
@@ -65,6 +72,12 @@ public final class DesktopTextController {
                 panel.animator().alphaValue = 1
             }
         }
+        tracker.publishCurrentFrames()
+    }
+
+    private func hide() {
+        guard let panel, panel.isVisible else { return }
+        panel.orderOut(nil)
         tracker.publishCurrentFrames()
     }
 
@@ -80,7 +93,7 @@ public final class DesktopTextController {
     static func fitted(
         _ content: DesktopText,
         in screen: NSSize,
-        onCopy: @escaping () -> Void = {},
+        onHover: @escaping (Bool) -> Void = { _ in },
         onClose: @escaping () -> Void = {}
     ) -> (DesktopTextView, NSSize) {
         let isAnswer = content.kind == .answer
@@ -94,7 +107,7 @@ public final class DesktopTextController {
             return NSSize(width: ceil(size.width), height: ceil(size.height))
         }
         for size in DesktopTextView.sizes {
-            let view = DesktopTextView(content: content, size: size, onCopy: onCopy, onClose: onClose)
+            let view = DesktopTextView(content: content, size: size, onHover: onHover, onClose: onClose)
             let whole = needed(view)
             if whole.height - outside <= room {
                 return (view, whole)
@@ -103,8 +116,8 @@ public final class DesktopTextController {
         let view = DesktopTextView(
             content: content,
             size: DesktopTextView.sizes[DesktopTextView.sizes.count - 1],
-            scrollHeight: room - 60,
-            onCopy: onCopy,
+            scrollHeight: room,
+            onHover: onHover,
             onClose: onClose
         )
         return (view, needed(view))

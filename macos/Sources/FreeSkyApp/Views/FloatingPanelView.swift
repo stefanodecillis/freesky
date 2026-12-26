@@ -17,7 +17,7 @@ struct FloatingPanelView: View {
     static let pillWidth: CGFloat = 300
     static let pillHeight: CGFloat = 40
     private static let buttonSize: CGFloat = 28
-    /// Around the pill, for its glow and for the small buttons at its corners.
+    /// Around the pill, for its glow and for the small button at its corner.
     static let margin: CGFloat = 14
     static let width = pillWidth + 2 * margin
 
@@ -30,7 +30,6 @@ struct FloatingPanelView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
     @State private var isHovered = false
-    @State private var menuAnchor = MenuAnchor()
 
     init(
         viewModel: AppViewModel,
@@ -53,8 +52,10 @@ struct FloatingPanelView: View {
         let isOpen = presentation.isOpen
         VStack(spacing: 7) {
             pill(bar)
-                .overlay(alignment: .topLeading) { closeButton.offset(x: -7, y: -7) }
-                .overlay(alignment: .topTrailing) { menuButton.offset(x: 7, y: -7) }
+                .overlay(alignment: .topLeading) {
+                    CornerButton(label: Strings.Panel.minimise, isShown: isHovered && isOpen) { viewModel.minimisePanel() }
+                        .offset(x: -7, y: -7)
+                }
                 .opacity(isOpen ? 1 : 0)
             if let caption = bar.caption, isOpen {
                 captionLabel(caption)
@@ -65,8 +66,8 @@ struct FloatingPanelView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(Self.margin)
         .frame(width: Self.width, alignment: .top)
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onPointer { isHovered = $0 }
+        .onChange(of: isOpen) { if !isOpen { isHovered = false } }
         .animation(motion(.easeOut(duration: 0.18)), value: bar.caption)
         .environment(\.colorScheme, .dark)
         // The window may be higher than this for a moment. The pill stays at the top of it.
@@ -187,39 +188,6 @@ struct FloatingPanelView: View {
         .accessibilityLabel(label)
     }
 
-    // MARK: - Corners
-
-    private var showsCorners: Bool {
-        presentation.isOpen && (isHovered || (activeState == .key && !viewModel.isTaskRunning))
-    }
-
-    private var closeButton: some View {
-        Button { viewModel.minimisePanel() } label: { cornerLabel("xmark") }
-            .buttonStyle(.plain)
-            .help(Strings.Panel.minimise)
-            .accessibilityLabel(Strings.Panel.minimise)
-            .cornerVisibility(showsCorners, motion(.easeOut(duration: 0.16)))
-    }
-
-    private var menuButton: some View {
-        Button { menuAnchor.open(PanelMenu.make(for: viewModel)) } label: { cornerLabel("ellipsis") }
-            .buttonStyle(.plain)
-            .background { if !isStaticPreviewRender { MenuAnchorView(anchor: menuAnchor) } }
-            .help(Strings.Panel.menu)
-            .accessibilityLabel(Strings.Panel.menu)
-            .cornerVisibility(showsCorners, motion(.easeOut(duration: 0.16)))
-    }
-
-    private func cornerLabel(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 8.5, weight: .bold))
-            .foregroundStyle(Color.white)
-            .frame(width: 19, height: 19)
-            .background(Circle().fill(Color(white: 0.27)))
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
-            .contentShape(Circle())
-    }
-
     // MARK: - Label
 
     private func captionLabel(_ caption: BarState.Caption) -> some View {
@@ -263,13 +231,5 @@ struct FloatingPanelView: View {
         .frame(maxWidth: Self.pillWidth - 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bar-caption")
-    }
-}
-
-private extension View {
-    /// Out of sight, but still there for VoiceOver. They come when the bar is there, not on its way.
-    func cornerVisibility(_ isShown: Bool, _ animation: Animation?) -> some View {
-        opacity(isShown ? 1 : 0).allowsHitTesting(isShown)
-            .animation(animation?.delay(isShown ? 0.14 : 0), value: isShown)
     }
 }

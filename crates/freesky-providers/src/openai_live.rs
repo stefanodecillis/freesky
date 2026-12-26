@@ -155,13 +155,12 @@ async fn open_and_configure_ws(
         }
     }
 
-    // Try session.update with transcription; fall back gracefully if the server rejects the transcription model.
+    // A server that does not know a setting still gets to talk, without it.
+    let mut transcription = TRANSCRIPTION_MODELS.iter().copied();
+    let mut listening = Listening { transcription: transcription.next().flatten(), noise_reduction: true };
     let mut configured = false;
-    for (attempt, &transcribe_model) in TRANSCRIPTION_MODELS.iter().enumerate() {
-        let update = build_session_update(setup, transcribe_model);
-        send_json(&mut ws, &update, model, key).await?;
-
-        let mut retry_transcription = false;
+    while !configured {
+        send_json(&mut ws, &build_session_update(setup, listening), model, key).await?;
         loop {
             let frame = recv_json(&mut ws, model, key, cancel).await?;
             match frame.get("type").and_then(Value::as_str) {
@@ -173,23 +172,21 @@ async fn open_and_configure_ws(
                     let msg = frame.pointer("/error/message").and_then(Value::as_str).unwrap_or("");
                     let param = frame.pointer("/error/param").and_then(Value::as_str).unwrap_or("");
                     let lower = format!("{param} {msg}").to_ascii_lowercase();
-                    if attempt + 1 < TRANSCRIPTION_MODELS.len() && lower.contains("transcription") {
-                        tracing::debug!(attempt, "retrying Realtime session.update with fallback transcription config");
-                        retry_transcription = true;
-                        break;
+                    if listening.noise_reduction && lower.contains("noise_reduction") {
+                        listening.noise_reduction = false;
+                    } else if lower.contains("transcription")
+                        && let Some(next) = transcription.next()
+                    {
+                        listening.transcription = next;
+                    } else {
+                        return Err(parse_realtime_error(&frame, model, key));
                     }
-                    return Err(parse_realtime_error(&frame, model, key));
+                    tracing::debug!(?listening, "retrying Realtime session.update");
+                    break;
                 }
                 _ => {}
             }
         }
-        if configured || !retry_transcription {
-            break;
-        }
-    }
-
-    if !configured {
-        return Err(ModelError::Protocol("Realtime server did not confirm session.update".into()));
     }
 
     // Carry over a brief text summary when reconnecting across the 60-minute session limit.
@@ -210,15 +207,29 @@ async fn open_and_configure_ws(
     Ok(ws)
 }
 
-fn build_session_update(setup: &LiveSetup, transcription_model: Option<&str>) -> Value {
+/// How the server is to deal with the microphone.
+#[derive(Debug, Clone, Copy)]
+struct Listening {
+    transcription: Option<&'static str>,
+    noise_reduction: bool,
+}
+
+fn build_session_update(setup: &LiveSetup, listening: Listening) -> Value {
     let modalities = if setup.speak { json!(["audio"]) } else { json!(["text"]) };
 
     let mut input_audio = serde_json::Map::new();
     input_audio.insert("format".into(), json!({ "type": "audio/pcm", "rate": SAMPLE_RATE }));
     // People stop to think while they say what they want done. A whole sentence still ends at once.
-    input_audio.insert("turn_detection".into(), json!({ "type": "semantic_vad", "eagerness": "low" }));
-    if let Some(tm) = transcription_model {
-        input_audio.insert("transcription".into(), json!({ "model": tm }));
+    let mut turns = json!({ "type": "semantic_vad", "eagerness": "low" });
+    if let Some(model) = listening.transcription {
+        input_audio.insert("transcription".into(), json!({ "model": model }));
+        // Left to itself, the server has the model reply to every noise. We ask for a reply once
+        // there are words.
+        turns["create_response"] = json!(false);
+    }
+    input_audio.insert("turn_detection".into(), turns);
+    if listening.noise_reduction {
+        input_audio.insert("noise_reduction".into(), json!({ "type": "far_field" }));
     }
 
     let mut output_audio = serde_json::Map::new();
@@ -585,8 +596,13 @@ impl SessionRunner {
                 if let Some(transcript) = val.get("transcript").and_then(Value::as_str) {
                     self.record_turn(true, transcript);
                     self.emit(LiveEvent::UserTranscript { text: transcript.to_string(), done: true }).await;
+                    if transcript.chars().any(char::is_alphanumeric) {
+                        self.request_response(ws).await?;
+                    }
                 }
             }
+            // The model hears the sound itself, and may understand it.
+            "conversation.item.input_audio_transcription.failed" => self.request_response(ws).await?,
             "response.created" => {
                 self.response_active = true;
                 self.cancel_sent = false;

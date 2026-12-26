@@ -15,8 +15,9 @@ pub struct Config {
     pub safety: Safety,
     /// The model that sees the screen and acts.
     pub agent: ModelRef,
-    /// The model that talks. Without one, speech is transcribed for the agent.
+    /// The model that talks, if replies are spoken.
     pub live: Option<ModelRef>,
+    /// Writes down what the user says to the agent. Without one, the live model listens silently.
     pub transcriber: Option<ModelRef>,
     pub providers: Vec<Provider>,
 }
@@ -103,19 +104,15 @@ impl Default for Control {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Voice {
     /// Listen as soon as the panel opens.
     pub listen_on_open: bool,
-    pub speak_replies: bool,
+    /// Answers, questions and requests for approval are spoken by the live model, and the user can
+    /// answer them by voice. Otherwise FreeSky only listens.
+    pub replies_aloud: bool,
     pub voice: Option<String>,
-}
-
-impl Default for Voice {
-    fn default() -> Self {
-        Self { listen_on_open: false, speak_replies: true, voice: None }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

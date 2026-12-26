@@ -104,6 +104,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .configChanged(config: Config()),
             .keyStatus(provider: "openai", present: true),
             .providerTested(provider: "openai", model: "gpt-6.1-terra", error: nil, latencyMs: 118),
+            .sessionForgotten,
             .memoryCleared,
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]

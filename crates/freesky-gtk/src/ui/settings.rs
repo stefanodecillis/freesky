@@ -75,7 +75,7 @@ pub struct SettingsWindow {
 
     // Voice page
     listen_on_open_row: libadwaita::SwitchRow,
-    speak_replies_row: libadwaita::SwitchRow,
+    replies_aloud_row: libadwaita::SwitchRow,
     voice_name_row: libadwaita::EntryRow,
 
     // Privacy page
@@ -131,7 +131,7 @@ impl SettingsWindow {
             build_models_page(&config, &syncing, &callbacks);
         let (control_page, action_speed_row, model_speed_row, keep_focus_row, resume_after_row, max_turns_row) =
             build_control_page(&config, &syncing, &callbacks);
-        let (voice_page, listen_on_open_row, speak_replies_row, voice_name_row) =
+        let (voice_page, listen_on_open_row, replies_aloud_row, voice_name_row) =
             build_voice_page(&config, &syncing, &callbacks);
         let (privacy_page, excluded_group, remember_row, memory_status_label) =
             build_privacy_page(&config, &syncing, &callbacks);
@@ -280,7 +280,7 @@ impl SettingsWindow {
             resume_after_row,
             max_turns_row,
             listen_on_open_row,
-            speak_replies_row,
+            replies_aloud_row,
             voice_name_row,
             excluded_group,
             excluded_rows: RefCell::new(Vec::new()),
@@ -359,7 +359,7 @@ impl SettingsWindow {
 
         // Voice
         self.listen_on_open_row.set_active(state.config.voice.listen_on_open);
-        self.speak_replies_row.set_active(state.config.voice.speak_replies);
+        self.replies_aloud_row.set_active(state.config.voice.replies_aloud);
         let voice_str = state.config.voice.voice.as_deref().unwrap_or("");
         if self.voice_name_row.text().as_str() != voice_str {
             self.voice_name_row.set_text(voice_str);
@@ -1131,7 +1131,7 @@ fn build_voice_page(
     }
     group.add(&listen_on_open_row);
 
-    let speak_replies_row = libadwaita::SwitchRow::builder()
+    let replies_aloud_row = libadwaita::SwitchRow::builder()
         .title(strings::VOICE_SPEAK_REPLIES)
         .subtitle(strings::VOICE_SPEAK_REPLIES_SUB)
         .build();
@@ -1139,16 +1139,16 @@ fn build_voice_page(
         let cfg_ref = config.clone();
         let sync = syncing.clone();
         let cb = callbacks.clone();
-        speak_replies_row.connect_active_notify(move |row| {
+        replies_aloud_row.connect_active_notify(move |row| {
             if *sync.borrow() {
                 return;
             }
             let mut next = cfg_ref.borrow().clone();
-            next.voice.speak_replies = row.is_active();
+            next.voice.replies_aloud = row.is_active();
             (cb.on_config_changed)(next);
         });
     }
-    group.add(&speak_replies_row);
+    group.add(&replies_aloud_row);
 
     let voice_name_row = libadwaita::EntryRow::builder().title(strings::VOICE_NAME).build();
     {
@@ -1168,7 +1168,7 @@ fn build_voice_page(
     group.add(&voice_name_row);
 
     page.add(&group);
-    (page, listen_on_open_row, speak_replies_row, voice_name_row)
+    (page, listen_on_open_row, replies_aloud_row, voice_name_row)
 }
 
 fn build_privacy_page(

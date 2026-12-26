@@ -287,12 +287,12 @@ final class ScreenshotRenderTests: XCTestCase {
                 onboarded: true
             ),
             control: Control(actionSpeed: .balanced, modelSpeed: .default, keepFocus: false, resumeAfterSecs: 3, maxTurns: 100),
-            voice: Voice(listenOnOpen: false, speakReplies: true, voice: "alloy"),
+            voice: Voice(listenOnOpen: false, repliesAloud: false, voice: "alloy"),
             privacy: Privacy(),
             safety: Safety(),
             agent: ModelRef(provider: "anthropic", model: "claude-sonnet-5-6"),
             live: ModelRef(provider: "openai", model: "gpt-realtime-2.1"),
-            transcriber: nil,
+            transcriber: ModelRef(provider: "openai", model: "gpt-4o-mini-transcribe"),
             providers: [
                 Provider(id: "anthropic", style: .anthropic, baseUrl: "https://api.anthropic.com/v1"),
                 Provider(id: "openai", style: .openai, baseUrl: "https://api.openai.com/v1"),

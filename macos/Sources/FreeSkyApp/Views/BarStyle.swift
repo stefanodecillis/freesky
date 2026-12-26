@@ -22,6 +22,92 @@ enum BarStyle {
     }
 }
 
+/// The small cross at the corner of what FreeSky shows, for whoever reaches for it.
+struct CornerButton: View {
+    let label: String
+    let isShown: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(Color.white)
+                .frame(width: 19, height: 19)
+                .background(Circle().fill(Color(white: 0.27)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        // Out of sight, but still there for VoiceOver.
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(isShown)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isShown)
+    }
+}
+
+extension View {
+    /// Whether the pointer is over it. SwiftUI's `onHover` depends on the application being active,
+    /// and FreeSky's windows lie over another application most of the time.
+    func onPointer(_ report: @escaping (Bool) -> Void) -> some View {
+        modifier(OnPointer(report: report))
+    }
+}
+
+private struct OnPointer: ViewModifier {
+    let report: (Bool) -> Void
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+
+    func body(content: Content) -> some View {
+        content.background { if !isStaticPreviewRender { PointerArea(report: report) } }
+    }
+}
+
+struct PointerArea: NSViewRepresentable {
+    let report: (Bool) -> Void
+
+    func makeNSView(context: Context) -> Area {
+        Area()
+    }
+
+    func updateNSView(_ view: Area, context: Context) {
+        view.report = report
+    }
+
+    final class Area: NSView {
+        var report: (Bool) -> Void = { _ in }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .inVisibleRect]
+            addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self))
+            // The window may have come to a pointer that rests.
+            guard let window, window.isVisible else { return }
+            let isInside = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+            // Not in the middle of the layout that has brought us here.
+            DispatchQueue.main.async { [weak self] in self?.report(isInside) }
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            report(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            report(false)
+        }
+
+        /// Clicks are for what lies above.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+    }
+}
+
 extension AnyTransition {
     /// The old is gone before the new comes, so that the two are never read through each other.
     static func swap(from offset: CGFloat = 0, isAnimated: Bool) -> AnyTransition {

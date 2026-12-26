@@ -114,6 +114,8 @@ pub(crate) struct Run {
     pub grant: Mutex<Option<(String, Risk, Instant)>>,
     /// The model wanted to finish early and was told to go on. It has not acted since.
     pub sent_on: AtomicBool,
+    /// The model ended with mere text, and was told that nobody reads it.
+    pub told_unread: AtomicBool,
     /// The user knows that the provider is taking its time.
     pub told_waiting: AtomicBool,
 }
@@ -258,6 +260,14 @@ impl Run {
             }
             if self.cancel.is_cancelled() {
                 return End::Cancelled;
+            }
+            // Whether it is an answer or only "done" is for the model to say, so it gets to use `finish`.
+            if reply.error.is_none() && answered && waiting && !self.told_unread.swap(true, Ordering::Relaxed) {
+                history.tell(
+                    "[The user does not see what you write beside your calls. If the task has ended, call finish: what they \
+                     wanted to know goes into answer. Otherwise go on.]",
+                );
+                continue;
             }
             let error = match reply.error {
                 None if answered && waiting => {

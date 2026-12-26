@@ -30,7 +30,6 @@ public enum Strings {
         public static let pause = "Pause"
         public static let minimise = "Minimise"
         public static let send = "Send"
-        public static let menu = "Menu"
         public static let microphoneOn = "Turn microphone off"
         public static let microphoneOff = "Turn microphone on"
         public static let showLastAnswer = "Show Last Answer"
@@ -51,7 +50,6 @@ public enum Strings {
 
     public enum DesktopText {
         public static let windowTitle = "FreeSky canvas"
-        public static let copy = "Copy"
         public static let close = "Close"
     }
 
@@ -114,9 +112,9 @@ public enum Strings {
             public static let agentRole = "Agent"
             public static let agentRoleHint = "Looks at the screen and performs actions."
             public static let voiceRole = "Voice (live)"
-            public static let voiceRoleHint = "Optional real-time speech conversation model."
+            public static let voiceRoleHint = "Optional. Speaks with you if replies are spoken, see Voice."
             public static let transcriptionRole = "Transcription"
-            public static let transcriptionRoleHint = "Writes down what you say when there is no voice model, or when its limit is used up."
+            public static let transcriptionRoleHint = "Writes down what you say, for the agent."
             public static let noneOption = "None"
             public static let providerLabel = "Provider"
             public static let modelLabel = "Model"
@@ -192,8 +190,8 @@ public enum Strings {
         public enum Voice {
             public static let listenOnOpen = "Start listening when the panel opens"
             public static let listenOnOpenHint = "Turns the microphone on automatically each time you open FreeSky."
-            public static let speakReplies = "Speak replies aloud"
-            public static let speakRepliesHint = "Plays spoken responses when a live voice model is configured."
+            public static let repliesAloud = "Speak replies aloud"
+            public static let repliesAloudHint = "Off: FreeSky only listens, and what you wanted to know appears on the screen. On: the voice model tells you answers and asks you questions, and you can answer and approve by voice."
             public static let voiceName = "Voice name"
             public static let voicePlaceholder = "Provider default"
             public static let microphonePermission = "Microphone access"

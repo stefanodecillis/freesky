@@ -14,7 +14,7 @@ use crate::{
 };
 
 const WIDTH: i32 = 300;
-/// Around the pill, for its glow and for the small buttons at its corners.
+/// Around the pill, for its glow and for the small button at its corner.
 const MARGIN: i32 = 14;
 /// Where the pill ends in its usual height, counted from the top of the screen.
 pub const BAR_BOTTOM: i32 = MARGIN + 40;
@@ -89,7 +89,7 @@ pub struct PanelWindow {
     layer_shell: bool,
     /// Hidden means closed for everybody else, even while the pill still fades.
     open: Rc<Cell<bool>>,
-    /// The pill with its corners. The class `closed` moves both.
+    /// The pill with its corner. The class `closed` moves both.
     top: gtk4::Overlay,
     pill: gtk4::Box,
     live_dot: gtk4::Box,
@@ -100,7 +100,7 @@ pub struct PanelWindow {
     main: gtk4::Button,
     icons: gtk4::Stack,
     action: Rc<Cell<Main>>,
-    corners: [gtk4::Widget; 2],
+    corner: gtk4::Button,
     caption: gtk4::Revealer,
     caption_box: gtk4::Box,
     caption_text: gtk4::Label,
@@ -224,23 +224,19 @@ impl PanelWindow {
         });
         pill.append(&main);
 
-        // Two small buttons at the corners, for whoever reaches for the bar.
-        let corner = |button: &gtk4::Widget, side: gtk4::Align, label: &str| {
-            button.add_css_class("bar-corner");
-            button.set_halign(side);
-            button.set_valign(gtk4::Align::Start);
-            button.set_tooltip_text(Some(label));
-            button.update_property(&[gtk4::accessible::Property::Label(label)]);
-        };
+        // For whoever reaches for the bar.
         let close = gtk4::Button::from_icon_name("window-close-symbolic");
-        corner(close.upcast_ref(), gtk4::Align::Start, strings::A11Y_MINIMISE);
+        close.add_css_class("bar-corner");
+        close.set_halign(gtk4::Align::Start);
+        close.set_valign(gtk4::Align::Start);
+        close.set_tooltip_text(Some(strings::A11Y_MINIMISE));
+        close.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_MINIMISE)]);
         close.connect_clicked({
             let cb = callbacks.clone();
             move |_| (cb.on_minimise)()
         });
+        // The options are in the tray. Not every desktop has one, so a right click offers them too.
         let entries = gio::Menu::new();
-        let menu = gtk4::MenuButton::builder().icon_name("view-more-symbolic").menu_model(&entries).build();
-        corner(menu.upcast_ref(), gtk4::Align::End, strings::A11Y_MENU);
         let entry = |name: &str, label: &str, run: fn(&PanelCallbacks)| {
             let action = gio::SimpleAction::new(name, None);
             let cb = callbacks.clone();
@@ -254,6 +250,7 @@ impl PanelWindow {
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
+        text_view.set_extra_menu(Some(&entries));
 
         let handle = gtk4::WindowHandle::new();
         handle.set_child(Some(&pill));
@@ -265,7 +262,6 @@ impl PanelWindow {
         top.add_css_class("bar-top");
         top.add_css_class("closed");
         top.add_overlay(&close);
-        top.add_overlay(&menu);
 
         let caption_text = label("bar-caption-text");
         let caption_detail = label("bar-caption-detail");
@@ -336,7 +332,7 @@ impl PanelWindow {
             main,
             icons,
             action,
-            corners: [close.upcast(), menu.upcast()],
+            corner: close,
             caption,
             caption_box,
             caption_text,
@@ -440,10 +436,9 @@ impl PanelWindow {
 
     /// What there is to click, in the coordinates of the window.
     fn parts(&self) -> Vec<Rect> {
-        let widgets: [&gtk4::Widget; 6] = [
+        let widgets: [&gtk4::Widget; 5] = [
             self.pill.upcast_ref(),
-            &self.corners[0],
-            &self.corners[1],
+            self.corner.upcast_ref(),
             self.caption_box.upcast_ref(),
             self.gnome_notice.upcast_ref(),
             self.gnome_notes.upcast_ref(),

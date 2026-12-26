@@ -104,23 +104,46 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(caption(), ["-", ""])
         vm.apply(.state(state: .executing))
         XCTAssertEqual(caption(), ["request", "open it"], "As it was understood")
-        vm.apply(.message(id: 2, speaker: .agent, text: "On", done: false))
         vm.apply(.message(id: 2, speaker: .agent, text: "On it", done: true))
-        XCTAssertEqual(caption(), ["said", "On it"])
+        XCTAssertEqual(caption(), ["request", "open it"], "The agent does not chat")
         vm.apply(.problem(message: "No sound", hint: "Look at the cable."))
         XCTAssertEqual(caption(), ["problem", "No sound"])
         vm.dismissProblem()
-        XCTAssertEqual(caption(), ["said", "On it"])
+        XCTAssertEqual(caption(), ["request", "open it"])
 
-        // That it is done can be seen. That something is missing cannot.
+        // That it is done can be seen.
         vm.apply(.taskFinished(summary: "Opened it.", usage: Usage()))
         vm.apply(.state(state: .listening))
         XCTAssertEqual(caption(), ["-", ""])
-        vm.apply(.taskFinished(summary: "Looked for it.", note: "There is no such file.", usage: Usage()))
-        XCTAssertEqual(caption(), ["said", "There is no such file."])
-        vm.showPanel()
-        vm.minimisePanel()
+
+        // Whoever has typed it knows it.
+        vm.submitInstruction("close it")
+        vm.apply(.message(id: 3, speaker: .user, text: "close it", done: true))
+        vm.apply(.state(state: .executing))
         XCTAssertEqual(caption(), ["-", ""])
+    }
+
+    func testDesktopTextGoesByItselfOnceItHasBeenRead() async throws {
+        let vm = AppViewModel(core: RecordingCore())
+        vm.showPanel()
+        XCTAssertEqual(DesktopText(kind: .answer, text: "It is 12.").lasts, 31.5)
+        XCTAssertNil(DesktopText(kind: .question, text: "Which one?").lasts)
+        vm.readingTime = { $0.lasts.map { $0 / 200 } }
+        vm.apply(.taskFinished(summary: "", answer: "It is 12.", usage: Usage()))
+        vm.hoverDesktopText(true)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNotNil(vm.desktopText, "Still being read")
+        vm.hoverDesktopText(false)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(vm.desktopText)
+
+        vm.apply(.question(text: "Which one?"))
+        vm.hoverDesktopText(false)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNotNil(vm.desktopText, "It waits for the answer")
+        vm.apply(.sessionForgotten)
+        XCTAssertNil(vm.desktopText)
+        XCTAssertNil(vm.lastAnswer)
     }
 
     func testDraftSurvivesMinimiseAndStopAndFocusHonoursKeepFocus() {
@@ -582,37 +605,6 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(AppViewModel(core: RecordingCore()).canOpenAtLogin)
     }
 
-    func testActionRefusedMessageShownVerbatimAndClearedOnNextStep() {
-        let core = RecordingCore()
-        let vm = AppViewModel(core: core)
-
-        vm.apply(.state(state: .executing))
-        vm.apply(.actionStarted(id: 7, action: .click(at: Point(x: 10, y: 10), count: 1), summary: "clicking Delete"))
-        vm.apply(.actionFinished(id: 7, outcome: .refused(message: "You did not allow this step.")))
-        vm.apply(.state(state: .listening))
-
-        XCTAssertEqual(vm.refusedNotice, "You did not allow this step.")
-
-        // Excluded-app refusal replaces the notice verbatim.
-        vm.apply(.actionFinished(id: 8, outcome: .refused(message: "It was meant for an application you have excluded.")))
-        XCTAssertEqual(vm.refusedNotice, "It was meant for an application you have excluded.")
-
-        // Next action clears the notice.
-        vm.apply(.actionStarted(id: 9, action: .openApp(name: "Finder"), summary: "opening Finder"))
-        XCTAssertNil(vm.refusedNotice)
-
-        // Submitting a new instruction clears the notice.
-        vm.apply(.actionFinished(id: 9, outcome: .refused(message: "You did not allow this step.")))
-        XCTAssertEqual(vm.refusedNotice, "You did not allow this step.")
-        vm.submitInstruction("Show the Downloads folder instead")
-        XCTAssertNil(vm.refusedNotice)
-
-        // Returning to idle clears the notice.
-        vm.apply(.actionFinished(id: 10, outcome: .refused(message: "You did not allow this step.")))
-        vm.apply(.state(state: .idle))
-        XCTAssertNil(vm.refusedNotice)
-    }
-
     func testConfirmationMessageSplitsHeadlineAndDetails() {
         let threeLines = ConfirmationMessageParts.parse(
             "Click button \"Delete\" in Finder\nThis deletes files or data.\nThe agent says: Remove old exports."
@@ -739,6 +731,8 @@ final class AppViewModelTests: XCTestCase {
 
         vm.apply(.taskFinished(summary: "Sent.", usage: Usage()))
         XCTAssertNil(vm.visibleDesktopText, "Only for what somebody wants to know")
+        vm.apply(.taskFinished(summary: "Looked for it.", note: "There is no such file.", usage: Usage()))
+        XCTAssertEqual(vm.visibleDesktopText, DesktopText(kind: .notice, text: "There is no such file."))
         vm.showLastAnswer()
         XCTAssertEqual(vm.visibleDesktopText, answer)
     }
