@@ -66,6 +66,31 @@ public struct ShortcutSpec: Equatable, Hashable, Sendable {
         return ShortcutSpec(modifiers: modifiers, key: key)
     }
 
+    private static let keysWithoutLetters: [UInt16: String] = [
+        UInt16(kVK_Space): "space", UInt16(kVK_Return): "enter", UInt16(kVK_ANSI_KeypadEnter): "enter",
+        UInt16(kVK_Tab): "tab", UInt16(kVK_Escape): "escape", UInt16(kVK_Delete): "backspace",
+        UInt16(kVK_ForwardDelete): "delete", UInt16(kVK_UpArrow): "up", UInt16(kVK_DownArrow): "down",
+        UInt16(kVK_LeftArrow): "left", UInt16(kVK_RightArrow): "right", UInt16(kVK_Home): "home",
+        UInt16(kVK_End): "end", UInt16(kVK_PageUp): "page_up", UInt16(kVK_PageDown): "page_down",
+        UInt16(kVK_F1): "f1", UInt16(kVK_F2): "f2", UInt16(kVK_F3): "f3", UInt16(kVK_F4): "f4",
+        UInt16(kVK_F5): "f5", UInt16(kVK_F6): "f6", UInt16(kVK_F7): "f7", UInt16(kVK_F8): "f8",
+        UInt16(kVK_F9): "f9", UInt16(kVK_F10): "f10", UInt16(kVK_F11): "f11", UInt16(kVK_F12): "f12",
+    ]
+
+    /// From the keys somebody presses. `nil` if they would type something: a shortcut for every
+    /// application needs Control, Option or Command.
+    public static func pressed(
+        keyCode: UInt16, modifiers: ShortcutModifiers, characters: String?
+    ) -> ShortcutSpec? {
+        guard !modifiers.subtracting(.shift).isEmpty else { return nil }
+        if let name = keysWithoutLetters[keyCode] { return ShortcutSpec(modifiers: modifiers, key: name) }
+        guard let characters, characters.count == 1, let letter = characters.unicodeScalars.first,
+              !CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains(letter),
+              // It separates the keys in the settings file.
+              characters != "+" else { return nil }
+        return ShortcutSpec(modifiers: modifiers, key: characters)
+    }
+
     public var configString: String {
         var parts: [String] = []
         if modifiers.contains(.control) { parts.append("ctrl") }
@@ -143,13 +168,13 @@ public enum HotKeyRegistrationError: Error, Equatable, LocalizedError, Sendable 
     public var errorDescription: String? {
         switch self {
         case .invalidShortcut(let raw):
-            return "The shortcut \"\(raw)\" needs at least one modifier and a key. Choose another combination in Shortcuts."
+            return "The shortcut \"\(raw)\" needs at least one modifier and a key. Choose another combination in Settings, General."
         case .unmappedKey(let key):
-            return "The key \"\(key)\" is not available on the current keyboard layout. Choose another shortcut in Shortcuts."
+            return "The key \"\(key)\" is not available on the current keyboard layout. Choose another shortcut in Settings, General."
         case .alreadyInUse(let spec):
-            return "The shortcut \(spec.accessibleName) is already used by another app or macOS. Choose a different combination in Shortcuts."
+            return "The shortcut \(spec.accessibleName) is already used by another app or macOS. Choose a different combination in Settings, General."
         case .systemFailure(let spec, let status):
-            return "Could not register \(spec.accessibleName) (system status \(status)). Choose a different combination in Shortcuts."
+            return "Could not register \(spec.accessibleName) (system status \(status)). Choose a different combination in Settings, General."
         }
     }
 }

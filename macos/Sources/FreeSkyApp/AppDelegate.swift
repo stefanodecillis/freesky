@@ -201,6 +201,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         vm.onRequestPanelVisibility = { [weak panel] visible in panel?.setVisible(visible) }
         vm.onRequestCornerChange = { [weak panel] corner in panel?.snapToCorner(corner, animated: true) }
         vm.onShortcutsChanged = { [weak self] general in self?.registerGlobalShortcuts(general) }
+        vm.onOpenPage = { NSWorkspace.shared.open($0) }
+        vm.onRecordShortcut = { [weak self, weak vm] isRecording in
+            if isRecording {
+                self?.hotKeyController?.unregisterAll()
+            } else if let vm {
+                self?.registerGlobalShortcuts(vm.config.general)
+            }
+        }
         vm.onExcludedAppsChanged = { [weak capture] apps in
             Task { await capture?.updateExcludedApps(apps) }
         }

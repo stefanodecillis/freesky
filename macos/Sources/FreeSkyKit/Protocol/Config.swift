@@ -47,6 +47,8 @@ public enum ApiStyle: String, Codable, Equatable, Hashable, CaseIterable, Sendab
     case openai
     case anthropic
     case gemini
+    /// A server that passes every maker's models on, each in that maker's own format.
+    case auto
 }
 
 public struct General: Codable, Equatable, Hashable, Sendable {
@@ -332,19 +334,23 @@ public struct Provider: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var baseUrl: String
     public var keyEnv: String?
     public var keyless: Bool
+    /// What the Keychain holds under `id` is a sign-in, not a key.
+    public var account: Account?
 
     public init(
         id: String,
         style: ApiStyle,
         baseUrl: String,
         keyEnv: String? = nil,
-        keyless: Bool = false
+        keyless: Bool = false,
+        account: Account? = nil
     ) {
         self.id = id
         self.style = style
         self.baseUrl = baseUrl
         self.keyEnv = keyEnv
         self.keyless = keyless
+        self.account = account
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -353,6 +359,7 @@ public struct Provider: Codable, Equatable, Hashable, Identifiable, Sendable {
         case baseUrl = "base_url"
         case keyEnv = "key_env"
         case keyless
+        case account
     }
 
     public init(from decoder: Decoder) throws {
@@ -362,6 +369,7 @@ public struct Provider: Codable, Equatable, Hashable, Identifiable, Sendable {
         baseUrl = try container.decode(String.self, forKey: .baseUrl)
         keyEnv = try container.decodeIfPresent(String.self, forKey: .keyEnv)
         keyless = try container.decodeIfPresent(Bool.self, forKey: .keyless) ?? false
+        account = try container.decodeIfPresent(Account.self, forKey: .account)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -372,6 +380,7 @@ public struct Provider: Codable, Equatable, Hashable, Identifiable, Sendable {
         // Mirrors #[serde(skip_serializing_if = "Option::is_none")] in config.rs.
         try container.encodeIfPresent(keyEnv, forKey: .keyEnv)
         try container.encode(keyless, forKey: .keyless)
+        try container.encodeIfPresent(account, forKey: .account)
     }
 }
 

@@ -1,0 +1,111 @@
+import FreeSkyKit
+import SwiftUI
+
+struct GeneralSettingsView: View {
+    @Bindable var viewModel: AppViewModel
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { viewModel.loginItemStatus != .off },
+                    set: { viewModel.setOpenAtLogin($0) }
+                )) {
+                    RowLabel(Strings.General.openAtLogin, loginNote)
+                }
+                .disabled(!viewModel.canOpenAtLogin)
+                if loginNote != nil {
+                    Button(Strings.General.openLoginItems) { viewModel.openLoginItemSettings() }
+                }
+            }
+            Section {
+                LabeledContent(Strings.General.toggleShortcut) {
+                    ShortcutRecorder(viewModel: viewModel, shortcut: viewModel.binding(\.general.shortcut))
+                }
+                LabeledContent(Strings.General.stopShortcut) {
+                    ShortcutRecorder(viewModel: viewModel, shortcut: viewModel.binding(\.general.stopShortcut))
+                }
+                if let warning = viewModel.hotKeyWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            } header: {
+                Text(Strings.General.shortcuts)
+            } footer: {
+                Text(Strings.General.escapeTwice).foregroundStyle(.secondary)
+            }
+            .disabled(viewModel.areProtectedSettingsLocked)
+            Section(Strings.General.inTheBar) {
+                ForEach(Strings.General.barKeys, id: \.keys) { row in
+                    LabeledContent(row.does) { Text(row.keys).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .onAppear { viewModel.refreshLoginItem() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            viewModel.refreshLoginItem()
+        }
+    }
+
+    private var loginNote: String? {
+        if viewModel.loginItemFailed { return Strings.General.openAtLoginFailed }
+        if viewModel.loginItemStatus == .needsApproval { return Strings.General.openAtLoginNeedsApproval }
+        return nil
+    }
+}
+
+/// Shows a shortcut, and takes the next keys pressed after a click for a new one.
+struct ShortcutRecorder: View {
+    let viewModel: AppViewModel
+    @Binding var shortcut: String
+    @State private var monitor: Any?
+
+    var body: some View {
+        let shown = ShortcutSpec.parse(shortcut)
+        Button {
+            monitor == nil ? start() : stop()
+        } label: {
+            Text(monitor == nil ? shown?.displaySymbols ?? shortcut : Strings.General.pressKeys)
+                .monospacedDigit()
+                .frame(minWidth: 110)
+        }
+        .help(Strings.General.recordHelp)
+        .accessibilityValue(shown?.accessibleName ?? shortcut)
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        viewModel.onRecordShortcut?(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Escape alone gives it up.
+            if event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                stop()
+            } else if let pressed = ShortcutSpec.pressed(
+                keyCode: event.keyCode, modifiers: ShortcutModifiers(event.modifierFlags),
+                characters: event.charactersIgnoringModifiers
+            ) {
+                shortcut = pressed.configString
+                stop()
+            } else {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        viewModel.onRecordShortcut?(false)
+    }
+}
+
+extension ShortcutModifiers {
+    init(_ flags: NSEvent.ModifierFlags) {
+        self = []
+        if flags.contains(.command) { insert(.command) }
+        if flags.contains(.control) { insert(.control) }
+        if flags.contains(.option) { insert(.option) }
+        if flags.contains(.shift) { insert(.shift) }
+    }
+}

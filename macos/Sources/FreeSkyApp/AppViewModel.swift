@@ -9,37 +9,25 @@ public enum TopCorner: String, Equatable, Hashable, Sendable {
 }
 
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-    case models
-    case control
+    case ai
+    case general
+    case tasks
     case voice
-    case privacy
     case safety
-    case shortcuts
+    case privacy
     case instructions
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .models: return Strings.Settings.Tabs.models
-        case .control: return Strings.Settings.Tabs.control
-        case .voice: return Strings.Settings.Tabs.voice
-        case .privacy: return Strings.Settings.Tabs.privacy
-        case .safety: return Strings.Settings.Tabs.safety
-        case .shortcuts: return Strings.Settings.Tabs.shortcuts
-        case .instructions: return Strings.Settings.Tabs.instructions
-        }
-    }
-
-    public var systemImage: String {
-        switch self {
-        case .models: return "cpu"
-        case .control: return "slider.horizontal.3"
-        case .voice: return "waveform"
-        case .privacy: return "hand.raised"
-        case .safety: return "shield"
-        case .shortcuts: return "command"
-        case .instructions: return "text.alignleft"
+        case .ai: Strings.Settings.Tabs.ai
+        case .general: Strings.Settings.Tabs.general
+        case .tasks: Strings.Settings.Tabs.tasks
+        case .voice: Strings.Settings.Tabs.voice
+        case .safety: Strings.Settings.Tabs.safety
+        case .privacy: Strings.Settings.Tabs.privacy
+        case .instructions: Strings.Settings.Tabs.instructions
         }
     }
 }
@@ -198,6 +186,10 @@ public final class AppViewModel {
     public var configRevision: UInt64 = 0
     public var keyPresence: [String: Bool] = [:]
     public var providerTests: [String: ProviderTestState] = [:]
+    /// What each provider offers.
+    public private(set) var modelLists: [String: ModelList] = [:]
+    /// How far the present attempt to connect a provider is, until it has succeeded or is given up.
+    public private(set) var connectStep: ConnectStep?
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
@@ -211,7 +203,7 @@ public final class AppViewModel {
     public var isPanelVisible: Bool = false
     public var panelCorner: TopCorner = .topCentre
     public var resumeCountdownSecs: Int?
-    public var selectedSettingsSection: SettingsSection = .models
+    public var selectedSettingsSection: SettingsSection = .ai
 
     public var onShowSettings: (() -> Void)?
     public var onShowFirstRun: (() -> Void)?
@@ -223,6 +215,9 @@ public final class AppViewModel {
     public var onOpenPermissionSettings: ((Permission) -> Void)?
     public var onPollPermissions: (() async -> Void)?
     public var onQuit: (() -> Void)?
+    public var onOpenPage: ((URL) -> Void)?
+    /// While the owner presses the keys for a new shortcut, the old ones must not do anything.
+    public var onRecordShortcut: ((Bool) -> Void)?
     public var onAgentCursor: ((Point?) -> Void)?
     /// Whether something is drawn on the screen.
     public var onDrawings: ((Bool) -> Void)?
@@ -449,7 +444,18 @@ public final class AppViewModel {
         case .capabilities(let caps):
             capabilities = caps
 
+        case .connecting(let step):
+            connectStep = step == .cancelled ? nil : step
+            if case .browser(let address) = step, let page = URL(string: address) { onOpenPage?(page) }
+
+        case .models(let provider, let models, let error):
+            modelLists[provider] = error.map(ModelList.failed) ?? .known(models)
+
         case .configChanged(let newConfig):
+            // The same name may stand for something else now.
+            for provider in lastConfirmedConfig?.providers ?? [] where !newConfig.providers.contains(provider) {
+                modelLists[provider.id] = nil
+            }
             if !hasReceivedInitialConfig {
                 hasReceivedInitialConfig = true
                 lastConfirmedConfig = newConfig
@@ -728,8 +734,50 @@ public final class AppViewModel {
         loginItem?.openSystemSettings()
     }
 
-    public func setKey(provider: String, key: String?) {
-        _ = core.send(.setKey(provider: provider, key: key))
+    /// Whether something is under way that can be given up.
+    public var isConnecting: Bool {
+        switch connectStep {
+        case .browser, .checking: true
+        case .done, .failed, .cancelled, nil: false
+        }
+    }
+
+    public func connect(_ to: Connection) {
+        connectStep = .checking
+        _ = core.send(.connect(to: to))
+    }
+
+    /// Whoever closes the window for connecting has seen how it ended, or gives it up.
+    public func endConnecting() {
+        if isConnecting { _ = core.send(.cancelConnect) }
+        connectStep = nil
+    }
+
+    public func disconnect(_ provider: Provider) {
+        _ = core.send(.disconnect(provider: provider.id))
+    }
+
+    /// Asks the providers of which it is not known yet what they offer.
+    public func loadModels(again: Bool = false) {
+        for provider in config.providers {
+            switch modelLists[provider.id] {
+            case .known, .loading: continue
+            case .failed where !again: continue
+            case .failed, nil: break
+            }
+            modelLists[provider.id] = .loading
+            _ = core.send(.listModels(provider: provider.id))
+        }
+    }
+
+    public func choose(_ model: ModelRef?, for purpose: Purpose) {
+        updateConfig { config in
+            switch purpose {
+            case .tasks: config.agent = model ?? ModelRef()
+            case .voice: config.live = model
+            case .listening: config.transcriber = model
+            }
+        }
     }
 
     public func testProvider(provider: String, model: String) {

@@ -1,0 +1,197 @@
+import FreeSkyKit
+import SwiftUI
+
+/// What the owner is about to connect.
+struct ConnectRequest: Identifiable, Equatable {
+    let service: AIService
+    var address = ""
+    var id: String { service.id }
+
+    init(_ service: AIService) {
+        self.service = service
+    }
+
+    /// To enter the key or to sign in again.
+    init(_ provider: Provider) {
+        service = AIService.of(provider)
+        if service == .server { address = provider.baseUrl }
+    }
+}
+
+/// Everything that can be connected, each with one button.
+struct ServicesSection: View {
+    let viewModel: AppViewModel
+    @Binding var asking: ConnectRequest?
+
+    var body: some View {
+        Section(viewModel.config.providers.isEmpty ? Strings.Connect.first : Strings.Connect.another) {
+            ForEach(AIService.offered(besides: viewModel.config.providers)) { service in
+                LabeledContent {
+                    if service == .chatGPT {
+                        button(service).leadingButton()
+                    } else {
+                        button(service)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        IconTile(symbol: service.symbol, tint: service.tint, size: 30)
+                        RowLabel(service.name, Strings.Connect.detail(service))
+                    }
+                }
+            }
+        }
+    }
+
+    private func button(_ service: AIService) -> some View {
+        Button(Strings.Connect.button(service)) { asking = ConnectRequest(service) }
+            .accessibilityLabel(Strings.Connect.button(service) + (service == .chatGPT ? "" : " " + service.name))
+    }
+}
+
+/// Asks for what is needed, at most a key and an address, and shows how it goes.
+struct ConnectSheet: View {
+    let viewModel: AppViewModel
+    let request: ConnectRequest
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var address = ""
+    @FocusState private var focus: Field?
+
+    private enum Field { case key, address }
+
+    private var service: AIService { request.service }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            IconTile(symbol: service.symbol, tint: service.tint, size: 52)
+            Text(isDone ? Strings.Connect.planInUse : Strings.Connect.title(service))
+                .font(.title2.weight(.semibold))
+            explanation
+            fields
+            progress
+            buttons.padding(.top, 6)
+        }
+        .padding(24)
+        .frame(width: 400)
+        .onAppear {
+            address = request.address
+            switch service.way {
+            case .signIn, .local: start()
+            case .key: focus = .key
+            case .address: focus = address.isEmpty ? .address : .key
+            }
+        }
+        .onChange(of: viewModel.connectStep) {
+            // The first time with a plan there is something to know.
+            if isDone && service != .chatGPT { dismiss() }
+        }
+        .onDisappear { viewModel.endConnecting() }
+    }
+
+    private var isDone: Bool {
+        if case .done = viewModel.connectStep { true } else { false }
+    }
+
+    private var canStart: Bool {
+        let given = { (text: String) in !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return switch service.way {
+        case .signIn, .local: true
+        case .key: given(key)
+        case .address: given(address)
+        }
+    }
+
+    private func start() {
+        guard canStart, !viewModel.isConnecting else { return }
+        let key = key.isEmpty ? nil : key
+        viewModel.connect(service == .server ? .server(address: address, key: key) : .service(service.id, key: key))
+    }
+
+    private var explanation: some View {
+        VStack(spacing: 6) {
+            Text(isDone ? Strings.Connect.planInUseDetail : Strings.Connect.explanation(service))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let page = service.keyPage {
+                Link(Strings.Connect.getKey, destination: page)
+            } else if isDone {
+                Link(Strings.Connect.manageUsage, destination: Strings.Connect.usagePage)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fields: some View {
+        VStack(spacing: 8) {
+            if service.way == .address {
+                TextField(Strings.Connect.address, text: $address, prompt: Text(Strings.Connect.addressPrompt))
+                    .focused($focus, equals: .address)
+                    .onSubmit(start)
+            }
+            if service.way == .address || service.way == .key {
+                SecureField(
+                    Strings.Connect.key, text: $key,
+                    prompt: Text(service.way == .key ? Strings.Connect.keyPrompt : Strings.Connect.keyIfNeeded)
+                )
+                .focused($focus, equals: .key)
+                .onSubmit(start)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .controlSize(.large)
+        .disabled(viewModel.isConnecting)
+    }
+
+    @ViewBuilder
+    private var progress: some View {
+        switch viewModel.connectStep {
+        case .browser(let url):
+            waiting(Strings.Connect.inBrowser)
+            if let page = URL(string: url) { Link(Strings.Connect.openAgain, destination: page) }
+        case .checking:
+            waiting(Strings.Connect.checking)
+        case .failed(let message, let hint):
+            VStack(spacing: 3) {
+                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                if let hint { Text(hint).foregroundStyle(.secondary) }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        case .done, .cancelled, nil:
+            EmptyView()
+        }
+    }
+
+    private func waiting(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text)
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        if isDone {
+            Button(Strings.Connect.gotIt) { dismiss() }
+                .leadingButton()
+                .keyboardShortcut(.defaultAction)
+        } else {
+            HStack {
+                Button(Strings.Connect.cancel, role: .cancel) { dismiss() }
+                    .quietButton()
+                    .keyboardShortcut(.cancelAction)
+                if service.way == .key || service.way == .address || hasFailed {
+                    Button(hasFailed ? Strings.Connect.tryAgain : Strings.Connect.connect, action: start)
+                        .leadingButton()
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canStart || viewModel.isConnecting)
+                }
+            }
+        }
+    }
+
+    private var hasFailed: Bool {
+        if case .failed = viewModel.connectStep { true } else { false }
+    }
+}

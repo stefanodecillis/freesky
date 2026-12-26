@@ -2,492 +2,157 @@ import FreeSkyKit
 import SwiftUI
 
 public enum FirstRunStep: Int, CaseIterable, Sendable {
-    case model = 0
-    case permissions = 1
-    case firstTask = 2
+    case ai
+    case permissions
+    case task
 }
 
 public struct FirstRunView: View {
-    public static let size = CGSize(width: 580, height: 500)
+    public static let size = CGSize(width: 620, height: 640)
 
     @Bindable var viewModel: AppViewModel
     @State private var step: FirstRunStep
-    @State private var setup: ModelSetup
-    @State private var apiKeyInput: String = ""
-    @State private var taskDraft: String = ""
-
+    @State private var asking: ConnectRequest?
+    @State private var draft = ""
     let onFinish: (String?) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
     public init(
         viewModel: AppViewModel,
-        initialStep: FirstRunStep = .model,
+        initialStep: FirstRunStep = .ai,
         onFinish: @escaping (String?) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
-        self._step = State(initialValue: initialStep)
-        self._setup = State(initialValue: ModelSetup(config: viewModel.config))
+        _step = State(initialValue: initialStep)
         self.onFinish = onFinish
     }
 
     public var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
-
-        VStack(alignment: .leading, spacing: 0) {
-            stepHeader(palette: palette)
-            Divider().overlay(palette.separator)
-
-            AdaptiveScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch step {
-                    case .model:
-                        modelStep(palette: palette)
-                    case .permissions:
-                        permissionsStep(palette: palette)
-                    case .firstTask:
-                        firstTaskStep(palette: palette)
-                    }
+        VStack(spacing: 0) {
+            header.padding(.top, 28).padding(.horizontal, 32)
+            Form {
+                switch step {
+                case .ai: ai
+                case .permissions: permissions
+                case .task: task
                 }
-                .padding(22)
             }
-
-            Divider().overlay(palette.separator)
-            footerBar(palette: palette)
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            buttons.padding(.horizontal, 24).padding(.vertical, 16)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(palette.windowBackground)
+        .sheet(item: $asking) { ConnectSheet(viewModel: viewModel, request: $0) }
+        .onAppear { viewModel.loadModels() }
+        .onChange(of: viewModel.config.providers) { viewModel.loadModels() }
         .task(id: step) {
-            guard !isStaticPreviewRender, step == .permissions else { return }
-            while !Task.isCancelled {
+            while step == .permissions, !Task.isCancelled {
                 await viewModel.onPollPermissions?()
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    @ViewBuilder
-    private func stepHeader(palette: SurfacePalette) -> some View {
-        HStack(spacing: 10) {
-            stepPill(.model, title: Strings.FirstRun.stepModel, palette: palette)
-            stepPill(.permissions, title: Strings.FirstRun.stepPermissions, palette: palette)
-            stepPill(.firstTask, title: Strings.FirstRun.stepFirstTask, palette: palette)
-            Spacer()
+    private var header: some View {
+        let (title, subtitle) = switch step {
+        case .ai: (Strings.FirstRun.aiHeading, Strings.FirstRun.aiSubtitle)
+        case .permissions: (Strings.FirstRun.permissionsHeading, Strings.FirstRun.permissionsSubtitle)
+        case .task: (Strings.FirstRun.taskHeading, Strings.FirstRun.taskSubtitle)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
-        .background(palette.sidebarBackground)
-    }
-
-    @ViewBuilder
-    private func stepPill(_ item: FirstRunStep, title: String, palette: SurfacePalette) -> some View {
-        let active = step == item
-        Button {
-            step = item
-        } label: {
-            Text(title)
-                .font(.system(size: 12, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? Color.white : palette.secondaryText)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(active ? Color.accentColor : palette.subtleFill)
-                )
-        }
-        .buttonStyle(.area)
-        .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    // MARK: - Step 1: Model & Key
-
-    @ViewBuilder
-    private func modelStep(palette: SurfacePalette) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Strings.FirstRun.modelHeading)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(palette.primaryText)
-            Text(Strings.FirstRun.modelSubtitle)
-                .font(.system(size: 13))
-                .foregroundStyle(palette.secondaryText)
-        }
-
-        VStack(alignment: .leading, spacing: 12) {
-            labeledRow(Strings.Settings.Models.presetLabel, palette: palette) {
-                Picker(Strings.Settings.Models.presetLabel, selection: $setup.preset) {
-                    ForEach(ProviderPreset.allCases) { preset in
-                        Text(preset.displayName).tag(preset)
-                    }
-                }
-                .labelsHidden()
-            }
-
-            if let address = setup.otherAddress {
-                labeledRow(Strings.Settings.Models.baseUrlLabel, palette: palette) {
-                    Text(address)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(palette.secondaryText)
-                        .textSelection(.enabled)
-                        .padding(.top, 4)
-                }
-            }
-
-            if setup.preset == .custom {
-                labeledRow(Strings.Settings.Models.apiStyleLabel, palette: palette) {
-                    Picker(Strings.Settings.Models.apiStyleLabel, selection: $setup.customApiStyle) {
-                        ForEach(ApiStyle.allCases, id: \.self) { style in
-                            Text(Strings.Settings.Models.apiStyleName(style)).tag(style)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                labeledRow(Strings.Settings.Models.baseUrlLabel, palette: palette) {
-                    AdaptiveTextField(placeholder: Strings.Settings.Models.baseUrlPlaceholder, text: $setup.customBaseUrl, monospaced: true)
-                }
-            }
-
-            labeledRow(Strings.Settings.Models.modelLabel, palette: palette) {
-                VStack(alignment: .leading, spacing: 6) {
-                    AdaptiveTextField(placeholder: Strings.Settings.Models.modelPlaceholder, text: $setup.model)
-
-                    if !setup.preset.suggestedModels.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(setup.preset.suggestedModels, id: \.self) { suggestion in
-                                let selected = setup.model == suggestion
-                                Button {
-                                    setup.model = suggestion
-                                } label: {
-                                    Text(suggestion)
-                                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? Color.white : palette.secondaryText)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(
-                                            Capsule()
-                                                .fill(selected ? Color.accentColor : palette.subtleFill)
-                                        )
-                                }
-                                .buttonStyle(.area)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !setup.provider.keyless {
-                labeledRow(Strings.Settings.Models.apiKeyLabel, palette: palette) {
-                    AdaptiveSecureField(
-                        placeholder: setup.saved == nil
-                            ? Strings.Settings.Models.apiKeyPlaceholder
-                            : Strings.FirstRun.keepKeyPlaceholder,
-                        text: $apiKeyInput
-                    )
-                }
-            } else {
-                Text(Strings.Settings.Models.keylessBadge)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
-            }
-
-            HStack(spacing: 10) {
-                Button(Strings.Settings.Models.testButton) {
-                    saveModelSelection()
-                    viewModel.testProvider(provider: setup.providerId, model: setup.model)
-                }
-                .buttonStyle(.bordered)
-                .disabled(setup.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                if let test = viewModel.testResult(provider: setup.providerId, model: setup.model) {
-                    testStatusView(test, palette: palette)
-                }
-                Spacer()
-            }
-            .padding(.top, 2)
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.cardSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
-    }
-
-    // MARK: - Step 2: Permissions
-
-    @ViewBuilder
-    private func permissionsStep(palette: SurfacePalette) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Strings.FirstRun.permissionsHeading)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(palette.primaryText)
-            Text(Strings.FirstRun.permissionsSubtitle)
-                .font(.system(size: 13))
-                .foregroundStyle(palette.secondaryText)
-        }
-
-        VStack(spacing: 10) {
-            permissionCard(
-                permission: .screenCapture,
-                title: Strings.Permissions.screenRecording,
-                detail: Strings.Permissions.screenRecordingDetail,
-                required: true,
-                palette: palette
-            )
-            permissionCard(
-                permission: .accessibility,
-                title: Strings.Permissions.accessibility,
-                detail: Strings.Permissions.accessibilityDetail,
-                required: true,
-                palette: palette
-            )
-            permissionCard(
-                permission: .microphone,
-                title: Strings.Permissions.microphone,
-                detail: Strings.Permissions.microphoneDetail,
-                required: false,
-                palette: palette
-            )
-        }
-    }
-
-    @ViewBuilder
-    private func permissionCard(
-        permission: Permission,
-        title: String,
-        detail: String,
-        required: Bool,
-        palette: SurfacePalette
-    ) -> some View {
-        let status = viewModel.permissions[permission] ?? .notDetermined
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
-                    Text(required ? Strings.Permissions.requiredBadge : Strings.Permissions.optionalBadge)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(palette.secondaryText)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(palette.subtleFill))
-                }
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(alignment: .trailing, spacing: 6) {
-                statusBadge(status, palette: palette)
-                if status == .denied {
-                    Button(Strings.Permissions.openSettings) {
-                        viewModel.openPermissionSettings(permission)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                } else if status != .granted {
-                    Button(Strings.Permissions.grant) {
-                        viewModel.requestPermission(permission)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-            }
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.cardSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
-    }
-
-    @ViewBuilder
-    private func statusBadge(_ status: PermissionStatus, palette: SurfacePalette) -> some View {
-        let color: Color = {
-            switch status {
-            case .granted: return palette.success
-            case .denied: return palette.danger
-            case .notDetermined, .unavailable: return palette.secondaryText
-            }
-        }()
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(Strings.Permissions.statusLabel(status))
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(color)
-        }
-    }
-
-    // MARK: - Step 3: First Task
-
-    @ViewBuilder
-    private func firstTaskStep(palette: SurfacePalette) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Strings.FirstRun.firstTaskHeading)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(palette.primaryText)
-            Text(Strings.FirstRun.firstTaskSubtitle)
-                .font(.system(size: 13))
-                .foregroundStyle(palette.secondaryText)
-        }
-
-        VStack(alignment: .leading, spacing: 12) {
-            AdaptiveTextField(placeholder: Strings.FirstRun.taskPlaceholder, text: $taskDraft)
-
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach([
-                    Strings.FirstRun.exampleOne,
-                    Strings.FirstRun.exampleTwo,
-                    Strings.FirstRun.exampleThree,
-                ], id: \.self) { example in
-                    Button {
-                        taskDraft = example
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.turn.down.right")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color.accentColor)
-                            Text(example)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(palette.primaryText)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(palette.subtleFill)
-                        )
-                    }
-                    .buttonStyle(.area)
-                }
-            }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.cardSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
-    }
-
-    // MARK: - Footer
-
-    @ViewBuilder
-    private func footerBar(palette: SurfacePalette) -> some View {
-        HStack {
-            if step != .model {
-                Button(Strings.FirstRun.back) {
-                    if let prev = FirstRunStep(rawValue: step.rawValue - 1) {
-                        step = prev
-                    }
-                }
-                .buttonStyle(.bordered)
-            }
-
-            Spacer()
-
-            switch step {
-            case .model:
-                Button(Strings.FirstRun.next) {
-                    saveModelSelection()
-                    step = .permissions
-                }
-                .buttonStyle(.borderedProminent)
-
-            case .permissions:
-                Button(Strings.FirstRun.next) {
-                    step = .firstTask
-                }
-                .buttonStyle(.borderedProminent)
-
-            case .firstTask:
-                Button(Strings.FirstRun.finish) {
-                    completeOnboarding(task: nil)
-                }
-                .buttonStyle(.bordered)
-
-                let trimmed = taskDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                Button(Strings.FirstRun.runTask) {
-                    completeOnboarding(task: trimmed.isEmpty ? nil : trimmed)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(trimmed.isEmpty)
-            }
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 12)
-        .background(palette.sidebarBackground)
-    }
-
-    @ViewBuilder
-    private func labeledRow<Content: View>(
-        _ title: String,
-        palette: SurfacePalette,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(palette.primaryText)
-                .frame(width: 96, alignment: .leading)
-                .padding(.top, 4)
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder
-    private func testStatusView(_ state: ProviderTestState, palette: SurfacePalette) -> some View {
-        if state.isTesting {
+        return VStack(spacing: 6) {
             HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(Strings.Settings.Models.testing)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
+                ForEach(FirstRunStep.allCases, id: \.self) { one in
+                    Capsule()
+                        .fill(one.rawValue <= step.rawValue ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary))
+                        .frame(width: 26, height: 4)
+                }
             }
-        } else if let error = state.error {
-            Text(error)
-                .font(.system(size: 12))
-                .foregroundStyle(palette.danger)
-                .lineLimit(2)
-        } else if let latency = state.latencyMs {
-            Text(Strings.Settings.Models.testSucceeded(latencyMs: latency))
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(palette.success)
+            .padding(.bottom, 8)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Strings.FirstRun.step(step.rawValue + 1, of: FirstRunStep.allCases.count))
+            Text(title).font(.title.weight(.semibold))
+            Text(subtitle).foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder
+    private var ai: some View {
+        if !viewModel.config.providers.isEmpty {
+            Section(Strings.Models.heading) {
+                ModelRow(viewModel: viewModel, purpose: .tasks)
+                ModelRow(viewModel: viewModel, purpose: .listening)
+            }
+        }
+        ServicesSection(viewModel: viewModel, asking: $asking)
+    }
+
+    private var permissions: some View {
+        Section {
+            PermissionRow(viewModel: viewModel, permission: .screenCapture)
+            PermissionRow(viewModel: viewModel, permission: .accessibility)
+            PermissionRow(viewModel: viewModel, permission: .microphone)
         }
     }
 
-    private func saveModelSelection() {
-        let setup = self.setup
-        viewModel.updateConfig { setup.apply(to: &$0) }
-
-        let trimmedKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedKey.isEmpty {
-            viewModel.setKey(provider: setup.providerId, key: trimmedKey)
+    private var task: some View {
+        Section {
+            TextField(Strings.FirstRun.taskPlaceholder, text: $draft, prompt: Text(Strings.FirstRun.taskPlaceholder))
+                .labelsHidden()
+                .onSubmit(run)
+            ForEach(Strings.FirstRun.examples, id: \.self) { example in
+                Button { draft = example } label: {
+                    Label(example, systemImage: "arrow.up.left")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.area)
+            }
         }
     }
 
-    private func completeOnboarding(task: String?) {
-        saveModelSelection()
-        viewModel.updateConfig { config in
-            config.general.onboarded = true
+    private var buttons: some View {
+        HStack {
+            if let back = FirstRunStep(rawValue: step.rawValue - 1) {
+                Button(Strings.FirstRun.back) { step = back }.quietButton()
+            }
+            Spacer()
+            switch step {
+            case .ai:
+                next(.permissions).disabled(!Self.hasModel(viewModel.config))
+            case .permissions:
+                next(.task)
+            case .task:
+                Button(Strings.FirstRun.finish) { finish(nil) }.quietButton()
+                Button(Strings.FirstRun.run, action: run).leadingButton()
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(wanted == nil)
+            }
         }
+        .controlSize(.large)
+    }
+
+    private func next(_ to: FirstRunStep) -> some View {
+        Button(Strings.FirstRun.next) { step = to }
+            .leadingButton()
+            .keyboardShortcut(.defaultAction)
+    }
+
+    /// Whether a model was chosen before, so that setup can go on with the permissions.
+    public static func hasModel(_ config: Config) -> Bool {
+        !config.agent.model.isEmpty && config.providers.contains { $0.id == config.agent.provider }
+    }
+
+    private var wanted: String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private func run() {
+        if let wanted { finish(wanted) }
+    }
+
+    private func finish(_ task: String?) {
+        viewModel.updateConfig { $0.general.onboarded = true }
         onFinish(task)
     }
 }

@@ -1,195 +1,168 @@
+import FreeSkyKit
 import SwiftUI
 
 public struct SettingsView: View {
-    public static let size = CGSize(width: 820, height: 580)
+    public static let size = CGSize(width: 820, height: 640)
 
     @Bindable var viewModel: AppViewModel
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
     public init(viewModel: AppViewModel) {
         self.viewModel = viewModel
     }
 
     public var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
-
-        HStack(spacing: 0) {
-            sidebar(palette: palette)
-            Divider().overlay(palette.separator)
-            detailPane(palette: palette)
+        NavigationSplitView {
+            List(SettingsSection.allCases, selection: section) { section in
+                Label {
+                    Text(section.title)
+                } icon: {
+                    IconTile(symbol: section.symbol, tint: section.tint, size: 22)
+                }
+                .tag(section)
+            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            page
+                .formStyle(.grouped)
+                .navigationTitle(viewModel.selectedSettingsSection.title)
         }
-        .frame(width: Self.size.width)
-        .frame(minHeight: Self.size.height, maxHeight: isStaticPreviewRender ? nil : Self.size.height)
-        .background(palette.windowBackground)
+        .frame(minWidth: 700, idealWidth: Self.size.width, minHeight: 460, idealHeight: Self.size.height)
+    }
+
+    /// One page is always open.
+    private var section: Binding<SettingsSection?> {
+        Binding(get: { viewModel.selectedSettingsSection }, set: { viewModel.selectedSettingsSection = $0 ?? viewModel.selectedSettingsSection })
     }
 
     @ViewBuilder
-    private func sidebar(palette: SurfacePalette) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(Strings.appName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(palette.secondaryText)
-                .padding(.horizontal, 12)
-                .padding(.top, 14)
-                .padding(.bottom, 6)
-
-            ForEach(SettingsSection.allCases) { section in
-                let isSelected = viewModel.selectedSettingsSection == section
-                Button {
-                    viewModel.selectedSettingsSection = section
-                } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: section.systemImage)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                            .frame(width: 18)
-                        Text(section.title)
-                            .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? Color.white : palette.primaryText)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isSelected ? Color.accentColor : Color.clear)
-                    )
-                }
-                .buttonStyle(.area)
-                .accessibilityLabel(section.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-
-            Spacer()
-
-            Text(Strings.Settings.savesImmediately)
-                .font(.system(size: 11))
-                .foregroundStyle(palette.secondaryText)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+    private var page: some View {
+        switch viewModel.selectedSettingsSection {
+        case .ai: AISettingsView(viewModel: viewModel)
+        case .general: GeneralSettingsView(viewModel: viewModel)
+        case .tasks: TaskSettingsView(viewModel: viewModel)
+        case .voice: VoiceSettingsView(viewModel: viewModel)
+        case .safety: SafetySettingsView(viewModel: viewModel)
+        case .privacy: PrivacySettingsView(viewModel: viewModel)
+        case .instructions: InstructionsSettingsView(viewModel: viewModel)
         }
-        .padding(.horizontal, 8)
-        .frame(width: 214, alignment: .topLeading)
-        .frame(maxHeight: .infinity)
-        .background(palette.sidebarBackground)
-    }
-
-    @ViewBuilder
-    private func detailPane(palette: SurfacePalette) -> some View {
-        let _ = viewModel.configRevision
-        AdaptiveScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(viewModel.selectedSettingsSection.title)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(palette.primaryText)
-
-                switch viewModel.selectedSettingsSection {
-                case .models:
-                    ModelsSettingsView(viewModel: viewModel)
-                case .control:
-                    ControlSettingsView(viewModel: viewModel)
-                case .voice:
-                    VoiceSettingsView(viewModel: viewModel)
-                case .privacy:
-                    PrivacySettingsView(viewModel: viewModel)
-                case .safety:
-                    SafetySettingsView(viewModel: viewModel)
-                case .shortcuts:
-                    ShortcutsSettingsView(viewModel: viewModel)
-                case .instructions:
-                    CustomInstructionsSettingsView(viewModel: viewModel)
-                }
-            }
-            .padding(22)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.windowBackground)
     }
 }
 
-struct SettingsCard<Content: View>: View {
-    let title: String?
-    let subtitle: String?
-    @ViewBuilder let content: () -> Content
+private extension SettingsSection {
+    var symbol: String {
+        switch self {
+        case .ai: "sparkles"
+        case .general: "gearshape.fill"
+        case .tasks: "cursorarrow.rays"
+        case .voice: "waveform"
+        case .safety: "checkmark.shield.fill"
+        case .privacy: "hand.raised.fill"
+        case .instructions: "text.alignleft"
+        }
+    }
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    var tint: Color {
+        switch self {
+        case .ai: .purple
+        case .general: .gray
+        case .tasks: .blue
+        case .voice: .pink
+        case .safety: .green
+        case .privacy: .indigo
+        case .instructions: .orange
+        }
+    }
+}
 
-    init(title: String? = nil, subtitle: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+/// A white symbol on a coloured tile, as in System Settings.
+struct IconTile: View {
+    let symbol: String
+    let tint: Color
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A name with an explanation below it, for the left side of a row.
+struct RowLabel: View {
+    let title: String
+    let detail: String?
+
+    init(_ title: String, _ detail: String? = nil) {
         self.title = title
-        self.subtitle = subtitle
-        self.content = content
+        self.detail = detail
     }
 
     var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
-
-        VStack(alignment: .leading, spacing: 12) {
-            if title != nil || subtitle != nil {
-                VStack(alignment: .leading, spacing: 3) {
-                    if let title {
-                        Text(title)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(palette.primaryText)
-                    }
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let detail {
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            content()
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.cardSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
     }
 }
 
-struct SettingsLockedNotice: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+/// At the top of a page of which something cannot be changed just now.
+struct LockedNotice: View {
+    let viewModel: AppViewModel
 
     var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
-
-        HStack(spacing: 8) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(palette.secondaryText)
-                .accessibilityHidden(true)
-
-            Text(Strings.Settings.lockedWhileWorking)
-                .font(.system(size: 12))
-                .foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
+        if viewModel.areProtectedSettingsLocked {
+            Section {
+                Label(Strings.Settings.lockedWhileWorking, systemImage: "lock.fill")
+                    .foregroundStyle(.secondary)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.subtleFill)
+    }
+}
+
+extension View {
+    /// The button that leads on: of glass where macOS has it.
+    @ViewBuilder
+    func leadingButton() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            buttonStyle(.glassProminent)
+        } else {
+            buttonStyle(.borderedProminent)
+        }
+        #else
+        buttonStyle(.borderedProminent)
+        #endif
+    }
+
+    @ViewBuilder
+    func quietButton() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            buttonStyle(.glass)
+        } else {
+            buttonStyle(.bordered)
+        }
+        #else
+        buttonStyle(.bordered)
+        #endif
+    }
+}
+
+extension AppViewModel {
+    /// A switch or a menu that changes one setting.
+    func binding<Value>(_ setting: WritableKeyPath<Config, Value> & Sendable) -> Binding<Value> {
+        Binding(
+            get: { self.config[keyPath: setting] },
+            set: { value in self.updateConfig { $0[keyPath: setting] = value } }
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(palette.border, lineWidth: palette.borderWidth)
-        )
-        .accessibilityElement(children: .combine)
     }
 }

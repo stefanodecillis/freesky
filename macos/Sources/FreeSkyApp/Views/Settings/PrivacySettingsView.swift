@@ -1,302 +1,158 @@
 import AppKit
+import FreeSkyKit
 import SwiftUI
 
 struct PrivacySettingsView: View {
     @Bindable var viewModel: AppViewModel
-    @State private var newBundleId: String = ""
-    @State private var showingAppPicker: Bool = false
-    @State private var showingManualEntry: Bool = false
-    @State private var availableApps: [AppCatalogEntry] = []
-    @State private var appSearchQuery: String = ""
-    @State private var awaitingResetConfirmation: Bool = false
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+    @State private var isChoosing = false
+    @State private var isResetting = false
 
     var body: some View {
-        let palette = SurfacePalette(colorScheme: colorScheme, contrast: contrast)
-        let locked = viewModel.areProtectedSettingsLocked
-        let _ = viewModel.configRevision
-
-        VStack(alignment: .leading, spacing: 16) {
-            if locked {
-                SettingsLockedNotice()
-            }
-
-            SettingsCard(
-                title: Strings.Settings.Privacy.excludedAppsHeading,
-                subtitle: Strings.Settings.Privacy.excludedAppsHint
-            ) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Button(Strings.Settings.Privacy.chooseApplication) {
-                            availableApps = AppCatalog.discoverApplications(
-                                excluding: Set(viewModel.config.privacy.excludedApps)
-                            )
-                            appSearchQuery = ""
-                            showingAppPicker = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .popover(isPresented: $showingAppPicker, arrowEdge: .bottom) {
-                            appPickerPopover(palette: palette)
-                        }
-
-                        Button(Strings.Settings.Privacy.addByIdentifier) {
-                            showingManualEntry.toggle()
-                        }
-                        .buttonStyle(.bordered)
-
-                        Spacer()
-                    }
-
-                    if showingManualEntry {
-                        HStack(spacing: 8) {
-                            AdaptiveTextField(
-                                placeholder: Strings.Settings.Privacy.bundleIdPlaceholder,
-                                text: $newBundleId,
-                                monospaced: true,
-                                onSubmit: { addExcludedApp(newBundleId) }
-                            )
-
-                            Button(Strings.Settings.Privacy.addApp) {
-                                addExcludedApp(newBundleId)
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(newBundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-
-                    VStack(spacing: 6) {
-                        ForEach(viewModel.config.privacy.excludedApps, id: \.self) { appId in
-                            let info = AppCatalog.entry(
-                                for: appId,
-                                resolveSystemMetadata: !isStaticPreviewRender
-                            )
-                            excludedAppRow(info: info, palette: palette)
-                        }
-                    }
+        Form {
+            LockedNotice(viewModel: viewModel)
+            Section(Strings.Permissions.heading) {
+                ForEach([Permission.screenCapture, .accessibility, .microphone], id: \.self) {
+                    PermissionRow(viewModel: viewModel, permission: $0)
                 }
             }
-            .disabled(locked)
-
-            SettingsCard(title: Strings.Settings.Privacy.memoryHeading) {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle(Strings.Settings.Privacy.rememberToggle, isOn: Binding(
-                            get: { viewModel.config.privacy.remember },
-                            set: { next in viewModel.updateConfig { $0.privacy.remember = next } }
-                        ))
-                        .font(.system(size: 13, weight: .medium))
-
-                        Text(Strings.Settings.Privacy.rememberHint)
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.secondaryText)
-                    }
-
-                    Divider().overlay(palette.separator)
-
-                    HStack(spacing: 10) {
-                        if awaitingResetConfirmation {
-                            Button(Strings.Settings.Privacy.confirmReset) {
-                                viewModel.resetMemory()
-                                awaitingResetConfirmation = false
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(palette.danger)
-
-                            Button(Strings.Settings.Privacy.cancelReset) {
-                                awaitingResetConfirmation = false
-                            }
-                            .buttonStyle(.bordered)
-                        } else {
-                            Button(Strings.Settings.Privacy.resetMemory) {
-                                awaitingResetConfirmation = true
-                            }
-                            .buttonStyle(.bordered)
+            Section {
+                ForEach(viewModel.config.privacy.excludedApps, id: \.self) { id in
+                    let app = AppCatalog.entry(for: id)
+                    LabeledContent {
+                        Button(role: .destructive) {
+                            viewModel.updateConfig { $0.privacy.excludedApps.removeAll { $0 == id } }
+                        } label: {
+                            Image(systemName: "minus.circle.fill").frame(width: 24, height: 24)
                         }
-
-                        if viewModel.memoryResetNoticeVisible {
-                            Text(Strings.Settings.Privacy.memoryCleared)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(palette.success)
-                        }
-
-                        Spacer()
+                        .buttonStyle(.area)
+                        .foregroundStyle(.secondary)
+                        .help(Strings.Privacy.remove)
+                        .accessibilityLabel("\(Strings.Privacy.remove) \(app.displayName)")
+                    } label: {
+                        AppLabel(app: app)
                     }
                 }
+                Button(Strings.Privacy.add) { isChoosing = true }
+                    .popover(isPresented: $isChoosing, arrowEdge: .bottom) { AppChooser(viewModel: viewModel) }
+            } header: {
+                Text(Strings.Privacy.excluded)
+            } footer: {
+                Text(Strings.Privacy.excludedDetail).foregroundStyle(.secondary)
             }
-            .disabled(locked)
-
-            Text(Strings.Settings.Privacy.localOnlyNote)
-                .font(.system(size: 12))
-                .foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            Section(Strings.Privacy.memory) {
+                Toggle(isOn: viewModel.binding(\.privacy.remember)) {
+                    RowLabel(Strings.Privacy.remember, Strings.Privacy.rememberDetail)
+                }
+                LabeledContent {
+                    Button(Strings.Privacy.forget) { isResetting = true }
+                } label: {
+                    RowLabel(
+                        Strings.Privacy.forgetTitle,
+                        viewModel.memoryResetNoticeVisible ? Strings.Privacy.forgotten : nil
+                    )
+                }
+            }
+            Section {} footer: {
+                Text(Strings.Privacy.staysHere).foregroundStyle(.secondary)
+            }
         }
-        .onChange(of: viewModel.areProtectedSettingsLocked) { _, isLocked in
-            if isLocked {
-                showingAppPicker = false
-                showingManualEntry = false
-                awaitingResetConfirmation = false
+        .disabled(viewModel.areProtectedSettingsLocked)
+        .confirmationDialog(Strings.Privacy.forgetQuestion, isPresented: $isResetting) {
+            Button(Strings.Privacy.forget, role: .destructive) { viewModel.resetMemory() }
+        }
+        .task {
+            // The owner may be granting them in System Settings meanwhile.
+            while !Task.isCancelled {
+                await viewModel.onPollPermissions?()
+                try? await Task.sleep(for: .seconds(2))
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func excludedAppRow(info: AppCatalogEntry, palette: SurfacePalette) -> some View {
+struct PermissionRow: View {
+    let viewModel: AppViewModel
+    let permission: Permission
+
+    var body: some View {
+        let status = viewModel.permissions[permission] ?? .notDetermined
+        LabeledContent {
+            switch status {
+            case .granted:
+                Label(Strings.Permissions.granted, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            case .denied:
+                Button(Strings.Permissions.openSettings) { viewModel.openPermissionSettings(permission) }
+            case .notDetermined:
+                Button(Strings.Permissions.allow) { viewModel.requestPermission(permission) }.leadingButton()
+            case .unavailable:
+                Text(Strings.Permissions.unavailable).foregroundStyle(.secondary)
+            }
+        } label: {
+            RowLabel(Strings.Permissions.title(permission), Strings.Permissions.detail(permission))
+        }
+    }
+}
+
+private struct AppLabel: View {
+    let app: AppCatalogEntry
+
+    var body: some View {
         HStack(spacing: 10) {
-            appIconView(entry: info, palette: palette)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(info.displayName)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(palette.primaryText)
-                    .lineLimit(1)
-                Text(info.bundleID)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 8)
-
-            Button {
-                removeExcludedApp(info.bundleID)
-            } label: {
-                Image(systemName: "minus.circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(palette.secondaryText)
-            }
-            .buttonStyle(.area)
-            .accessibilityLabel("\(Strings.Settings.Privacy.removeApp) \(info.displayName)")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.subtleFill)
-        )
-    }
-
-    @ViewBuilder
-    private func appIconView(entry: AppCatalogEntry, palette: SurfacePalette) -> some View {
-        if !isStaticPreviewRender, let nsImage = AppCatalog.icon(for: entry) {
-            Image(nsImage: nsImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 26, height: 26)
-                .accessibilityHidden(true)
-        } else {
-            Image(systemName: entry.fallbackSymbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.12))
-                )
-                .accessibilityHidden(true)
-        }
-    }
-
-    @ViewBuilder
-    private func appPickerPopover(palette: SurfacePalette) -> some View {
-        let filtered = availableApps.filter { app in
-            let q = appSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !q.isEmpty else { return true }
-            return app.displayName.localizedCaseInsensitiveContains(q)
-                || app.bundleID.localizedCaseInsensitiveContains(q)
-        }
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(Strings.Settings.Privacy.chooseApplicationTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.primaryText)
-                Spacer()
-                Button(Strings.Settings.Privacy.done) {
-                    showingAppPicker = false
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            AdaptiveTextField(
-                placeholder: Strings.Settings.Privacy.searchApplications,
-                text: $appSearchQuery
-            )
-
-            if filtered.isEmpty {
-                Text(Strings.Settings.Privacy.noMatchingApps)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.secondaryText)
-                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .center)
+            if let icon = AppCatalog.icon(for: app) {
+                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
             } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(filtered) { app in
-                            Button {
-                                addExcludedApp(app.bundleID)
-                                availableApps.removeAll { $0.bundleID == app.bundleID }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    appIconView(entry: app, palette: palette)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        HStack(spacing: 6) {
-                                            Text(app.displayName)
-                                                .font(.system(size: 12.5, weight: .medium))
-                                                .foregroundStyle(palette.primaryText)
-                                            if app.isRunning {
-                                                Text(Strings.Settings.Privacy.runningBadge)
-                                                    .font(.system(size: 10, weight: .medium))
-                                                    .foregroundStyle(palette.success)
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 1)
-                                                    .background(Capsule().fill(palette.success.opacity(0.14)))
-                                            }
-                                        }
-                                        Text(app.bundleID)
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(palette.secondaryText)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(palette.subtleFill)
-                                )
-                            }
-                            .buttonStyle(.area)
-                        }
+                IconTile(symbol: app.fallbackSymbol, tint: .gray, size: 24).frame(width: 26, height: 26)
+            }
+            Text(app.displayName)
+        }
+        .help(app.bundleID)
+    }
+}
+
+private struct AppChooser: View {
+    let viewModel: AppViewModel
+    @State private var apps: [AppCatalogEntry] = []
+    @State private var search = ""
+
+    var body: some View {
+        let wanted = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = apps.filter { app in
+            !viewModel.config.privacy.excludedApps.contains(app.bundleID) && (wanted.isEmpty
+                || app.displayName.localizedCaseInsensitiveContains(wanted)
+                || app.bundleID.localizedCaseInsensitiveContains(wanted))
+        }
+        VStack(spacing: 0) {
+            TextField(Strings.Privacy.search, text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding(12)
+            List {
+                ForEach(found) { app in
+                    Button { add(app.bundleID) } label: {
+                        AppLabel(app: app).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
                     }
+                    .buttonStyle(.area)
                 }
-                .frame(height: 240)
+                // An application that is not installed here yet, or not found.
+                if found.isEmpty, wanted.contains(".") {
+                    Button { add(wanted) } label: {
+                        Text(Strings.Privacy.addIdentifier(wanted)).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.area)
+                } else if found.isEmpty {
+                    Text(Strings.Privacy.nothingFound).foregroundStyle(.secondary)
+                }
             }
+            .listStyle(.inset)
         }
-        .padding(14)
-        .frame(width: 340)
-        .background(palette.panelSurface)
+        .frame(width: 320, height: 360)
+        .onAppear { apps = AppCatalog.discoverApplications(excluding: []) }
     }
 
-    private func addExcludedApp(_ raw: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    private func add(_ id: String) {
         viewModel.updateConfig { config in
-            if !config.privacy.excludedApps.contains(trimmed) {
-                config.privacy.excludedApps.append(trimmed)
-            }
+            if !config.privacy.excludedApps.contains(id) { config.privacy.excludedApps.append(id) }
         }
-        newBundleId = ""
-    }
-
-    private func removeExcludedApp(_ appId: String) {
-        viewModel.updateConfig { config in
-            config.privacy.excludedApps.removeAll { $0 == appId }
-        }
+        search = ""
     }
 }

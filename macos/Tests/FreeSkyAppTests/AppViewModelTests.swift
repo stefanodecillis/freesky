@@ -281,34 +281,6 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.pendingConfirmation)
     }
 
-    func testPresetsMatchRustPresetsContract() {
-        XCTAssertEqual(
-            ProviderPreset.allCases.map(\.id),
-            ["openai", "anthropic", "gemini", "openrouter", "ollama", "lmstudio", "custom"]
-        )
-        XCTAssertEqual(ProviderPreset.openAI.suggestedModels, ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"])
-        XCTAssertEqual(ProviderPreset.openAI.liveModels, ["gpt-realtime-2.1", "gpt-realtime-2.1-mini"])
-        XCTAssertEqual(ProviderPreset.openAI.transcriptionModels, ["gpt-4o-mini-transcribe", "whisper-1"])
-        XCTAssertEqual(ProviderPreset.anthropic.suggestedModels, ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])
-        XCTAssertEqual(ProviderPreset.gemini.suggestedModels, ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon"])
-        XCTAssertEqual(ProviderPreset.gemini.liveModels, ["gemini-live-1", "gemini-4-live"])
-        XCTAssertEqual(ProviderPreset.ollama.suggestedModels, ["qwen3-vl", "qwen2.5vl"])
-        XCTAssertEqual(ProviderPreset.lmStudio.suggestedModels, ["qwen3-vl", "qwen2.5-vl"])
-        XCTAssertEqual(ProviderPreset.displayName(for: "anthropic"), "Anthropic")
-        XCTAssertEqual(ProviderPreset.displayName(for: "gemini"), "Google Gemini")
-        XCTAssertEqual(ProviderPreset.displayName(for: "lmstudio"), "LM Studio")
-        XCTAssertEqual(ProviderPreset.displayName(for: "my-proxy"), "my-proxy")
-
-        // macOS default excluded apps match crates/freesky-api/src/config.rs and resolve friendly names.
-        XCTAssertEqual(
-            Privacy.defaultExcludedApps,
-            ["com.1password.1password", "com.apple.Passwords", "com.bitwarden.desktop", "org.keepassxc.keepassxc"]
-        )
-        XCTAssertEqual(AppCatalog.entry(for: "com.1password.1password", resolveSystemMetadata: false).displayName, "1Password")
-        XCTAssertEqual(AppCatalog.entry(for: "com.apple.Passwords", resolveSystemMetadata: false).displayName, "Passwords")
-        XCTAssertEqual(AppCatalog.entry(for: "org.keepassxc.keepassxc", resolveSystemMetadata: false).displayName, "KeePassXC")
-    }
-
     func testUITextHasNoExclamationMarksEmojiOrExtraConfirmationClaims() {
         let sampleStrings: [String] = [
             Strings.appName,
@@ -723,55 +695,6 @@ final class AppViewModelTests: XCTestCase {
         // Starting another reset hides the old notice until confirmed again.
         vm.resetMemory()
         XCTAssertFalse(vm.memoryResetNoticeVisible)
-    }
-
-    func testSetupKeepsAProviderThatIsAlreadyConfigured() {
-        let proxy = Provider(id: "openai", style: .openai, baseUrl: "https://proxy.example/v1")
-        var config = Config()
-        config.providers = [proxy]
-        config.agent.provider = "openai"
-        config.agent.model = "gpt-6.1-terra"
-        XCTAssertTrue(ModelSetup.isDone(config))
-
-        var setup = ModelSetup(config: config)
-        XCTAssertEqual(setup.preset, .openAI)
-        XCTAssertEqual(setup.model, "gpt-6.1-terra")
-        XCTAssertEqual(setup.otherAddress, "https://proxy.example/v1")
-        var saved = config
-        setup.apply(to: &saved)
-        XCTAssertEqual(saved, config)
-
-        // Another provider is added with its own address, and the first one stays as it was.
-        setup.preset = .anthropic
-        XCTAssertNil(setup.otherAddress)
-        setup.apply(to: &saved)
-        XCTAssertEqual(saved.agent.provider, "anthropic")
-        XCTAssertEqual(saved.agent.model, ProviderPreset.anthropic.suggestedModel)
-        XCTAssertEqual(saved.providers.first, proxy)
-        XCTAssertEqual(saved.providers.last?.baseUrl, ProviderPreset.anthropic.defaultBaseUrl)
-    }
-
-    func testSetupKeepsAProviderWithItsOwnName() {
-        var config = Config()
-        config.providers = [Provider(id: "office", style: .openai, baseUrl: "http://10.0.0.2/v1", keyEnv: "OFFICE", keyless: true)]
-        config.agent.provider = "office"
-        config.agent.model = "some-model"
-
-        let setup = ModelSetup(config: config)
-        XCTAssertEqual(setup.preset, .custom)
-        var saved = config
-        setup.apply(to: &saved)
-        XCTAssertEqual(saved, config)
-    }
-
-    func testSetupStartsEmptyWithoutAProvider() {
-        var config = Config()
-        config.providers = []
-        XCTAssertFalse(ModelSetup.isDone(config))
-        let setup = ModelSetup(config: config)
-        XCTAssertEqual(setup.preset, .anthropic)
-        setup.apply(to: &config)
-        XCTAssertEqual(config.providers.map(\.baseUrl), [ProviderPreset.anthropic.defaultBaseUrl])
     }
 
     func testDesktopTextGoesWithThePanelAndWithTheNextRequest() {

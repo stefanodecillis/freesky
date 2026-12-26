@@ -23,6 +23,11 @@ extension Command {
         case .setConfig: "set_config"
         case .setKey(let provider, let key): "\(key == nil ? "forget" : "set") key of \(provider)"
         case .testProvider(let provider, let model): "test \(provider) \(model)"
+        case .connect(.service(let service, let key)): "connect \(service) \(key == nil ? "without" : "with") a key"
+        case .connect(.server(_, let key)): "connect a server \(key == nil ? "without" : "with") a key"
+        case .cancelConnect: "cancel connecting"
+        case .disconnect(let provider): "disconnect \(provider)"
+        case .listModels(let provider): "list models of \(provider)"
         case .requestPermission(let permission): "request permission \(permission.rawValue)"
         case .resetMemory: "reset_memory"
         case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
@@ -52,12 +57,27 @@ extension Event {
         case .keyStatus(let provider, let present): "key of \(provider) \(present)"
         case .providerTested(let provider, let model, let error, let latency):
             "tested \(provider) \(model): \(error ?? "fine") after \(latency) ms"
+        case .connecting(let step): "connecting: \(step.logLine)"
+        case .models(let provider, let models, let error): "\(models.count) models of \(provider) \(error ?? "")"
         case .problem(let message, let hint): "problem: \(message) \(hint ?? "")"
         case .configChanged: "config changed"
         case .sessionForgotten: "session forgotten"
         case .stayAwake(let on): "stay awake \(on)"
         case .memoryCleared: "memory cleared"
         case .capabilities, .microphoneLevel, .agentCursor, .overlays: nil
+        }
+    }
+}
+
+private extension ConnectStep {
+    /// The page for signing in holds what only the browser should know.
+    var logLine: String {
+        switch self {
+        case .browser: "in the browser"
+        case .checking: "checking"
+        case .done(let provider): "\(provider) is connected"
+        case .failed(let message, _): "failed: \(message)"
+        case .cancelled: "cancelled"
         }
     }
 }

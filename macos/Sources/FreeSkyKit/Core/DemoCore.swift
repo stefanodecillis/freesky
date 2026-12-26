@@ -128,8 +128,18 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
                 return activeOverlays
             }
             emit(.overlays(items: remaining))
-        case .touched:
+        case .touched, .cancelConnect:
             break
+        case .connect(let to):
+            handleConnect(to)
+        case .disconnect(let provider):
+            let left = lock.withLock { () -> Config in
+                config.providers.removeAll { $0.id == provider }
+                return config
+            }
+            emit(.configChanged(config: left))
+        case .listModels(let provider):
+            emit(.models(provider: provider, models: Self.models, error: nil))
         case .requestPermission(let permission):
             lock.withLock { permissions[permission] = .granted }
             emit(.permission(permission: permission, status: .granted))
@@ -138,6 +148,42 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         }
         return true
     }
+
+    /// Everything can be connected in the demo, and offers the same.
+    private func handleConnect(_ to: Connection) {
+        let provider = switch to {
+        case .service(let service, _):
+            Provider(
+                id: service, style: .openaiChat, baseUrl: "https://\(service).example/v1",
+                account: service == "chatgpt" ? .chatgpt : nil
+            )
+        case .server(let address, let key):
+            Provider(id: "my-server", style: .auto, baseUrl: "https://\(address)/v1", keyless: key == nil)
+        }
+        emit(.connecting(step: .checking))
+        let new = lock.withLock { () -> Config in
+            config.providers.removeAll { $0.id == provider.id }
+            config.providers.append(provider)
+            if config.agent.model.isEmpty { config.agent = ModelRef(provider: provider.id, model: Self.models[0].id) }
+            keys[provider.id] = true
+            return config
+        }
+        emit(.configChanged(config: new))
+        emit(.keyStatus(provider: provider.id, present: true))
+        emit(.models(provider: provider.id, models: Self.models, error: nil))
+        emit(.connecting(step: .done(provider: provider.id)))
+    }
+
+    public static let models = [
+        ModelInfo(id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", family: "Claude", purposes: [.tasks], recommended: [.tasks]),
+        ModelInfo(id: "gpt-6.1-terra", name: "GPT-6.1 Terra", family: "GPT", purposes: [.tasks], recommended: [.tasks]),
+        ModelInfo(
+            id: "gemini-3-flash", name: "Gemini 3 Flash", family: "Gemini", purposes: [.tasks, .listening],
+            recommended: [.listening]
+        ),
+        ModelInfo(id: "claude-opus-5-6", name: "Claude Opus 5.6", family: "Claude", purposes: [.tasks]),
+        ModelInfo(id: "gpt-realtime-2.1", name: "GPT Realtime 2.1", family: "GPT", purposes: [.voice], recommended: [.voice]),
+    ]
 
     public func emergencyStop() {
         handleStop()

@@ -84,39 +84,30 @@ final class ScreenshotRenderTests: XCTestCase {
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
             try renderOverlay(name: "overlay-\(suffix).png", scheme: scheme)
 
-            // 4. Each Settings page (plus locked state while executing)
+            // 4. Settings, setup and connecting, each in the window it has.
             for section in SettingsSection.allCases {
-                let vm = makeSettingsViewModel(section: section)
-                try renderDirect(
-                    SettingsView(viewModel: vm),
-                    name: "settings-\(section.rawValue)-\(suffix).png",
-                    scheme: scheme
-                )
+                let window = SettingsWindowController.makeWindow(makeSettingsViewModel(section: section))
+                try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
             }
-            let lockedSafetyVM = makeSettingsViewModel(section: .safety)
-            lockedSafetyVM.apply(.state(state: .executing))
-            try renderDirect(
-                SettingsView(viewModel: lockedSafetyVM),
-                name: "settings-safety-locked-\(suffix).png",
-                scheme: scheme
+            let locked = makeSettingsViewModel(section: .safety)
+            locked.apply(.state(state: .executing))
+            try renderWindow(
+                SettingsWindowController.makeWindow(locked), name: "settings-safety-locked-\(suffix).png", scheme: scheme
             )
-
-            // 5. First run steps
-            try renderDirect(
-                FirstRunView(viewModel: makeFirstRunViewModel(), initialStep: .model),
-                name: "first-run-model-\(suffix).png",
-                scheme: scheme
-            )
-            try renderDirect(
-                FirstRunView(viewModel: makeFirstRunViewModel(), initialStep: .permissions),
-                name: "first-run-permissions-\(suffix).png",
-                scheme: scheme
-            )
-            try renderDirect(
-                FirstRunView(viewModel: makeFirstRunViewModel(), initialStep: .firstTask),
-                name: "first-run-task-\(suffix).png",
-                scheme: scheme
-            )
+            for (step, name) in [(FirstRunStep.ai, "ai"), (.permissions, "permissions"), (.task, "task")] {
+                let window = FirstRunWindowController.makeWindow(makeFirstRunViewModel(), step: step) { _ in }
+                try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
+            }
+            try renderSheet(.claude, name: "connect-key-\(suffix).png", scheme: scheme)
+            try renderSheet(.server, name: "connect-failed-\(suffix).png", scheme: scheme) {
+                $0.apply(.connecting(step: .failed(
+                    message: "Nothing answers at this address.",
+                    hint: "Check the address, that the server is running, and that this computer is in its network."
+                )))
+            }
+            try renderSheet(.chatGPT, name: "connect-browser-\(suffix).png", scheme: scheme) {
+                $0.apply(.connecting(step: .browser(url: "https://auth.example")))
+            }
         }
     }
 
@@ -240,6 +231,40 @@ final class ScreenshotRenderTests: XCTestCase {
         try renderDirect(mockDesktop, name: name, scheme: scheme)
     }
 
+    private func renderSheet(
+        _ service: AIService, name: String, scheme: ColorScheme, _ prepare: (AppViewModel) -> Void = { _ in }
+    ) throws {
+        let vm = AppViewModel(core: SilentCore())
+        let sheet = NSHostingView(rootView: ConnectSheet(viewModel: vm, request: ConnectRequest(service)))
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.contentView = sheet
+        try renderWindow(window, name: name, scheme: scheme) {
+            prepare(vm)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            window.setContentSize(sheet.fittingSize)
+        }
+    }
+
+    /// As it is on the screen, though outside of it. Only what lies behind the glass is missing.
+    private func renderWindow(
+        _ window: NSWindow, name: String, scheme: ColorScheme, _ prepare: () -> Void = {}
+    ) throws {
+        window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.setFrameOrigin(NSPoint(x: -6000, y: -6000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        prepare()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        let view = try XCTUnwrap(window.contentView?.superview)
+        let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: picture)
+        XCTAssertGreaterThan(picture.pixelsWide, 300, name)
+        let data = try XCTUnwrap(picture.representation(using: .png, properties: [:]))
+        try data.write(to: outputDirectory.appendingPathComponent(name))
+    }
+
     private func renderDirect<V: View>(_ content: V, name: String, scheme: ColorScheme) throws {
         let prepared = content
             .environment(\.colorScheme, scheme)
@@ -292,31 +317,45 @@ final class ScreenshotRenderTests: XCTestCase {
             voice: Voice(listenOnOpen: false, repliesAloud: false, voice: "alloy"),
             privacy: Privacy(),
             safety: Safety(),
-            agent: ModelRef(provider: "anthropic", model: "claude-sonnet-5-6"),
-            live: ModelRef(provider: "openai", model: "gpt-realtime-2.1"),
-            transcriber: ModelRef(provider: "openai", model: "gpt-4o-mini-transcribe"),
+            agent: ModelRef(provider: "my-server", model: "claude-sonnet-5-6"),
+            live: ModelRef(provider: "my-server", model: "gpt-realtime-2.1"),
+            transcriber: ModelRef(provider: "my-server", model: "gemini-3-flash"),
             providers: [
-                Provider(id: "anthropic", style: .anthropic, baseUrl: "https://api.anthropic.com/v1"),
-                Provider(id: "openai", style: .openai, baseUrl: "https://api.openai.com/v1"),
+                Provider(id: "my-server", style: .auto, baseUrl: "https://my-server.example.org/v1"),
+                Provider(id: "chatgpt", style: .openai, baseUrl: "https://api.openai.com/v1", account: .chatgpt),
                 Provider(id: "ollama", style: .openaiChat, baseUrl: "http://localhost:11434/v1", keyless: true),
             ]
         )
-        let vm = AppViewModel(core: DemoCore(initialConfig: config, stepDelayNanoseconds: 0), loginItem: FakeLoginItem())
+        let vm = AppViewModel(core: SilentCore(), loginItem: FakeLoginItem())
         vm.apply(.configChanged(config: config))
-        vm.apply(.keyStatus(provider: "anthropic", present: true))
-        vm.apply(.keyStatus(provider: "openai", present: false))
-        vm.apply(.providerTested(provider: "anthropic", model: "claude-sonnet-5-6", error: nil, latencyMs: 142))
+        for provider in config.providers { vm.apply(.keyStatus(provider: provider.id, present: true)) }
+        vm.apply(.models(provider: "my-server", models: DemoCore.models, error: nil))
+        vm.apply(.models(provider: "chatgpt", models: [DemoCore.models[1]], error: nil))
+        vm.apply(.models(provider: "ollama", models: [], error: "Ollama is not running on this computer."))
+        vm.apply(.providerTested(provider: "my-server", model: "claude-sonnet-5-6", error: nil, latencyMs: 1420))
         vm.apply(.permission(permission: .microphone, status: .granted))
+        vm.apply(.permission(permission: .screenCapture, status: .granted))
+        vm.apply(.permission(permission: .accessibility, status: .denied))
         vm.selectedSettingsSection = section
         return vm
     }
 
     private func makeFirstRunViewModel() -> AppViewModel {
-        let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
+        let vm = AppViewModel(core: SilentCore())
         vm.apply(.permission(permission: .screenCapture, status: .granted))
         vm.apply(.permission(permission: .accessibility, status: .notDetermined))
         vm.apply(.permission(permission: .microphone, status: .notDetermined))
-        vm.apply(.providerTested(provider: "anthropic", model: "claude-haiku-5-5", error: nil, latencyMs: 128))
         return vm
     }
+}
+
+/// Answers nothing, so that a picture shows what the test has put there.
+private final class SilentCore: FreeSkyCore, @unchecked Sendable {
+    let events = AsyncStream<Event> { $0.finish() }
+    func send(_ command: Command) -> Bool { true }
+    func emergencyStop() {}
+    func pushFrame(_ frame: CapturedFrame) {}
+    func pushAudio(_ samples: [Int16]) {}
+    func reportHumanActivity(_ activity: HumanActivity) {}
+    func shutdown() {}
 }

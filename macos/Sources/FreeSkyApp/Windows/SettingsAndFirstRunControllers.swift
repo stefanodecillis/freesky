@@ -13,29 +13,36 @@ public final class SettingsWindowController {
     }
 
     public func show() {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            tracker.publishCurrentFrames()
-            return
+        if window == nil {
+            let window = Self.makeWindow(viewModel)
+            window.center()
+            window.setFrameAutosaveName("FreeSky Settings")
+            tracker.register(window)
+            self.window = window
         }
+        // Something may have been started, or be back, since the last time.
+        viewModel.loadModels(again: true)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        tracker.publishCurrentFrames()
+    }
 
-        let created = NSWindow(
+    /// With the sidebar up to the upper edge, as macOS makes them.
+    static func makeWindow(_ viewModel: AppViewModel) -> NSWindow {
+        let hosting = NSHostingController(rootView: SettingsView(viewModel: viewModel))
+        hosting.sceneBridgingOptions = [.title, .toolbars]
+        let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: SettingsView.size),
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        created.title = Strings.Settings.windowTitle
-        created.isReleasedWhenClosed = false
-        created.center()
-        created.contentView = NSHostingView(rootView: SettingsView(viewModel: viewModel))
-        self.window = created
-
-        tracker.register(created)
-        created.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        tracker.publishCurrentFrames()
+        window.contentViewController = hosting
+        window.toolbarStyle = .unified
+        window.title = Strings.Settings.windowTitle
+        window.isReleasedWhenClosed = false
+        window.setContentSize(SettingsView.size)
+        return window
     }
 }
 
@@ -51,38 +58,43 @@ public final class FirstRunWindowController {
     }
 
     public func show() {
-        if let window {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            tracker.publishCurrentFrames()
-            return
-        }
-
-        let firstStep: FirstRunStep = ModelSetup.isDone(viewModel.config) ? .permissions : .model
-        let content = FirstRunView(viewModel: viewModel, initialStep: firstStep) { [weak self] firstTask in
-            self?.window?.orderOut(nil)
-            self?.tracker.publishCurrentFrames()
-            self?.viewModel.showPanel()
-            if let firstTask {
-                self?.viewModel.submitInstruction(firstTask)
+        // It begins from the start each time it is opened.
+        if window?.isVisible != true {
+            let step: FirstRunStep = FirstRunView.hasModel(viewModel.config) ? .permissions : .ai
+            let window = Self.makeWindow(viewModel, step: step) { [weak self] task in
+                self?.window?.orderOut(nil)
+                self?.tracker.publishCurrentFrames()
+                self?.viewModel.showPanel()
+                if let task {
+                    self?.viewModel.submitInstruction(task)
+                }
             }
+            window.center()
+            tracker.register(window)
+            self.window = window
         }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        tracker.publishCurrentFrames()
+    }
 
-        let created = NSWindow(
+    static func makeWindow(
+        _ viewModel: AppViewModel, step: FirstRunStep, onFinish: @escaping (String?) -> Void
+    ) -> NSWindow {
+        let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: FirstRunView.size),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        created.title = Strings.FirstRun.windowTitle
-        created.isReleasedWhenClosed = false
-        created.center()
-        created.contentView = NSHostingView(rootView: content)
-        self.window = created
-
-        tracker.register(created)
-        created.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        tracker.publishCurrentFrames()
+        window.title = Strings.FirstRun.windowTitle
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(
+            rootView: FirstRunView(viewModel: viewModel, initialStep: step, onFinish: onFinish)
+        )
+        return window
     }
 }

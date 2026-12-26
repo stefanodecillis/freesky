@@ -59,8 +59,8 @@ struct CornerButton: View {
         .buttonStyle(.area)
         .help(label)
         .accessibilityLabel(label)
-        // Out of sight, but still there for VoiceOver.
-        .opacity(isShown ? 1 : 0)
+        // Out of sight, but still there for VoiceOver, which skips what is quite invisible.
+        .opacity(isShown ? 1 : 0.002)
         .allowsHitTesting(isShown)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isShown)
     }

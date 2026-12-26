@@ -41,6 +41,12 @@ final class ProtocolSerializationTests: XCTestCase {
             .setOwnWindows(rects: [Rect(x: 100, y: 20, w: 420, h: 140)]),
             .dismissOverlay(id: 42),
             .touched(at: Point(x: 10, y: 20.5), scrolled: true),
+            .connect(to: .service("anthropic", key: "sk-1")),
+            .connect(to: .service("chatgpt", key: nil)),
+            .connect(to: .server(address: "my-server:8080", key: nil)),
+            .cancelConnect,
+            .disconnect(provider: "anthropic"),
+            .listModels(provider: "anthropic"),
             .requestPermission(permission: .screenCapture),
             .resetMemory,
         ]

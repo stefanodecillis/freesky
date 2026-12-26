@@ -152,6 +152,12 @@ public enum Command: Equatable, Hashable, Sendable {
     case setConfig(config: Config)
     case setKey(provider: String, key: String?)
     case testProvider(provider: String, model: String)
+    /// Finds out whether it works, and only then keeps it. Replaces an attempt that is under way.
+    case connect(to: Connection)
+    case cancelConnect
+    /// Forgets the provider with its key or sign-in.
+    case disconnect(provider: String)
+    case listModels(provider: String)
     case setOwnWindows(rects: [Rect])
     case dismissOverlay(id: UInt64)
     /// The owner has pressed or scrolled there while something is drawn on the screen.
@@ -175,6 +181,7 @@ extension Command: Codable {
         case permission
         case at
         case scrolled
+        case to
     }
 
     public init(from decoder: Decoder) throws {
@@ -216,6 +223,14 @@ extension Command: Codable {
             self = .setOwnWindows(rects: try container.decode([Rect].self, forKey: .rects))
         case "dismiss_overlay":
             self = .dismissOverlay(id: try container.decode(UInt64.self, forKey: .id))
+        case "connect":
+            self = .connect(to: try container.decode(Connection.self, forKey: .to))
+        case "cancel_connect":
+            self = .cancelConnect
+        case "disconnect":
+            self = .disconnect(provider: try container.decode(String.self, forKey: .provider))
+        case "list_models":
+            self = .listModels(provider: try container.decode(String.self, forKey: .provider))
         case "touched":
             self = .touched(
                 at: try container.decode(Point.self, forKey: .at),
@@ -274,6 +289,17 @@ extension Command: Codable {
         case .dismissOverlay(let id):
             try container.encode("dismiss_overlay", forKey: .type)
             try container.encode(id, forKey: .id)
+        case .connect(let to):
+            try container.encode("connect", forKey: .type)
+            try container.encode(to, forKey: .to)
+        case .cancelConnect:
+            try container.encode("cancel_connect", forKey: .type)
+        case .disconnect(let provider):
+            try container.encode("disconnect", forKey: .type)
+            try container.encode(provider, forKey: .provider)
+        case .listModels(let provider):
+            try container.encode("list_models", forKey: .type)
+            try container.encode(provider, forKey: .provider)
         case .touched(let at, let scrolled):
             try container.encode("touched", forKey: .type)
             try container.encode(at, forKey: .at)
@@ -307,6 +333,10 @@ public enum Event: Equatable, Hashable, Sendable {
     case configChanged(config: Config)
     case keyStatus(provider: String, present: Bool)
     case providerTested(provider: String, model: String, error: String?, latencyMs: UInt32)
+    /// How far `Command.connect` is.
+    case connecting(step: ConnectStep)
+    /// What a provider offers, best first.
+    case models(provider: String, models: [ModelInfo], error: String?)
     /// The session was closed some time ago, and what was said and answered in it is gone.
     case sessionForgotten
     /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
@@ -350,6 +380,8 @@ extension Event: Codable {
         case error
         case latencyMs = "latency_ms"
         case hint
+        case step
+        case models
     }
 
     public init(from decoder: Decoder) throws {
@@ -430,6 +462,14 @@ extension Event: Codable {
                 model: try container.decode(String.self, forKey: .model),
                 error: try container.decodeIfPresent(String.self, forKey: .error),
                 latencyMs: try container.decode(UInt32.self, forKey: .latencyMs)
+            )
+        case "connecting":
+            self = .connecting(step: try container.decode(ConnectStep.self, forKey: .step))
+        case "models":
+            self = .models(
+                provider: try container.decode(String.self, forKey: .provider),
+                models: try container.decode([ModelInfo].self, forKey: .models),
+                error: try container.decodeIfPresent(String.self, forKey: .error)
             )
         case "session_forgotten":
             self = .sessionForgotten
@@ -527,6 +567,14 @@ extension Event: Codable {
             try container.encode(model, forKey: .model)
             try container.encode(error, forKey: .error)
             try container.encode(latencyMs, forKey: .latencyMs)
+        case .connecting(let step):
+            try container.encode("connecting", forKey: .type)
+            try container.encode(step, forKey: .step)
+        case .models(let provider, let models, let error):
+            try container.encode("models", forKey: .type)
+            try container.encode(provider, forKey: .provider)
+            try container.encode(models, forKey: .models)
+            try container.encode(error, forKey: .error)
         case .sessionForgotten:
             try container.encode("session_forgotten", forKey: .type)
         case .stayAwake(let on):

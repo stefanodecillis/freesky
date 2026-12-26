@@ -10,7 +10,7 @@ final class Wakefulness {
         if on, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated, .idleDisplaySleepDisabled],
-                reason: Strings.Settings.Control.longTaskRuns
+                reason: Strings.Tasks.longTaskRuns
             )
         } else if !on, let held = activity {
             ProcessInfo.processInfo.endActivity(held)
