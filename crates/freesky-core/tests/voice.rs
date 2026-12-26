@@ -85,8 +85,17 @@ fn buy() -> Say {
     Say::Call("click", json!({"x": 1, "y": 1, "risk": "purchase"}))
 }
 
+type Microphone = tokio::sync::mpsc::Sender<Vec<i16>>;
+
 async fn speak(rig: &Rig) {
-    let microphone = rig.audio.microphone.lock().unwrap().clone().expect("the microphone is off");
+    speak_into(rig_microphone(rig)).await;
+}
+
+fn rig_microphone(rig: &Rig) -> Microphone {
+    rig.audio.microphone.lock().unwrap().clone().expect("the microphone is off")
+}
+
+async fn speak_into(microphone: Microphone) {
     for chunk in sound(300, 0.001).into_iter().chain(sound(800, 0.3)).chain(sound(2400, 0.001)) {
         // A recognised stop turns it off in the middle of this.
         let _ = microphone.send(chunk).await;
@@ -177,10 +186,11 @@ async fn a_step_is_approved_by_voice_once_the_user_has_answered() {
     }
 }
 
-/// While the voice model is used up, its stand-in understands a plain yes.
 #[tokio::test(start_paused = true)]
-async fn a_plain_yes_is_an_approval_only_if_replies_are_spoken() {
-    for (aloud, answer, clicks) in [(true, "sì", 1), (false, "sì", 0), (false, "no", 0)] {
+async fn a_plain_yes_or_no_answers_the_question() {
+    for (aloud, answer, clicks) in
+        [(false, "sì", 1), (false, "Sì, compralo.", 1), (false, "no", 0), (true, "sì", 1), (true, "no", 0)]
+    {
         let mut config = speech_config(false);
         config.voice.replies_aloud = aloud;
         let mut rig = Rig::with(config, [vec![buy()], vec![finish()]]);
@@ -190,13 +200,37 @@ async fn a_plain_yes_is_an_approval_only_if_replies_are_spoken() {
         speak(&rig).await;
         rig.state(SessionState::AwaitingConfirmation).await;
         speak(&rig).await;
+        rig.until("the end of the question", |e| matches!(e, Event::ConfirmationClosed { .. }).then_some(())).await;
         sleep(Duration::from_secs(5)).await;
         assert_eq!(rig.desktop.clicks().len(), clicks, "{answer}, aloud: {aloud}");
-        while let Ok(event) = rig.events.try_recv() {
-            rig.seen.push(event);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_that_was_begun_before_the_question_is_no_answer_to_it() {
+    for early in ["sì", "no"] {
+        let mut rig = Rig::with(speech_config(false), [vec![Say::Pause(1500), buy()], vec![finish()]]);
+        rig.models.transcripts.lock().unwrap().extend(["look at the shoes", early, "sì"]);
+        rig.core.send(Command::Activate);
+        rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+        speak(&rig).await;
+        let (begun, microphone) = (tokio::time::Instant::now(), rig_microphone(&rig));
+        let asked = async {
+            rig.state(SessionState::AwaitingConfirmation).await;
+            begun.elapsed().as_millis()
+        };
+        let (asked, ()) = tokio::join!(asked, speak_into(microphone));
+        assert!((400..2000).contains(&asked), "the question has to come while the word is being heard: {asked} ms");
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(rig.models.transcripts.lock().unwrap().len(), 1, "it has been heard");
+        assert!(rig.desktop.clicks().is_empty());
+        if early == "sì" {
+            speak(&rig).await;
         }
-        let closed = rig.seen.iter().any(|e| matches!(e, Event::ConfirmationClosed { .. }));
-        assert_eq!(closed, aloud || answer == "no", "{answer}, aloud: {aloud}");
+        rig.until("the end of the question", |e| matches!(e, Event::ConfirmationClosed { .. }).then_some(())).await;
+        sleep(Duration::from_secs(5)).await;
+        // A no is one whenever it is said.
+        assert_eq!(rig.desktop.clicks().len(), usize::from(early == "sì"));
     }
 }
 

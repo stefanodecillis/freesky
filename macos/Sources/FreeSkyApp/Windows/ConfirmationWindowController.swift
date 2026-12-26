@@ -42,6 +42,7 @@ public final class ConfirmationWindowController {
         let cardView = ConfirmationCardView(
             confirmation: pending,
             isInteractive: viewModel.confirmationInputUnlocked,
+            isListening: viewModel.capturingMicrophone,
             onDontAllow: { [weak self] in
                 self?.viewModel.answerConfirmation(approve: false)
             },

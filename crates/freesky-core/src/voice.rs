@@ -14,7 +14,7 @@ use std::{
 };
 
 use freesky_api::{
-    Event,
+    Event, Risk,
     audio::AudioIo,
     config::ModelRef,
     model::{LiveEvent, LiveInput, LiveModel, LiveSession, LiveSetup, ModelError, ToolCall, ToolResult, ToolSpec},
@@ -373,10 +373,10 @@ impl Task {
             waiting: vec![],
         });
         let (utterances, mut spoken) = mpsc::unbounded_channel();
-        let said_now = |speech: Vec<i16>| {
-            let lasted = Duration::from_millis(speech.len() as u64 * 1000 / u64::from(rate));
+        let said_now = |Utterance { sound, voice_at }: Utterance| {
+            let lasted = Duration::from_millis((sound.len() - voice_at) as u64 * 1000 / u64::from(rate));
             let now = Instant::now();
-            let _ = utterances.send((speech, now.checked_sub(lasted).unwrap_or(now)));
+            let _ = utterances.send((sound, now.checked_sub(lasted).unwrap_or(now)));
         };
         // Set while more is being said, which then becomes an utterance, too.
         let talking = AtomicBool::new(false);
@@ -691,6 +691,13 @@ fn loudness(samples: &[i16]) -> f32 {
     (sum / samples.len().max(1) as f64).sqrt() as f32
 }
 
+struct Utterance {
+    /// With the moment before it, so that no syllable is lost.
+    sound: Vec<i16>,
+    /// The sample at which the voice begins.
+    voice_at: usize,
+}
+
 /// Finds utterances by loudness alone, relative to the noise of the room.
 struct SpeechDetector {
     rate: usize,
@@ -698,10 +705,11 @@ struct SpeechDetector {
     /// The utterance, or while nothing is said the last moment before one.
     heard: Vec<i16>,
     speaking: bool,
-    /// Samples of sound without a break, now and at most. A vowel lasts, a key on a keyboard
-    /// does not, however many there are.
+    /// Samples of sound without a break.
     unbroken: usize,
-    longest: usize,
+    /// Where the first sound began that is long enough for a voice. A vowel lasts, a key on a
+    /// keyboard does not, however many there are.
+    voice_at: Option<usize>,
     /// Samples of silence since then.
     silent: usize,
 }
@@ -712,11 +720,19 @@ impl SpeechDetector {
     const LOUDEST_NOISE: f32 = 0.05;
 
     fn new(rate: u32) -> Self {
-        Self { rate: rate as usize, noise: 0.004, heard: vec![], speaking: false, unbroken: 0, longest: 0, silent: 0 }
+        Self {
+            rate: rate as usize,
+            noise: 0.004,
+            heard: vec![],
+            speaking: false,
+            unbroken: 0,
+            voice_at: None,
+            silent: 0,
+        }
     }
 
     /// `pause`: so much silence ends an utterance.
-    fn feed(&mut self, chunk: &[i16], pause: Duration) -> Option<Vec<i16>> {
+    fn feed(&mut self, chunk: &[i16], pause: Duration) -> Option<Utterance> {
         let ms = |ms: usize| self.rate * ms / 1000;
         let (lead, pause, longest) = (ms(300), ms(pause.as_millis() as usize), ms(60_000));
         let level = loudness(chunk);
@@ -728,7 +744,9 @@ impl SpeechDetector {
         if loud {
             self.speaking = true;
             self.unbroken += chunk.len();
-            self.longest = self.longest.max(self.unbroken);
+            if self.voice_at.is_none() && self.unbroken >= ms(160) {
+                self.voice_at = Some(self.heard.len() - self.unbroken);
+            }
             self.silent = 0;
         } else if self.speaking {
             self.unbroken = 0;
@@ -749,15 +767,14 @@ impl SpeechDetector {
 
     /// Someone is speaking, or was a moment ago. A knock on the table is not enough.
     fn is_speech(&self) -> bool {
-        self.speaking && self.longest >= self.rate * 160 / 1000
+        self.voice_at.is_some()
     }
 
     /// Whatever has been said so far is all there is.
-    fn finish(&mut self) -> Option<Vec<i16>> {
-        let speech = std::mem::take(&mut self.heard);
-        let enough = self.is_speech();
-        (self.speaking, self.unbroken, self.longest, self.silent) = (false, 0, 0, 0);
-        enough.then_some(speech)
+    fn finish(&mut self) -> Option<Utterance> {
+        let sound = std::mem::take(&mut self.heard);
+        (self.speaking, self.unbroken, self.silent) = (false, 0, 0);
+        self.voice_at.take().map(|voice_at| Utterance { sound, voice_at })
     }
 }
 
@@ -798,9 +815,9 @@ fn is_only(text: &str, stops: &[&str]) -> bool {
     words.iter().any(|w| stops.contains(w)) && words.iter().all(|w| stops.contains(w) || AROUND.contains(w))
 }
 
-/// Whether the whole utterance is a clear yes or no.
-pub(crate) fn yes_or_no(text: &str) -> Option<bool> {
-    const YES: [&str; 25] = [
+/// Whether the whole utterance is a clear yes or no to a step of this kind.
+pub(crate) fn yes_or_no(text: &str, risk: Risk) -> Option<bool> {
+    const YES: [&str; 28] = [
         "yes",
         "yeah",
         "yep",
@@ -826,6 +843,9 @@ pub(crate) fn yes_or_no(text: &str) -> Option<bool> {
         "adelante",
         "confirmo",
         "genau",
+        "certamente",
+        "esatto",
+        "fallo",
     ];
     const NO: [&str; 12] = [
         "no",
@@ -842,14 +862,24 @@ pub(crate) fn yes_or_no(text: &str) -> Option<bool> {
         "cancela",
     ];
     // These say neither by themselves.
-    const AROUND: [&str; 17] = [
-        "please", "freesky", "do", "it", "go", "ahead", "that", "s", "fine", "pure", "bene", "va", "d", "accordo",
-        "grazie", "thanks", "bitte",
+    const AROUND: [&str; 21] = [
+        "please", "freesky", "do", "it", "them", "go", "ahead", "that", "s", "fine", "pure", "puoi", "bene", "va", "d",
+        "accordo", "grazie", "thanks", "bitte", "you", "can",
     ];
+    // How "yes, delete it" goes on. To any other question that would not be a clear answer.
+    let act: &[&str] = match risk {
+        Risk::Delete => &["delet", "remov", "empt", "cancell", "elimin", "rimuov", "svuot", "borr", "supprim", "losch"],
+        Risk::Communicate => &["send", "post", "publish", "invia", "mand", "pubblic", "envi", "envo", "schick"],
+        Risk::Agree => &["accept", "agree", "accett", "acept", "akzeptier"],
+        Risk::Purchase => &["buy", "pay", "order", "compr", "acquist", "ordin", "paga", "achet", "kauf"],
+        _ => &[],
+    };
     let text = fold(text);
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|word| list.contains(word));
-    if !words.iter().all(|w| YES.contains(w) || NO.contains(w) || AROUND.contains(w)) {
+    let known =
+        |w: &&str| YES.contains(w) || NO.contains(w) || AROUND.contains(w) || act.iter().any(|act| w.starts_with(act));
+    if !words.iter().all(known) {
         return None;
     }
     match (has(&YES) || ["go ahead", "do it", "va bene"].contains(&words.join(" ").as_str()), has(&NO)) {
@@ -974,13 +1004,36 @@ mod tests {
         for text in
             ["Yes.", "sì", "Sì, procedi", "ok vai", "Go ahead!", "va bene", "yes please", "Confermo", "d'accordo, sì"]
         {
-            assert_eq!(yes_or_no(text), Some(true), "{text:?}");
+            assert_eq!(yes_or_no(text, Risk::Edit), Some(true), "{text:?}");
         }
         for text in ["No.", "no grazie", "nein", "ok no", "annulla"] {
-            assert_eq!(yes_or_no(text), Some(false), "{text:?}");
+            assert_eq!(yes_or_no(text, Risk::Edit), Some(false), "{text:?}");
         }
-        for text in ["", "please", "yes but send it to Ada", "ok allora domani", "it", "sì ma aspetta"] {
-            assert_eq!(yes_or_no(text), None, "{text:?}");
+        for text in ["", "please", "yes but send it to Ada", "ok allora domani", "it", "sì ma aspetta", "thank you"] {
+            assert_eq!(yes_or_no(text, Risk::Communicate), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_yes_may_name_the_step_it_is_for() {
+        for (text, risk) in [
+            ("Sì, cancellalo pure.", Risk::Delete),
+            ("Yes, delete them.", Risk::Delete),
+            ("ok, mandalo", Risk::Communicate),
+            ("yes, you can send it", Risk::Communicate),
+            ("sì accetta", Risk::Agree),
+            ("sì, compralo", Risk::Purchase),
+        ] {
+            assert_eq!(yes_or_no(text, risk), Some(true), "{text:?}");
+        }
+        assert_eq!(yes_or_no("no, non cancellarlo", Risk::Delete), Some(false));
+        // Whoever says that wants something else, or something more.
+        for (text, risk) in [
+            ("sì, cancella", Risk::Communicate),
+            ("yes, delete all of them", Risk::Delete),
+            ("cancellalo", Risk::Delete),
+        ] {
+            assert_eq!(yes_or_no(text, risk), None, "{text:?}");
         }
     }
 
@@ -991,7 +1044,7 @@ mod tests {
     fn utterances(sounds: &[(usize, f64)]) -> Vec<usize> {
         let mut detector = SpeechDetector::new(16_000);
         let all: Vec<i16> = sounds.iter().flat_map(|(ms, level)| sound(*ms, *level)).collect();
-        all.chunks(16 * 40).filter_map(|chunk| detector.feed(chunk, PAUSE)).map(|speech| speech.len() / 16).collect()
+        all.chunks(16 * 40).filter_map(|chunk| detector.feed(chunk, PAUSE)).map(|said| said.sound.len() / 16).collect()
     }
 
     #[test]
@@ -1004,5 +1057,10 @@ mod tests {
         let typing = [(35, 0.3), (120, 0.001)].repeat(3);
         assert_eq!(utterances(&[typing, vec![(2500, 0.001)]].concat()), [0usize; 0], "nor are a few keys");
         assert_eq!(utterances(&[(10_000, 0.004)]), [0usize; 0]);
+        // What is typed just before a word does not belong to it.
+        let mut detector = SpeechDetector::new(16_000);
+        let all = [sound(500, 0.001), sound(40, 0.3), sound(400, 0.001), sound(300, 0.3), sound(1200, 0.001)].concat();
+        let said = all.chunks(640).find_map(|chunk| detector.feed(chunk, PAUSE_DURING_TASK)).unwrap();
+        assert!((680..=760).contains(&(said.voice_at / 16)), "{}", said.voice_at / 16);
     }
 }

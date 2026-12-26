@@ -865,7 +865,11 @@ impl Run {
             && !own.unseen_command
             && self.is_asked_for(&what, risk, &now, why, halt).await?;
         if !spared {
-            self.confirm(message, risk, halt).await?;
+            self.confirm(message.clone(), risk, halt).await?;
+            // "Are you sure?" comes next, and that is the same step.
+            let mut talk = self.talk.lock().unwrap();
+            talk.freesky(&message);
+            talk.user("Yes.");
         }
         self.watch();
         // The screen went on living while the user was deciding, and our own window has to

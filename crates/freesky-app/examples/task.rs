@@ -3,7 +3,8 @@
 //!
 //!     task <config dir> [--approve] [--correct <seconds> <text>] [--limit <seconds>] <task>
 //!
-//! With `--listen` the task is spoken: the microphone is switched on instead.
+//! With `--listen` the task is spoken: the microphone is switched on instead, and it also has to hear
+//! the answer to a question about a step.
 //!
 //! Typed text and pictures are left out of the output.
 
@@ -15,7 +16,7 @@ async fn main() {
     use freesky_api::{Action, Command, Event, SessionState, platform::APP_ID, protocol::Speaker};
     use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform};
     use serde_json::json;
-    use tokio::time::{Instant, sleep_until, timeout};
+    use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
     let mut args = std::env::args().skip(1);
     let directory = args.next().expect("the config directory is missing");
@@ -74,8 +75,10 @@ async fn main() {
                 }
                 Event::Capturing { screen, microphone } => say(json!({"screen": screen, "microphone": microphone})),
                 Event::ConfirmationNeeded { id, message, risk } => {
-                    say(json!({"asks": message, "risk": risk, "approved": approve}));
-                    core.send(Command::Answer { id, approve });
+                    say(json!({"asks": message, "risk": risk}));
+                    if !listen {
+                        core.send(Command::Answer { id, approve });
+                    }
                 }
                 Event::Question { text } => say(json!({"question": text})),
                 Event::Transcribed { speech_ms, characters, took_ms } => {
@@ -94,7 +97,9 @@ async fn main() {
                     worked |= state == SessionState::Executing;
                     // Refused by the user, or waiting for an answer nobody will give.
                     if worked && state == SessionState::Listening && correction.is_none() {
-                        while let Ok(Some(event)) = timeout(Duration::from_millis(300), events.recv()).await {
+                        // The microphone never stops reporting how loud it is.
+                        let soon = Instant::now() + Duration::from_millis(300);
+                        while let Ok(Some(event)) = timeout_at(soon, events.recv()).await {
                             if let Event::TaskFinished { summary, note, answer, usage } = event {
                                 say(json!({"finished": summary, "note": note, "answer": answer, "usage": usage}));
                             }

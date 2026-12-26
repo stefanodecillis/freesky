@@ -582,6 +582,8 @@ pub fn config() -> Config {
     config.control.action_speed = ActionSpeed::Fast;
     // Most tests are about the question itself.
     config.safety.communicate = Decision::Confirm;
+    config.safety.delete = Decision::Confirm;
+    config.safety.purchase = Decision::Confirm;
     config
 }
 

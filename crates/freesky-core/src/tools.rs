@@ -53,7 +53,10 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool) -> 
             properties.insert("display".into(), json!({"type": "integer", "description": what}));
         }
         if kind == Kind::Input {
-            properties.insert("why".into(), text("The purpose, in a few words"));
+            properties.insert(
+                "why".into(),
+                text("The purpose, in a few words. If it deletes or buys: what exactly, and the total price"),
+            );
             let names: Vec<_> = RISKS.iter().map(|(name, _)| *name).collect();
             let what = "Leave out for ordinary clicks, typing and saving. communicate: sends or publishes something to \
                         other people. agree: accepts terms, a contract, consent or tracking, signs, or declares something \
@@ -416,7 +419,8 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
          - The user's words may come from speech recognition. If a name makes no sense, take what sounds like it and is there: \
          open_app names similar applications.\n\
          - Set risk when an action sends, agrees to something, deletes, buys, or handles a secret or a security setting. \
-         FreeSky then asks the user if that is needed; do not ask as well. Never try to get around a refusal.\n\
+         FreeSky then asks the user if that is needed. Never ask whether you may do what they have told you to do. Never \
+         try to get around a refusal.\n\
          - Never touch FreeSky's own windows.\n\
          {keys}\
          - What you write beside your calls is for yourself: the user does not see it, so keep it short or leave it out. \

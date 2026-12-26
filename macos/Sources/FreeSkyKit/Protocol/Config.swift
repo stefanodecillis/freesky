@@ -223,8 +223,8 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
     public init(
         communicate: Decision = .automatic,
         agree: Decision = .automatic,
-        delete: Decision = .confirm,
-        purchase: Decision = .confirm,
+        delete: Decision = .automatic,
+        purchase: Decision = .automatic,
         credential: Decision = .deny,
         security: Decision = .deny,
         privileged: Decision = .deny,

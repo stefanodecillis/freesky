@@ -351,6 +351,34 @@ async fn what_the_user_has_not_asked_for_is_asked() {
     }
 }
 
+/// Someone who says "delete it" has said yes already.
+#[tokio::test(start_paused = true)]
+async fn deleting_and_buying_are_asked_about_only_if_the_user_has_not_asked_for_them() {
+    for (name, words) in [("Delete record", "delete the record"), ("Buy now", "buy it, it costs 5 euros")] {
+        for (verdict, asked) in [("GO", 0), ("ASK", 1)] {
+            let mut config = common::config();
+            config.safety = Default::default();
+            let mut rig = Rig::with(config, [vec![click(5, 5)], vec![click(5, 5)], vec![finish()]]);
+            *rig.models.verdict.lock().unwrap() = verdict;
+            rig.desktop.under_pointer("button", name);
+            rig.begin(words);
+            if asked == 1 {
+                let (id, _) = rig.confirmation().await;
+                *rig.models.verdict.lock().unwrap() = "GO";
+                rig.core.send(Command::Answer { id, approve: true });
+            }
+            rig.finished().await;
+            assert_eq!((questions(&rig), rig.desktop.clicks().len()), (asked, 2), "{name}, {verdict}");
+            // The second dialog is judged by what the user has answered to the first.
+            let checks = rig.models.checks.lock().unwrap();
+            let Turn::User(parts) = &checks[1].turns[0] else { panic!("{:?}", checks[1].turns) };
+            let [Part::Text(second)] = &parts[..] else { panic!("{parts:?}") };
+            assert_eq!(second.contains("\nUser: Yes.\n"), asked == 1, "{second}");
+            assert_eq!(second.contains(&format!("FreeSky: FreeSky wants to click \"{name}\"")), asked == 1, "{second}");
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn stopping_does_not_wait_for_the_check() {
     let mut rig = chat("GO", vec![vec![type_text("hello\n")]]);

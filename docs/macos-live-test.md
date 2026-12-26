@@ -71,6 +71,8 @@ Add Calculator under Settings, Privacy (**Choose application...**), hide Calcula
 | Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type", its dots move with your voice; it hears you and starts |
 | Type on the keyboard, cough, say "good night" to somebody else | Nothing appears on the screen |
 | Ask for something with several steps, then say "no, the other one" | It drops what it was doing and goes on with that |
+| Ask it to delete a scratch file for good | It does so without a question |
+| In Settings, Safety, set Delete to *Ask* and try again. Say "yes" when it asks. | The card says that you can say yes or no. It deletes the file, without a click. |
 | Click the microphone button during a task, twice | It is muted, then it listens again. The task goes on. |
 | Close the bar while the microphone is on | It stops listening, and the red icon goes away |
 
@@ -80,7 +82,7 @@ With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 |---|---|
 | Say nothing for a while | It does not speak first |
 | Ask something, then talk over the reply | It goes quiet at once and does not hear itself |
-| Ask it to delete a scratch file, and say "yes" when it asks | It deletes the file, without a click |
+| With Delete still set to *Ask*, ask it to delete a scratch file, and say "yes" when it asks | It asks aloud, and deletes the file without a click |
 
 ## 7. Quit and return
 

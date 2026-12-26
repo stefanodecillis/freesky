@@ -102,6 +102,7 @@ pub const CONFIRM_TITLE: &str = "Approval required";
 pub const CONFIRM_DENY: &str = "Don't allow";
 pub const CONFIRM_ALLOW_ONCE: &str = "Allow once";
 pub const CONFIRM_GUARD_HINT: &str = "Review the action before responding";
+pub const CONFIRM_BY_VOICE: &str = "Say yes or no, or choose here.";
 pub const A11Y_CONFIRM_WINDOW: &str = "Action approval request";
 
 pub fn risk_title(risk: Risk) -> &'static str {

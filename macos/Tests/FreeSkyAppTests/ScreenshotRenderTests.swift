@@ -139,7 +139,10 @@ final class ScreenshotRenderTests: XCTestCase {
         let picture = VStack(spacing: -8) {
             FloatingPanelView(viewModel: vm)
             if let question {
-                ConfirmationCardView(confirmation: question, isInteractive: true, onDontAllow: {}, onAllowOnce: {})
+                ConfirmationCardView(
+                    confirmation: question, isInteractive: true, isListening: vm.capturingMicrophone,
+                    onDontAllow: {}, onAllowOnce: {}
+                )
             }
         }
         .padding(.bottom, 16)

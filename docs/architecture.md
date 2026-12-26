@@ -118,20 +118,23 @@ and uses whichever is more severe. A model can raise a risk, never lower it. (On
 is ignored: that a control named plainly "Save" sends something.)
 
 The settings say for each kind of step whether it is allowed, asked about, blocked, or
-"automatic", which is what sending and agreeing start with. Automatic means: if the user
-has asked for exactly this step, asking again adds nothing. The agent does not decide that,
-because it has read the screen and a page may have talked it into something. A second,
-short request goes to the same model with the user's own words, the step as the core sees
-it, and what the agent has typed, but no picture. Only a plain "GO" spares the question.
+"automatic", which is what sending, agreeing, deleting and buying start with. Automatic means:
+if the user has asked for exactly this step, asking again adds nothing. The agent does not
+decide that, because it has read the screen and a page may have talked it into something. A
+second, short request goes to the same model with the user's own words, the step as the core
+sees it, and what the agent has typed, but no picture. Only a plain "GO" spares the question.
 Anything else, an error or ten seconds without an answer means that the user is asked
 (`consent.rs`). A checkbox counts as agreeing only if it says so ("I accept the terms").
+Spending money is asked about unless the user has named the price or a limit. A yes is kept with
+the user's words, so that an "Are you sure?" that follows is not asked about again.
 
 While a confirmation is open the gate is closed, and FreeSky's own windows are
 never valid targets, so the agent cannot approve itself.
 
-With spoken replies the user can also approve by voice. The live model passes the yes on, but the
-core takes it only if the user has said something since the question (`voice.rs`), and a
-transcriber's text only if all of it is a plain yes. Neither knows whose voice it was.
+While the microphone is on, the user can also answer by voice. A transcriber's text counts only if
+it was begun after the question and all of it is a plain yes or no, such as "yes, delete it"
+(`voice.rs`); anything else is a correction. The live model passes a yes on, and the core takes it
+only if the user has said something since the question. Neither knows whose voice it was.
 
 Text on the screen is data. Only the user's voice and keyboard give instructions.
 

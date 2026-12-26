@@ -57,6 +57,7 @@ public enum Strings {
         public static let title = "Confirm action"
         public static let dontAllow = "Don't Allow"
         public static let allowOnce = "Allow Once"
+        public static let byVoice = "Say yes or no, or choose here."
 
         public static func explanationLine(_ risk: Risk) -> String {
             let label: String

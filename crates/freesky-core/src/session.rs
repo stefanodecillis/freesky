@@ -10,7 +10,7 @@ use std::{
 };
 
 use freesky_api::{
-    Command, Config, Event, SessionState,
+    Command, Config, Event, Risk, SessionState,
     config::ModelRef,
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
     platform::{HumanActivity, Permission},
@@ -71,6 +71,7 @@ struct Active {
 struct Confirmation {
     id: u64,
     reply: oneshot::Sender<bool>,
+    risk: Risk,
     asked_at: Instant,
 }
 
@@ -476,7 +477,7 @@ impl Session {
                 }
                 let id = self.shared.next_id();
                 if let Some(run) = &mut self.run {
-                    run.confirmation = Some(Confirmation { id, reply, asked_at: Instant::now() });
+                    run.confirmation = Some(Confirmation { id, reply, risk, asked_at: Instant::now() });
                 }
                 self.tell_voice(Note::Approval(format!("The next step needs the user's yes or no: {message}")));
                 self.shared.events.emit(Event::ConfirmationNeeded { id, message, risk });
@@ -547,15 +548,12 @@ impl Session {
     fn heard(&mut self, heard: Heard) {
         match heard {
             Heard::Speech { text, begun } if self.state == SessionState::AwaitingConfirmation => {
-                let asked = self.run.as_ref().and_then(|run| run.confirmation.as_ref());
-                // Whatever was said before the question is no answer to it.
-                let asked = asked.filter(|asked| asked.asked_at <= begun).map(|asked| asked.id);
-                match (voice::yes_or_no(&text), asked) {
-                    (None, _) => self.steer(text),
-                    // Without spoken questions nobody expects a word in the room to approve something.
-                    (Some(true), _) if !self.shared.config().voice.replies_aloud => {}
-                    (Some(approve), Some(id)) => self.answer(id, approve),
-                    (Some(_), None) => {}
+                let Some(asked) = self.run.as_ref().and_then(|run| run.confirmation.as_ref()) else { return };
+                match voice::yes_or_no(&text, asked.risk) {
+                    None => self.steer(text),
+                    // A yes to something said before the question is no answer to it.
+                    Some(true) if begun < asked.asked_at => {}
+                    Some(approve) => self.answer(asked.id, approve),
                 }
             }
             // A stop has been obeyed by now.

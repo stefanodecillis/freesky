@@ -931,7 +931,7 @@ mod tests {
     #[test]
     fn a_model_can_raise_a_risk_but_not_lower_it() {
         let own = Assessment { risk: Risk::Delete, unknown_target: false, unseen_command: false, plainly_saves: false };
-        assert_eq!(decide(&Safety::default(), own, Some(Risk::Observe)), (Risk::Delete, Decision::Confirm));
+        assert_eq!(decide(&Safety::default(), own, Some(Risk::Observe)), (Risk::Delete, Decision::Automatic));
         assert_eq!(decide(&Safety::default(), own, Some(Risk::Privileged)), (Risk::Privileged, Decision::Deny));
     }
 
@@ -948,7 +948,7 @@ mod tests {
             assert_eq!(decided(name, Risk::Communicate), Decision::Allow, "{name}");
         }
         // Everything else a model says still counts, and so does every other name.
-        assert_eq!(decided("Save", Risk::Purchase), Decision::Confirm);
+        assert_eq!(decided("Save", Risk::Purchase), Decision::Automatic);
         for name in ["Save and send", "Save & publish", "OK", "Done", ""] {
             assert_eq!(decided(name, Risk::Communicate), Decision::Automatic, "{name}");
         }

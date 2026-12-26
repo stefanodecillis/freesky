@@ -36,6 +36,7 @@ pub struct ConfirmationCard {
     risk_label: gtk4::Label,
     message_label: gtk4::Label,
     explanation_label: gtk4::Label,
+    voice_label: gtk4::Label,
     guard_label: gtk4::Label,
     deny_btn: gtk4::Button,
     allow_btn: gtk4::Button,
@@ -101,6 +102,11 @@ impl ConfirmationCard {
         explanation_label.set_xalign(0.0);
         explanation_label.set_wrap(true);
         card.append(&explanation_label);
+
+        let voice_label = gtk4::Label::new(Some(strings::CONFIRM_BY_VOICE));
+        voice_label.add_css_class("freesky-confirm-sub");
+        voice_label.set_xalign(0.0);
+        card.append(&voice_label);
 
         let guard_label = gtk4::Label::new(Some(strings::CONFIRM_GUARD_HINT));
         guard_label.add_css_class("dim-label");
@@ -209,6 +215,7 @@ impl ConfirmationCard {
             risk_label,
             message_label,
             explanation_label,
+            voice_label,
             guard_label,
             deny_btn,
             allow_btn,
@@ -216,7 +223,7 @@ impl ConfirmationCard {
         })
     }
 
-    pub fn render(&self, confirmation: Option<&PendingConfirmation>) {
+    pub fn render(&self, confirmation: Option<&PendingConfirmation>, listening: bool) {
         let Some(conf) = confirmation else {
             *self.active.borrow_mut() = None;
             if self.window.is_visible() {
@@ -225,6 +232,7 @@ impl ConfirmationCard {
             return;
         };
 
+        self.voice_label.set_visible(listening);
         // Do not restart the 400 ms timer if the same confirmation is already displayed.
         if self.active.borrow().as_ref().is_some_and(|a| a.id == conf.id) {
             return;

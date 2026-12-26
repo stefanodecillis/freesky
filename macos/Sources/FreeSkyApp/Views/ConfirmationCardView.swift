@@ -25,17 +25,21 @@ public struct ConfirmationCardView: View {
 
     let confirmation: PendingConfirmation
     let isInteractive: Bool
+    /// It hears a yes or no as well.
+    let isListening: Bool
     let onDontAllow: () -> Void
     let onAllowOnce: () -> Void
 
     public init(
         confirmation: PendingConfirmation,
         isInteractive: Bool,
+        isListening: Bool,
         onDontAllow: @escaping () -> Void,
         onAllowOnce: @escaping () -> Void
     ) {
         self.confirmation = confirmation
         self.isInteractive = isInteractive
+        self.isListening = isListening
         self.onDontAllow = onDontAllow
         self.onAllowOnce = onAllowOnce
     }
@@ -63,6 +67,11 @@ public struct ConfirmationCardView: View {
                 Text(Strings.Confirmation.explanationLine(confirmation.risk))
                     .fixedSize(horizontal: false, vertical: true)
                     .opacity(0.75)
+                if isListening {
+                    Text(Strings.Confirmation.byVoice)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
+                }
             }
             .font(.system(size: 12))
             .foregroundStyle(Color.white.opacity(0.78))

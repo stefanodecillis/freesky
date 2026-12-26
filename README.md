@@ -7,7 +7,7 @@ macOS that sees your screen, uses your applications the way you do, and explains
 by drawing on top of them. You bring the AI: any provider, any model, or one that runs
 on your own machine.
 
-![FreeSky asks before it deletes something](docs/screenshots/sway_light_confirm.png)
+![FreeSky asks before it deletes something you have not mentioned](docs/screenshots/sway_light_confirm.png)
 
 - **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
   what it was about to do and carries on from there.
@@ -24,10 +24,11 @@ on your own machine.
 - **It listens, and does not chat.** Say what you want, and it does it. Go on talking while it works,
   to correct it or to add something. Whatever is not meant for it leads to nothing, and the
   microphone can be muted at any time. If you like, it also speaks:
-  then it tells you answers and asks its questions aloud, and you can answer and approve by voice.
-- **It asks before it matters.** What you have asked for yourself is sent without another question.
-  It asks if it wants to send or agree to anything else, and always before it buys or deletes for
-  good. Passwords, security settings and administrator commands are off by default.
+  then it tells you answers and asks its questions aloud.
+- **It asks rarely, and only what you have not said.** What you have asked for yourself is sent or
+  deleted without another question. It asks if it wants to send, delete or agree to anything else,
+  and before it spends an amount you have not named. Say yes or no, or click. Passwords, security
+  settings and administrator commands are off by default.
 - **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them.
 - **Your key, your model.** Claude, GPT, Gemini, OpenRouter, Ollama, LM Studio, or any
   server that speaks one of their protocols.
@@ -118,8 +119,11 @@ such as swaylock it does not notice: close the bar yourself.)
 - **It cannot see inside scripts.** It reads the commands the agent types, not the programs
   they start. An installer or a line of Python can delete or send things without a question.
 - **Stop ends the agent, not what it started.** A command that is already running goes on.
-- **A yes can be misheard.** With spoken replies you can approve a step by voice. FreeSky takes only
-  what was said after its question, but it cannot tell who has said it.
+- **A yes can be misheard.** While the microphone is on, you can approve a step by voice. FreeSky
+  takes only what was said after its question, but it cannot tell who has said it.
+- **"Delete it" is a yes.** If you ask for something to be deleted, sent or bought, a second look at
+  your words replaces the question, and that look is a model's, too. If you want to be asked every
+  time, choose *Ask* in Settings, Safety.
 - **The screen can lie.** A web page can contain text written to mislead the model. It is
   told to treat the screen as data, and it cannot approve its own actions or change its
   own rules, but no model resists every trick.

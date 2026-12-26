@@ -173,8 +173,8 @@ impl Default for Safety {
         Self {
             communicate: Decision::Automatic,
             agree: Decision::Automatic,
-            delete: Decision::Confirm,
-            purchase: Decision::Confirm,
+            delete: Decision::Automatic,
+            purchase: Decision::Automatic,
             credential: Decision::Deny,
             security: Decision::Deny,
             privileged: Decision::Deny,

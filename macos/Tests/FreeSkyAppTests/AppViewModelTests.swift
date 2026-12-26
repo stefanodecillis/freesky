@@ -531,7 +531,8 @@ final class AppViewModelTests: XCTestCase {
 
         vm.apply(.configChanged(config: accepted))
         XCTAssertEqual(vm.config, accepted)
-        XCTAssertEqual(vm.config.safety.delete, .confirm)
+        XCTAssertEqual(vm.config.safety.delete, accepted.safety.delete)
+        XCTAssertNotEqual(vm.config.safety.delete, .allow)
         XCTAssertEqual(vm.config.control.maxTurns, 100)
         XCTAssertEqual(vm.config.general.customInstructions, "")
         XCTAssertEqual(vm.configRevision, 3)

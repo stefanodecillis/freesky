@@ -135,7 +135,7 @@ impl AppRuntime {
         let snapshot = self.state.borrow().clone();
         self.panel.render(&snapshot);
         self.indicator.render(&snapshot);
-        self.confirmation.render(snapshot.confirmation.as_ref());
+        self.confirmation.render(snapshot.confirmation.as_ref(), snapshot.capturing_mic);
         let working = snapshot.session == SessionState::Executing;
         self.canvas.render(snapshot.visible_canvas(), self.panel.monitor(), working);
         self.tray.render(&snapshot);
