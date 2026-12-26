@@ -50,7 +50,7 @@ struct ServicesSection: View {
                     Menu(Strings.Connect.connect) {
                         ForEach(services) { service in
                             Button { asking = ConnectRequest(service) } label: {
-                                Label(service.name, systemImage: service.symbol)
+                                Label { Text(service.name) } icon: { Image(nsImage: service.look.icon.image(size: 16)) }
                             }
                         }
                     }
@@ -76,7 +76,7 @@ struct ServiceRow<Buttons: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            IconTile(symbol: service.symbol, tint: service.tint, size: 30)
+            IconTile(look: service.look, size: 30)
             RowLabel(title, detail)
             Spacer(minLength: 8)
             buttons
@@ -99,7 +99,7 @@ struct ConnectSheet: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            IconTile(symbol: service.symbol, tint: service.tint, size: 52)
+            IconTile(look: service.look, size: 52)
             Text(isDone ? Strings.Connect.planInUse : Strings.Connect.title(service))
                 .font(.title2.weight(.semibold))
             explanation

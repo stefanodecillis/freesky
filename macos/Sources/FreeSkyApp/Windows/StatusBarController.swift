@@ -21,46 +21,45 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     public func updateIndicator() {
         guard let button = statusItem.button else { return }
 
-        let screen = viewModel.capturingScreen
-        let mic = viewModel.capturingMicrophone
-
-        if screen || mic {
-            let symbolName: String
-            let tooltip: String
-            switch (screen, mic) {
-            case (true, true):
-                symbolName = "record.circle.fill"
-                tooltip = Strings.MenuBar.capturingBoth
-            case (true, false):
-                symbolName = "record.circle.fill"
-                tooltip = Strings.MenuBar.capturingScreen
-            case (false, true):
-                symbolName = "mic.circle.fill"
-                tooltip = Strings.MenuBar.capturingMic
-            case (false, false):
-                symbolName = "sparkles"
-                tooltip = Strings.appName
-            }
-
-            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-                .applying(.init(paletteColors: [.white, .systemRed]))
-            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
-                .withSymbolConfiguration(config)
-            image?.isTemplate = false
-            button.image = image
-            button.toolTip = "\(Strings.appName) — \(tooltip)"
-        } else if viewModel.isTaskRunning {
-            // The same shape without the red: during a task the recording goes on and off with every picture.
-            let image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: Strings.MenuBar.idleStatus)
-            image?.isTemplate = true
-            button.image = image
-            button.toolTip = "\(Strings.appName) — \(Strings.MenuBar.idleStatus)"
-        } else {
-            let image = NSImage(systemSymbolName: "cursorarrow.motionlines", accessibilityDescription: Strings.appName)
-            image?.isTemplate = true
-            button.image = image
-            button.toolTip = Strings.appName
+        let what: String? = switch (viewModel.capturingScreen, viewModel.capturingMicrophone) {
+        case (true, true): Strings.MenuBar.capturingBoth
+        case (true, false): Strings.MenuBar.capturingScreen
+        case (false, true): Strings.MenuBar.capturingMic
+        case (false, false): viewModel.isTaskRunning ? Strings.MenuBar.idleStatus : nil
         }
+        // During a task the recording goes on and off with every picture. Only the colour does, not the shape.
+        button.image = if viewModel.isCapturingAnything {
+            viewModel.capturingScreen ? Self.recording : Self.listening
+        } else {
+            viewModel.isTaskRunning ? Self.working : Self.resting
+        }
+        button.toolTip = what.map { "\(Strings.appName), \($0)" } ?? Strings.appName
+        button.setAccessibilityLabel(button.toolTip)
+    }
+
+    private static let resting = Icon.mark.image(size: 19)
+    private static let working = disc(.mark, nil)
+    private static let recording = disc(.mark, .systemRed)
+    private static let listening = disc(.microphone, .systemRed)
+
+    /// White on a disc of this colour, or cut out of one in the colour of the menu bar.
+    static func disc(_ icon: Icon, _ colour: NSColor?) -> NSImage {
+        // Not the shared one, which would lose its colour.
+        let drawing = icon.image(size: 12).copy() as? NSImage ?? NSImage()
+        drawing.isTemplate = false
+        let image = NSImage(size: NSSize(width: 19, height: 19), flipped: false) { all in
+            (colour ?? .black).setFill()
+            NSBezierPath(ovalIn: all.insetBy(dx: 0.75, dy: 0.75)).fill()
+            // The pointer leans to its tip, and looks centred a little further down and to the right.
+            let shift: CGFloat = icon == .mark ? 0.6 : 0
+            drawing.draw(
+                in: NSRect(x: 3.5 + shift, y: 3.5 - shift, width: 12, height: 12), from: .zero,
+                operation: colour == nil ? .destinationOut : .sourceOver, fraction: 1
+            )
+            return true
+        }
+        image.isTemplate = colour == nil
+        return image
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 public struct AppCatalogEntry: Identifiable, Equatable, Hashable, Sendable {
     public var id: String { bundleID }
@@ -7,39 +8,36 @@ public struct AppCatalogEntry: Identifiable, Equatable, Hashable, Sendable {
     public let displayName: String
     public let appURL: URL?
     public let isRunning: Bool
-    public let fallbackSymbol: String
 
     public init(
         bundleID: String,
         displayName: String,
         appURL: URL? = nil,
-        isRunning: Bool = false,
-        fallbackSymbol: String = "app"
+        isRunning: Bool = false
     ) {
         self.bundleID = bundleID
         self.displayName = displayName
         self.appURL = appURL
         self.isRunning = isRunning
-        self.fallbackSymbol = fallbackSymbol
     }
 }
 
 /// Resolves human-readable application names, icons, and lists of running/installed macOS apps
 /// so users never have to know raw bundle identifiers.
 public enum AppCatalog {
-    private static let knownApps: [String: (name: String, symbol: String)] = [
-        "com.1password.1password": ("1Password", "key.fill"),
-        "com.apple.Passwords": ("Passwords", "key.fill"),
-        "com.bitwarden.desktop": ("Bitwarden", "lock.shield.fill"),
-        "org.keepassxc.keepassxc": ("KeePassXC", "key.horizontal.fill"),
-        "com.apple.Safari": ("Safari", "safari"),
-        "com.apple.mail": ("Mail", "envelope"),
-        "com.apple.MobileSMS": ("Messages", "message"),
-        "com.apple.Notes": ("Notes", "note.text"),
-        "com.apple.Terminal": ("Terminal", "terminal"),
-        "com.apple.finder": ("Finder", "folder"),
-        "com.apple.systempreferences": ("System Settings", "gearshape"),
-        "com.apple.keychainaccess": ("Keychain Access", "key.fill"),
+    private static let knownApps: [String: String] = [
+        "com.1password.1password": "1Password",
+        "com.apple.Passwords": "Passwords",
+        "com.bitwarden.desktop": "Bitwarden",
+        "org.keepassxc.keepassxc": "KeePassXC",
+        "com.apple.Safari": "Safari",
+        "com.apple.mail": "Mail",
+        "com.apple.MobileSMS": "Messages",
+        "com.apple.Notes": "Notes",
+        "com.apple.Terminal": "Terminal",
+        "com.apple.finder": "Finder",
+        "com.apple.systempreferences": "System Settings",
+        "com.apple.keychainaccess": "Keychain Access",
     ]
 
     public static func entry(for bundleID: String, resolveSystemMetadata: Bool = true) -> AppCatalogEntry {
@@ -50,8 +48,7 @@ public enum AppCatalog {
                     bundleID: bundleID,
                     displayName: name,
                     appURL: running.bundleURL,
-                    isRunning: true,
-                    fallbackSymbol: fallbackSymbol(for: bundleID)
+                    isRunning: true
                 )
             }
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
@@ -60,8 +57,7 @@ public enum AppCatalog {
                     bundleID: bundleID,
                     displayName: name,
                     appURL: url,
-                    isRunning: false,
-                    fallbackSymbol: fallbackSymbol(for: bundleID)
+                    isRunning: false
                 )
             }
         }
@@ -69,8 +65,7 @@ public enum AppCatalog {
             bundleID: bundleID,
             displayName: fallbackName(for: bundleID),
             appURL: nil,
-            isRunning: false,
-            fallbackSymbol: fallbackSymbol(for: bundleID)
+            isRunning: false
         )
     }
 
@@ -85,8 +80,7 @@ public enum AppCatalog {
                 bundleID: id,
                 displayName: name,
                 appURL: app.bundleURL,
-                isRunning: true,
-                fallbackSymbol: fallbackSymbol(for: id)
+                isRunning: true
             )
         }
 
@@ -116,8 +110,7 @@ public enum AppCatalog {
                     bundleID: id,
                     displayName: name,
                     appURL: url,
-                    isRunning: false,
-                    fallbackSymbol: fallbackSymbol(for: id)
+                    isRunning: false
                 )
             }
         }
@@ -132,31 +125,21 @@ public enum AppCatalog {
             }
     }
 
-    public static func icon(for entry: AppCatalogEntry) -> NSImage? {
-        guard let url = entry.appURL else { return nil }
-        return NSWorkspace.shared.icon(forFile: url.path)
+    /// Of an application that is not installed, the one macOS has for such.
+    public static func icon(for entry: AppCatalogEntry) -> NSImage {
+        entry.appURL.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
     }
 
     public static func fallbackName(for bundleID: String) -> String {
         if let known = knownApps[bundleID] {
-            return known.name
+            return known
         }
         if let caseInsensitive = knownApps.first(where: { $0.key.lowercased() == bundleID.lowercased() }) {
-            return caseInsensitive.value.name
+            return caseInsensitive.value
         }
         let tail = bundleID.split(separator: ".").last.map(String.init) ?? bundleID
         guard let first = tail.first else { return bundleID }
         return first.uppercased() + tail.dropFirst()
-    }
-
-    public static func fallbackSymbol(for bundleID: String) -> String {
-        if let known = knownApps[bundleID] {
-            return known.symbol
-        }
-        if let caseInsensitive = knownApps.first(where: { $0.key.lowercased() == bundleID.lowercased() }) {
-            return caseInsensitive.value.symbol
-        }
-        return "app"
     }
 
     private static func localizedName(at url: URL) -> String? {

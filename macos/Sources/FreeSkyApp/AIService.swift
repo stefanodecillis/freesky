@@ -54,29 +54,16 @@ public enum AIService: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var symbol: String {
+    var look: IconTile.Look {
         switch self {
-        case .chatGPT: "bubble.left.and.bubble.right.fill"
-        case .claude: "asterisk"
-        case .gemini: "sparkle"
-        case .openAI: "circle.hexagongrid.fill"
-        case .openRouter: "arrow.triangle.branch"
-        case .ollama: "desktopcomputer"
-        case .lmStudio: "cpu.fill"
-        case .server: "server.rack"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .chatGPT: Color(red: 0.06, green: 0.60, blue: 0.48)
-        case .claude: Color(red: 0.83, green: 0.45, blue: 0.31)
-        case .gemini: Color(red: 0.26, green: 0.48, blue: 0.94)
-        case .openAI: Color(white: 0.22)
-        case .openRouter: Color(red: 0.42, green: 0.36, blue: 0.86)
-        case .ollama: Color(white: 0.45)
-        case .lmStudio: Color(red: 0.30, green: 0.30, blue: 0.62)
-        case .server: Color(red: 0.32, green: 0.42, blue: 0.52)
+        case .chatGPT: .init(icon: .openai, top: Color(hex: 0x2A2A2D), bottom: Color(hex: 0x0B0B0C))
+        case .claude: .init(icon: .claude, top: Color(hex: 0xE08B6D), bottom: Color(hex: 0xC9603F))
+        case .gemini: .init(icon: .gemini, top: .white, bottom: Color(hex: 0xF1F3F8))
+        case .openAI: .init(icon: .openai, top: .white, bottom: Color(hex: 0xEFEFF1), ink: Color(hex: 0x111111))
+        case .openRouter: .init(icon: .openrouter, top: Color(hex: 0x7C7FF5), bottom: Color(hex: 0x5457E0))
+        case .server: .init(icon: .server, top: Color(hex: 0x7387A3), bottom: Color(hex: 0x475972))
+        case .ollama: .init(icon: .ollama, top: .white, bottom: Color(hex: 0xEFEFF1), ink: Color(hex: 0x111111))
+        case .lmStudio: .init(icon: .lmstudio, top: Color(hex: 0x6D5AE6), bottom: Color(hex: 0x4433B8))
         }
     }
 

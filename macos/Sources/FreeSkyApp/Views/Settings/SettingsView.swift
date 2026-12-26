@@ -16,7 +16,7 @@ public struct SettingsView: View {
                 Label {
                     Text(section.title)
                 } icon: {
-                    IconTile(symbol: section.symbol, tint: section.tint, size: 22)
+                    IconTile(look: section.look, size: 24)
                 }
                 .tag(section)
             }
@@ -50,44 +50,16 @@ public struct SettingsView: View {
 }
 
 private extension SettingsSection {
-    var symbol: String {
+    var look: IconTile.Look {
         switch self {
-        case .ai: "sparkles"
-        case .general: "gearshape.fill"
-        case .tasks: "cursorarrow.rays"
-        case .voice: "waveform"
-        case .safety: "checkmark.shield.fill"
-        case .privacy: "hand.raised.fill"
-        case .instructions: "text.alignleft"
+        case .ai: .init(icon: .ai, top: Color(hex: 0x9B6BFF), bottom: Color(hex: 0x6A35E8))
+        case .general: .init(icon: .general, top: Color(hex: 0x8E95A3), bottom: Color(hex: 0x626978))
+        case .tasks: .init(icon: .tasks, top: Color(hex: 0x4AA3FF), bottom: Color(hex: 0x1569E6))
+        case .voice: .init(icon: .voice, top: Color(hex: 0xFF6B8E), bottom: Color(hex: 0xE5305F))
+        case .safety: .init(icon: .safety, top: Color(hex: 0x3CCB7F), bottom: Color(hex: 0x14995A))
+        case .privacy: .init(icon: .privacy, top: Color(hex: 0x6E7BFF), bottom: Color(hex: 0x4338CA))
+        case .instructions: .init(icon: .instructions, top: Color(hex: 0xFFB04A), bottom: Color(hex: 0xEE7F12))
         }
-    }
-
-    var tint: Color {
-        switch self {
-        case .ai: .purple
-        case .general: .gray
-        case .tasks: .blue
-        case .voice: .pink
-        case .safety: .green
-        case .privacy: .indigo
-        case .instructions: .orange
-        }
-    }
-}
-
-/// A white symbol on a coloured tile, as in System Settings.
-struct IconTile: View {
-    let symbol: String
-    let tint: Color
-    let size: CGFloat
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.52, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
-            .accessibilityHidden(true)
     }
 }
 

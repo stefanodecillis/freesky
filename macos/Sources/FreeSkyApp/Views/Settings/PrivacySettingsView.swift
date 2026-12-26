@@ -98,12 +98,8 @@ private struct AppLabel: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let icon = AppCatalog.icon(for: app) {
-                Image(nsImage: icon).resizable().interpolation(.high).frame(width: 26, height: 26)
-                    .accessibilityHidden(true)
-            } else {
-                IconTile(symbol: app.fallbackSymbol, tint: .gray, size: 24).frame(width: 26, height: 26)
-            }
+            Image(nsImage: AppCatalog.icon(for: app)).resizable().interpolation(.high).frame(width: 26, height: 26)
+                .accessibilityHidden(true)
             Text(app.displayName)
         }
         .help(app.bundleID)

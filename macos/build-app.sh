@@ -133,16 +133,14 @@ EOF
 
 plutil -lint "${OUTPUT_APP}/Contents/Info.plist" >/dev/null
 
-# Build AppIcon.icns from assets/icon-1024.png, scaling the artwork to 824x824 on a
-# 1024x1024 transparent canvas so it matches the macOS icon grid margin.
+# The margin that macOS wants around an icon is in the drawing already.
 if [[ -f "${REPO_ROOT}/assets/icon-1024.png" ]]; then
     ICON_TMP="$(mktemp -d)"
     trap 'rm -rf "${ICON_TMP}"' EXIT
     ICONSET_DIR="${ICON_TMP}/AppIcon.iconset"
     mkdir -p "${ICONSET_DIR}"
 
-    sips -z 824 824 "${REPO_ROOT}/assets/icon-1024.png" --out "${ICON_TMP}/scaled.png" >/dev/null
-    sips -p 1024 1024 "${ICON_TMP}/scaled.png" --out "${ICON_TMP}/canvas-1024.png" >/dev/null
+    cp "${REPO_ROOT}/assets/icon-1024.png" "${ICON_TMP}/canvas-1024.png"
 
     sips -z 16 16     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_16x16.png" >/dev/null
     sips -z 32 32     "${ICON_TMP}/canvas-1024.png" --out "${ICONSET_DIR}/icon_16x16@2x.png" >/dev/null

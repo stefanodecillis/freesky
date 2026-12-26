@@ -44,8 +44,9 @@ struct AgentCursorView: View {
 
             CursorShape()
                 .fill(Self.fill)
+                .overlay(CursorShape(isFolded: true).fill(.white.opacity(0.26)))
                 .overlay(CursorShape().stroke(.white, style: StrokeStyle(lineWidth: 2, lineJoin: .round)))
-                .frame(width: 26, height: 28)
+                .frame(width: 27, height: 27)
                 .keyframeAnimator(initialValue: 1.0, trigger: model.presses) { arrow, scale in
                     arrow.scaleEffect(scale, anchor: .topLeading)
                 } keyframes: { _ in
@@ -76,22 +77,25 @@ struct AgentCursorView: View {
     }
 }
 
-/// An arrow with soft corners and its tip at the origin.
+/// The mark of FreeSky, with its tip at the origin: an arrow with soft corners, folded along its middle.
 private struct CursorShape: Shape {
+    /// Only the half to the left of the fold.
+    var isFolded = false
+
     func path(in rect: CGRect) -> Path {
-        let points = [
-            CGPoint(x: rect.minX, y: rect.minY),
-            CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.40),
-            CGPoint(x: rect.minX + rect.width * 0.50, y: rect.minY + rect.height * 0.55),
-            CGPoint(x: rect.minX + rect.width * 0.29, y: rect.maxY),
-        ]
-        let radii: [CGFloat] = [1.5, 3, 2, 3]
-        var path = Path()
-        path.move(to: CGPoint(x: (points[3].x + points[0].x) / 2, y: (points[3].y + points[0].y) / 2))
+        let place = { (x: CGFloat, y: CGFloat) in CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y) }
+        var whole = Path()
+        let points = [place(0, 0), place(1, 0.335), place(0.5, 0.5), place(0.335, 1)]
+        let radii: [CGFloat] = [1.5, 2.2, 1.6, 2.2]
+        whole.move(to: CGPoint(x: (points[3].x + points[0].x) / 2, y: (points[3].y + points[0].y) / 2))
         for i in points.indices {
-            path.addArc(tangent1End: points[i], tangent2End: points[(i + 1) % points.count], radius: radii[i])
+            whole.addArc(tangent1End: points[i], tangent2End: points[(i + 1) % points.count], radius: radii[i])
         }
-        path.closeSubpath()
-        return path
+        whole.closeSubpath()
+        guard isFolded else { return whole }
+        var left = Path()
+        left.addLines([place(0, 0), place(1, 1), place(0, 1)])
+        left.closeSubpath()
+        return whole.intersection(left)
     }
 }
