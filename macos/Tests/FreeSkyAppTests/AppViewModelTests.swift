@@ -167,6 +167,23 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertTrue(vm.isPanelVisible)
     }
 
+    func testALockedScreenEndsEverything() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        vm.showPanel()
+        vm.apply(.state(state: .listening))
+        core.clearCommands()
+        vm.screenWasLocked()
+        XCTAssertEqual(core.commands, [.deactivate])
+        XCTAssertFalse(vm.isPanelVisible)
+
+        // A task that goes on without the bar ends, too.
+        vm.apply(.state(state: .executing))
+        core.clearCommands()
+        vm.screenWasLocked()
+        XCTAssertEqual(core.commands, [.stop])
+    }
+
     func testTheMicrophoneIsMutedAndUnmutedDuringATask() {
         let core = RecordingCore()
         let vm = AppViewModel(core: core)

@@ -115,6 +115,16 @@ impl AppRuntime {
         self.report_own_windows();
     }
 
+    /// Nobody is there who could want to be heard, and nothing can be done on a locked screen.
+    fn screen_was_locked(&self) {
+        if self.state.borrow().is_task_active() {
+            self.backend.send(Command::Stop);
+        }
+        if self.panel.is_visible() {
+            self.hide_panel();
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         self.started_at.elapsed().as_millis() as u64
     }
@@ -580,6 +590,29 @@ fn init_runtime(
             }
         }
     });
+
+    // Under one of these names every desktop with a lock screen of its own says that it is locked.
+    if let Some(bus) = app.dbus_connection() {
+        for name in ["org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver"] {
+            let rt = Rc::downgrade(&rt);
+            #[allow(deprecated)]
+            bus.signal_subscribe(
+                None,
+                Some(name),
+                Some("ActiveChanged"),
+                None,
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |_, _, _, _, _, parameters| {
+                    if parameters.get::<(bool,)>() == Some((true,))
+                        && let Some(rt) = rt.upgrade()
+                    {
+                        rt.screen_was_locked();
+                    }
+                },
+            );
+        }
+    }
 
     // Tick the human-control countdown once per second while paused.
     let rt_tick = Rc::downgrade(&rt);

@@ -47,6 +47,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyController: HotKeyController?
     private var permissionCoordinator: PermissionCoordinator?
     private var keyWindowObservers: [NSObjectProtocol] = []
+    private var screenLock: ScreenLock?
     private var isShuttingDown = false
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -207,6 +208,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 targets.clear()
             }
         }
+        screenLock = ScreenLock { [weak vm] in vm?.screenWasLocked() }
         vm.onQuit = {
             NSApp.terminate(nil)
         }
@@ -218,7 +220,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await capture?.updateExcludedApps(initialConfig.privacy.excludedApps) }
             if !initialConfig.general.onboarded {
                 firstRun?.show()
-            } else {
+            } else if !ScreenLock.isLocked {
                 vm?.showPanel()
             }
         }
@@ -234,6 +236,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
         keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
+        screenLock?.stop()
         hotKeyController?.unregisterAll()
         takeoverCoordinator?.stop()
         captureObserver?.stop()

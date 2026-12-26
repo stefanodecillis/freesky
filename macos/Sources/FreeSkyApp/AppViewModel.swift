@@ -541,6 +541,12 @@ public final class AppViewModel {
         onRequestPanelVisibility?(false)
     }
 
+    /// Nobody is there who could want to be heard, and nothing can be done on a locked screen.
+    public func screenWasLocked() {
+        if isTaskRunning { stopTask() }
+        if isPanelVisible { minimisePanel() }
+    }
+
     public func submitDraft() {
         let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

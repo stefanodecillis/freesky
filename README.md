@@ -98,12 +98,14 @@ Two models share the work, because none is good at seeing and hearing:
 
 ## What leaves your computer
 
-While FreeSky works, pictures of your screen go to the provider of the agent model,
-and with the microphone on, your speech goes to the provider of the transcription model, or of the
-voice model if replies are spoken. With a local
-model, nothing leaves. FreeSky has no server and no telemetry. Pictures, sound and
-conversations are kept in memory only, and forgotten five minutes after you have closed FreeSky. The screen is captured only while FreeSky works, and
-only when it needs a picture. A red sign is lit whenever something is recorded.
+While FreeSky works, pictures of your screen go to the provider of the agent model, and with
+the microphone on, your speech goes to the provider of the transcription model, or of the
+voice model if replies are spoken. With a local model, nothing leaves. FreeSky has no server
+and no telemetry. Pictures, sound and conversations are kept in memory only, and forgotten
+five minutes after you have closed FreeSky. The screen is captured only while FreeSky works,
+and only when it needs a picture. A red sign is lit whenever something is recorded. When you
+lock the screen, FreeSky stops and closes, microphone included. (With a separate program
+such as swaylock it does not notice: close the bar yourself.)
 
 ## What it cannot protect you from
 
