@@ -9,7 +9,7 @@ use std::{
 
 use freesky_api::{
     Command, Config,
-    config::{ActionSpeed, Decision, ModelSpeed},
+    config::{ActionSpeed, Decision, ModelSpeed, WorkingAnimation},
 };
 use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
@@ -18,7 +18,7 @@ use crate::{
     shortcuts::{hyprland_snippet, sway_snippet},
     state::ViewState,
     strings,
-    ui::ai::AiGroups,
+    ui::{ai::AiGroups, motion::Motion},
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -44,6 +44,9 @@ pub struct SettingsWindow {
     callbacks: Rc<SettingsCallbacks>,
 
     ai: Rc<AiGroups>,
+
+    // Appearance page
+    animations: Vec<(WorkingAnimation, gtk4::ToggleButton)>,
 
     // Control page
     action_speed_row: libadwaita::ComboRow,
@@ -108,6 +111,7 @@ impl SettingsWindow {
         let ai = AiGroups::new(callbacks.on_command.clone());
         let ai_page = libadwaita::PreferencesPage::new();
         ai.groups().into_iter().for_each(|group| ai_page.add(group));
+        let (appearance_page, animations) = build_appearance_page(&config, &syncing, &callbacks);
         let (
             control_page,
             action_speed_row,
@@ -143,6 +147,7 @@ impl SettingsWindow {
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
 
         stack.add_named(&ai_page, Some("ai"));
+        stack.add_named(&appearance_page, Some("appearance"));
         stack.add_named(&control_page, Some("control"));
         stack.add_named(&voice_page, Some("voice"));
         stack.add_named(&privacy_page, Some("privacy"));
@@ -153,6 +158,7 @@ impl SettingsWindow {
         // Left navigation sidebar
         let nav_items: &[(&str, &str, &str)] = &[
             ("ai", strings::NAV_AI, "network-server-symbolic"),
+            ("appearance", strings::NAV_APPEARANCE, "applications-graphics-symbolic"),
             ("control", strings::NAV_CONTROL, "preferences-system-symbolic"),
             ("voice", strings::NAV_VOICE, "audio-input-microphone-symbolic"),
             ("privacy", strings::NAV_PRIVACY, "security-medium-symbolic"),
@@ -253,6 +259,7 @@ impl SettingsWindow {
             syncing,
             callbacks,
             ai,
+            animations,
             action_speed_row,
             model_speed_row,
             keep_focus_row,
@@ -309,6 +316,11 @@ impl SettingsWindow {
 
         *self.syncing.borrow_mut() = true;
         *self.config.borrow_mut() = state.config.clone();
+
+        // Appearance
+        for (animation, button) in &self.animations {
+            button.set_active(*animation == state.config.general.working_animation);
+        }
 
         // Control
         self.action_speed_row.set_selected(match state.config.control.action_speed {
@@ -405,6 +417,70 @@ impl SettingsWindow {
             self.excluded_rows.borrow_mut().push(row.upcast());
         }
     }
+}
+
+/// Every animation moves here as it does above the bar, so that nobody has to try them out.
+fn build_appearance_page(
+    config: &Rc<RefCell<Config>>,
+    syncing: &Rc<RefCell<bool>>,
+    callbacks: &Rc<SettingsCallbacks>,
+) -> (libadwaita::PreferencesPage, Vec<(WorkingAnimation, gtk4::ToggleButton)>) {
+    let page = libadwaita::PreferencesPage::new();
+    let group =
+        libadwaita::PreferencesGroup::builder().title(strings::ANIMATION).description(strings::ANIMATION_ABOUT).build();
+    let choices = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(2)
+        .max_children_per_line(WorkingAnimation::ALL.len() as u32)
+        .column_spacing(6)
+        .row_spacing(6)
+        .build();
+    let mut buttons: Vec<(WorkingAnimation, gtk4::ToggleButton)> = Vec::new();
+    for animation in WorkingAnimation::ALL {
+        let name = strings::animation_name(animation);
+        let place = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        place.append(&gtk4::Label::new(Some(name)));
+        let button = gtk4::ToggleButton::builder().child(&place).build();
+        button.add_css_class("flat");
+        button.add_css_class("animation-choice");
+        button.update_property(&[gtk4::accessible::Property::Label(name)]);
+        button.set_group(buttons.first().map(|(_, first)| first));
+        // Drawn when somebody looks, and forgotten afterwards.
+        let shown: Rc<RefCell<Option<Rc<Motion>>>> = Rc::default();
+        place.connect_map({
+            let shown = shown.clone();
+            move |place| {
+                let motion = Motion::new(animation);
+                place.prepend(motion.widget());
+                motion.show(true);
+                shown.replace(Some(motion));
+            }
+        });
+        place.connect_unmap(move |place| {
+            if let Some(motion) = shown.take() {
+                place.remove(motion.widget());
+            }
+        });
+        let (cfg_ref, sync, cb) = (config.clone(), syncing.clone(), callbacks.clone());
+        button.connect_toggled(move |button| {
+            if *sync.borrow() || !button.is_active() {
+                return;
+            }
+            let mut next = cfg_ref.borrow().clone();
+            next.general.working_animation = animation;
+            (cb.on_config_changed)(next);
+        });
+        choices.append(&button);
+        // The button itself takes the keyboard, not the place around it.
+        if let Some(around) = button.parent() {
+            around.set_focusable(false);
+        }
+        buttons.push((animation, button));
+    }
+    group.add(&choices);
+    page.add(&group);
+    (page, buttons)
 }
 
 fn build_control_page(

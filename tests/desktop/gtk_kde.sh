@@ -58,10 +58,10 @@ else
   exit 1
 fi
 
-# Verify ask -> layer-shell overlay + single running action + inline capture badge.
+# Verify ask -> layer-shell overlay + one word about the task + inline capture badge.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-window --name "FreeSky Overlay" --timeout 12
-$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 python3 - <<'PY'
 import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts"]).decode())
@@ -74,7 +74,7 @@ echo "[PASS] KDE: layer-shell overlay mapped, inline capture badge active, singl
 
 # Verify toggle hides panel and shows floating capture pill, then restores.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "electing quarterly report" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 8
 $ATSPI wait-window --name "Capture status indicator" --timeout 8

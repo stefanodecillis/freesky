@@ -4,7 +4,7 @@
 
 use freesky_api::{
     Risk,
-    config::{ActionSpeed, Decision, ModelSpeed},
+    config::{ActionSpeed, Decision, ModelSpeed, WorkingAnimation},
     model::Purpose,
     platform::{Permission, PermissionStatus},
 };
@@ -34,20 +34,8 @@ pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for u
 
 // Panel header & controls
 pub const HINT_IDLE: &str = "Ask FreeSky";
-pub const HINT_LISTENING: &str = "Talk or type";
+pub const HINT_TALK: &str = "Talk or type";
 pub const STATUS_WORKING: &str = "Working";
-pub const STATUS_HUMAN_CONTROL: &str = "You have control";
-pub const STATUS_AWAITING_CONFIRMATION: &str = "Waiting for your answer";
-
-/// "opening Files" becomes "Opening Files".
-pub fn working(summary: &str) -> String {
-    let mut letters = summary.trim().chars();
-    letters.next().map_or(STATUS_WORKING.into(), |first| first.to_uppercase().chain(letters).collect())
-}
-
-pub fn status_human_control_resuming(secs: u32) -> String {
-    format!("Paused for {secs} s")
-}
 
 pub const BTN_STOP: &str = "Stop";
 pub const BTN_RESUME: &str = "Resume";
@@ -132,12 +120,27 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
 pub const NAV_AI: &str = "AI";
+pub const NAV_APPEARANCE: &str = "Appearance";
 pub const NAV_CONTROL: &str = "Tasks";
 pub const NAV_VOICE: &str = "Voice";
 pub const NAV_PRIVACY: &str = "Privacy";
 pub const NAV_SAFETY: &str = "Safety";
 pub const NAV_SHORTCUTS: &str = "Shortcuts";
 pub const NAV_INSTRUCTIONS: &str = "Instructions";
+
+// Settings -> Appearance
+pub const ANIMATION: &str = "While it works";
+pub const ANIMATION_ABOUT: &str = "Moves above the bar for as long as FreeSky works.";
+
+pub fn animation_name(animation: WorkingAnimation) -> &'static str {
+    match animation {
+        WorkingAnimation::Cloud => "Cloud",
+        WorkingAnimation::Globe => "Globe",
+        WorkingAnimation::Crystal => "Crystal",
+        WorkingAnimation::Eye => "Eye",
+        WorkingAnimation::Orb => "Orb",
+    }
+}
 
 // Settings -> AI
 pub const AI_MODELS: &str = "Models";
@@ -449,10 +452,8 @@ mod tests {
             CLI_ASK_MISSING_TEXT,
             CLI_UNKNOWN_COMMAND,
             HINT_IDLE,
-            HINT_LISTENING,
+            HINT_TALK,
             STATUS_WORKING,
-            STATUS_HUMAN_CONTROL,
-            STATUS_AWAITING_CONFIRMATION,
             BTN_STOP,
             BTN_RESUME,
             GNOME_OVERLAY_NOTICE,

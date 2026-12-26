@@ -393,7 +393,7 @@ fn draw_overlay(area: &gtk4::DrawingArea, cr: &cairo::Context, _width: i32, _hei
         && mon.contains(anim.current)
     {
         let local = Point::new(anim.current.x - mon.x, anim.current.y - mon.y);
-        draw_agent_cursor(cr, &pango_ctx, local, (ar, ag, ab));
+        draw_agent_cursor(cr, local, (ar, ag, ab));
     }
 }
 
@@ -575,16 +575,10 @@ fn draw_note_card(
     pangocairo::functions::show_layout(cr, &layout);
 }
 
-fn draw_agent_cursor(cr: &cairo::Context, pango_ctx: &pango::Context, tip: Point, accent: (f64, f64, f64)) {
-    // The mark of FreeSky, see `assets/icons/mark.svg`, with its name beside it: no other pointer looks
-    // like that.
+fn draw_agent_cursor(cr: &cairo::Context, tip: Point, accent: (f64, f64, f64)) {
+    // The mark of FreeSky, see `assets/icons/mark.svg`.
     cr.save().ok();
     cr.translate(tip.x, tip.y);
-
-    // Subtle target ripple around the hotspot
-    cr.arc(0.0, 0.0, 9.0, 0.0, 2.0 * PI);
-    cr.set_source_rgba(accent.0, accent.1, accent.2, 0.22);
-    let _ = cr.fill();
 
     cr.new_path();
     cr.move_to(0.0, 0.0);
@@ -617,6 +611,4 @@ fn draw_agent_cursor(cr: &cairo::Context, pango_ctx: &pango::Context, tip: Point
     let _ = cr.fill();
 
     cr.restore().ok();
-
-    draw_pill_label(cr, pango_ctx, tip.x + 17.0, tip.y + 18.0, strings::APP_NAME, accent);
 }

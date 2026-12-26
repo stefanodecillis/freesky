@@ -657,17 +657,14 @@ fn init_runtime(
         }
     }
 
-    // Tick the human-control countdown once per second while paused.
+    // What goes by itself after a while.
     let rt_tick = Rc::downgrade(&rt);
     glib::timeout_add_local(Duration::from_secs(1), move || {
         let Some(rt) = rt_tick.upgrade() else {
             return glib::ControlFlow::Break;
         };
         let now_ms = rt.now_ms();
-        let changed = {
-            let mut state = rt.state.borrow_mut();
-            state.tick_human_control_second() | state.expire(now_ms)
-        };
+        let changed = rt.state.borrow_mut().expire(now_ms);
         if changed {
             rt.render_all();
         }

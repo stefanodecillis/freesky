@@ -6,10 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
-    Action, Command, Config, Event, Point, Rect, Risk, SessionState,
+    Command, Config, Event, Point, Rect, Risk, SessionState,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ActionOutcome, ConnectStep, OverlayItem, OverlayShape, Speaker},
+    protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
 };
 
 use crate::strings;
@@ -28,14 +28,6 @@ pub struct PanelMessage {
     pub speaker: Speaker,
     pub text: String,
     pub done: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct RunningAction {
-    pub id: u64,
-    pub action: Action,
-    pub summary: String,
-    pub outcome: Option<ActionOutcome>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +93,7 @@ pub struct Caption {
 pub struct BarView {
     pub mode: BarMode,
     /// Stands in the text field while it is empty.
-    pub hint: String,
+    pub hint: &'static str,
     pub caption: Option<Caption>,
 }
 
@@ -152,7 +144,6 @@ pub struct ViewState {
     pub stays_awake: bool,
     pub draft_text: String,
     pub messages: Vec<PanelMessage>,
-    pub current_action: Option<RunningAction>,
     pub last_task_summary: Option<String>,
     pub canvas: Option<Canvas>,
     /// When it goes by itself. Not while the pointer is on it.
@@ -165,8 +156,6 @@ pub struct ViewState {
     pub confirmation: Option<PendingConfirmation>,
     pub capturing_screen: bool,
     pub capturing_mic: bool,
-    pub mic_level: f32,
-    pub human_control_remaining_secs: Option<u32>,
     pub capabilities: Capabilities,
     pub layer_shell_available: bool,
     pub gnome_overlay_notice_pending: bool,
@@ -210,7 +199,6 @@ impl ViewState {
             stays_awake: false,
             draft_text: String::new(),
             messages: Vec::new(),
-            current_action: None,
             last_task_summary: None,
             canvas: None,
             last_answer: None,
@@ -221,8 +209,6 @@ impl ViewState {
             confirmation: None,
             capturing_screen: false,
             capturing_mic: false,
-            mic_level: 0.0,
-            human_control_remaining_secs: None,
             capabilities: Capabilities {
                 desktop: String::new(),
                 detects_takeover: true,
@@ -284,23 +270,9 @@ impl ViewState {
                     self.canvas = None;
                     self.word = None;
                 }
-                match state {
-                    SessionState::HumanControl => {
-                        self.human_control_remaining_secs = self.config.control.resume_after_secs;
-                    }
-                    SessionState::Idle => {
-                        self.human_control_remaining_secs = None;
-                        self.agent_cursor = None;
-                        effects.cursor_changed = true;
-                        if let Some(action) = &mut self.current_action
-                            && action.outcome.is_none()
-                        {
-                            action.outcome = Some(ActionOutcome::Cancelled);
-                        }
-                    }
-                    SessionState::Listening | SessionState::Executing | SessionState::AwaitingConfirmation => {
-                        self.human_control_remaining_secs = None;
-                    }
+                if state == SessionState::Idle {
+                    self.agent_cursor = None;
+                    effects.cursor_changed = true;
                 }
             }
             Event::Message { id, speaker, text, done } => {
@@ -315,16 +287,8 @@ impl ViewState {
                     }
                 }
             }
-            Event::ActionStarted { id, action, summary } => {
-                self.current_action = Some(RunningAction { id, action, summary, outcome: None });
-            }
-            Event::ActionFinished { id, outcome } => {
-                if let Some(action) = &mut self.current_action
-                    && action.id == id
-                {
-                    action.outcome = Some(outcome);
-                }
-            }
+            // The pointer shows it.
+            Event::ActionStarted { .. } | Event::ActionFinished { .. } => {}
             Event::Overlays { items } => {
                 if !self.layer_shell_available && !items.is_empty() && !self.gnome_overlay_notice_dismissed {
                     self.gnome_overlay_notice_pending = true;
@@ -351,17 +315,12 @@ impl ViewState {
                 if self.capturing_screen != screen || self.capturing_mic != microphone {
                     self.capturing_screen = screen;
                     self.capturing_mic = microphone;
-                    if !microphone {
-                        self.mic_level = 0.0;
-                    }
                     effects.capture_changed = true;
                 }
             }
             // For the log of the Mac application.
             Event::Transcribed { .. } => {}
-            Event::MicrophoneLevel { level } => {
-                self.mic_level = level.clamp(0.0, 1.0);
-            }
+            Event::MicrophoneLevel { .. } => {}
             Event::Question { text } => {
                 self.word = Some(Word { is_question: true, text, until: None });
             }
@@ -426,20 +385,6 @@ impl ViewState {
         effects
     }
 
-    /// Ticks the 1-second human-control countdown. Returns true if the display changed.
-    pub fn tick_human_control_second(&mut self) -> bool {
-        if self.session != SessionState::HumanControl {
-            return false;
-        }
-        if let Some(remaining) = self.human_control_remaining_secs
-            && remaining > 1
-        {
-            self.human_control_remaining_secs = Some(remaining - 1);
-            return true;
-        }
-        false
-    }
-
     pub fn bar(&self) -> BarView {
         let mode = match self.session {
             SessionState::Listening if self.capturing_mic => BarMode::Listening,
@@ -449,17 +394,8 @@ impl ViewState {
             SessionState::AwaitingConfirmation => BarMode::Asking,
         };
         let hint = match mode {
-            BarMode::Idle => strings::HINT_IDLE.to_string(),
-            BarMode::Listening => strings::HINT_LISTENING.to_string(),
-            BarMode::Working => match &self.current_action {
-                Some(action) if action.outcome.is_none() => strings::working(&action.summary),
-                _ => strings::STATUS_WORKING.to_string(),
-            },
-            BarMode::Paused => match self.human_control_remaining_secs {
-                Some(secs) if secs > 0 => strings::status_human_control_resuming(secs),
-                _ => strings::STATUS_HUMAN_CONTROL.to_string(),
-            },
-            BarMode::Asking => strings::STATUS_AWAITING_CONFIRMATION.to_string(),
+            BarMode::Idle => strings::HINT_IDLE,
+            _ => strings::HINT_TALK,
         };
         BarView { mode, hint, caption: self.caption(mode) }
     }
@@ -649,41 +585,33 @@ pub fn top_center_layer_rect(monitor: Rect, margin_top: f64, width: f64, height:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freesky_api::model::Usage;
+    use freesky_api::{Action, model::Usage};
 
     #[test]
-    fn the_bar_says_what_is_going_on() {
+    fn the_bar_only_ever_asks_for_words_and_shows_what_can_be_done() {
         let mut s = ViewState::new(true, false);
         let shows = |s: &ViewState| (s.bar().mode, s.bar().hint);
-        assert_eq!(shows(&s), (BarMode::Idle, "Ask FreeSky".into()));
+        assert_eq!(shows(&s), (BarMode::Idle, "Ask FreeSky"));
         assert!(s.escape_should_minimise());
 
         s.apply_event(Event::State { state: SessionState::Listening }, 100);
         assert_eq!(s.bar().mode, BarMode::Idle, "nobody is listening while the microphone is off");
         assert!(s.escape_should_minimise());
         s.apply_event(Event::Capturing { screen: true, microphone: true }, 110);
-        assert_eq!(shows(&s), (BarMode::Listening, "Talk or type".into()));
+        assert_eq!(shows(&s), (BarMode::Listening, "Talk or type"));
         s.apply_event(Event::Capturing { screen: true, microphone: false }, 120);
 
         s.apply_event(Event::State { state: SessionState::Executing }, 200);
-        s.apply_event(
-            Event::ActionStarted {
-                id: 1,
-                action: Action::OpenApp { name: "Files".into() },
-                summary: "opening Files".into(),
-            },
-            210,
-        );
-        assert_eq!(shows(&s), (BarMode::Working, "Opening Files".into()));
+        let wait = Event::ActionStarted { id: 1, action: Action::Wait { ms: 500 }, summary: "Wait".into() };
+        s.apply_event(wait, 210);
+        assert_eq!(shows(&s), (BarMode::Working, "Talk or type"), "no step has a label");
         assert!(s.is_task_active());
 
         s.apply_event(Event::State { state: SessionState::HumanControl }, 300);
-        assert_eq!(shows(&s), (BarMode::Paused, "Paused for 3 s".into()));
-        assert!(s.tick_human_control_second());
-        assert_eq!(s.bar().hint, "Paused for 2 s");
+        assert_eq!(shows(&s), (BarMode::Paused, "Talk or type"));
 
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
-        assert_eq!(shows(&s), (BarMode::Asking, "Waiting for your answer".into()));
+        assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
         assert_eq!(s.bar().caption, None, "the question itself is enough");
     }
 
@@ -715,7 +643,7 @@ mod tests {
         let open = Action::OpenApp { name: "Mail".into() };
         s.apply_event(Event::ActionStarted { id: 1, action: open, summary: "opening Mail".into() }, 25);
         s.apply_event(say(2, Speaker::Agent, "On it"), 40);
-        assert_eq!((caption(&s), s.bar().hint), (None, "Opening Mail".into()));
+        assert_eq!(caption(&s), None);
         s.apply_event(Event::State { state: SessionState::HumanControl }, 50);
         assert_eq!((caption(&s), s.bar().mode), (None, BarMode::Paused), "the bar says it already");
         s.apply_event(Event::State { state: SessionState::Listening }, 55);
@@ -894,19 +822,6 @@ mod tests {
         );
         assert!(effects.cursor_changed);
         assert!(s.agent_cursor.is_none());
-    }
-
-    #[test]
-    fn mic_level_clamps_and_resets_when_mic_stops() {
-        let mut s = ViewState::new(true, false);
-        s.apply_event(Event::Capturing { screen: false, microphone: true }, 10);
-        s.apply_event(Event::MicrophoneLevel { level: 1.5 }, 20);
-        assert_eq!(s.mic_level, 1.0);
-        s.apply_event(Event::MicrophoneLevel { level: -0.4 }, 30);
-        assert_eq!(s.mic_level, 0.0);
-        s.apply_event(Event::MicrophoneLevel { level: 0.6 }, 40);
-        s.apply_event(Event::Capturing { screen: false, microphone: false }, 50);
-        assert_eq!(s.mic_level, 0.0);
     }
 
     #[test]

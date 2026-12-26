@@ -30,24 +30,41 @@ window.freesky-canvas-window {
     background-color: rgba(28, 28, 32, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.20);
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-    transition: min-width 230ms cubic-bezier(0.2, 0.9, 0.3, 1.1), opacity 180ms ease-out,
-        border-color 220ms ease-out, box-shadow 220ms ease-out;
+    transition: min-width 230ms cubic-bezier(0.2, 0.9, 0.3, 1.1), min-height 230ms ease-out,
+        opacity 180ms ease-out, border-color 220ms ease-out;
 }
 .bar > * { transition: opacity 160ms ease-out 60ms; }
 /* It opens out of a dot and closes into one. */
 .closed .bar { min-width: 14px; opacity: 0; }
 .closed .bar > * { opacity: 0; transition-delay: 0ms; }
 .bar:focus-within { border-color: rgba(167, 139, 250, 0.75); }
-.bar.working { border-color: rgba(167, 139, 250, 0.55); }
-.bar.listening {
-    border-color: #a78bfa;
-    animation: bar-listens 1700ms ease-in-out infinite alternate;
-}
+.bar.listening { border-color: #a78bfa; }
 .bar.paused, .bar.asking { border-color: #f0b040; }
-@keyframes bar-listens {
-    from { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 0 0 rgba(167, 139, 250, 0.30); }
-    to { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), 0 0 8px 2px rgba(167, 139, 250, 0.45); }
+/* While it works. */
+.bar.small {
+    min-width: 104px;
+    min-height: 22px;
+    padding: 3px 4px 3px 12px;
+    border-color: rgba(255, 255, 255, 0.20);
 }
+.bar.small .bar-hint {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    animation: bar-works 2400ms ease-in-out infinite;
+}
+@keyframes bar-works { 0%, 100% { color: #ffffff; } 50% { color: rgba(255, 255, 255, 0.62); } }
+.bar.small button.bar-button { min-width: 22px; min-height: 22px; -gtk-icon-size: 11px; }
+.bar-body { transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.bar-body.lifted { transform: translateY(40px); }
+.bar-motion {
+    opacity: 0;
+    transform: scale(0.5);
+    transition: opacity 220ms ease-out, transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.bar-motion.shown { opacity: 1; transform: none; }
+.animation-choice { padding: 10px 6px 8px 6px; border-radius: 12px; }
+.animation-choice:checked { background-color: alpha(var(--accent-bg-color), 0.18); box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
 
 .bar-live {
     min-width: 7px;
@@ -62,12 +79,10 @@ scrolledwindow.bar-scroll,
 scrolledwindow.bar-scroll > scrollbar.vertical,
 scrolledwindow.bar-scroll > scrollbar.vertical slider { min-height: 0; background: transparent; }
 .bar-hint { font-size: 14px; color: rgba(255, 255, 255, 0.66); }
-.bar.working .bar-hint, .bar.paused .bar-hint, .bar.asking .bar-hint { color: #ffffff; }
 .bar-hint.new-a { animation: bar-hint-a 200ms ease-out; }
 .bar-hint.new-b { animation: bar-hint-b 200ms ease-out; }
 @keyframes bar-hint-a { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
 @keyframes bar-hint-b { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
-.bar-dots { color: #c4a5ff; }
 
 button.bar-button {
     min-width: 28px;

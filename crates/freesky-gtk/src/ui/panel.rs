@@ -3,21 +3,28 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use freesky_api::Rect;
+use freesky_api::{Rect, config::WorkingAnimation};
 use gtk4::{cairo, gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     state::{BarMode, CaptionKind, PanelKeyboardPolicy, ViewState},
     strings, style,
-    ui::{dots::Dots, keyboard::Keyboard, monitor_rect_for_window},
+    ui::{
+        keyboard::Keyboard,
+        monitor_rect_for_window,
+        motion::{Motion, SIDE},
+    },
 };
 
 const WIDTH: i32 = 300;
 /// Around the pill, for its glow and for the small button at its corner.
 const MARGIN: i32 = 14;
-/// Where the pill ends in its usual height, counted from the top of the screen.
-pub const BAR_BOTTOM: i32 = MARGIN + 40;
+/// So far down goes the bar during a task, to make room for the animation above it. The same as in the
+/// style sheet. The animation reaches a little over the upper edge of the pill.
+const LIFT: i32 = 40;
+/// Where the pill ends during a task in its usual height, counted from the top of the screen.
+pub const BAR_BOTTOM: i32 = MARGIN + LIFT + 40;
 /// The same as in the style sheet.
 const CLOSING: Duration = Duration::from_millis(180);
 
@@ -91,7 +98,12 @@ pub struct PanelWindow {
     live_dot: gtk4::Box,
     text_view: gtk4::TextView,
     hint: gtk4::Label,
-    dots: Dots,
+    scroll: gtk4::ScrolledWindow,
+    /// The pill and what is below it. The class `lifted` moves it down.
+    body: gtk4::Box,
+    motion: Rc<Motion>,
+    hovered: Cell<bool>,
+    hint_text: Cell<&'static str>,
     stop: gtk4::Button,
     /// Mutes and unmutes, whatever else is going on.
     mic: gtk4::Button,
@@ -184,10 +196,9 @@ impl PanelWindow {
         input.set_valign(gtk4::Align::Center);
         input.set_child(Some(&scroll));
         input.add_overlay(&hint);
+        // With the text field away, the words alone say how wide it is.
+        input.set_measure_overlay(&hint, true);
         pill.append(&input);
-
-        let dots = Dots::new();
-        pill.append(dots.widget());
 
         // Beside "Resume" only. Everywhere else the round button stops.
         let stop = gtk4::Button::from_icon_name("media-playback-stop-symbolic");
@@ -308,24 +319,32 @@ impl PanelWindow {
         let gnome_notes = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         gnome_notes.set_visible(false);
 
-        let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let body = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        body.add_css_class("bar-body");
+        body.append(&top);
+        body.append(&caption);
+        body.append(&gnome_notice);
+        body.append(&gnome_notes);
+        // The window always has the room for the animation, so that it never changes its size for it.
+        body.set_margin_bottom(LIFT);
+        let motion = Motion::new(WorkingAnimation::default());
+        let column = gtk4::Overlay::new();
         column.set_width_request(WIDTH + 2 * MARGIN + 20);
-        column.append(&top);
-        column.append(&caption);
-        column.append(&gnome_notice);
-        column.append(&gnome_notes);
+        column.set_height_request(SIDE);
+        column.set_child(Some(&body));
+        column.add_overlay(motion.widget());
         window.set_child(Some(&column));
 
-        let motion = gtk4::EventControllerMotion::new();
+        let pointer = gtk4::EventControllerMotion::new();
         if layer_shell {
             let (window, policy) = (window.clone(), last_policy.clone());
-            motion.connect_motion(move |_, _, _| {
+            pointer.connect_motion(move |_, _, _| {
                 if window.keyboard_mode() == KeyboardMode::None && policy.get() == PanelKeyboardPolicy::OnDemand {
                     window.set_keyboard_mode(KeyboardMode::OnDemand);
                 }
             });
         }
-        column.add_controller(motion);
+        column.add_controller(pointer);
 
         let panel = Rc::new(Self {
             window,
@@ -337,7 +356,11 @@ impl PanelWindow {
             live_dot,
             text_view,
             hint,
-            dots,
+            scroll,
+            body,
+            motion,
+            hovered: Cell::default(),
+            hint_text: Cell::new(strings::HINT_IDLE),
             stop,
             mic,
             listening,
@@ -367,9 +390,9 @@ impl PanelWindow {
             move |buffer| {
                 let Some(this) = this.upgrade() else { return };
                 let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
-                this.show_action(!text.trim().is_empty());
                 this.hint.set_visible(text.is_empty());
                 (this.callbacks.on_draft_changed)(text);
+                this.arrange();
             }
         });
 
@@ -409,6 +432,23 @@ impl PanelWindow {
             }
         });
         self.window.add_controller(keys);
+
+        // Whoever comes to the small pill finds the whole bar.
+        let pointer = gtk4::EventControllerMotion::new();
+        for is_inside in [true, false] {
+            let this = Rc::downgrade(self);
+            let changed = move || {
+                let Some(this) = this.upgrade() else { return };
+                this.hovered.set(is_inside);
+                this.arrange();
+            };
+            if is_inside {
+                pointer.connect_enter(move |_, _, _| changed());
+            } else {
+                pointer.connect_leave(move |_| changed());
+            }
+        }
+        self.top.add_controller(pointer);
 
         // Closed by the compositor is put away, too.
         self.window.connect_close_request({
@@ -508,6 +548,7 @@ impl PanelWindow {
             return;
         }
         self.top.add_css_class("closed");
+        self.motion.show(false);
         self.caption.set_reveal_child(false);
         let (window, open) = (self.window.clone(), self.open.clone());
         let after = if style::animations_enabled() { CLOSING } else { Duration::ZERO };
@@ -543,15 +584,11 @@ impl PanelWindow {
         ] {
             set_class(&self.pill, class, mode == bar.mode);
         }
-        self.dots.show(bar.mode, state.mic_level);
-        if self.hint.text() != bar.hint {
-            self.hint.set_text(&bar.hint);
-            self.hint.set_tooltip_text(Some(&bar.hint));
-            // The same movement under two names: a name that stays starts nothing.
-            let odd = !self.hint.has_css_class("new-a");
-            set_class(&self.hint, "new-a", odd);
-            set_class(&self.hint, "new-b", !odd);
-        }
+        self.hint_text.set(bar.hint);
+        self.motion.set_animation(state.config.general.working_animation);
+        self.motion.show(bar.mode == BarMode::Working && self.open.get());
+        // It stays down for the whole task, or it would jump with every question.
+        set_class(&self.body, "lifted", state.is_task_active());
         // It keeps its place during a task, or the text would jump with every picture.
         self.live_dot.set_visible(state.is_capturing() || state.is_task_active());
         set_class(&self.live_dot, "lit", state.is_capturing());
@@ -591,17 +628,39 @@ impl PanelWindow {
             buffer.set_text(&state.draft_text);
         }
         self.hint.set_visible(state.draft_text.is_empty());
-        self.show_action(!state.draft_text.trim().is_empty());
+        self.arrange();
     }
 
-    fn show_action(&self, has_text: bool) {
-        let action = Main::of(self.mode.get(), has_text);
+    /// While the agent works and nobody comes to it, the bar is only a small sign with a button that stops.
+    fn arrange(&self) {
+        let buffer = self.text_view.buffer();
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        let is_small = self.mode.get() == BarMode::Working
+            && self.last_policy.get() == PanelKeyboardPolicy::None
+            && !self.hovered.get()
+            && text.is_empty();
+        set_class(&self.pill, "small", is_small);
+        self.scroll.set_visible(!is_small);
+        self.mic.set_visible(!is_small);
+        let hint = if is_small { strings::STATUS_WORKING } else { self.hint_text.get() };
+        if self.hint.text() != hint {
+            self.hint.set_text(hint);
+            // The same movement under two names: a name that stays starts nothing.
+            let odd = !self.hint.has_css_class("new-a");
+            set_class(&self.hint, "new-a", odd);
+            set_class(&self.hint, "new-b", !odd);
+        }
+
+        let action = Main::of(self.mode.get(), !text.trim().is_empty());
         self.action.set(action);
         // Alone at the end of the pill, the microphone is what the bar is about.
         set_class(&self.mic, "filled", action.is_none() && self.listening.get());
+        let was_there = self.main.is_visible();
         self.main.set_visible(action.is_some());
         let Some(action) = action else { return };
-        self.icons.set_visible_child_name(action.label());
+        // A button that comes has its sign at once, instead of fading over from the one it had last.
+        let change = if was_there { self.icons.transition_type() } else { gtk4::StackTransitionType::None };
+        self.icons.set_visible_child_full(action.label(), change);
         self.main.set_tooltip_text(Some(action.label()));
         self.main.update_property(&[gtk4::accessible::Property::Label(action.label())]);
     }

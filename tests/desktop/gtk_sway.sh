@@ -83,10 +83,10 @@ done
 grep -q "^TEXT:focus-ok$" /tmp/target.log
 echo "[PASS] Sway: keyboard focus remained in target app when FreeSky opened"
 
-# 2. Ask command -> running state, single action label, inline capture badge, no duplicate Stop.
+# 2. Ask command -> running state, one word about it, inline capture badge, no duplicate Stop.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
-$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 
 python3 - <<'PY'
 import json, subprocess, sys
@@ -94,13 +94,14 @@ out = subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", 
 data = json.loads(out)
 assert "Capture status indicator" not in data, f"Floating pill should be hidden while panel is open: {list(data)}"
 panel = data.get("FreeSky command bar", [])
-working_hits = [t for t in panel if "pening Files" in t or "electing quarterly report" in t]
-assert len(working_hits) == 1, f"Expected single running action label, got {working_hits} in {panel}"
+assert panel.count("Working") == 1, f"Expected one word about the task in {panel}"
+steps = [t for t in panel if "pening Files" in t or "electing quarterly report" in t]
+assert not steps, f"No step has a label: {steps}"
 assert any("Screen shared" in t for t in panel), f"Expected inline capture badge accessible label in {panel}"
 stop_hits = [t for t in panel if t == "Stop the running task"]
 assert len(stop_hits) == 1, f"Expected single Stop button on screen, got {stop_hits}"
 PY
-echo "[PASS] Sway: single running action label, inline capture badge, single Stop button"
+echo "[PASS] Sway: one word about the task, inline capture badge, single Stop button"
 
 # 3. Click-through check on empty overlay area (500, 450) lands in target app underneath.
 BEFORE_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
@@ -125,7 +126,7 @@ echo "[PASS] Sway: overlay Note close button dismissed note without leaking clic
 
 # 5. `toggle` hides panel + shows floating capture pill; second `toggle` restores panel + hides pill.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 T0=$(date +%s%3N)
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
@@ -144,19 +145,20 @@ $ATSPI wait-window --name "FreeSky Overlay" --gone --timeout 5
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 5
 echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared overlays"
 
-# 7. Takeover state ("Paused for" + Resume and Stop).
+# 7. Takeover state: Resume and Stop, and no countdown.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-$ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
 python3 - <<'PY'
 import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts", "--window", "FreeSky command bar"]).decode())
 panel = data.get("FreeSky command bar", [])
-for button in ["Resume the paused task", "Stop the running task"]:
-    assert button in panel, f"Expected {button}: {panel}"
+for text in ["Resume the paused task", "Stop the running task", "Talk or type"]:
+    assert text in panel, f"Expected {text}: {panel}"
+assert not any("Paused" in t for t in panel), f"Nobody needs a countdown: {panel}"
 PY
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
-echo "[PASS] Sway: takeover shows 'Paused for' + Resume + Stop"
+echo "[PASS] Sway: takeover shows Resume + Stop"
 
 # 8. Confirmation card: neutral category line, 400ms guard, default Don't allow.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
@@ -172,7 +174,7 @@ import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts"]).decode())
 panel = data.get("FreeSky command bar", [])
 card = data.get("Action approval request", [])
-assert any("Waiting for your answer" in t for t in panel), f"Missing panel status: {panel}"
+assert not any("Waiting" in t for t in panel), f"The card says it already: {panel}"
 assert any("delete 14 screenshots" in t for t in card), f"Missing core message: {card}"
 assert any("Counts as deleting. You decide this in Settings, Safety." in t for t in card), f"Missing neutral category line: {card}"
 assert not any("Permanently removes" in t for t in card), f"Contradictory text must be gone: {card}"
@@ -226,8 +228,9 @@ capture_theme() {
 
   "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
   $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
-  $ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
-  sleep 0.25
+  $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
+  # Until the animation is drawn and the bar has moved down for it.
+  sleep 1.2
   grim "$SHOTS/sway_${mode}_working.png"
 
   if [[ "$mode" == "light" ]]; then
@@ -245,7 +248,7 @@ capture_theme() {
 
   if [[ "$mode" == "light" ]]; then
     "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-    $ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
+    $ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
         sleep 0.15
     grim "$SHOTS/sway_light_takeover.png"
     "$BIN" stop
@@ -266,6 +269,13 @@ capture_theme() {
   $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for openai." --timeout 5
   sleep 0.45
   grim "$SHOTS/sway_${mode}_settings.png"
+  # The rows at the side can only be clicked with a pointer.
+  python3 /src/tests/desktop/wl_click.py 112 133
+  $ATSPI wait-text --window "FreeSky Settings" --text "Eye" --timeout 5
+  sleep 2
+  grim "$SHOTS/sway_${mode}_appearance.png"
+  python3 /src/tests/desktop/wl_click.py 112 95
+  $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for openai." --timeout 5
 
   $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Gemini"
   $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --timeout 5
@@ -303,12 +313,12 @@ capture_theme dark
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
 start_freesky
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files"
-$ATSPI wait-text --window "FreeSky command bar" --text "Opening Files" --timeout 10
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-$ATSPI wait-text --window "FreeSky command bar" --text "Paused for" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
 sleep 0.15
 grim "$SHOTS/sway_light_scale150_takeover.png"
 "$BIN" stop
