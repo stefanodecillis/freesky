@@ -15,7 +15,7 @@ on your own machine.
   macOS it has a pointer of its own: you can work in one application while it works in
   another, and you take over by clicking or typing where it works.
 - **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
-  small sign with a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
+  small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
   menu of its icon in the menu bar or tray.
 - **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
@@ -144,9 +144,10 @@ the microphone on, your speech goes to the provider of the transcription model, 
 voice model if replies are spoken. With a local model, nothing leaves. FreeSky has no server
 and no telemetry. Pictures, sound and conversations are kept in memory only, and forgotten
 five minutes after you have closed FreeSky. The screen is captured only while FreeSky works,
-and only when it needs a picture. While something is recorded, a red dot in the bar says so. When you
-lock the screen, FreeSky stops and closes, microphone included. (With a separate program
-such as swaylock it does not notice: close the bar yourself.)
+and only when it needs a picture. The microphone in the bar shows whether FreeSky listens, and
+while the bar says "Working", it may look at the screen. When you lock the screen, FreeSky stops
+and closes, microphone included. (With a separate program such as swaylock it does not notice:
+close the bar yourself.)
 
 ## What it cannot protect you from
 

@@ -58,7 +58,7 @@ else
   exit 1
 fi
 
-# Verify ask -> layer-shell overlay + one word about the task + inline capture badge.
+# Verify ask -> layer-shell overlay + one word about the task + the microphone.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-window --name "FreeSky Overlay" --timeout 12
 $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
@@ -68,9 +68,9 @@ data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_
 assert "FreeSky Overlay" in data, f"Expected layer-shell overlay on KDE: {list(data)}"
 assert "Capture status indicator" not in data, f"Floating pill should be hidden while panel open: {list(data)}"
 panel = data.get("FreeSky command bar", [])
-assert any("Screen shared" in t for t in panel), f"Expected inline capture badge: {panel}"
+assert "Turn the microphone on" in panel, f"Expected the microphone in the small bar: {panel}"
 PY
-echo "[PASS] KDE: layer-shell overlay mapped, inline capture badge active, single Stop button"
+echo "[PASS] KDE: layer-shell overlay mapped, microphone and single Stop button"
 
 # Verify toggle hides panel and shows floating capture pill, then restores.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"

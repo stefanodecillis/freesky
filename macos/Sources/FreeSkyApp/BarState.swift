@@ -37,12 +37,11 @@ public struct BarState: Equatable, Sendable {
     public let caption: Caption?
 
     public func action(hasText: Bool) -> Action? {
-        if hasText { return .send }
-        return switch mode {
-        case .idle, .listening: nil
-        // A running task can always be stopped here. While it waits there is a second button for that.
+        switch mode {
+        case .idle, .listening: hasText ? .send : nil
+        // Return sends a correction. A button for it would take the place of the one that stops.
         case .working, .asking: .stop
-        case .paused: .resume
+        case .paused: hasText ? .send : .resume
         }
     }
 }

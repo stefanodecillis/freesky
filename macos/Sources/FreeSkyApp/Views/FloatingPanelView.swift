@@ -13,7 +13,8 @@ final class BarPresentation {
 }
 
 /// The bar: one dark pill to type or speak to, with a small label below it when there is something to
-/// say. While the agent works it is only a small sign with a button that stops, until somebody comes to it.
+/// say. While the agent works it is only a small sign with two buttons, one for the microphone and one that
+/// stops, until somebody comes to it.
 struct FloatingPanelView: View {
     nonisolated static let pillWidth: CGFloat = 300
     nonisolated static let pillHeight: CGFloat = 40
@@ -24,7 +25,7 @@ struct FloatingPanelView: View {
         static let full = Measures(
             width: FloatingPanelView.pillWidth, height: FloatingPanelView.pillHeight, button: 28
         )
-        static let small = Measures(width: 118, height: 30, button: 20)
+        static let small = Measures(width: 126, height: 30, button: 20)
 
         /// The round button has the same centre as the end of the pill.
         var inset: CGFloat { (height - button) / 2 }
@@ -109,20 +110,8 @@ struct FloatingPanelView: View {
         let measures = isSmall ? Measures.small : .full
         let shape = RoundedRectangle(cornerRadius: measures.height / 2, style: .continuous)
         let isKey = activeState == .key
-        let isRecording = viewModel.capturingScreen || viewModel.capturingMicrophone
         // With several lines of text the buttons stay in the lower corner.
         return HStack(alignment: .bottom, spacing: 8) {
-            // Lit whenever the screen or the microphone is being recorded. During a task that goes on
-            // and off with every picture, so there it keeps its place, or the text would jump.
-            if isRecording || viewModel.isTaskRunning {
-                Circle()
-                    .fill(isRecording ? BarStyle.red : Color.white.opacity(0.28))
-                    .frame(width: 7, height: 7)
-                    .help(recorded)
-                    .accessibilityLabel(recorded)
-                    .frame(height: measures.button)
-                    .transition(.scale.combined(with: .opacity))
-            }
             if isSmall {
                 sign(height: measures.button)
             } else {
@@ -140,14 +129,8 @@ struct FloatingPanelView: View {
                 .frame(minHeight: measures.button)
                 .transition(.swap(isAnimated: isAnimated))
             }
-            if bar.mode == .paused {
-                roundButton("stop.fill", label: Strings.Panel.stop, isFilled: false) { viewModel.stopTask() }
-                    .transition(.swap(isAnimated: isAnimated))
-            }
             let action = bar.action(hasText: hasText)
-            if !isSmall {
-                microphoneButton(isAlone: action == nil).transition(.swap(isAnimated: isAnimated))
-            }
+            microphoneButton(isAlone: action == nil, size: measures.button)
             if let action {
                 mainButton(action, size: measures.button).transition(.scale(scale: 0.6).combined(with: .opacity))
             }
@@ -169,7 +152,6 @@ struct FloatingPanelView: View {
         )
         .animation(motion(.easeOut(duration: 0.22)), value: bar.mode)
         .animation(motion(.spring(duration: 0.28, bounce: 0.1)), value: isSmall)
-        .animation(motion(.easeOut(duration: 0.22)), value: isRecording)
         .animation(motion(.easeOut(duration: 0.16)), value: hasText)
     }
 
@@ -189,21 +171,12 @@ struct FloatingPanelView: View {
             .accessibilityAction { viewModel.startTyping() }
     }
 
-    private var recorded: String {
-        switch (viewModel.capturingScreen, viewModel.capturingMicrophone) {
-        case (true, true): Strings.MenuBar.capturingBoth
-        case (false, true): Strings.MenuBar.capturingMic
-        case (true, false): Strings.MenuBar.capturingScreen
-        case (false, false): Strings.MenuBar.idleStatus
-        }
-    }
-
     /// Mutes and unmutes, whatever else is going on. Alone at the end of the pill it is what the bar is about.
-    private func microphoneButton(isAlone: Bool) -> some View {
+    private func microphoneButton(isAlone: Bool, size: CGFloat) -> some View {
         let isOn = viewModel.capturingMicrophone
         return roundButton(
             isOn ? "mic.fill" : "mic.slash", label: isOn ? Strings.Panel.mute : Strings.Panel.unmute,
-            isFilled: isAlone && isOn
+            isFilled: isAlone && isOn, size: size
         ) {
             viewModel.toggleMicrophone()
         }
@@ -226,8 +199,7 @@ struct FloatingPanelView: View {
     }
 
     private func roundButton(
-        _ symbol: String, label: String, isFilled: Bool, size: CGFloat = Measures.full.button,
-        action: @escaping () -> Void
+        _ symbol: String, label: String, isFilled: Bool, size: CGFloat, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
