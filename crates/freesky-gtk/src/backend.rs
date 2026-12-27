@@ -12,7 +12,7 @@ use freesky_api::{
     config::{ApiStyle, ModelRef, Provider},
     model::{ModelInfo, Purpose, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ActionOutcome, ConnectStep, Connection, OverlayItem, OverlayShape, Speaker},
+    protocol::{ActionOutcome, ConnectStep, Connection, Hearing, OverlayItem, OverlayShape, Speaker},
 };
 use futures_util::stream::{self, BoxStream};
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -317,6 +317,9 @@ impl DemoState {
 
     fn emit_capturing(&self) {
         self.emit(Event::Capturing { screen: self.capturing_screen, microphone: self.capturing_mic });
+        if !self.capturing_mic {
+            self.emit(Event::Hearing { hearing: Hearing::Nothing });
+        }
     }
 
     fn handle(&mut self, cmd: Command) {
@@ -454,12 +457,19 @@ impl DemoState {
                     }
                     let tx = self.ev_tx.clone();
                     self.mic_task = Some(tokio::spawn(async move {
-                        let levels = [0.18_f32, 0.35, 0.62, 0.44, 0.78, 0.51, 0.25, 0.40];
-                        let mut idx = 0usize;
-                        loop {
-                            let _ = tx.send(Event::MicrophoneLevel { level: levels[idx % levels.len()] });
-                            idx = idx.wrapping_add(1);
-                            tokio::time::sleep(Duration::from_millis(140)).await;
+                        let levels = [0.18_f32, 0.35, 0.28, 0.44, 0.24, 0.38, 0.21, 0.32];
+                        // Somebody says something, is understood, and is silent for a while.
+                        for (hearing, ticks) in
+                            [(Hearing::Speech, 24), (Hearing::Understanding, 10), (Hearing::Nothing, 14)]
+                                .into_iter()
+                                .cycle()
+                        {
+                            let _ = tx.send(Event::Hearing { hearing });
+                            for tick in 0..ticks {
+                                let level = if hearing == Hearing::Speech { levels[tick % levels.len()] } else { 0.05 };
+                                let _ = tx.send(Event::MicrophoneLevel { level });
+                                tokio::time::sleep(Duration::from_millis(140)).await;
+                            }
                         }
                     }));
                 } else {

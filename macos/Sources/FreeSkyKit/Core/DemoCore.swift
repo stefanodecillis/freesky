@@ -19,7 +19,6 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
     private var pendingConfirmation: (id: UInt64, instruction: String)?
     private var ownWindows: [Rect] = []
     private var runningTask: Task<Void, Never>?
-    private var resumeTask: Task<Void, Never>?
     private var micLevelTask: Task<Void, Never>?
     private let stepDelayNs: UInt64
 
@@ -197,18 +196,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         case .emergencyStop:
             handleStop()
         case .pointer, .keyboard:
-            let outcome = lock.withLock { () -> (paused: Bool, resumeSecs: UInt32?) in
-                guard sessionState == .executing || sessionState == .humanControl else { return (false, nil) }
-                sessionState = .humanControl
-                runningTask?.cancel()
-                runningTask = nil
-                return (true, config.control.resumeAfterSecs)
-            }
-            guard outcome.paused else { return }
-            emit(.state(state: .humanControl))
-            if let resumeSecs = outcome.resumeSecs, resumeSecs > 0 {
-                scheduleAutoResume(after: resumeSecs)
-            }
+            // As with a pointer of its own: the owner may do what they like.
+            break
         }
     }
 
@@ -217,10 +206,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             if isShutdown { return false }
             isShutdown = true
             runningTask?.cancel()
-            resumeTask?.cancel()
             micLevelTask?.cancel()
             runningTask = nil
-            resumeTask = nil
             micLevelTask = nil
             return true
         }
@@ -248,10 +235,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
     private func handleDeactivate() {
         lock.withLock {
             runningTask?.cancel()
-            resumeTask?.cancel()
             micLevelTask?.cancel()
             runningTask = nil
-            resumeTask = nil
             micLevelTask = nil
             screenCapturing = false
             micOn = false
@@ -262,15 +247,14 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         emit(.overlays(items: []))
         emit(.capturing(screen: false, microphone: false))
         emit(.microphoneLevel(level: 0))
+        emit(.hearing(hearing: .nothing))
         emit(.state(state: .idle))
     }
 
     private func handleStop() {
         let (closedConfirmation, nextState) = lock.withLock { () -> (UInt64?, SessionState) in
             runningTask?.cancel()
-            resumeTask?.cancel()
             runningTask = nil
-            resumeTask = nil
             let pendingId = pendingConfirmation?.id
             pendingConfirmation = nil
             activeOverlays = []
@@ -289,8 +273,6 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             guard sessionState == .executing else { return false }
             runningTask?.cancel()
             runningTask = nil
-            resumeTask?.cancel()
-            resumeTask = nil
             sessionState = .humanControl
             return true
         }
@@ -302,26 +284,11 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
     private func handleResume() {
         let shouldEmit = lock.withLock { () -> Bool in
             guard sessionState == .humanControl else { return false }
-            resumeTask?.cancel()
-            resumeTask = nil
             sessionState = .listening
             return true
         }
         if shouldEmit {
             emit(.state(state: .listening))
-        }
-    }
-
-    private func scheduleAutoResume(after seconds: UInt32) {
-        guard seconds > 0 else { return }
-        let task = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            self?.handleResume()
-        }
-        lock.withLock {
-            resumeTask?.cancel()
-            resumeTask = task
         }
     }
 
@@ -339,17 +306,24 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             startDemoMicLevels()
         } else {
             emit(.microphoneLevel(level: 0))
+            emit(.hearing(hearing: .nothing))
         }
     }
 
     private func startDemoMicLevels() {
         let task = Task { [weak self] in
-            var phase = 0.0
+            // Somebody says something, is understood, and is silent for a while.
+            let moments: [(Hearing, Int)] = [(.speech, 24), (.understanding, 10), (.nothing, 14)]
             while !Task.isCancelled {
-                phase += 0.45
-                let level = Float(0.18 + 0.16 * abs(sin(phase)))
-                self?.emit(.microphoneLevel(level: level))
-                try? await Task.sleep(nanoseconds: 140_000_000)
+                for (hearing, ticks) in moments {
+                    guard !Task.isCancelled else { return }
+                    self?.emit(.hearing(hearing: hearing))
+                    for tick in 0..<ticks where !Task.isCancelled {
+                        let voice = Float(0.18 + 0.2 * abs(sin(Double(tick) * 0.9)))
+                        self?.emit(.microphoneLevel(level: hearing == .speech ? voice : 0.05))
+                        try? await Task.sleep(nanoseconds: 140_000_000)
+                    }
+                }
             }
         }
         lock.withLock {
@@ -407,7 +381,6 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         let (userMsgId, actionId, agentMsgId, overlayIds, confirmId, risk) = lock.withLock {
             () -> (UInt64, UInt64, UInt64, (UInt64, UInt64), UInt64?, Risk?) in
             runningTask?.cancel()
-            resumeTask?.cancel()
             screenCapturing = true
             sessionState = .executing
             let uId = allocateIdLocked()

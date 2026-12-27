@@ -10,7 +10,7 @@ use freesky_api::{
     config::ModelRef,
     model::{LiveEvent, LiveInput, ModelError, ToolCall},
     platform::HumanActivity,
-    protocol::Speaker,
+    protocol::{Hearing, Speaker},
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -312,6 +312,59 @@ async fn the_live_model_pauses_resumes_and_stops() {
     talk.calls("e", "stop_task", json!({})).await;
     talk.rig.state(SessionState::Idle).await;
     talk.rig.eventually("the microphone is off", |r| r.audio.microphone.lock().unwrap().is_none()).await;
+}
+
+fn hearing(event: &Event) -> Option<Hearing> {
+    if let Event::Hearing { hearing } = event { Some(*hearing) } else { None }
+}
+
+/// Otherwise the user cannot tell whether it still listens or has already taken what they said.
+#[tokio::test(start_paused = true)]
+async fn the_user_sees_when_it_has_heard_them_out() {
+    let mut rig = Rig::with(speech_config(false), [vec![Say::Pause(20_000), finish()]]);
+    rig.models.transcripts.lock().unwrap().extend(["open the mail", "", ""]);
+    rig.core.send(Command::Activate);
+    rig.eventually("the microphone", |r| r.audio.microphone.lock().unwrap().is_some()).await;
+    // In silence, before a task and during one, and also if it was only a noise.
+    for _ in 0..3 {
+        speak(&rig).await;
+        for expected in [Hearing::Speech, Hearing::Understanding, Hearing::Nothing] {
+            assert_eq!(rig.until("the next step", hearing).await, expected);
+        }
+    }
+    // Whoever is stopped in the middle of a word is no longer heard.
+    let microphone = rig_microphone(&rig);
+    for chunk in sound(400, 0.3) {
+        microphone.send(chunk).await.unwrap();
+        sleep(Duration::from_millis(40)).await;
+    }
+    assert_eq!(rig.until("speech", hearing).await, Hearing::Speech);
+    rig.core.send(Command::Stop);
+    assert_eq!(rig.until("the end", hearing).await, Hearing::Nothing);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_live_model_shows_how_far_the_listening_is_too() {
+    let mut talk = Conversation::new([]).await;
+    let done = || LiveEvent::UserTranscript { text: "hm".into(), done: true };
+    for (event, expected) in [
+        (LiveEvent::SpeechStarted, Hearing::Speech),
+        (LiveEvent::SpeechStopped, Hearing::Understanding),
+        (done(), Hearing::Nothing),
+        (LiveEvent::SpeechStarted, Hearing::Speech),
+        // Not every provider says when the user has finished.
+        (LiveEvent::TurnDone, Hearing::Nothing),
+    ] {
+        talk.happens(event).await;
+        assert_eq!(talk.rig.until("the next step", hearing).await, expected);
+    }
+    // The words come late, and the user speaks again already.
+    talk.happens(LiveEvent::SpeechStarted).await;
+    talk.happens(done()).await;
+    talk.happens(LiveEvent::SpeechStopped).await;
+    for expected in [Hearing::Speech, Hearing::Understanding] {
+        assert_eq!(talk.rig.until("the next step", hearing).await, expected);
+    }
 }
 
 /// "With voice on, your speech goes to the provider of the voice model", says the README.

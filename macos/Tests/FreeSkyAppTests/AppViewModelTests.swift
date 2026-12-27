@@ -73,7 +73,15 @@ final class AppViewModelTests: XCTestCase {
         expect(.idle, "Ask FreeSky", nil, withText: .send)
         vm.apply(.capturing(screen: true, microphone: true))
         expect(.listening, "Talk or type", nil, withText: .send)
+        XCTAssertTrue(vm.showsMeter)
+        vm.apply(.hearing(hearing: .speech))
+        expect(.listening, "Listening", nil, withText: .send)
+        vm.apply(.hearing(hearing: .understanding))
+        expect(.listening, "One moment", nil, withText: .send)
         vm.apply(.capturing(screen: true, microphone: false))
+        XCTAssertTrue(vm.showsMeter, "What was said before muting still counts")
+        vm.apply(.hearing(hearing: .nothing))
+        XCTAssertFalse(vm.showsMeter)
 
         vm.apply(.state(state: .executing))
         // No step has a label.
@@ -94,6 +102,18 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNotNil(vm.agentCursor)
         vm.apply(.state(state: .idle))
         XCTAssertNil(vm.agentCursor)
+    }
+
+    func testOnlyASharedPointerNeedsTheSettingForTakingOver() {
+        let vm = AppViewModel(core: RecordingCore())
+        XCTAssertFalse(vm.pausesForTheOwner)
+        for ownKeyboard in [true, false] {
+            vm.apply(.capabilities(capabilities: Capabilities(
+                desktop: "macOS", detectsTakeover: true, globalEscape: true, hidesOwnWindows: true,
+                excludesApps: true, overlays: true, ownKeyboard: ownKeyboard
+            )))
+            XCTAssertEqual(vm.pausesForTheOwner, !ownKeyboard)
+        }
     }
 
     func testWhoeverClicksIntoTheBarCanTypeWhileTheAgentWorks() {
@@ -577,7 +597,7 @@ final class AppViewModelTests: XCTestCase {
         vm.apply(.configChanged(config: accepted))
         XCTAssertEqual(vm.configRevision, 4)
 
-        // Taking over, waiting for confirmation, or stopping unlocks protected settings.
+        // A pause, waiting for confirmation, or stopping unlocks protected settings.
         vm.apply(.state(state: .humanControl))
         XCTAssertFalse(vm.areProtectedSettingsLocked)
         vm.apply(.state(state: .awaitingConfirmation))

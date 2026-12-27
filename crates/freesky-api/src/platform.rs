@@ -157,7 +157,8 @@ pub struct WindowInfo {
 pub struct Capabilities {
     /// For people: "GNOME 48 (Wayland)".
     pub desktop: String,
-    /// Manual mouse or keyboard use pauses the agent.
+    /// Manual mouse or keyboard use is noticed. It pauses the agent only if they have to share these,
+    /// see `own_keyboard`.
     pub detects_takeover: bool,
     /// Escape twice works while another application has the keyboard.
     pub global_escape: bool,
@@ -166,8 +167,9 @@ pub struct Capabilities {
     /// Excluded applications can be blanked without stopping the whole capture.
     pub excludes_apps: bool,
     pub overlays: bool,
-    /// The agent has a keyboard of its own: its keys reach the application it works in, whatever
-    /// the user types to.
+    /// The agent has a pointer and a keyboard of its own: its clicks and keys reach the application it
+    /// works in, whatever the user clicks on or types to. So the user is never in its way, and does not
+    /// pause it by using theirs.
     #[serde(default)]
     pub own_keyboard: bool,
 }

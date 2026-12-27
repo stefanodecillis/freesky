@@ -43,10 +43,12 @@ struct TaskSettingsView: View {
             }
             .disabled(viewModel.areProtectedSettingsLocked)
             Section(Strings.Tasks.together) {
-                Picker(selection: viewModel.binding(\.control.resumeAfterSecs)) {
-                    ForEach(Self.pauses, id: \.self) { Text(Strings.Tasks.goesOn(after: $0)).tag($0) }
-                } label: {
-                    RowLabel(Strings.Tasks.takeover, Strings.Tasks.takeoverDetail)
+                if viewModel.pausesForTheOwner {
+                    Picker(selection: viewModel.binding(\.control.resumeAfterSecs)) {
+                        ForEach(Self.pauses, id: \.self) { Text(Strings.Tasks.goesOn(after: $0)).tag($0) }
+                    } label: {
+                        RowLabel(Strings.Tasks.takeover, Strings.Tasks.takeoverDetail)
+                    }
                 }
                 Toggle(isOn: viewModel.binding(\.control.keepFocus)) {
                     RowLabel(Strings.Tasks.keepFocus, Strings.Tasks.keepFocusDetail)

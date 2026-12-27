@@ -1,7 +1,11 @@
 //! The bar: one dark pill at the top of the screen, with a small label below it when there is
 //! something to say. Built once at startup, so that it opens at once.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use freesky_api::{Rect, config::WorkingAnimation};
 use gtk4::{cairo, gdk, gio, glib, prelude::*};
@@ -12,6 +16,7 @@ use crate::{
     strings, style,
     ui::{
         keyboard::Keyboard,
+        meter::Meter,
         monitor_rect_for_window,
         motion::{Motion, SIDE},
     },
@@ -104,7 +109,10 @@ pub struct PanelWindow {
     motion: Rc<Motion>,
     hovered: Cell<bool>,
     hint_text: Cell<&'static str>,
-    /// Mutes and unmutes, whatever else is going on.
+    /// Whether the user is heard, and heard out. There while the microphone is on.
+    meter: Rc<Meter>,
+    /// Mutes and unmutes, whatever else is going on. Never filled like the main button: nobody has to
+    /// press it to talk.
     mic: gtk4::Button,
     listening: Rc<Cell<bool>>,
     main: gtk4::Button,
@@ -117,6 +125,7 @@ pub struct PanelWindow {
     caption_detail: gtk4::Label,
     gnome_notice: gtk4::Box,
     gnome_notes: gtk4::Box,
+    noted: RefCell<Vec<(u64, String)>>,
     show_answer: gio::SimpleAction,
     mode: Rc<Cell<BarMode>>,
     escape_can_minimise: Rc<Cell<bool>>,
@@ -191,6 +200,9 @@ impl PanelWindow {
         // With the text field away, the words alone say how wide it is.
         input.set_measure_overlay(&hint, true);
         pill.append(&input);
+
+        let meter = Meter::new();
+        pill.append(meter.widget());
 
         let mic = gtk4::Button::from_icon_name(MIC_OFF);
         mic.add_css_class("bar-button");
@@ -339,6 +351,7 @@ impl PanelWindow {
             motion,
             hovered: Cell::default(),
             hint_text: Cell::new(strings::HINT_IDLE),
+            meter,
             mic,
             listening,
             main,
@@ -351,6 +364,7 @@ impl PanelWindow {
             caption_detail,
             gnome_notice,
             gnome_notes,
+            noted: RefCell::default(),
             show_answer,
             mode,
             escape_can_minimise,
@@ -568,6 +582,7 @@ impl PanelWindow {
         // It stays down for the whole task, or it would jump with every question.
         set_class(&self.body, "lifted", state.is_task_active());
         self.listening.set(state.capturing_mic);
+        self.meter.show(state.capturing_mic, state.hearing, strings::hearing(state.hearing));
         self.mic.set_icon_name(if state.capturing_mic { MIC_ON } else { MIC_OFF });
         set_class(&self.mic, "muted", !state.capturing_mic);
         let what_it_does = if state.capturing_mic { strings::A11Y_MIC_STOP } else { strings::A11Y_MIC_START };
@@ -584,15 +599,19 @@ impl PanelWindow {
         self.caption.set_reveal_child(bar.caption.is_some() && self.open.get());
 
         self.gnome_notice.set_visible(state.gnome_overlay_notice_pending);
-        while let Some(child) = self.gnome_notes.first_child() {
-            self.gnome_notes.remove(&child);
+        let notes: Vec<_> = state.panel_fallback_notes().into_iter().map(|(id, text)| (id, text.to_owned())).collect();
+        // A button that is replaced while somebody presses it does nothing.
+        if *self.noted.borrow() != notes {
+            while let Some(child) = self.gnome_notes.first_child() {
+                self.gnome_notes.remove(&child);
+            }
+            for (id, text) in &notes {
+                let (id, cb) = (*id, self.callbacks.clone());
+                self.gnome_notes.append(&note(text, strings::BTN_CLOSE_NOTE, move || (cb.on_dismiss_note)(id)));
+            }
+            self.gnome_notes.set_visible(!notes.is_empty());
+            self.noted.replace(notes);
         }
-        let notes = state.panel_fallback_notes();
-        for (id, text) in &notes {
-            let (id, cb) = (*id, self.callbacks.clone());
-            self.gnome_notes.append(&note(text, strings::BTN_CLOSE_NOTE, move || (cb.on_dismiss_note)(id)));
-        }
-        self.gnome_notes.set_visible(!notes.is_empty());
 
         let buffer = self.text_view.buffer();
         if buffer.text(&buffer.start_iter(), &buffer.end_iter(), false) != state.draft_text {
@@ -600,6 +619,11 @@ impl PanelWindow {
         }
         self.hint.set_visible(state.draft_text.is_empty());
         self.arrange();
+    }
+
+    /// Many times a second, so nothing else is drawn again for it.
+    pub fn hear(&self, level: f32) {
+        self.meter.hear(level);
     }
 
     /// While the agent works and nobody comes to it, the bar is only a small sign with two buttons: one for
@@ -624,8 +648,6 @@ impl PanelWindow {
 
         let action = Main::of(self.mode.get(), !text.trim().is_empty());
         self.action.set(action);
-        // Alone at the end of the pill, the microphone is what the bar is about.
-        set_class(&self.mic, "filled", action.is_none() && self.listening.get());
         let was_there = self.main.is_visible();
         self.main.set_visible(action.is_some());
         let Some(action) = action else { return };

@@ -50,7 +50,7 @@ const DRAWN: Duration = Duration::from_secs(60);
 const DRAWN_WHILE_ASKING: Duration = Duration::from_secs(5 * 60);
 /// A click beside a small button is meant for it.
 const NEAR: f64 = 12.0;
-/// If the agent otherwise never goes on by itself: the user has done what it asked for.
+/// If no setting says how long: the user has done what the agent asked for.
 const AFTER_CLICK: Duration = Duration::from_secs(3);
 
 pub(crate) enum Msg {
@@ -188,6 +188,11 @@ async fn watch_human(shared: Arc<Shared>, human: Arc<Human>, mut activity: broad
         };
         let now = Instant::now();
         *human.last_seen.lock().unwrap() = now;
+        // With a pointer and a keyboard of its own, the agent and the user are not in each other's way.
+        // Then only a button, a shortcut or a word stops it, not a click somewhere.
+        if may_resume && shared.platform.capabilities().own_keyboard {
+            continue;
+        }
         // Before the first picture the desktop may be asking for permission, and the hand on
         // the mouse is giving it.
         let settled = shared.events.0.watching_since.lock().unwrap().is_some_and(|since| now >= since + GRACE);
@@ -550,10 +555,17 @@ impl Session {
     }
 
     fn resume_at(&self) -> Option<Instant> {
-        let wait = self.shared.config().control.resume_after_secs.map(|secs| Duration::from_secs(secs.into()));
-        let wait = wait.or_else(|| matches!(self.pending, Some(Start::Followed)).then_some(AFTER_CLICK))?;
-        let waiting = self.state == SessionState::HumanControl && self.may_resume;
-        waiting.then(|| *self.human.last_seen.lock().unwrap() + wait)
+        if self.state != SessionState::HumanControl || !self.may_resume {
+            return None;
+        }
+        // The setting is about taking over, which there is not if each has a pointer of their own.
+        let wait = if self.shared.platform.capabilities().own_keyboard {
+            AFTER_CLICK
+        } else {
+            let wait = self.shared.config().control.resume_after_secs.map(|secs| Duration::from_secs(secs.into()));
+            wait.or_else(|| matches!(self.pending, Some(Start::Followed)).then_some(AFTER_CLICK))?
+        };
+        Some(*self.human.last_seen.lock().unwrap() + wait)
     }
 
     /// The user may have moved again since the timer was set.
@@ -819,14 +831,14 @@ impl Session {
     }
 
     fn refuse_to_connect(&self) {
-        let hint = "Take over or press Stop, then try again.";
+        let hint = "Press Stop, then try again.";
         let message = "This cannot be changed while the agent is working.";
         self.shared.connecting(ConnectStep::Failed { message: message.into(), hint: Some(hint.into()) });
     }
 
     /// While the agent has the mouse, a click in the settings may be its own.
     fn refuse_while_working(&self) {
-        let hint = "Take over or press Stop, then change it.";
+        let hint = "Press Stop, then change it.";
         let message = "This cannot be changed while the agent is working.";
         self.shared.events.problem((message.into(), Some(hint.into())));
     }

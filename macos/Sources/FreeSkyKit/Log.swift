@@ -48,6 +48,7 @@ extension Event {
         case .confirmationNeeded(_, _, let risk): "asks, risk \(risk.rawValue)"
         case .confirmationClosed: "question closed"
         case .capturing(let screen, let microphone): "capturing screen \(screen), microphone \(microphone)"
+        case .hearing(let hearing): "hears \(hearing.rawValue)"
         case .transcribed(let speech, let characters, let took):
             "heard \(speech) ms of sound, \(characters) characters after \(took) ms"
         case .question(let text): "asks the user, \(text.count) characters"

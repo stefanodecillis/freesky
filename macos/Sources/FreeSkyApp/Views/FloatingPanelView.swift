@@ -26,6 +26,8 @@ struct FloatingPanelView: View {
             width: FloatingPanelView.pillWidth, height: FloatingPanelView.pillHeight, button: 28
         )
         static let small = Measures(width: 126, height: 30, button: 20)
+        /// With the meter in it.
+        static let smallListening = Measures(width: 160, height: 30, button: 20)
 
         /// The round button has the same centre as the end of the pill.
         var inset: CGFloat { (height - button) / 2 }
@@ -107,7 +109,8 @@ struct FloatingPanelView: View {
 
     private func pill(_ bar: BarState) -> some View {
         let isSmall = self.isSmall
-        let measures = isSmall ? Measures.small : .full
+        let showsMeter = viewModel.showsMeter
+        let measures = isSmall ? (showsMeter ? Measures.smallListening : .small) : .full
         let shape = RoundedRectangle(cornerRadius: measures.height / 2, style: .continuous)
         let isKey = activeState == .key
         // With several lines of text the buttons stay in the lower corner.
@@ -129,9 +132,13 @@ struct FloatingPanelView: View {
                 .frame(minHeight: measures.button)
                 .transition(.swap(isAnimated: isAnimated))
             }
-            let action = bar.action(hasText: hasText)
-            microphoneButton(isAlone: action == nil, size: measures.button)
-            if let action {
+            if showsMeter {
+                ListeningMeter(viewModel: viewModel)
+                    .frame(height: measures.button)
+                    .transition(.swap(isAnimated: isAnimated))
+            }
+            microphoneButton(size: measures.button)
+            if let action = bar.action(hasText: hasText) {
                 mainButton(action, size: measures.button).transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
@@ -153,6 +160,7 @@ struct FloatingPanelView: View {
         .animation(motion(.easeOut(duration: 0.22)), value: bar.mode)
         .animation(motion(.spring(duration: 0.28, bounce: 0.1)), value: isSmall)
         .animation(motion(.easeOut(duration: 0.16)), value: hasText)
+        .animation(motion(.easeOut(duration: 0.2)), value: showsMeter)
     }
 
     /// All that the bar says of a task. What the agent does can be seen.
@@ -171,12 +179,13 @@ struct FloatingPanelView: View {
             .accessibilityAction { viewModel.startTyping() }
     }
 
-    /// Mutes and unmutes, whatever else is going on. Alone at the end of the pill it is what the bar is about.
-    private func microphoneButton(isAlone: Bool, size: CGFloat) -> some View {
+    /// Mutes and unmutes, whatever else is going on. Never filled like the main button: nobody has to press
+    /// it to talk.
+    private func microphoneButton(size: CGFloat) -> some View {
         let isOn = viewModel.capturingMicrophone
         return roundButton(
             isOn ? "mic.fill" : "mic.slash", label: isOn ? Strings.Panel.mute : Strings.Panel.unmute,
-            isFilled: isAlone && isOn, size: size
+            isFilled: false, size: size
         ) {
             viewModel.toggleMicrophone()
         }

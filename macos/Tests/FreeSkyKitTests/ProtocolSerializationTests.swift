@@ -96,6 +96,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .confirmationClosed(id: 9),
             .capturing(screen: true, microphone: false),
             .microphoneLevel(level: 0.5),
+            .hearing(hearing: .understanding),
             .taskFinished(summary: "Done", usage: Usage(inputTokens: 100, cachedInputTokens: 40, outputTokens: 20)),
             .question(text: "Which one?"),
             .taskFinished(summary: "Done", note: "One is missing", answer: "- One\n- Two", usage: Usage()),

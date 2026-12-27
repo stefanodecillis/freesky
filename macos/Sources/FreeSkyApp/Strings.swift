@@ -8,6 +8,8 @@ public enum Strings {
     public enum Bar {
         public static let idle = "Ask FreeSky"
         public static let talk = "Talk or type"
+        public static let speech = "Listening"
+        public static let understanding = "One moment"
         /// The only thing it says of itself.
         public static let working = "Working"
     }
@@ -21,6 +23,13 @@ public enum Strings {
         public static let send = "Send"
         public static let mute = "Mute microphone"
         public static let unmute = "Turn microphone on"
+        public static func hearing(_ hearing: Hearing) -> String {
+            switch hearing {
+            case .nothing: "The microphone is on"
+            case .speech: "FreeSky hears you"
+            case .understanding: "FreeSky has heard you out"
+            }
+        }
         public static let showLastAnswer = "Show Last Answer"
         public static let position = "Position"
         public static let left = "Left"
@@ -83,7 +92,7 @@ public enum Strings {
     public enum Settings {
         public static let windowTitle = "FreeSky Settings"
         public static let lockedWhileWorking =
-            "Cannot be changed while the agent is working. Take over or press Stop first."
+            "Cannot be changed while the agent is working. Press Stop first."
         public static let instructionsDetail =
             "Added to every task. For example preferred apps, your language, or how you like dates to be written."
 
@@ -278,7 +287,7 @@ public enum Strings {
         public static let together = "Working together"
         public static let takeover = "When you take over"
         public static let takeoverDetail =
-            "Clicking, scrolling or typing where FreeSky is working pauses it at once. Everywhere else you can work on."
+            "FreeSky shares your pointer on this Mac, so it pauses while you use the mouse or keyboard."
         public static func goesOn(after seconds: UInt32?) -> String {
             seconds.map { "Go on after \($0) seconds" } ?? "Wait for Resume"
         }
@@ -358,7 +367,7 @@ public enum Strings {
         public static func detail(_ permission: Permission) -> String {
             switch permission {
             case .screenCapture: "To see what is on your screen while it works."
-            case .accessibility: "To click and type, and to notice when you take over."
+            case .accessibility: "To click and type, and to notice Escape pressed twice."
             case .inputControl: "To click and type."
             case .microphone: "Only if you want to speak instead of typing."
             }

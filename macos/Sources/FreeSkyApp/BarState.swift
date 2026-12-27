@@ -47,6 +47,9 @@ public struct BarState: Equatable, Sendable {
 }
 
 extension AppViewModel {
+    /// What was said last is still being understood when somebody mutes right after it.
+    public var showsMeter: Bool { capturingMicrophone || hearing == .understanding }
+
     public var bar: BarState {
         let mode: BarState.Mode = switch sessionState {
         case .idle: .idle
@@ -55,7 +58,12 @@ extension AppViewModel {
         case .humanControl: .paused
         case .awaitingConfirmation: .asking
         }
-        return BarState(mode: mode, hint: mode == .idle ? Strings.Bar.idle : Strings.Bar.talk, caption: caption(mode))
+        let hint = switch hearing {
+        case .speech: Strings.Bar.speech
+        case .understanding: Strings.Bar.understanding
+        case .nothing: mode == .idle ? Strings.Bar.idle : Strings.Bar.talk
+        }
+        return BarState(mode: mode, hint: hint, caption: caption(mode))
     }
 
     /// One thing at a time, the most important first.

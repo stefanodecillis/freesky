@@ -32,7 +32,7 @@ use freesky_api::{
     config::{ModelRef, ModelSpeed, Provider},
     model::{LiveModel, ModelError, Transcriber, VisionModel},
     platform::{Element, Platform, SecretStore},
-    protocol::{ConnectStep, OverlayItem, OverlayShape},
+    protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape},
 };
 use tokio::{
     sync::mpsc,
@@ -158,6 +158,7 @@ impl Shared {
         let events = Events(Arc::new(EventsInner {
             sender: events,
             capturing: Mutex::default(),
+            hearing: Mutex::default(),
             watching_since: Mutex::default(),
         }));
         let gate = Arc::new(Gate::default());
@@ -346,6 +347,7 @@ struct Events(Arc<EventsInner>);
 struct EventsInner {
     sender: mpsc::UnboundedSender<Event>,
     capturing: Mutex<(bool, bool)>,
+    hearing: Mutex<Hearing>,
     /// When this session first saw the screen.
     watching_since: Mutex<Option<Instant>>,
 }
@@ -368,6 +370,21 @@ impl Events {
         if next != *now {
             *now = next;
             self.emit(Event::Capturing { screen: next.0, microphone: next.1 });
+        }
+    }
+
+    fn hearing(&self, hearing: Hearing) {
+        if std::mem::replace(&mut *self.0.hearing.lock().unwrap(), hearing) != hearing {
+            self.emit(Event::Hearing { hearing });
+        }
+    }
+
+    /// Unless the user speaks again.
+    fn understood(&self) {
+        let mut now = self.0.hearing.lock().unwrap();
+        if *now == Hearing::Understanding {
+            *now = Hearing::Nothing;
+            self.emit(Event::Hearing { hearing: *now });
         }
     }
 }

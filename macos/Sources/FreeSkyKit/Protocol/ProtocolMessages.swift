@@ -313,6 +313,15 @@ extension Command: Codable {
     }
 }
 
+public enum Hearing: String, Codable, Equatable, Hashable, Sendable {
+    /// Nobody speaks.
+    case nothing
+    /// The owner speaks, or has paused so briefly that they may go on.
+    case speech
+    /// They have finished. What they said is being understood.
+    case understanding
+}
+
 public enum Event: Equatable, Hashable, Sendable {
     case state(state: SessionState)
     case message(id: UInt64, speaker: Speaker, text: String, done: Bool)
@@ -324,6 +333,8 @@ public enum Event: Equatable, Hashable, Sendable {
     case confirmationClosed(id: UInt64)
     case capturing(screen: Bool, microphone: Bool)
     case microphoneLevel(level: Float)
+    /// How far the listening is. The level alone does not tell whether what was said has been taken.
+    case hearing(hearing: Hearing)
     /// Something was said, or sounded like it, and has been written down. For the log only.
     case transcribed(speechMs: UInt32, characters: UInt32, tookMs: UInt32)
     case question(text: String)
@@ -366,6 +377,7 @@ extension Event: Codable {
         case screen
         case microphone
         case level
+        case hearing
         case speechMs = "speech_ms"
         case characters
         case tookMs = "took_ms"
@@ -427,6 +439,8 @@ extension Event: Codable {
             )
         case "microphone_level":
             self = .microphoneLevel(level: try container.decode(Float.self, forKey: .level))
+        case "hearing":
+            self = .hearing(hearing: try container.decode(Hearing.self, forKey: .hearing))
         case "transcribed":
             self = .transcribed(
                 speechMs: try container.decode(UInt32.self, forKey: .speechMs),
@@ -530,6 +544,9 @@ extension Event: Codable {
             try container.encode("capturing", forKey: .type)
             try container.encode(screen, forKey: .screen)
             try container.encode(microphone, forKey: .microphone)
+        case .hearing(let hearing):
+            try container.encode("hearing", forKey: .type)
+            try container.encode(hearing, forKey: .hearing)
         case .microphoneLevel(let level):
             try container.encode("microphone_level", forKey: .type)
             try container.encode(level, forKey: .level)

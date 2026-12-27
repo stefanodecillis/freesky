@@ -187,6 +187,11 @@ echo "[PASS] Sway: stop reached running instance, returned to Ready, cleared ove
 # `mute` turns the microphone on and off while the bar is open, and says so when it is closed.
 "$BIN" mute
 $ATSPI wait-text --window "FreeSky command bar" --text "Mute the microphone" --timeout 5
+# It says that it hears somebody, and that it has heard them out.
+$ATSPI wait-text --window "FreeSky command bar" --text "Listening" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "One moment" --timeout 6
+$ATSPI wait-text --window "FreeSky command bar" --text "Talk or type" --timeout 4
+echo "[PASS] Sway: the bar tells whether it still listens"
 "$BIN" mute
 $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
 "$BIN" toggle
@@ -263,6 +268,16 @@ capture_theme() {
   start_freesky "${env_args[@]}"
   sleep 0.25
   grim "$SHOTS/sway_${mode}_idle.png"
+
+  "$BIN" mute
+  for moment in "Listening listening" "One_moment understanding"; do
+    read -r words name <<<"$moment"
+    $ATSPI wait-text --window "FreeSky command bar" --text "${words/_/ }" --timeout 8
+    sleep 0.35
+    grim "$SHOTS/sway_${mode}_${name}.png"
+  done
+  "$BIN" mute
+  $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
 
   if [[ "$mode" == "light" ]]; then
     # Toggle hide+show so show(true) focuses the composer directly, then type text

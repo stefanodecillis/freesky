@@ -7,6 +7,7 @@ use freesky_api::{
     config::{ActionSpeed, Decision, ModelSpeed, WorkingAnimation},
     model::Purpose,
     platform::{Permission, PermissionStatus},
+    protocol::Hearing,
 };
 
 pub const APP_NAME: &str = "FreeSky";
@@ -37,6 +38,8 @@ pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for u
 // Panel header & controls
 pub const HINT_IDLE: &str = "Ask FreeSky";
 pub const HINT_TALK: &str = "Talk or type";
+pub const HINT_SPEECH: &str = "Listening";
+pub const HINT_UNDERSTANDING: &str = "One moment";
 pub const STATUS_WORKING: &str = "Working";
 
 pub const BTN_STOP: &str = "Stop";
@@ -51,6 +54,13 @@ pub const A11Y_PANEL_WINDOW: &str = "FreeSky command bar";
 pub const A11Y_INPUT_FIELD: &str = "Instruction input";
 pub const A11Y_MIC_START: &str = "Turn the microphone on";
 pub const A11Y_MIC_STOP: &str = "Mute the microphone";
+pub fn hearing(hearing: Hearing) -> &'static str {
+    match hearing {
+        Hearing::Nothing => "The microphone is on",
+        Hearing::Speech => "FreeSky hears you",
+        Hearing::Understanding => "FreeSky has heard you out",
+    }
+}
 pub const A11Y_SEND: &str = "Send instruction";
 pub const A11Y_STOP: &str = "Stop the running task";
 pub const A11Y_RESUME: &str = "Resume the paused task";
@@ -457,6 +467,8 @@ mod tests {
             CLI_UNKNOWN_COMMAND,
             HINT_IDLE,
             HINT_TALK,
+            HINT_SPEECH,
+            HINT_UNDERSTANDING,
             STATUS_WORKING,
             BTN_STOP,
             BTN_RESUME,
