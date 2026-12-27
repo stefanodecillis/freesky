@@ -40,9 +40,16 @@ public struct BarState: Equatable, Sendable {
         if hasText { return .send }
         return switch mode {
         case .idle, .listening: nil
-        // A running task can always be stopped here. While it waits there is a second button for that.
         case .working, .asking: .stop
         case .paused: .resume
+        }
+    }
+
+    /// Whether a task runs and the round button does something else than stop it.
+    public func needsStopBeside(hasText: Bool) -> Bool {
+        switch mode {
+        case .idle, .listening: false
+        case .working, .asking, .paused: action(hasText: hasText) != .stop
         }
     }
 }

@@ -27,10 +27,10 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | Do | Expect |
 |---|---|
 | Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer. Your pointer stays yours, and what you type stays in your application. |
-| Look at the bar while it works | It has moved down a little, says only "Working", and the animation moves above it without a jerk |
+| Look at the bar while it works | It has moved down a little, says only "Working" beside a microphone and a stop button, and the animation moves above it without a jerk |
 | Click into the window it is typing in | It stops at once: the animation goes, and the bar offers to go on |
 | Let go for three seconds | It continues |
-| Press Escape twice within a second | It ends, and the red dot in the bar goes away. |
+| Press Escape twice within a second | It ends, and the small bar is the whole bar again. |
 | Ask it to drag a file, and press Escape twice during the drag | The file is still where it was, and no mouse button is left held down |
 
 **If any of these fails, stop here** and tell me what you saw. Quit FreeSky from the menu bar.
@@ -78,7 +78,8 @@ Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Co
 | Turn on *Long tasks* in Settings, Tasks, start one, and run `pmset -g assertions` in a terminal | FreeSky holds `PreventUserIdleDisplaySleep` until the task is done, and not after it |
 | Ask it to delete a scratch file for good | It does so without a question |
 | In Settings, Safety, set Delete to *Ask* and try again. Say "yes" when it asks. | The card says that you can say yes or no. It deletes the file, without a click. |
-| Click the microphone button during a task, twice | It is muted, then it listens again. The task goes on. |
+| Click the microphone button during a task, twice | It is muted, then it listens again, and the button shows which, also in the small bar. The task goes on. |
+| Type half a correction during a task | Beside the button that sends it there are still the microphone and the stop button. |
 | Do the same with Option+Shift+Space, with the application the agent works in in front | The same. The task does not pause. |
 | Close the bar and press Option+Shift+Space in a text editor | FreeSky does nothing, and the editor gets the keys |
 | Close the bar while the microphone is on | It stops listening, and the microphone sign of macOS goes away |

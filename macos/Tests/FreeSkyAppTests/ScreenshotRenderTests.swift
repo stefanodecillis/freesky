@@ -37,11 +37,17 @@ final class ScreenshotRenderTests: XCTestCase {
                     $0.apply(.state(state: .listening))
                     $0.apply(.capturing(screen: true, microphone: true))
                 }
-                try renderBar(name: "bar-working.png") {
-                    $0.apply(.message(id: 1, speaker: .user, text: "Open Finder and sort the downloads by date", done: true))
-                    $0.apply(.state(state: .executing))
-                    $0.apply(.capturing(screen: true, microphone: false))
-                    $0.apply(.actionStarted(id: 10, action: .openApp(name: "Finder"), summary: "opening Finder"))
+                for (name, isListening, draft) in [
+                    ("bar-working.png", true, ""), ("bar-working-muted.png", false, ""),
+                    ("bar-correcting.png", true, "No, the other folder"),
+                ] {
+                    try renderBar(name: name) {
+                        $0.apply(.message(id: 1, speaker: .user, text: "Open Finder and sort the downloads by date", done: true))
+                        $0.apply(.state(state: .executing))
+                        $0.apply(.capturing(screen: true, microphone: isListening))
+                        $0.apply(.actionStarted(id: 10, action: .openApp(name: "Finder"), summary: "opening Finder"))
+                        $0.draftText = draft
+                    }
                 }
                 try renderBar(name: "bar-paused.png") {
                     $0.apply(.state(state: .executing))

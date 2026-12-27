@@ -67,6 +67,10 @@ final class AppViewModelTests: XCTestCase {
             XCTAssertEqual(vm.bar.hint, hint, line: line)
             XCTAssertEqual(vm.bar.action(hasText: false), action, line: line)
             XCTAssertEqual(vm.bar.action(hasText: true), .send, line: line)
+            // Exactly one button stops a running task, also beside a half-written correction.
+            let isRunning = mode != .idle && mode != .listening
+            XCTAssertEqual(vm.bar.needsStopBeside(hasText: false), isRunning && action != .stop, line: line)
+            XCTAssertEqual(vm.bar.needsStopBeside(hasText: true), isRunning, line: line)
         }
         expect(.idle, "Ask FreeSky", nil)
         vm.apply(.state(state: .listening))
