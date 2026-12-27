@@ -264,6 +264,38 @@ async fn a_pause_lasts_until_resume() {
     rig.finished().await;
 }
 
+/// On macOS the agent has a pointer of its own, and the user clicks where they like.
+#[tokio::test(start_paused = true)]
+async fn nobody_pauses_an_agent_that_has_a_pointer_of_its_own_by_using_theirs() {
+    let mut rig = Rig::new([vec![Say::Pause(10_000), click(1, 1), Say::Hang], vec![finish()]]);
+    rig.desktop.capabilities.lock().unwrap().own_keyboard = true;
+    rig.begin("go");
+    rig.eventually("a request", |r| r.requests() == 1).await;
+    for _ in 0..12 {
+        sleep(Duration::from_secs(1)).await;
+        rig.desktop.human.send(HumanActivity::Pointer).unwrap();
+        rig.desktop.human.send(HumanActivity::Keyboard).unwrap();
+    }
+    assert_eq!((rig.requests(), rig.desktop.clicks().len()), (1, 1), "it has gone on");
+    // What the user says to it still counts at once, and so does a pause they have asked for.
+    rig.instruct("the other one");
+    rig.finished().await;
+    assert!(!rig.seen.contains(&Event::State { state: SessionState::HumanControl }));
+
+    let mut rig = Rig::new([vec![Say::Hang]]);
+    rig.desktop.capabilities.lock().unwrap().own_keyboard = true;
+    rig.begin("go");
+    rig.eventually("a request", |r| r.requests() == 1).await;
+    rig.core.send(Command::Pause);
+    rig.state(SessionState::HumanControl).await;
+    sleep(Duration::from_secs(600)).await;
+    assert_eq!(rig.requests(), 1);
+    rig.core.send(Command::Resume);
+    rig.state(SessionState::Executing).await;
+    rig.desktop.human.send(HumanActivity::EmergencyStop).unwrap();
+    rig.state(SessionState::Idle).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_hand_that_sent_the_instruction_is_not_a_takeover() {
     let mut rig = Rig::new([vec![Say::Pause(100), finish()]]);
