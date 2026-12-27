@@ -9,6 +9,7 @@ rust-version = "1.90"
 license = "MIT"
 
 [workspace.dependencies]
+base64 = "0.23"
 freesky-api = { path = "crates/freesky-api" }
 freesky-app = { path = "crates/freesky-app" }
 freesky-core = { path = "crates/freesky-core" }

@@ -9,7 +9,7 @@ use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape, Speaker},
+    protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape, Picture, Speaker},
 };
 
 use crate::strings;
@@ -132,6 +132,16 @@ pub struct StateEffects {
     pub session_over: bool,
 }
 
+/// The desktop of the agent's own, which the user does not see.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OwnDesktop {
+    pub open: bool,
+    /// The agent is there, not here.
+    pub current: bool,
+    /// What it saw there last.
+    pub picture: Option<Picture>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ViewState {
     pub session: SessionState,
@@ -153,6 +163,7 @@ pub struct ViewState {
     pub word: Option<Word>,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
+    pub own_desktop: OwnDesktop,
     pub confirmation: Option<PendingConfirmation>,
     pub capturing_screen: bool,
     pub capturing_mic: bool,
@@ -208,6 +219,7 @@ impl ViewState {
             word: None,
             overlays: Vec::new(),
             agent_cursor: None,
+            own_desktop: OwnDesktop::default(),
             confirmation: None,
             capturing_screen: false,
             capturing_mic: false,
@@ -220,6 +232,7 @@ impl ViewState {
                 excludes_apps: false,
                 overlays: layer_shell_available,
                 own_keyboard: false,
+                own_desktop: false,
             },
             layer_shell_available,
             gnome_overlay_notice_pending: false,
@@ -290,6 +303,14 @@ impl ViewState {
                     }
                 }
             }
+            Event::OwnDesktop { open, current } => {
+                self.own_desktop.open = open;
+                self.own_desktop.current = current;
+                if !open {
+                    self.own_desktop.picture = None;
+                }
+            }
+            Event::OwnDesktopPicture { picture } => self.own_desktop.picture = Some(picture),
             // The pointer shows it.
             Event::ActionStarted { .. } | Event::ActionFinished { .. } => {}
             Event::Overlays { items } => {

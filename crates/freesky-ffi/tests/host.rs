@@ -7,7 +7,7 @@ use std::{
 use freesky_api::{
     Frame, PixelFormat, Point,
     audio::AudioIo,
-    platform::{Capabilities, CaptureOptions, InputEvent, Permission, Platform, PlatformError, SecretStore},
+    platform::{Capabilities, CaptureOptions, Desktop, InputEvent, Permission, Platform, PlatformError, SecretStore},
 };
 use freesky_ffi::host::{FreeSkyHost, HostPlatform};
 
@@ -64,6 +64,7 @@ fn start(answer: fn(&str) -> Option<&'static str>, input_result: i32) -> (&'stat
         excludes_apps: true,
         overlays: true,
         own_keyboard: false,
+        own_desktop: false,
     };
     let platform = Arc::new(HostPlatform::new(host, capabilities));
     let _ = shell.platform.set(platform.clone());
@@ -183,4 +184,20 @@ async fn microphone_audio_stops_with_the_receiver() {
     drop(audio);
     platform.push_audio(&[4]);
     platform.push_audio(&[5]);
+}
+
+#[tokio::test]
+async fn the_shell_is_told_where_the_agent_goes() {
+    let (shell, platform) = start(
+        |request| match request {
+            r#"{"type":"switch_desktop","to":"own"}"# => Some(r#"{"error":{"kind":"failed","message":"no display"}}"#),
+            _ => Some(r#"{"ok":null}"#),
+        },
+        0,
+    );
+    assert_eq!(platform.switch_desktop(Desktop::Own).await.unwrap_err().to_string(), "no display");
+    platform.switch_desktop(Desktop::User).await.unwrap();
+    platform.close_own_desktop().await;
+    let seen = shell.seen.lock().unwrap();
+    assert_eq!(seen[1..], [r#"{"type":"switch_desktop","to":"user"}"#, r#"{"type":"close_own_desktop"}"#]);
 }

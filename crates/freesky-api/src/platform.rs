@@ -172,6 +172,20 @@ pub struct Capabilities {
     /// pause it by using theirs.
     #[serde(default)]
     pub own_keyboard: bool,
+    /// The agent can also work on a desktop that the user does not see, see [`Platform::switch_desktop`].
+    #[serde(default)]
+    pub own_desktop: bool,
+}
+
+/// Where the agent works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Desktop {
+    /// The one the user sees and uses.
+    #[default]
+    User,
+    /// One that only the agent uses, with a pointer and a keyboard of its own.
+    Own,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,6 +235,21 @@ pub trait Platform: Send + Sync {
     async fn elements(&self, limit: usize) -> Vec<Element>;
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError>;
+
+    /// From now on displays, capture, input, windows, controls and [`Platform::open_app`] are those of
+    /// this desktop. What the user does and what they have permitted is always about theirs, and so is
+    /// [`Platform::capabilities`]. The caller has stopped recording and let go of everything before.
+    ///
+    /// The first switch to [`Desktop::Own`] creates it. If that fails, nothing has changed.
+    async fn switch_desktop(&self, to: Desktop) -> Result<(), PlatformError> {
+        match to {
+            Desktop::User => Ok(()),
+            Desktop::Own => Err(PlatformError::Unsupported { what: "a desktop of its own".into() }),
+        }
+    }
+
+    /// Ends the agent's own desktop and what runs on it, and goes back to the user's.
+    async fn close_own_desktop(&self) {}
 }
 
 /// Keeps API keys in the system's credential store.

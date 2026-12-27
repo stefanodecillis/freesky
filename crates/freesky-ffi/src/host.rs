@@ -5,7 +5,7 @@ use std::{
     ffi::{CString, c_char, c_void},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -16,8 +16,8 @@ use freesky_api::{
     audio::AudioIo,
     geometry::DisplayId,
     platform::{
-        Capabilities, CaptureOptions, Element, HumanActivity, InputEvent, Permission, PermissionStatus, Platform,
-        PlatformError, SecretStore, WindowInfo,
+        Capabilities, CaptureOptions, Desktop, Element, HumanActivity, InputEvent, Permission, PermissionStatus,
+        Platform, PlatformError, SecretStore, WindowInfo,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -69,6 +69,11 @@ pub enum HostRequest<'a> {
     OpenApp {
         name: &'a str,
     },
+    /// See [`Platform::switch_desktop`]. Everything after the answer is about that desktop.
+    SwitchDesktop {
+        to: Desktop,
+    },
+    CloseOwnDesktop,
     StartInput {
         rate: u32,
     },
@@ -100,6 +105,10 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// the other. Whoever is not there right away has not refused.
 const SECRET_TIMEOUT: Duration = Duration::from_secs(3600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// On a desktop of its own an application is moved there once it has a window.
+const OPEN_THERE_TIMEOUT: Duration = Duration::from_secs(14);
+/// A display has to appear first.
+const SWITCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Accessibility queries run before a click, and a hung application can stall them.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -114,6 +123,8 @@ pub struct HostPlatform {
     /// Present only while capturing. Each session has its own, so nothing can cross over.
     frames: Mutex<Option<Arc<LatestFrames>>>,
     microphone: Mutex<Option<mpsc::Sender<Vec<i16>>>>,
+    /// The agent is on its own desktop.
+    is_away: AtomicBool,
 }
 
 /// Holds only the newest frame of each display, so a slow reader skips old ones.
@@ -154,6 +165,7 @@ impl HostPlatform {
             activity: broadcast::channel(64).0,
             frames: Mutex::default(),
             microphone: Mutex::default(),
+            is_away: AtomicBool::new(false),
         }
     }
 
@@ -297,7 +309,19 @@ impl Platform for HostPlatform {
     }
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
-        self.ask(HostRequest::OpenApp { name }, REQUEST_TIMEOUT).await
+        let limit = if self.is_away.load(Ordering::SeqCst) { OPEN_THERE_TIMEOUT } else { REQUEST_TIMEOUT };
+        self.ask(HostRequest::OpenApp { name }, limit).await
+    }
+
+    async fn switch_desktop(&self, to: Desktop) -> Result<(), PlatformError> {
+        self.ask::<()>(HostRequest::SwitchDesktop { to }, SWITCH_TIMEOUT).await?;
+        self.is_away.store(to == Desktop::Own, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn close_own_desktop(&self) {
+        let _ = self.ask::<()>(HostRequest::CloseOwnDesktop, SWITCH_TIMEOUT).await;
+        self.is_away.store(false, Ordering::SeqCst);
     }
 }
 

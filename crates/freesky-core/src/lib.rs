@@ -21,7 +21,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -31,7 +31,7 @@ use freesky_api::{
     audio::AudioIo,
     config::{ModelRef, ModelSpeed, Provider},
     model::{LiveModel, ModelError, Transcriber, VisionModel},
-    platform::{Element, Platform, SecretStore},
+    platform::{Desktop, Element, Platform, PlatformError, SecretStore},
     protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape},
 };
 use tokio::{
@@ -122,6 +122,8 @@ impl CoreHandle {
 }
 
 const ASK_FOR_NAME: usize = 3;
+/// A hand that has moved within this time is still at it.
+const BUSY: Duration = Duration::from_millis(1500);
 
 struct Shared {
     platform: Arc<dyn Platform>,
@@ -141,6 +143,9 @@ struct Shared {
     trouble: Mutex<Option<Trouble>>,
     config: RwLock<Arc<Config>>,
     overlays: Mutex<Vec<OverlayItem>>,
+    own_desktop: OwnDesktop,
+    /// When the user last used the mouse or the keyboard, as far as the desktop says.
+    user_seen: Mutex<Option<Instant>>,
     /// A task is under way, so whatever is said now is about that.
     working: AtomicBool,
     ids: AtomicU64,
@@ -148,7 +153,82 @@ struct Shared {
     inbox: mpsc::WeakUnboundedSender<Msg>,
 }
 
+/// The agent's place of its own, if the user has switched that on.
+#[derive(Default)]
+struct OwnDesktop {
+    /// It is there.
+    open: AtomicBool,
+    /// The agent is on it.
+    current: AtomicBool,
+    /// Held while it moves, by whoever moves it.
+    moving: tokio::sync::Mutex<()>,
+    /// It has done something on the user's desktop since it came there. Until then the two are not in
+    /// each other's way, and the agent can still go to its own.
+    touched: AtomicBool,
+    /// So that the tools do not change with the desktop, or the provider would have to read everything again.
+    most_displays: AtomicUsize,
+}
+
 impl Shared {
+    fn may_have_own_desktop(&self) -> bool {
+        self.config().lab.own_desktop && self.platform.capabilities().own_desktop
+    }
+
+    fn desktop(&self) -> Desktop {
+        if self.own_desktop.current.load(Ordering::SeqCst) { Desktop::Own } else { Desktop::User }
+    }
+
+    /// Whether the user can use the mouse and the keyboard without getting in the agent's way.
+    fn is_out_of_the_way(&self) -> bool {
+        self.desktop() == Desktop::Own
+            || self.platform.capabilities().own_keyboard
+            || (self.may_have_own_desktop() && !self.own_desktop.touched.load(Ordering::SeqCst))
+    }
+
+    fn user_is_busy(&self) -> bool {
+        self.user_seen.lock().unwrap().is_some_and(|at| at.elapsed() < BUSY)
+    }
+
+    /// Goes there, or stays where it is if that fails. Nothing may be recorded meanwhile. It is brought to
+    /// its end even if whoever has asked for it is gone by then.
+    async fn switch_desktop(self: &Arc<Self>, to: Desktop) -> Result<(), PlatformError> {
+        let this = self.clone();
+        let work = tokio::spawn(async move {
+            let _moving = this.own_desktop.moving.lock().await;
+            if this.desktop() == to {
+                return Ok(());
+            }
+            this.executor.let_go().await;
+            this.platform.switch_desktop(to).await?;
+            let own = to == Desktop::Own;
+            this.executor.moved(own).await;
+            this.own_desktop.current.store(own, Ordering::SeqCst);
+            this.own_desktop.open.fetch_or(own, Ordering::SeqCst);
+            this.own_desktop.touched.store(false, Ordering::SeqCst);
+            this.announce_own_desktop();
+            Ok(())
+        });
+        let crashed = |_| Err(PlatformError::Failed { message: "the desktop connection crashed".into() });
+        work.await.unwrap_or_else(crashed)
+    }
+
+    async fn close_own_desktop(self: &Arc<Self>) {
+        let _moving = self.own_desktop.moving.lock().await;
+        if !self.own_desktop.open.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        self.executor.let_go().await;
+        self.platform.close_own_desktop().await;
+        self.executor.moved(false).await;
+        self.own_desktop.current.store(false, Ordering::SeqCst);
+        self.announce_own_desktop();
+    }
+
+    fn announce_own_desktop(&self) {
+        let open = self.own_desktop.open.load(Ordering::SeqCst);
+        self.events.emit(Event::OwnDesktop { open, current: self.desktop() == Desktop::Own });
+    }
+
     /// True once, when the time is over for which a transcriber stands in.
     fn voice_has_rested(&self) -> bool {
         self.voice_rests.lock().unwrap().take_if(|(_, until)| *until <= Instant::now()).is_some()
@@ -178,6 +258,8 @@ impl Shared {
             trouble: Mutex::new(trouble),
             config: RwLock::new(Arc::new(config)),
             overlays: Mutex::default(),
+            own_desktop: OwnDesktop::default(),
+            user_seen: Mutex::default(),
             ids: AtomicU64::new(1),
             working: AtomicBool::new(false),
             inbox,

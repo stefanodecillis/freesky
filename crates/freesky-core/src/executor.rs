@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -36,9 +39,13 @@ pub(crate) struct Executor {
     gate: Arc<Gate>,
     events: Events,
     own_windows: RwLock<Vec<Rect>>,
+    /// The agent is on its own desktop. None of our windows is there, and its pointer is not the user's
+    /// business.
+    away: AtomicBool,
     /// Held for one whole action, so that a release can never land inside the next one.
     hands: tokio::sync::Mutex<Hands>,
-    lines: Mutex<Lines>,
+    /// On the user's desktop, and on the agent's own.
+    lines: [Mutex<Lines>; 2],
 }
 
 /// What is on the line of each shell since its last Enter, so that a command split over
@@ -137,9 +144,36 @@ impl Executor {
             gate,
             events,
             own_windows: RwLock::default(),
+            away: AtomicBool::new(false),
             hands: tokio::sync::Mutex::default(),
-            lines: Mutex::default(),
+            lines: Default::default(),
         }
+    }
+
+    fn is_away(&self) -> bool {
+        self.away.load(Ordering::SeqCst)
+    }
+
+    fn lines(&self) -> &Mutex<Lines> {
+        &self.lines[usize::from(self.is_away())]
+    }
+
+    /// Nothing is held any more once this returns.
+    pub async fn let_go(&self) {
+        let _hands = self.hands.lock().await;
+        self.platform.release_all().await;
+    }
+
+    /// The agent has gone to its own desktop, or has come back.
+    pub async fn moved(&self, away: bool) {
+        let mut hands = self.hands.lock().await;
+        hands.pointer = None;
+        self.away.store(away, Ordering::SeqCst);
+    }
+
+    /// Where our windows are, as far as that matters where the agent is.
+    fn any_own_window(&self, is: impl Fn(&Rect) -> bool) -> bool {
+        !self.is_away() && self.own_windows.read().unwrap().iter().any(is)
     }
 
     pub fn set_own_windows(&self, rects: Vec<Rect>) {
@@ -147,7 +181,7 @@ impl Executor {
     }
 
     pub fn in_own_window(&self, at: Point) -> bool {
-        self.own_windows.read().unwrap().iter().any(|r| r.contains(at))
+        self.any_own_window(|r| r.contains(at))
     }
 
     pub fn encloses(&self, field: Rect) -> bool {
@@ -155,30 +189,30 @@ impl Executor {
         // The far corner of a window that is filled to its edge is just outside.
         let within =
             |r: &Rect| corners.iter().all(|c| c.x >= r.x && c.y >= r.y && c.x <= r.x + r.w && c.y <= r.y + r.h);
-        self.own_windows.read().unwrap().iter().any(within)
+        self.any_own_window(within)
     }
 
     /// Whether this is the outline of one of our windows, not merely something behind it.
     pub fn is_own_window(&self, bounds: Rect) -> bool {
         let near = |a: f64, b: f64| (a - b).abs() <= 4.0;
         let same = |r: &Rect| near(r.x, bounds.x) && near(r.y, bounds.y) && near(r.w, bounds.w) && near(r.h, bounds.h);
-        self.own_windows.read().unwrap().iter().any(same)
+        self.any_own_window(same)
     }
 
     /// The line of the shell that has the keyboard now. What is typed next belongs to it.
     pub fn line(&self, shell: Option<String>) -> Line {
-        let mut lines = self.lines.lock().unwrap();
+        let mut lines = self.lines().lock().unwrap();
         lines.current = shell;
         lines.current.as_ref().and_then(|shell| lines.known.get(shell)).cloned().unwrap_or_default()
     }
 
     /// Something other than the keyboard has put text there.
     pub fn line_is_unseen(&self, shell: String) {
-        self.lines.lock().unwrap().known.entry(shell).or_default().unseen = true;
+        self.lines().lock().unwrap().known.entry(shell).or_default().unseen = true;
     }
 
     pub fn forget_lines(&self) {
-        *self.lines.lock().unwrap() = Lines::default();
+        self.lines.iter().for_each(|lines| *lines.lock().unwrap() = Lines::default());
     }
 
     /// Lets go of everything, after any event still being delivered.
@@ -309,7 +343,9 @@ impl Executor {
             let at = if step == steps { to } else { eased(from, to, f64::from(step) / f64::from(steps)) };
             self.send(ticket, InputEvent::PointerMove { to: at }).await?;
             hands.pointer = Some(at);
-            self.events.emit(Event::AgentCursor { at });
+            if !self.is_away() {
+                self.events.emit(Event::AgentCursor { at });
+            }
             if step < steps {
                 sleep_until(begun + STEP * step).await;
             }
@@ -374,7 +410,7 @@ impl Executor {
     }
 
     fn remember_typed(&self, action: &Action) {
-        let mut lines = self.lines.lock().unwrap();
+        let mut lines = self.lines().lock().unwrap();
         let Some(shell) = lines.current.clone() else { return };
         let line = lines.known.entry(shell).or_default();
         match action {

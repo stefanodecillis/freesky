@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{Decision, Safety},
+    protocol::Picture,
 };
 
 #[test]
@@ -48,6 +51,17 @@ fn json_shapes_the_swift_shell_relies_on() {
     assert_eq!(json(&hearing), r#"{"type":"hearing","hearing":"understanding"}"#);
     let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
     assert!(click.is_input());
+}
+
+#[test]
+fn what_is_being_tried_out_is_off_and_pictures_travel_as_text() {
+    let config: Config = toml::from_str("[general]\nonboarded = true").unwrap();
+    assert!(!config.lab.own_desktop && !Config::default().lab.own_desktop);
+    let picture = Picture { width: 2, height: 1, jpeg: Arc::from([0xff, 0xd8, 0xff]) };
+    let event = Event::OwnDesktopPicture { picture };
+    let text = serde_json::to_string(&event).unwrap();
+    assert_eq!(text, r#"{"type":"own_desktop_picture","picture":{"width":2,"height":1,"jpeg":"/9j/"}}"#);
+    assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), event);
 }
 
 #[test]

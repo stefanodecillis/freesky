@@ -13,7 +13,7 @@ use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{ModelRef, Provider},
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
-    platform::{HumanActivity, Permission},
+    platform::{Desktop, HumanActivity, Permission},
     protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
@@ -73,11 +73,11 @@ struct Human {
 
 /// What an agent could use to widen its own powers or see more than it should.
 fn guarded(config: &Config) -> impl PartialEq {
-    let Config { general, control, privacy, safety, agent, live, transcriber, providers, .. } = config.clone();
+    let Config { general, control, privacy, safety, lab, agent, live, transcriber, providers, .. } = config.clone();
     let models = (agent, live, transcriber, providers);
     let limits = (control.max_turns, control.long_tasks);
     let shortcuts = (general.shortcut, general.stop_shortcut, general.mute_shortcut);
-    let rules = (general.custom_instructions, limits, shortcuts);
+    let rules = (general.custom_instructions, limits, shortcuts, lab);
     (safety, privacy, models, rules)
 }
 
@@ -111,6 +111,8 @@ struct Session {
     voice_turn: Arc<tokio::sync::Mutex<()>>,
     /// The agent waits for an answer.
     asked: bool,
+    /// What comes next is a new task, and that begins on the user's desktop.
+    fresh: bool,
     /// Until then the computer has to stay on.
     awake_until: Option<Instant>,
     /// The session was closed, and has not been forgotten yet.
@@ -139,6 +141,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         voice: None,
         voice_turn: Arc::default(),
         asked: false,
+        fresh: true,
         awake_until: None,
         closed_at: None,
         drawn_until: None,
@@ -165,6 +168,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
     session.shared.gate.stop();
     session.go_idle();
     watcher.abort();
+    session.shared.close_own_desktop().await;
 }
 
 /// Closes the gate itself instead of leaving that to the session's queue.
@@ -188,9 +192,12 @@ async fn watch_human(shared: Arc<Shared>, human: Arc<Human>, mut activity: broad
         };
         let now = Instant::now();
         *human.last_seen.lock().unwrap() = now;
+        if now >= *human.ignore_until.lock().unwrap() {
+            *shared.user_seen.lock().unwrap() = Some(now);
+        }
         // With a pointer and a keyboard of its own, the agent and the user are not in each other's way.
         // Then only a button, a shortcut or a word stops it, not a click somewhere.
-        if may_resume && shared.platform.capabilities().own_keyboard {
+        if may_resume && shared.is_out_of_the_way() {
             continue;
         }
         // Before the first picture the desktop may be asking for permission, and the hand on
@@ -333,6 +340,8 @@ impl Session {
                     self.shared.events.problem((format!("The memory could not be deleted: {error}."), None));
                 }
             },
+            Command::CloseOwnDesktop if self.state == SessionState::Executing => self.refuse_while_working(),
+            Command::CloseOwnDesktop => self.close_own_desktop(),
         }
     }
 
@@ -395,6 +404,7 @@ impl Session {
         self.shared.executor.forget_lines();
         self.pending = None;
         self.voice = None;
+        self.fresh = true;
         if self.state != SessionState::Idle {
             self.closed_at = Some(Instant::now());
         }
@@ -445,7 +455,13 @@ impl Session {
     fn forget(&mut self) {
         self.closed_at = None;
         (self.history, self.talk) = (Arc::default(), Arc::default());
+        self.close_own_desktop();
         self.shared.events.emit(Event::SessionForgotten);
+    }
+
+    fn close_own_desktop(&self) {
+        let shared = self.shared.clone();
+        tokio::spawn(async move { shared.close_own_desktop().await });
     }
 
     fn instruct(&mut self, text: String) {
@@ -509,7 +525,10 @@ impl Session {
             sent_on: AtomicBool::new(false),
             told_unread: AtomicBool::new(false),
             wiped,
+            fresh: std::mem::take(&mut self.fresh),
+            told_busy: AtomicBool::new(false),
         };
+        self.shared.own_desktop.touched.store(false, Ordering::SeqCst);
         self.run = Some(Active { id, cancel, confirmation: None });
         let shared = self.shared.clone();
         tokio::spawn(async move {
@@ -559,7 +578,7 @@ impl Session {
             return None;
         }
         // The setting is about taking over, which there is not if each has a pointer of their own.
-        let wait = if self.shared.platform.capabilities().own_keyboard {
+        let wait = if self.shared.platform.capabilities().own_keyboard || self.shared.desktop() == Desktop::Own {
             AFTER_CLICK
         } else {
             let wait = self.shared.config().control.resume_after_secs.map(|secs| Duration::from_secs(secs.into()));
@@ -656,6 +675,8 @@ impl Session {
         self.end_run();
         self.shared.gate.close();
         self.may_resume = false;
+        // Whoever answers or resumes goes on with the task, and where it was.
+        self.fresh = !self.asked && next == SessionState::Listening;
         let stays = if self.asked { DRAWN_WHILE_ASKING } else { DRAWN };
         self.drawn_until = (!self.shared.overlays.lock().unwrap().is_empty()).then(|| Instant::now() + stays);
         self.set_state(next);
@@ -790,6 +811,9 @@ impl Session {
             perception.exclude(config.privacy.excluded_apps.clone());
         }
         let speech = |c: &Config| (c.live.clone(), c.transcriber.clone(), c.voice.clone(), c.providers.clone());
+        if old.lab.own_desktop && !config.lab.own_desktop {
+            self.close_own_desktop();
+        }
         if speech(&old) != speech(&config)
             && let Some(voice) = self.voice.take()
         {

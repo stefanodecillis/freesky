@@ -13,6 +13,7 @@ pub struct Config {
     pub voice: Voice,
     pub privacy: Privacy,
     pub safety: Safety,
+    pub lab: Lab,
     /// The model that sees the screen and acts.
     pub agent: ModelRef,
     /// The model that talks, if replies are spoken.
@@ -223,6 +224,14 @@ impl Safety {
             Risk::Privileged => self.privileged,
         }
     }
+}
+
+/// What is still being tried out. Everything in here is off until the user switches it on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lab {
+    /// The agent may do a task on a desktop of its own, beside the user, see [`crate::platform::Desktop`].
+    pub own_desktop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

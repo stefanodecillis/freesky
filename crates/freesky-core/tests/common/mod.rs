@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
+pub use freesky_api::platform::Desktop as Place;
+
 pub struct Desktop {
     pub capabilities: Mutex<Capabilities>,
     pub displays: Mutex<Vec<DisplayInfo>>,
@@ -68,6 +70,17 @@ pub struct Desktop {
     pub rewrites: AtomicBool,
     /// How long each input takes, in microseconds.
     pub input_us: AtomicU64,
+    /// Where the agent is, and what it has done on its own desktop. `inputs` holds only what reached the
+    /// user's.
+    pub place: Mutex<Place>,
+    pub switches: Mutex<Vec<Place>>,
+    pub inputs_there: Mutex<Vec<InputEvent>>,
+    pub closed: AtomicU32,
+    /// Why there is no other desktop.
+    pub no_way: Mutex<Option<PlatformError>>,
+    pub switch_ms: AtomicU64,
+    /// It was asked to go elsewhere while it was still recording here.
+    pub torn: AtomicBool,
 }
 
 impl Desktop {
@@ -81,6 +94,7 @@ impl Desktop {
                 excludes_apps: true,
                 overlays: true,
                 own_keyboard: false,
+                own_desktop: false,
             }),
             displays: Mutex::new(vec![display(1, 0.0)]),
             started: AtomicU32::new(0),
@@ -112,6 +126,13 @@ impl Desktop {
             reacts: AtomicBool::new(true),
             rewrites: AtomicBool::new(false),
             input_us: AtomicU64::new(0),
+            place: Mutex::default(),
+            switches: Mutex::default(),
+            inputs_there: Mutex::default(),
+            closed: AtomicU32::new(0),
+            no_way: Mutex::default(),
+            switch_ms: AtomicU64::new(0),
+            torn: AtomicBool::new(false),
         })
     }
 
@@ -119,7 +140,7 @@ impl Desktop {
     pub fn deliver(&self) {
         let shade = self.seq.load(SeqCst);
         let written = self.rewrites.load(SeqCst);
-        for display in self.displays.lock().unwrap().iter() {
+        for display in self.displays_here() {
             if let Some(frames) = &*self.frames.lock().unwrap() {
                 let _ = frames.try_send(frame(display.id, shade, written));
             }
@@ -151,6 +172,17 @@ impl Desktop {
         }
         self.capturing.store(false, SeqCst);
         *self.frames.lock().unwrap() = None;
+    }
+
+    pub fn place(&self) -> Place {
+        *self.place.lock().unwrap()
+    }
+
+    fn displays_here(&self) -> Vec<DisplayInfo> {
+        match self.place() {
+            Place::User => self.displays.lock().unwrap().clone(),
+            Place::Own => vec![display(9, 0.0)],
+        }
     }
 
     pub fn inputs(&self) -> Vec<InputEvent> {
@@ -229,7 +261,7 @@ impl Platform for Desktop {
         Ok(PermissionStatus::Granted)
     }
     async fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
-        Ok(self.displays.lock().unwrap().clone())
+        Ok(self.displays_here())
     }
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>, PlatformError> {
         if self.hang_capture.load(SeqCst) {
@@ -283,7 +315,10 @@ impl Platform for Desktop {
         {
             *self.focused.lock().unwrap() = Some(next);
         }
-        self.inputs.lock().unwrap().push(event);
+        match self.place() {
+            Place::User => self.inputs.lock().unwrap().push(event),
+            Place::Own => self.inputs_there.lock().unwrap().push(event),
+        }
         if self.reacts.load(SeqCst) {
             self.paint();
         }
@@ -318,6 +353,20 @@ impl Platform for Desktop {
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
         self.opened.lock().unwrap().push(name.into());
         Ok(())
+    }
+    async fn switch_desktop(&self, to: Place) -> Result<(), PlatformError> {
+        self.torn.fetch_or(self.capturing.load(SeqCst) || !self.held.lock().unwrap().is_empty(), SeqCst);
+        tokio::time::sleep(Duration::from_millis(self.switch_ms.load(SeqCst))).await;
+        if let Some(error) = self.no_way.lock().unwrap().clone() {
+            return Err(error);
+        }
+        *self.place.lock().unwrap() = to;
+        self.switches.lock().unwrap().push(to);
+        Ok(())
+    }
+    async fn close_own_desktop(&self) {
+        *self.place.lock().unwrap() = Place::User;
+        self.closed.fetch_add(1, SeqCst);
     }
 }
 

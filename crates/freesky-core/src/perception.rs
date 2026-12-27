@@ -184,6 +184,8 @@ struct Inner {
     unknown_in_front: AtomicU32,
     restart: Notify,
     watchers: watch::Sender<Watchers>,
+    /// From when somebody begins to watch until the desktop has stopped recording.
+    recording: watch::Sender<bool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -231,6 +233,7 @@ impl Perception {
             unknown_in_front: AtomicU32::new(0),
             restart: Notify::new(),
             watchers: watch::Sender::default(),
+            recording: watch::Sender::default(),
         });
         let cancel = CancellationToken::new();
         let task = inner.clone();
@@ -244,6 +247,7 @@ impl Perception {
             }
             task.platform.stop_capture().await;
             task.events.capturing(Some(false), None);
+            task.recording.send_replace(false);
         });
         Self { inner, running: cancel }
     }
@@ -264,6 +268,12 @@ impl Perception {
             self.inner.update(|state| state.status = Status::Running);
         }
         Watch(self.inner.clone())
+    }
+
+    /// Waits until nothing is recorded any more. Whoever asks has stopped watching before.
+    pub async fn rest(&self) {
+        // The sender lives in `self`, so this cannot fail.
+        let _ = self.inner.recording.subscribe().wait_for(|recording| !recording).await;
     }
 
     /// Waits for a picture of now from each of these displays. An input may only follow it: its
@@ -415,7 +425,13 @@ impl Inner {
         let mut watchers = self.watchers.subscribe();
         loop {
             // The sender lives in `self`, so no wait can fail.
-            let period = watchers.wait_for(|now| now.count > 0).await.map_or(0, |now| now.period);
+            // Noted in the same moment, so that `rest` cannot slip in between.
+            let begins = |now: &Watchers| {
+                let begins = now.count > 0;
+                self.recording.send_if_modified(|recording| begins && !std::mem::replace(recording, true));
+                begins
+            };
+            let period = watchers.wait_for(begins).await.map_or(0, |now| now.period);
             self.update(|state| state.status = Status::Running);
             let error = tokio::select! {
                 biased;
@@ -433,6 +449,7 @@ impl Inner {
             });
             self.platform.pause_capture().await;
             self.events.capturing(Some(false), None);
+            self.recording.send_replace(false);
             if failed {
                 // Whoever watches next may have more luck.
                 let _ = watchers.wait_for(|now| now.period != period).await;

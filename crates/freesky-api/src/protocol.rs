@@ -1,6 +1,8 @@
 //! Messages between a UI shell and the core. The GTK shell uses the Rust types,
 //! the Swift shell the same messages as JSON.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -83,6 +85,38 @@ pub enum Command {
         permission: Permission,
     },
     ResetMemory,
+    /// Ends the agent's own desktop with everything that is open there.
+    CloseOwnDesktop,
+}
+
+/// A JPEG, in base64 where it is written as text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    #[serde(with = "in_base64")]
+    pub jpeg: Arc<[u8]>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}x{}, {} bytes)", self.width, self.height, self.jpeg.len())
+    }
+}
+
+mod in_base64 {
+    use std::sync::Arc;
+
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(data: &Arc<[u8]>, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&STANDARD.encode(data))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<[u8]>, D::Error> {
+        STANDARD.decode(String::deserialize(from)?).map(Into::into).map_err(D::Error::custom)
+    }
 }
 
 /// A way to get at models.
@@ -274,6 +308,17 @@ pub enum Event {
     /// long task. Off until this says otherwise.
     StayAwake {
         on: bool,
+    },
+    /// About the agent's own desktop, which the user does not see.
+    OwnDesktop {
+        /// It is there, and what was opened on it may still be.
+        open: bool,
+        /// The agent is there, not on the user's.
+        current: bool,
+    },
+    /// The last picture the agent has taken of its own desktop, for a user who wants to look.
+    OwnDesktopPicture {
+        picture: Picture,
     },
     /// The notes really are gone, after [`Command::ResetMemory`].
     MemoryCleared,

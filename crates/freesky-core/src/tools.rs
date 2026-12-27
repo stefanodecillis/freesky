@@ -3,6 +3,7 @@
 use freesky_api::{
     Action, MouseButton, Point, Rect, Risk,
     model::{CoordinateSpace, ToolCall, ToolSpec},
+    platform::Desktop,
 };
 use serde_json::{Map, Value, json};
 
@@ -18,6 +19,7 @@ pub(crate) enum Step {
     Ask(String),
     Remember(String),
     WriteDown,
+    Switch(Desktop),
     Finish {
         summary: String,
         answer: Option<String>,
@@ -43,8 +45,15 @@ const RISKS: [(&str, Risk); 10] = [
 
 /// Its text outlasts the step, see [`crate::history::History`].
 pub(crate) const WRITE_DOWN: &str = "write_down";
+const SWITCH: &str = "switch_desktop";
 
-pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool, long: bool) -> Vec<ToolSpec> {
+pub(crate) fn specs(
+    space: CoordinateSpace,
+    displays: usize,
+    remember: bool,
+    long: bool,
+    own_desktop: bool,
+) -> Vec<ToolSpec> {
     let unit = match space {
         CoordinateSpace::Pixels => "pixels of the screenshot",
         CoordinateSpace::Normalized1000 => "0 to 1000 across the screenshot",
@@ -252,6 +261,16 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool, lon
             Kind::Other,
         ));
     }
+    if own_desktop {
+        tools.push(tool(
+            SWITCH,
+            "Go to your own desktop, which the user does not see, or back to theirs. You get a screenshot of it next. In the \
+             same reply only open_app may still follow.",
+            &["to"],
+            fields(&[("to", json!({"type": "string", "enum": ["own", "user"], "description": "Whose desktop"}))]),
+            Kind::Other,
+        ));
+    }
     tools
 }
 
@@ -323,6 +342,13 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "ask_user" => return args.text("question").map(Step::Ask),
         "remember" => return args.text("note").map(Step::Remember),
         WRITE_DOWN => return args.text("text").map(|_| Step::WriteDown),
+        SWITCH => {
+            return match args.text("to")?.as_str() {
+                "own" => Ok(Step::Switch(Desktop::Own)),
+                "user" => Ok(Step::Switch(Desktop::User)),
+                other => Err(format!("There is no desktop {other:?}, only \"own\" and \"user\".")),
+            };
+        }
         "finish" => {
             let something = |text: &String| {
                 let text = text.trim().trim_end_matches('.').to_lowercase();
@@ -409,6 +435,7 @@ pub(crate) struct PromptParts<'a> {
     pub notes: &'a [String],
     pub overlays: bool,
     pub long: bool,
+    pub own_desktop: bool,
 }
 
 pub(crate) fn prompt(parts: &PromptParts) -> String {
@@ -468,6 +495,31 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
              will need as soon as you see it, in the same reply as your next step. If you go through many things, note each of \
              them before you leave it, also those with nothing of interest: \"13 no, 14 no, 15 owes 230\". What is noted is \
              done, never go back to it. A short task needs none of this.\n",
+        );
+    }
+    if parts.own_desktop {
+        text.push_str(
+            "\nTwo desktops\n\
+             - You begin on the user's desktop. You also have one of your own, which they do not see. On that one you and the \
+             user are never in each other's way, so they can go on with their own work. Each screenshot says which of the two \
+             it shows.\n\
+             - Use your own if the task can be done from scratch, in applications you open yourself, and only the result \
+             counts: an answer, a file, a form filled in, something sent. Go there first, before you open anything, with \
+             switch_desktop and open_app in one reply.\n\
+             - Stay on the user's if they want to see, hear or go on using what you open (\"open Spotify\", \"show me\"), or if \
+             it is about a window that is open there, about what is on their screen, or about an account that only they are \
+             signed in to. If in doubt, stay.\n",
+        );
+        text.push_str(if parts.desktop.starts_with("macOS") {
+            "- An application the user is working in right now cannot be opened on yours. If one does not open there, use it on \
+             theirs.\n"
+        } else {
+            "- Yours starts empty: nothing that is open on theirs is there, and the browser on it is not signed in anywhere. If \
+             an application does not open there, use it on theirs.\n"
+        });
+        text.push_str(
+            "- What you leave open on yours is closed later, so save what has to last. If the result is a file, or something \
+             else they cannot see, say in the note of finish where it is.\n",
         );
     }
     text.push_str(
@@ -572,6 +624,26 @@ mod tests {
         }
     }
 
+    /// With the setting off nothing is any different from what it was before there was one.
+    #[test]
+    fn a_second_desktop_only_adds() {
+        for (desktop, long) in [("macOS 27", false), ("GNOME 48 (Wayland)", true)] {
+            let text = |own_desktop| {
+                prompt(&PromptParts { desktop, instructions: "", notes: &[], overlays: true, long, own_desktop })
+            };
+            let (without, with) = (text(false), text(true));
+            let (start, end) = (with.find("\nTwo desktops\n").unwrap(), with.find("\nEnding\n").unwrap());
+            assert_eq!(format!("{}{}", &with[..start], &with[end..]), without);
+            assert_eq!(with.contains("not signed in anywhere"), !desktop.starts_with("macOS"));
+            let tools = |own_desktop| specs(CoordinateSpace::Pixels, 1, true, long, own_desktop);
+            let (without, mut with) = (tools(false), tools(true));
+            assert_eq!(with.pop().unwrap().name, SWITCH);
+            assert_eq!(format!("{with:?}"), format!("{without:?}"));
+        }
+        assert_eq!(call(SWITCH, json!({"to": "own"})), Ok(Step::Switch(Desktop::Own)));
+        assert!(call(SWITCH, json!({"to": "elsewhere"})).unwrap_err().contains("only"));
+    }
+
     #[test]
     fn schemas_stay_within_what_every_provider_accepts() {
         fn check(schema: &Value) {
@@ -581,15 +653,15 @@ mod tests {
             object.get("items").into_iter().for_each(check);
             object.get("properties").into_iter().flat_map(|p| p.as_object().unwrap().values()).for_each(check);
         }
-        let tools = specs(CoordinateSpace::Pixels, 2, true, true);
-        assert_eq!(tools.len(), 17);
+        let tools = specs(CoordinateSpace::Pixels, 2, true, true, true);
+        assert_eq!(tools.len(), 18);
         for tool in &tools {
             check(&tool.parameters);
             let has_position = tool.parameters["properties"].get("x").is_some()
                 || tool.parameters["properties"].get("from_x").is_some();
             assert_eq!(tool.parameters["properties"].get("display").is_some(), has_position, "{}", tool.name);
         }
-        let few = specs(CoordinateSpace::Pixels, 1, false, false);
-        assert!(!few.iter().any(|t| t.name == "remember" || t.name == WRITE_DOWN));
+        let few = specs(CoordinateSpace::Pixels, 1, false, false, false);
+        assert!(!few.iter().any(|t| [WRITE_DOWN, SWITCH, "remember"].contains(&t.name.as_str())));
     }
 }
