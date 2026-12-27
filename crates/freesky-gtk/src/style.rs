@@ -55,6 +55,8 @@ window.freesky-canvas-window {
 }
 @keyframes bar-works { from { color: #ffffff; } 50% { color: rgba(255, 255, 255, 0.62); } to { color: #ffffff; } }
 .bar.small button.bar-button { min-width: 22px; min-height: 22px; -gtk-icon-size: 11px; }
+/* The microphone: thinner than the square that stops, and whether it is muted has to be seen. */
+.bar.small button.bar-button:not(.filled) { -gtk-icon-size: 15px; }
 .bar-body { transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
 .bar-body.lifted { transform: translateY(40px); }
 .bar-motion {
@@ -66,14 +68,6 @@ window.freesky-canvas-window {
 .animation-choice { padding: 10px 6px 8px 6px; border-radius: 12px; }
 .animation-choice:checked { background-color: alpha(var(--accent-bg-color), 0.18); box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
 
-.bar-live {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 999px;
-    background-color: rgba(255, 255, 255, 0.28);
-    transition: background-color 180ms ease-out;
-}
-.bar-live.lit { background-color: #ff6159; }
 .bar-input, .bar-input text { background: transparent; color: #ffffff; caret-color: #c4a5ff; font-size: 14px; }
 scrolledwindow.bar-scroll,
 scrolledwindow.bar-scroll > scrollbar.vertical,
@@ -156,14 +150,6 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
 .freesky-capture-pill button { color: #ffffff; background: transparent; }
 /* The room around the words belongs to the button, or a click there would do nothing. */
 .freesky-capture-pill button.flat { padding: 8px 10px 8px 22px; border-radius: 999px; }
-.freesky-live-dot {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 999px;
-    background-color: rgba(255, 255, 255, 0.28);
-    transition: background-color 180ms ease-out;
-}
-.freesky-live-dot.lit { background-color: #ff6159; }
 .freesky-capture-label { font-size: 13px; }
 button.freesky-capture-stop {
     margin: 3px 4px 3px 0;

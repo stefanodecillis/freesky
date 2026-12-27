@@ -85,7 +85,7 @@ echo "[PASS] Sway: keyboard focus remained in target app when FreeSky opened"
 # GTK only mentions a mistake in the style sheet and goes on without that rule.
 ! grep "Theme parser" /tmp/freesky-sway.log || { echo "FAIL: the style sheet has a mistake"; exit 1; }
 
-# 2. Ask command -> running state, one word about it, inline capture badge, no duplicate Stop.
+# 2. Ask command -> running state, one word about it, a microphone and one Stop.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
 $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
@@ -99,11 +99,11 @@ panel = data.get("FreeSky command bar", [])
 assert panel.count("Working") == 1, f"Expected one word about the task in {panel}"
 steps = [t for t in panel if "pening Files" in t or "electing quarterly report" in t]
 assert not steps, f"No step has a label: {steps}"
-assert any("Screen shared" in t for t in panel), f"Expected inline capture badge accessible label in {panel}"
+assert "Turn the microphone on" in panel, f"Expected the microphone in the small bar: {panel}"
 stop_hits = [t for t in panel if t == "Stop the running task"]
 assert len(stop_hits) == 1, f"Expected single Stop button on screen, got {stop_hits}"
 PY
-echo "[PASS] Sway: one word about the task, inline capture badge, single Stop button"
+echo "[PASS] Sway: one word about the task, the microphone, single Stop button"
 
 # 3. Click-through check on empty overlay area (500, 450) lands in target app underneath.
 BEFORE_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
@@ -125,6 +125,17 @@ $ATSPI wait-text --window "FreeSky Overlay" --text "Close note" --gone --timeout
 AFTER_NOTE_CLICKS=$(grep -c "^CLICK:" /tmp/target.log || true)
 [[ $AFTER_NOTE_CLICKS -eq $BEFORE_NOTE_CLICKS ]] || { echo "FAIL: note close button leaked click to target app"; exit 1; }
 echo "[PASS] Sway: overlay Note close button dismissed note without leaking click"
+
+# The microphone goes off and on in the small bar, too, and the task goes on.
+"$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
+$ATSPI click-widget --window "FreeSky command bar" --name "Turn the microphone on"
+$ATSPI wait-text --window "FreeSky command bar" --text "Mute the microphone" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 1
+$ATSPI click-widget --window "FreeSky command bar" --name "Mute the microphone"
+$ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 1
+echo "[PASS] Sway: the small bar mutes and unmutes while the task goes on"
 
 # 5. `toggle` hides panel + shows floating capture pill; second `toggle` restores panel + hides pill.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
@@ -249,6 +260,12 @@ capture_theme() {
   grim "$SHOTS/sway_${mode}_working.png"
 
   if [[ "$mode" == "light" ]]; then
+    "$BIN" mute
+    $ATSPI wait-text --window "FreeSky command bar" --text "Mute the microphone" --timeout 5
+    sleep 0.3
+    grim "$SHOTS/sway_light_working_listening.png"
+    "$BIN" mute
+    $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
     "$BIN" toggle
     $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
     $ATSPI wait-window --name "Capture status indicator" --timeout 5

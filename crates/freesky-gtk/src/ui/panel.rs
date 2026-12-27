@@ -65,6 +65,12 @@ impl Main {
         }
     }
 
+    /// Whether a task runs and the round button does something else than stop it.
+    fn needs_stop_beside(mode: BarMode, has_text: bool) -> bool {
+        let is_running = matches!(mode, BarMode::Working | BarMode::Asking | BarMode::Paused);
+        is_running && Self::of(mode, has_text) != Some(Self::Stop)
+    }
+
     fn icon(self) -> &'static str {
         match self {
             Self::Stop => "media-playback-stop-symbolic",
@@ -95,7 +101,6 @@ pub struct PanelWindow {
     /// The pill with its corner. The class `closed` moves both.
     top: gtk4::Overlay,
     pill: gtk4::Box,
-    live_dot: gtk4::Box,
     text_view: gtk4::TextView,
     hint: gtk4::Label,
     scroll: gtk4::ScrolledWindow,
@@ -157,13 +162,6 @@ impl PanelWindow {
         pill.add_css_class("bar");
         pill.set_halign(gtk4::Align::Center);
 
-        // Lit whenever the screen or the microphone is being recorded.
-        let live_dot =
-            gtk4::Box::builder().accessible_role(gtk4::AccessibleRole::Img).valign(gtk4::Align::Center).build();
-        live_dot.add_css_class("bar-live");
-        live_dot.set_visible(false);
-        pill.append(&live_dot);
-
         let text_view = gtk4::TextView::builder()
             .wrap_mode(gtk4::WrapMode::WordChar)
             .accepts_tab(false)
@@ -200,7 +198,7 @@ impl PanelWindow {
         input.set_measure_overlay(&hint, true);
         pill.append(&input);
 
-        // Beside "Resume" only. Everywhere else the round button stops.
+        // Beside "Resume" and "Send". Everywhere else the round button stops.
         let stop = gtk4::Button::from_icon_name("media-playback-stop-symbolic");
         stop.add_css_class("bar-button");
         stop.set_valign(gtk4::Align::Center);
@@ -353,7 +351,6 @@ impl PanelWindow {
             open: Rc::default(),
             top,
             pill,
-            live_dot,
             text_view,
             hint,
             scroll,
@@ -590,13 +587,6 @@ impl PanelWindow {
         self.motion.show(bar.mode == BarMode::Working && self.open.get());
         // It stays down for the whole task, or it would jump with every question.
         set_class(&self.body, "lifted", state.is_task_active());
-        // It keeps its place during a task, or the text would jump with every picture.
-        self.live_dot.set_visible(state.is_capturing() || state.is_task_active());
-        set_class(&self.live_dot, "lit", state.is_capturing());
-        let recorded = state.capture_indicator_label();
-        self.live_dot.set_tooltip_text(Some(recorded));
-        self.live_dot.update_property(&[gtk4::accessible::Property::Label(recorded)]);
-        self.stop.set_visible(bar.mode == BarMode::Paused);
         self.listening.set(state.capturing_mic);
         self.mic.set_icon_name(if state.capturing_mic { MIC_ON } else { MIC_OFF });
         set_class(&self.mic, "muted", !state.capturing_mic);
@@ -632,7 +622,8 @@ impl PanelWindow {
         self.arrange();
     }
 
-    /// While the agent works and nobody comes to it, the bar is only a small sign with a button that stops.
+    /// While the agent works and nobody comes to it, the bar is only a small sign with two buttons: one for
+    /// the microphone and one that stops.
     fn arrange(&self) {
         let buffer = self.text_view.buffer();
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
@@ -642,7 +633,6 @@ impl PanelWindow {
             && text.is_empty();
         set_class(&self.pill, "small", is_small);
         self.scroll.set_visible(!is_small);
-        self.mic.set_visible(!is_small);
         let hint = if is_small { strings::STATUS_WORKING } else { self.hint_text.get() };
         if self.hint.text() != hint {
             self.hint.set_text(hint);
@@ -652,7 +642,9 @@ impl PanelWindow {
             set_class(&self.hint, "new-b", !odd);
         }
 
-        let action = Main::of(self.mode.get(), !text.trim().is_empty());
+        let has_text = !text.trim().is_empty();
+        self.stop.set_visible(Main::needs_stop_beside(self.mode.get(), has_text));
+        let action = Main::of(self.mode.get(), has_text);
         self.action.set(action);
         // Alone at the end of the pill, the microphone is what the bar is about.
         set_class(&self.mic, "filled", action.is_none() && self.listening.get());
@@ -739,5 +731,18 @@ mod tests {
         assert_eq!(Main::of(BarMode::Paused, false), Some(Main::Resume));
         assert_eq!(Main::of(BarMode::Listening, false), None, "only the microphone");
         assert_eq!(Main::of(BarMode::Working, true), Some(Main::Send), "a correction");
+    }
+
+    #[test]
+    fn there_is_always_exactly_one_way_to_stop_a_running_task() {
+        for mode in [BarMode::Working, BarMode::Asking, BarMode::Paused] {
+            for has_text in [false, true] {
+                let is_main = Main::of(mode, has_text) == Some(Main::Stop);
+                assert_ne!(is_main, Main::needs_stop_beside(mode, has_text), "{mode:?}, text: {has_text}");
+            }
+        }
+        for mode in [BarMode::Idle, BarMode::Listening] {
+            assert!(!Main::needs_stop_beside(mode, true), "{mode:?}: nothing runs");
+        }
     }
 }

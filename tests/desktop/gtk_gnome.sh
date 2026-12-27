@@ -65,7 +65,7 @@ data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_
 assert "FreeSky Overlay" not in data, f"GNOME must not create layer-shell overlay: {list(data)}"
 assert "Capture status indicator" not in data, f"Floating pill should be hidden while panel open: {list(data)}"
 panel = data.get("FreeSky command bar", [])
-assert any("Screen shared" in t for t in panel), f"Expected inline capture badge: {panel}"
+assert "Turn the microphone on" in panel, f"Expected the microphone in the small bar: {panel}"
 assert any("Close note" == t for t in panel), f"Expected inline Close note button: {panel}"
 PY
 echo "[PASS] GNOME: no layer-shell overlay; one-time GNOME notice and inline note rendered in panel"
