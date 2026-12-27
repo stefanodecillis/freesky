@@ -44,6 +44,8 @@ fn json_shapes_the_swift_shell_relies_on() {
         json(&Event::State { state: SessionState::HumanControl }),
         r#"{"type":"state","state":"human_control"}"#
     );
+    let hearing = Event::Hearing { hearing: freesky_api::protocol::Hearing::Understanding };
+    assert_eq!(json(&hearing), r#"{"type":"hearing","hearing":"understanding"}"#);
     let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
     assert!(click.is_input());
 }

@@ -122,6 +122,18 @@ pub enum Speaker {
     Agent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hearing {
+    /// Nobody speaks.
+    #[default]
+    Nothing,
+    /// The user speaks, or has paused so briefly that they may go on.
+    Speech,
+    /// They have finished. What they said is being understood.
+    Understanding,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OverlayItem {
     pub id: u64,
@@ -197,6 +209,10 @@ pub enum Event {
     },
     MicrophoneLevel {
         level: f32,
+    },
+    /// How far the listening is. The level alone does not tell whether what was said has been taken.
+    Hearing {
+        hearing: Hearing,
     },
     /// Something was said, or sounded like it, and has been written down. Not what: this is for
     /// the log, to see whether words get lost.

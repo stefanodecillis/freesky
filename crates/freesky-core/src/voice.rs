@@ -6,7 +6,7 @@ use std::{
     sync::{
         Arc,
         atomic::{
-            AtomicBool,
+            AtomicBool, AtomicUsize,
             Ordering::{Relaxed, SeqCst},
         },
     },
@@ -19,7 +19,7 @@ use freesky_api::{
     config::ModelRef,
     model::{LiveEvent, LiveInput, LiveModel, LiveSession, LiveSetup, ModelError, ToolCall, ToolResult, ToolSpec},
     platform::PlatformError,
-    protocol::Speaker,
+    protocol::{Hearing, Speaker},
 };
 use serde_json::json;
 use tokio::{
@@ -140,6 +140,7 @@ impl Task {
         };
         self.microphone.closed().await;
         shared.audio.stop_playback().await;
+        shared.events.hearing(Hearing::Nothing);
         shared.tell(Msg::Voice(self.id, Heard::Ended(result.err())));
     }
 
@@ -224,6 +225,7 @@ impl Task {
                     let begun = Instant::now();
                     let refused = self.talk(model, session, &mut talk, notes, &mut sounds, provider).await?;
                     talk.disconnected(&self.shared);
+                    self.shared.events.hearing(Hearing::Nothing);
                     if let Some(error) = refused {
                         return gone(error, talk, sounds);
                     }
@@ -300,6 +302,16 @@ impl Task {
     }
 
     async fn on_live_event(&self, event: LiveEvent, talk: &mut Talk, rate: u32) {
+        let events = &self.shared.events;
+        match &event {
+            LiveEvent::SpeechStarted => events.hearing(Hearing::Speech),
+            LiveEvent::SpeechStopped => events.hearing(Hearing::Understanding),
+            // The user may have gone on meanwhile.
+            LiveEvent::UserTranscript { done: true, .. } => events.understood(),
+            // Not every provider says when the user has finished. Whoever answers has understood.
+            LiveEvent::ToolCall(_) | LiveEvent::Audio(_) | LiveEvent::TurnDone => events.hearing(Hearing::Nothing),
+            _ => {}
+        }
         match event {
             LiveEvent::SpeechStarted => {
                 let heard_ms = self.shared.audio.stop_playback().await;
@@ -376,13 +388,23 @@ impl Task {
             waiting: vec![],
         });
         let (utterances, mut spoken) = mpsc::unbounded_channel();
+        // Utterances that are not understood yet.
+        let open = AtomicUsize::new(0);
         let said_now = |Utterance { sound, voice_at }: Utterance| {
+            open.fetch_add(1, SeqCst);
             let lasted = Duration::from_millis((sound.len() - voice_at) as u64 * 1000 / u64::from(rate));
             let now = Instant::now();
             let _ = utterances.send((sound, now.checked_sub(lasted).unwrap_or(now)));
         };
         // Set while more is being said, which then becomes an utterance, too.
         let talking = AtomicBool::new(false);
+        let show = || {
+            self.shared.events.hearing(match (talking.load(SeqCst), open.load(SeqCst)) {
+                (true, _) => Hearing::Speech,
+                (false, 1..) => Hearing::Understanding,
+                (false, 0) => Hearing::Nothing,
+            });
+        };
         // Beside the microphone, so that nothing said during a request is lost.
         let listen = async {
             let mut detector = SpeechDetector::new(rate);
@@ -398,6 +420,7 @@ impl Task {
                         let speech = if sound.is_empty() { detector.finish() } else { detector.feed(&sound, pause()) };
                         speech.into_iter().for_each(&said_now);
                         talking.store(detector.is_speech(), SeqCst);
+                        show();
                     }
                     else => return Ok(()),
                 }
@@ -435,6 +458,8 @@ impl Task {
                     let text = std::mem::take(&mut said).join(" ");
                     self.hear(Heard::Speech { text, begun: first.take().unwrap_or(begun) });
                 }
+                open.fetch_sub(1, SeqCst);
+                show();
             }
         };
         tokio::select! {
