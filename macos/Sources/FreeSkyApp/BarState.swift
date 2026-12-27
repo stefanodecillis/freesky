@@ -37,19 +37,11 @@ public struct BarState: Equatable, Sendable {
     public let caption: Caption?
 
     public func action(hasText: Bool) -> Action? {
-        if hasText { return .send }
-        return switch mode {
-        case .idle, .listening: nil
-        case .working, .asking: .stop
-        case .paused: .resume
-        }
-    }
-
-    /// Whether a task runs and the round button does something else than stop it.
-    public func needsStopBeside(hasText: Bool) -> Bool {
         switch mode {
-        case .idle, .listening: false
-        case .working, .asking, .paused: action(hasText: hasText) != .stop
+        case .idle, .listening: hasText ? .send : nil
+        // Return sends a correction. A button for it would take the place of the one that stops.
+        case .working, .asking: .stop
+        case .paused: hasText ? .send : .resume
         }
     }
 }

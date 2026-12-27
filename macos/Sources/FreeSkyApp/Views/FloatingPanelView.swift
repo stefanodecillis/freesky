@@ -129,10 +129,6 @@ struct FloatingPanelView: View {
                 .frame(minHeight: measures.button)
                 .transition(.swap(isAnimated: isAnimated))
             }
-            if bar.needsStopBeside(hasText: hasText) {
-                roundButton("stop.fill", label: Strings.Panel.stop, isFilled: false) { viewModel.stopTask() }
-                    .transition(.swap(isAnimated: isAnimated))
-            }
             let action = bar.action(hasText: hasText)
             microphoneButton(isAlone: action == nil, size: measures.button)
             if let action {
@@ -203,8 +199,7 @@ struct FloatingPanelView: View {
     }
 
     private func roundButton(
-        _ symbol: String, label: String, isFilled: Bool, size: CGFloat = Measures.full.button,
-        action: @escaping () -> Void
+        _ symbol: String, label: String, isFilled: Bool, size: CGFloat, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)

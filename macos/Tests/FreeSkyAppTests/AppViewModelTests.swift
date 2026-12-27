@@ -62,35 +62,32 @@ final class AppViewModelTests: XCTestCase {
 
     func testTheBarOnlyAsksForWordsAndShowsWhatCanBeDone() {
         let vm = AppViewModel(core: RecordingCore())
-        func expect(_ mode: BarState.Mode, _ hint: String, _ action: BarState.Action?, line: UInt = #line) {
+        func expect(_ mode: BarState.Mode, _ hint: String, _ action: BarState.Action?, withText: BarState.Action, line: UInt = #line) {
             XCTAssertEqual(vm.bar.mode, mode, line: line)
             XCTAssertEqual(vm.bar.hint, hint, line: line)
             XCTAssertEqual(vm.bar.action(hasText: false), action, line: line)
-            XCTAssertEqual(vm.bar.action(hasText: true), .send, line: line)
-            // Exactly one button stops a running task, also beside a half-written correction.
-            let isRunning = mode != .idle && mode != .listening
-            XCTAssertEqual(vm.bar.needsStopBeside(hasText: false), isRunning && action != .stop, line: line)
-            XCTAssertEqual(vm.bar.needsStopBeside(hasText: true), isRunning, line: line)
+            XCTAssertEqual(vm.bar.action(hasText: true), withText, line: line)
         }
-        expect(.idle, "Ask FreeSky", nil)
+        expect(.idle, "Ask FreeSky", nil, withText: .send)
         vm.apply(.state(state: .listening))
-        expect(.idle, "Ask FreeSky", nil)
+        expect(.idle, "Ask FreeSky", nil, withText: .send)
         vm.apply(.capturing(screen: true, microphone: true))
-        expect(.listening, "Talk or type", nil)
+        expect(.listening, "Talk or type", nil, withText: .send)
         vm.apply(.capturing(screen: true, microphone: false))
 
         vm.apply(.state(state: .executing))
         // No step has a label.
         vm.apply(.actionStarted(id: 1, action: .wait(ms: 500), summary: "Wait"))
-        expect(.working, "Talk or type", .stop)
+        // Return sends a correction. The button stops, whatever has been typed.
+        expect(.working, "Talk or type", .stop, withText: .stop)
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .humanControl))
-        expect(.paused, "Talk or type", .resume)
+        expect(.paused, "Talk or type", .resume, withText: .send)
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .awaitingConfirmation))
-        expect(.asking, "Talk or type", .stop)
+        expect(.asking, "Talk or type", .stop, withText: .stop)
         XCTAssertNil(vm.bar.caption, "The question itself is enough")
 
         vm.apply(.agentCursor(at: Point(x: 200, y: 150)))

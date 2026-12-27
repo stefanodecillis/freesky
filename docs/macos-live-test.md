@@ -79,7 +79,7 @@ Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Co
 | Ask it to delete a scratch file for good | It does so without a question |
 | In Settings, Safety, set Delete to *Ask* and try again. Say "yes" when it asks. | The card says that you can say yes or no. It deletes the file, without a click. |
 | Click the microphone button during a task, twice | It is muted, then it listens again, and the button shows which, also in the small bar. The task goes on. |
-| Type half a correction during a task | Beside the button that sends it there are still the microphone and the stop button. |
+| Type half a correction during a task | The buttons stay the same two, the microphone and the stop button. Return sends it. |
 | Do the same with Option+Shift+Space, with the application the agent works in in front | The same. The task does not pause. |
 | Close the bar and press Option+Shift+Space in a text editor | FreeSky does nothing, and the editor gets the keys |
 | Close the bar while the microphone is on | It stops listening, and the microphone sign of macOS goes away |
