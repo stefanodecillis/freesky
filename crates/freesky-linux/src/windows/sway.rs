@@ -24,9 +24,14 @@ pub struct Sway {
 }
 
 impl Sway {
-    pub fn detect() -> Option<Self> {
-        let sway = Self { path: std::env::var_os("SWAYSOCK")?.into(), stream: Mutex::default() };
+    pub fn at(path: PathBuf) -> Option<Self> {
+        let sway = Self { path, stream: Mutex::default() };
         sway.version().is_some().then_some(sway)
+    }
+
+    /// Asks a window to close, as the button in its title bar does.
+    pub fn close(&self, id: &str) {
+        let _ = self.ask(RUN_COMMAND, &format!("[con_id={id}] kill"));
     }
 
     pub fn version(&self) -> Option<String> {

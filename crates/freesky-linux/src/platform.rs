@@ -29,6 +29,7 @@ use crate::{
     layout::{self, Output},
     portal::{Desktop, Portal},
     scene::Scene,
+    session::Session,
     takeover::Takeover,
     wayland::Wayland,
     windows::{self, Window, Windows, hyprland::Hyprland, kwin::Kwin, sway::Sway},
@@ -37,6 +38,7 @@ use crate::{
 
 /// The running Wayland session.
 pub struct LinuxPlatform {
+    session: Session,
     wayland: Arc<Wayland>,
     windows: Option<Arc<dyn Windows>>,
     /// Only on KDE, and only for what [`Windows`] does not cover.
@@ -70,6 +72,10 @@ impl LinuxPlatform {
     /// Finds out what desktop this is and what it allows. Asks the user nothing yet.
     /// `app_id` is the name of FreeSky's own `.desktop` file, for the desktop's dialogs.
     pub async fn connect(app_id: &str) -> Result<Self> {
+        Self::connect_to(Session::Users, app_id).await
+    }
+
+    pub(crate) async fn connect_to(session: Session, app_id: &str) -> Result<Self> {
         let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
         if !is_set("WAYLAND_DISPLAY") && !is_set("WAYLAND_SOCKET") && is_set("DISPLAY") {
             return Err(unsupported(
@@ -78,14 +84,16 @@ impl LinuxPlatform {
         }
         let takeover = Arc::new(Takeover::default());
         let (devices, wayland, ipc, apps) = tokio::task::spawn_blocking({
-            let takeover = takeover.clone();
+            let (session, takeover) = (session.clone(), takeover.clone());
             move || {
-                let devices = Devices::open();
+                // The user's hands are on their own desktop, not on ours.
+                let devices = if session.is_own() { Devices::default() } else { Devices::open() };
                 // The order of the evidence: devices if they can be read, and only then
                 // what the compositor notices.
-                let blind = !(devices.has_keyboard() && devices.has_pointer());
-                let wayland = Wayland::connect(takeover, blind)?;
-                Ok::<_, freesky_api::platform::PlatformError>((devices, wayland, compositor(), apps::installed()))
+                let blind = !session.is_own() && !(devices.has_keyboard() && devices.has_pointer());
+                let wayland = Wayland::connect(&session, takeover, blind)?;
+                let compositor = compositor(&session);
+                Ok::<_, freesky_api::platform::PlatformError>((devices, wayland, compositor, apps::installed()))
             }
         })
         .await
@@ -97,7 +105,7 @@ impl LinuxPlatform {
             ["zwlr_screencopy_manager_v1", "zwlr_virtual_pointer_manager_v1", "zwp_virtual_keyboard_manager_v1"]
                 .iter()
                 .all(|interface| wayland.offers(interface));
-        let bus = zbus::Connection::session().await.ok();
+        let bus = session.bus().await.ok();
         let mut kwin = None;
         let (name, windows, desktop) = match ipc {
             Some((name, windows)) => (name, Some(windows), None),
@@ -122,7 +130,7 @@ impl LinuxPlatform {
                 }
             }
         };
-        let accessibility = Accessibility::default();
+        let accessibility = Accessibility::of(session.clone());
         let backend = match desktop {
             Some(desktop) => {
                 Backend::Portal(Portal::new(desktop, app_id, wayland.clone(), takeover.clone(), accessibility.clone()))
@@ -144,6 +152,7 @@ impl LinuxPlatform {
             own_desktop: false,
         };
         Ok(Self {
+            session,
             wayland,
             windows,
             kwin,
@@ -160,8 +169,30 @@ impl LinuxPlatform {
         })
     }
 
-    fn list_windows(&self) -> Option<Vec<Window>> {
+    pub(crate) fn list_windows(&self) -> Option<Vec<Window>> {
         self.windows.as_ref()?.list()
+    }
+
+    pub(crate) fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// What is installed now.
+    pub(crate) async fn look_for_apps(&self) -> Result<Arc<Vec<App>>> {
+        let installed = tokio::task::spawn_blocking(apps::installed).await;
+        let apps = Arc::new(installed.context("could not look for applications")?);
+        *self.apps.write().unwrap() = apps.clone();
+        Ok(apps)
+    }
+
+    /// `false` if it has no window.
+    pub(crate) async fn bring_forward(&self, app: &App, apps: &[App]) -> bool {
+        if let (Some(windows), Some(open)) = (&self.windows, self.list_windows())
+            && let Some(window) = open.iter().rev().find(|window| apps::same_app(&app.id, &window.app_id, apps))
+        {
+            return windows.focus(&window.id).await.is_ok();
+        }
+        false
     }
 
     fn apps(&self) -> Arc<Vec<App>> {
@@ -213,6 +244,13 @@ impl Drop for LinuxPlatform {
     }
 }
 
+pub(crate) fn named<'a>(apps: &'a [App], name: &str) -> Result<&'a App> {
+    apps::find(apps, name).ok_or_else(|| {
+        let similar = apps::similar(apps, name).join(", ");
+        failed(format!("no application called {name} is installed. Similar names: {similar}"))
+    })
+}
+
 fn window_info(window: &windows::Window, apps: &[App]) -> WindowInfo {
     WindowInfo {
         app_id: window.app_id.clone(),
@@ -227,9 +265,12 @@ fn desktop_name(otherwise: &str) -> String {
     format!("{} (Wayland)", name.as_deref().unwrap_or(otherwise))
 }
 
-fn compositor() -> Option<(String, Arc<dyn Windows>)> {
-    if let Some(sway) = Sway::detect() {
+fn compositor(session: &Session) -> Option<(String, Arc<dyn Windows>)> {
+    if let Some(sway) = session.sway().and_then(Sway::at) {
         return Some((format!("Sway {} (Wayland)", sway.version()?), Arc::new(sway)));
+    }
+    if session.is_own() {
+        return None;
     }
     let hyprland = Hyprland::detect()?;
     Some((format!("Hyprland {} (Wayland)", hyprland.version()?), Arc::new(hyprland)))
@@ -362,7 +403,7 @@ impl Platform for LinuxPlatform {
                 drop(capture.lock().unwrap().take());
                 input.prepare().await?;
                 let (sink, receiver) = FrameSink::channel();
-                *capture.lock().unwrap() = Some(Capture::start(view, sink, options.max_fps)?);
+                *capture.lock().unwrap() = Some(Capture::start(&self.session, view, sink, options.max_fps)?);
                 Ok(receiver)
             }
             Backend::Portal(portal) => {
@@ -486,20 +527,12 @@ impl Platform for LinuxPlatform {
     }
 
     async fn open_app(&self, name: &str) -> Result<()> {
-        let installed = tokio::task::spawn_blocking(apps::installed).await;
-        let apps = Arc::new(installed.context("could not look for applications")?);
-        *self.apps.write().unwrap() = apps.clone();
-        let app = apps::find(&apps, name).ok_or_else(|| {
-            let similar = apps::similar(&apps, name).join(", ");
-            failed(format!("no application called {name} is installed. Similar names: {similar}"))
-        })?;
-        if let (Some(windows), Some(open)) = (&self.windows, self.list_windows())
-            && let Some(window) = open.iter().rev().find(|window| apps::same_app(&app.id, &window.app_id, &apps))
-            && windows.focus(&window.id).await.is_ok()
-        {
+        let apps = self.look_for_apps().await?;
+        let app = named(&apps, name)?;
+        if self.bring_forward(app, &apps).await {
             return Ok(());
         }
         let token = self.wayland.activation_token(&app.id).await;
-        apps::launch(app, token.as_deref())
+        apps::launch(app, &[], &self.session, token.as_deref()).map(drop)
     }
 }

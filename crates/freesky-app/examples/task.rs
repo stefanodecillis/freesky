@@ -20,7 +20,7 @@ async fn main() {
         platform::{APP_ID, InputEvent, Platform},
         protocol::{OverlayShape, Speaker},
     };
-    use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform};
+    use freesky_linux::{Keyring, LinuxAudio, LinuxDesktops};
     use serde_json::json;
     use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
@@ -41,7 +41,7 @@ async fn main() {
         }
     }
 
-    let platform = Arc::new(LinuxPlatform::connect(APP_ID).await.unwrap_or_else(|error| panic!("{error}")));
+    let platform = Arc::new(LinuxDesktops::connect(APP_ID).await.unwrap_or_else(|error| panic!("{error}")));
     let begun = Instant::now();
     let say = |value: serde_json::Value| {
         println!("{}", json!({"ms": begun.elapsed().as_millis() as u64, "event": value}));

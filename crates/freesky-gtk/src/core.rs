@@ -8,7 +8,7 @@ use freesky_api::{
     protocol::ConnectStep,
 };
 use freesky_app::CoreHandle;
-use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform, Shortcut, Shortcuts};
+use freesky_linux::{Keyring, LinuxAudio, LinuxDesktops, Shortcut, Shortcuts};
 use futures_util::stream::{self, BoxStream};
 use gtk4::glib;
 use tokio::{
@@ -114,7 +114,7 @@ impl Shared {
     }
 
     async fn run(self: Arc<Self>) {
-        let platform = match LinuxPlatform::connect(APP_ID).await {
+        let platform = match LinuxDesktops::connect(APP_ID).await {
             Ok(platform) => Arc::new(platform),
             Err(error) => {
                 // Settings that say setup is done, so that the panel opens and shows why.
