@@ -28,8 +28,10 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 |---|---|
 | Move the mouse, or click and type in another application, while it types | It goes on with its own violet pointer. Your pointer stays yours, and what you type stays in your application. |
 | Look at the bar while it works | It has moved down a little, says only "Working" beside a microphone and a stop button, and the animation moves above it without a jerk |
-| Click into the window it is typing in | It stops at once: the animation goes, and the bar offers to go on |
-| Let go for three seconds | It continues |
+| Click into the window it is typing in, beside the text, and on the desktop | It goes on, and the bar never offers to resume |
+| Press Stop in the small bar | It stops at once, and the animation goes |
+| Ask again, and choose Pause in the menu of the menu bar icon | It waits until you press Resume, however long that takes |
+| Resume | It continues |
 | Press Escape twice within a second | It ends, and the small bar is the whole bar again. |
 | Ask it to drag a file, and press Escape twice during the drag | The file is still where it was, and no mouse button is left held down |
 
@@ -57,7 +59,7 @@ Make a scratch file in Finder and ask FreeSky to delete it.
 | Wait for the card | It names the step in the first line. "Don't Allow" is the blue button. |
 | Click a button or press Return at once, before reading | Nothing happens for the first 0.4 seconds ("Review before responding") |
 | **Don't Allow** | The file is still there. "You did not allow this step." |
-| Leave Settings, Safety open, then start a task | The controls are locked, and one line says: "Cannot be changed while the agent is working. Take over or press Stop first." |
+| Leave Settings, Safety open, then start a task | The controls are locked, and one line says: "Cannot be changed while the agent is working. Press Stop first." |
 
 ## 5. Private applications
 
@@ -72,7 +74,8 @@ Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Co
 
 | Do | Expect |
 |---|---|
-| Press Command+D in the panel (or click the microphone button), then speak a small task | The bar says "Talk or type"; it hears you and starts |
+| Press Command+D in the panel (or click the microphone button), then speak a small task | The microphone is a plain sign, not a white button. Bars beside it move with your voice and the bar says "Listening"; when you have finished, a wave runs through them until it starts |
+| Speak to it while it works | The bars move in the small bar, too |
 | Type on the keyboard, cough, say "good night" to somebody else | Nothing appears on the screen |
 | Ask for something with several steps, then say "no, the other one" | It drops what it was doing and goes on with that |
 | Turn on *Long tasks* in Settings, Tasks, start one, and run `pmset -g assertions` in a terminal | FreeSky holds `PreventUserIdleDisplaySleep` until the task is done, and not after it |

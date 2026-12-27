@@ -2,7 +2,7 @@
 
 FreeSky is a desktop agent you can talk to while it works. It sees the screen,
 moves the pointer, types, draws on top of other applications, and stops the
-moment you take over.
+moment you stop it.
 
 ## Parts
 
@@ -108,6 +108,13 @@ not allow the same with their subscriptions.
   been done, and asks again with the new instruction.
 - After acting, the loop waits for the screen to settle, not for a fixed delay.
 
+## Listening
+
+`Event::Hearing` says how far the listening is: `nothing`, `speech` from the first sound that lasts like
+a voice until the pause that ends it, then `understanding` until the words are written down. Both bars
+draw it beside the microphone, with `MicrophoneLevel` for the height, which arrives 12 times a second and
+redraws nothing else. With a live model the same comes from its own messages about speech.
+
 ## The gate
 
 Every single input event (one move, one press, one character) passes the gate.
@@ -146,9 +153,11 @@ working in another application meanwhile.
   judging and clicking, nothing is clicked.
 - **Keys go to an application that was looked at.** The window and the focused control must
   both have been judged for the same process. If that is not known, nothing is typed.
-- **Taking over** means clicking, dragging or scrolling in that application, or typing while
-  it is in front. Moving the pointer is not taking over, and neither is the shortcut that
-  mutes. A place that cannot be told counts as yours. Escape twice always stops.
+- **You do not pause it.** Whatever you click on or type, also in the application it works in, it goes
+  on (`watch_human` in `session.rs`, by the capability `own_keyboard`). Stop, Pause in the menu, a
+  correction and Escape twice are the ways to interrupt it. If you click into the field it is typing
+  in, both of you type there; it sees the result in its next picture. What you do in that application
+  is still noticed, because after a click it has asked you for, it waits until you are done there.
 - **What does not take posted clicks** (the menu bar, the Dock, the open and save panels) is
   pressed through Accessibility.
 - **Dragging files** is the exception: macOS lets the real pointer lead such a drag. While

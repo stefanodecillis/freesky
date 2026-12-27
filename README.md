@@ -11,9 +11,9 @@ on your own machine.
 
 - **Steer it while it works.** Say or type "no, the other file" at any moment. It drops
   what it was about to do and carries on from there.
-- **Take over by touching the mouse.** It lets go at once and continues when you stop. On
-  macOS it has a pointer of its own: you can work in one application while it works in
-  another, and you take over by clicking or typing where it works.
+- **Go on working beside it.** On macOS it has a pointer and a keyboard of its own. Click and type
+  where you like: it stops only when you press Stop or tell it to. On Linux it shares your mouse, so
+  it lets go at once when you touch it, and continues when you stop.
 - **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
   small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
@@ -22,8 +22,9 @@ on your own machine.
   readable on whatever is behind them, and goes by itself once you have had time to read it. That
   something is done it does not tell you: you see it. The small line below the bar is only for a
   question it cannot go on without, and for what has gone wrong.
-- **It listens, and does not chat.** Say what you want, and it does it. Go on talking while it works,
-  to correct it or to add something. Whatever is not meant for it leads to nothing, and the
+- **It listens, and does not chat.** Say what you want, and it does it. Small bars beside the
+  microphone move with your voice, and a wave through them says that it has heard you out. Go on
+  talking while it works, to correct it or to add something. Whatever is not meant for it leads to nothing, and the
   microphone can be muted at any time. If you like, it also speaks:
   then it tells you answers and asks its questions aloud.
 - **It asks rarely, and only what you have not said.** What you have asked for yourself is sent or
@@ -46,7 +47,7 @@ on your own machine.
 |---|---|---|---|---|
 | See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
 | Highlights, arrows, notes and answers on screen | yes | yes | notes below the bar | built, not yet tried live |
-| Pauses when you use the mouse | at once | at once | within about 0.3 s | at once, where it works |
+| Pauses when you use the mouse | at once | at once | within about 0.3 s | no, it has its own |
 | Escape twice stops everything | with access to `/dev/input` | same | same | yes |
 | Stop shortcut | bind `freesky stop` | yes | yes | yes |
 | Excluded applications | blanked | blanked | capture pauses | left out |
