@@ -37,6 +37,18 @@ final class ScreenshotRenderTests: XCTestCase {
                     $0.apply(.state(state: .listening))
                     $0.apply(.capturing(screen: true, microphone: true))
                 }
+                for (name, hearing, state) in [
+                    ("bar-hearing.png", Hearing.speech, SessionState.listening),
+                    ("bar-understanding.png", .understanding, .listening),
+                    ("bar-working-hearing.png", .speech, .executing),
+                ] {
+                    try renderBar(name: name) {
+                        $0.apply(.state(state: state))
+                        $0.apply(.capturing(screen: true, microphone: true))
+                        $0.apply(.hearing(hearing: hearing))
+                        $0.apply(.microphoneLevel(level: 0.34))
+                    }
+                }
                 for (name, isListening, draft) in [
                     ("bar-working.png", true, ""), ("bar-working-muted.png", false, ""),
                     ("bar-correcting.png", true, "No, the other folder"),

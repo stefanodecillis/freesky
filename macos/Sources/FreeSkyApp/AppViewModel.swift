@@ -159,6 +159,10 @@ public final class AppViewModel {
     public var confirmationInputUnlocked: Bool = false
     public var capturingScreen: Bool = false
     public var capturingMicrophone: Bool = false
+    /// Whether the owner is heard, and heard out.
+    public private(set) var hearing: Hearing = .nothing
+    /// Changes many times a second. Only `ListeningMeter` may read it.
+    public private(set) var microphoneLevel: Float = 0
     public var permissions: [Permission: PermissionStatus] = [
         .screenCapture: .notDetermined,
         .accessibility: .notDetermined,
@@ -269,6 +273,9 @@ public final class AppViewModel {
         }
     }
 
+    /// With a pointer of its own, nothing the owner does with theirs pauses it.
+    public var pausesForTheOwner: Bool { capabilities?.ownKeyboard == false }
+
     public var isCapturingAnything: Bool {
         capturingScreen || capturingMicrophone
     }
@@ -367,8 +374,11 @@ public final class AppViewModel {
             capturingScreen = screen
             capturingMicrophone = microphone
 
-        case .microphoneLevel:
-            break
+        case .microphoneLevel(let level):
+            microphoneLevel = level
+
+        case .hearing(let hearing):
+            self.hearing = hearing
 
         case .question(let text):
             dismissWord()

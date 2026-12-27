@@ -64,10 +64,10 @@ public enum TakeoverDecision: Equatable, Sendable {
 
 /// Pure, clock-injectable takeover and double-Escape detector.
 ///
-/// The agent has a pointer and a keyboard of its own, so the owner only takes over by reaching into
-/// the application it works in: moving the mouse never counts, a click, drag or scroll counts there,
-/// and a key counts while that application is in front, unless it mutes FreeSky. Escape twice stops,
-/// whatever is in front.
+/// With a pointer and a keyboard of its own, the agent goes on whatever the owner does. What they do in the
+/// application it works in is reported all the same: after a click it has asked for, it waits until they
+/// are done there. Moving the mouse never counts, a click, drag or scroll counts there, and a key counts
+/// while that application is in front, unless it mutes FreeSky. Escape twice stops, whatever is in front.
 /// Without surroundings the pointer is shared, and then everything the owner does counts.
 public struct TakeoverDetector: Sendable {
     public static let escapeKeyCode: UInt16 = UInt16(kVK_Escape)

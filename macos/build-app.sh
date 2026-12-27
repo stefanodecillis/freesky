@@ -126,7 +126,7 @@ cat > "${OUTPUT_APP}/Contents/Info.plist" <<EOF
     <key>NSMicrophoneUsageDescription</key>
     <string>FreeSky uses the microphone when you choose to speak instructions.</string>
     <key>NSAccessibilityUsageDescription</key>
-    <string>FreeSky uses Accessibility to read control names, perform actions you ask for, and stop when you take over.</string>
+    <string>FreeSky uses Accessibility to read control names, perform actions you ask for, and stop when you press Escape twice.</string>
 </dict>
 </plist>
 EOF

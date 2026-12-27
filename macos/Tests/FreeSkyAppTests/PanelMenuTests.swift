@@ -67,6 +67,26 @@ final class PanelMenuTests: XCTestCase {
         XCTAssertTrue(redrawn, "the test does not notice anything")
     }
 
+    func testTheMeterTellsSilenceAVoiceAndTheEndOfItApart() {
+        let meter = MeterView()
+        let heights = { meter.bars.map(\.bounds.height) }
+        let isWaving = { meter.bars.allSatisfy { $0.animation(forKey: "wave") != nil } }
+        meter.show(.nothing, level: ListeningMeter.loudness(0.06), moves: true)
+        XCTAssertEqual(heights(), Array(repeating: MeterView.thickness, count: 5), "A quiet room moves nothing")
+        meter.show(.speech, level: ListeningMeter.loudness(0.15), moves: true)
+        let soft = heights()
+        meter.show(.speech, level: ListeningMeter.loudness(0.5), moves: true)
+        XCTAssertTrue(zip(soft, heights()).allSatisfy { MeterView.thickness < $0 && $0 < $1 })
+        XCTAssertLessThanOrEqual(heights().max() ?? 0, MeterView.size.height)
+        XCTAssertFalse(isWaving())
+        // It needs no voice for the wave, and stands still for whoever wants less motion.
+        meter.show(.understanding, level: 0, moves: true)
+        XCTAssertTrue(isWaving())
+        meter.show(.understanding, level: 0, moves: false)
+        XCTAssertFalse(isWaving())
+        XCTAssertNil(meter.hitTest(NSPoint(x: 3, y: 8)))
+    }
+
     func testBarGivesTheKeyboardBackAndCanTakeItAgain() {
         _ = NSApplication.shared
         let panel = FreeSkyNSPanel(
