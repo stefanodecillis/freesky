@@ -137,6 +137,32 @@ $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" 
 $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 1
 echo "[PASS] Sway: the small bar mutes and unmutes while the task goes on"
 
+# With half a sentence in it, the bar offers to send it before a task, and only to stop during one.
+"$BIN" stop >/dev/null
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --timeout 5
+sleep 0.15
+wtype "No, the other"
+$ATSPI wait-text --window "FreeSky command bar" --text "Send instruction" --timeout 5
+"$BIN" ask "Open Files and check budget"
+$ATSPI wait-text --window "FreeSky command bar" --text "Stop the running task" --timeout 5
+$ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 1
+$ATSPI wait-text --window "FreeSky command bar" --text "Send instruction" --gone --timeout 1
+"$BIN" stop >/dev/null
+$ATSPI wait-text --window "FreeSky command bar" --text "Send instruction" --timeout 5
+# The task has taken the keyboard from the bar. Opening it gives it back.
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --timeout 5
+sleep 0.15
+wtype -M ctrl -k a -m ctrl -k BackSpace
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
+echo "[PASS] Sway: the arrow is there only while nothing works, and Stop only while something does"
+
 # 5. `toggle` hides panel + shows floating capture pill; second `toggle` restores panel + hides pill.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
@@ -171,20 +197,21 @@ $ATSPI wait-window --name "Capture status indicator" --gone --timeout 1
 $ATSPI wait-window --name "FreeSky command bar" --timeout 5
 echo "[PASS] Sway: mute turns the microphone on and off, and only while the bar is open"
 
-# 7. Takeover state: Resume and Stop, and no countdown.
+# 7. Takeover state: Resume, no Stop because nothing works now, and no countdown.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
 python3 - <<'PY'
 import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts", "--window", "FreeSky command bar"]).decode())
 panel = data.get("FreeSky command bar", [])
-for text in ["Resume the paused task", "Stop the running task", "Talk or type"]:
+for text in ["Resume the paused task", "Turn the microphone on", "Talk or type"]:
     assert text in panel, f"Expected {text}: {panel}"
+assert "Stop the running task" not in panel, f"Nothing works that could be stopped: {panel}"
 assert not any("Paused" in t for t in panel), f"Nobody needs a countdown: {panel}"
 PY
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
-echo "[PASS] Sway: takeover shows Resume + Stop"
+echo "[PASS] Sway: takeover shows the microphone and Resume"
 
 # 8. Confirmation card: neutral category line, 400ms guard, default Don't allow.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"

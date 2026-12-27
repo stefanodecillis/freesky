@@ -58,17 +58,12 @@ enum Main {
 impl Main {
     fn of(mode: BarMode, has_text: bool) -> Option<Self> {
         match mode {
+            // Enter sends a correction. A button for it would take the place of the one that stops.
+            BarMode::Working | BarMode::Asking => Some(Self::Stop),
             _ if has_text => Some(Self::Send),
             BarMode::Idle | BarMode::Listening => None,
-            BarMode::Working | BarMode::Asking => Some(Self::Stop),
             BarMode::Paused => Some(Self::Resume),
         }
-    }
-
-    /// Whether a task runs and the round button does something else than stop it.
-    fn needs_stop_beside(mode: BarMode, has_text: bool) -> bool {
-        let is_running = matches!(mode, BarMode::Working | BarMode::Asking | BarMode::Paused);
-        is_running && Self::of(mode, has_text) != Some(Self::Stop)
     }
 
     fn icon(self) -> &'static str {
@@ -109,7 +104,6 @@ pub struct PanelWindow {
     motion: Rc<Motion>,
     hovered: Cell<bool>,
     hint_text: Cell<&'static str>,
-    stop: gtk4::Button,
     /// Mutes and unmutes, whatever else is going on.
     mic: gtk4::Button,
     listening: Rc<Cell<bool>>,
@@ -197,19 +191,6 @@ impl PanelWindow {
         // With the text field away, the words alone say how wide it is.
         input.set_measure_overlay(&hint, true);
         pill.append(&input);
-
-        // Beside "Resume" and "Send". Everywhere else the round button stops.
-        let stop = gtk4::Button::from_icon_name("media-playback-stop-symbolic");
-        stop.add_css_class("bar-button");
-        stop.set_valign(gtk4::Align::Center);
-        stop.set_visible(false);
-        stop.set_tooltip_text(Some(strings::A11Y_STOP));
-        stop.update_property(&[gtk4::accessible::Property::Label(strings::A11Y_STOP)]);
-        stop.connect_clicked({
-            let cb = callbacks.clone();
-            move |_| (cb.on_stop)()
-        });
-        pill.append(&stop);
 
         let mic = gtk4::Button::from_icon_name(MIC_OFF);
         mic.add_css_class("bar-button");
@@ -358,7 +339,6 @@ impl PanelWindow {
             motion,
             hovered: Cell::default(),
             hint_text: Cell::new(strings::HINT_IDLE),
-            stop,
             mic,
             listening,
             main,
@@ -642,9 +622,7 @@ impl PanelWindow {
             set_class(&self.hint, "new-b", !odd);
         }
 
-        let has_text = !text.trim().is_empty();
-        self.stop.set_visible(Main::needs_stop_beside(self.mode.get(), has_text));
-        let action = Main::of(self.mode.get(), has_text);
+        let action = Main::of(self.mode.get(), !text.trim().is_empty());
         self.action.set(action);
         // Alone at the end of the pill, the microphone is what the bar is about.
         set_class(&self.mic, "filled", action.is_none() && self.listening.get());
@@ -724,25 +702,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_running_task_can_always_be_stopped_with_the_round_button() {
-        assert_eq!(Main::of(BarMode::Working, false), Some(Main::Stop));
-        assert_eq!(Main::of(BarMode::Asking, false), Some(Main::Stop));
-        // Beside this one there is a button of its own for stopping.
-        assert_eq!(Main::of(BarMode::Paused, false), Some(Main::Resume));
-        assert_eq!(Main::of(BarMode::Listening, false), None, "only the microphone");
-        assert_eq!(Main::of(BarMode::Working, true), Some(Main::Send), "a correction");
-    }
-
-    #[test]
-    fn there_is_always_exactly_one_way_to_stop_a_running_task() {
-        for mode in [BarMode::Working, BarMode::Asking, BarMode::Paused] {
-            for has_text in [false, true] {
-                let is_main = Main::of(mode, has_text) == Some(Main::Stop);
-                assert_ne!(is_main, Main::needs_stop_beside(mode, has_text), "{mode:?}, text: {has_text}");
-            }
-        }
-        for mode in [BarMode::Idle, BarMode::Listening] {
-            assert!(!Main::needs_stop_beside(mode, true), "{mode:?}: nothing runs");
+    fn beside_the_microphone_there_is_one_button_and_it_stops_while_the_agent_works() {
+        for (mode, empty, with_text) in [
+            (BarMode::Idle, None, Some(Main::Send)),
+            (BarMode::Listening, None, Some(Main::Send)),
+            // Enter sends a correction.
+            (BarMode::Working, Some(Main::Stop), Some(Main::Stop)),
+            (BarMode::Asking, Some(Main::Stop), Some(Main::Stop)),
+            (BarMode::Paused, Some(Main::Resume), Some(Main::Send)),
+        ] {
+            assert_eq!(Main::of(mode, false), empty, "{mode:?}");
+            assert_eq!(Main::of(mode, true), with_text, "{mode:?} with text");
         }
     }
 }
