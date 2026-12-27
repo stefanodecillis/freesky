@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use freesky_api::{Command, SessionState};
+use freesky_api::{Command, Event, SessionState};
 use futures_util::StreamExt;
 use gtk4::{gio, glib, prelude::*};
 
@@ -582,6 +582,10 @@ fn init_runtime(
             let Some(rt) = rt_weak.upgrade() else {
                 break;
             };
+            if let Event::MicrophoneLevel { level } = event {
+                rt.panel.hear(level);
+                continue;
+            }
             let now_ms = rt.now_ms();
             let was_configured = rt.state.borrow().configured;
             let effects = rt.state.borrow_mut().apply_event(event, now_ms);

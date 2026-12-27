@@ -9,7 +9,7 @@ use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
+    protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape, Speaker},
 };
 
 use crate::strings;
@@ -156,6 +156,8 @@ pub struct ViewState {
     pub confirmation: Option<PendingConfirmation>,
     pub capturing_screen: bool,
     pub capturing_mic: bool,
+    /// Whether the user is heard, and heard out.
+    pub hearing: Hearing,
     pub capabilities: Capabilities,
     pub layer_shell_available: bool,
     pub gnome_overlay_notice_pending: bool,
@@ -209,6 +211,7 @@ impl ViewState {
             confirmation: None,
             capturing_screen: false,
             capturing_mic: false,
+            hearing: Hearing::default(),
             capabilities: Capabilities {
                 desktop: String::new(),
                 detects_takeover: true,
@@ -320,7 +323,9 @@ impl ViewState {
             }
             // For the log of the Mac application.
             Event::Transcribed { .. } => {}
+            // Straight to the bar.
             Event::MicrophoneLevel { .. } => {}
+            Event::Hearing { hearing } => self.hearing = hearing,
             Event::Question { text } => {
                 self.word = Some(Word { is_question: true, text, until: None });
             }
@@ -393,9 +398,11 @@ impl ViewState {
             SessionState::HumanControl => BarMode::Paused,
             SessionState::AwaitingConfirmation => BarMode::Asking,
         };
-        let hint = match mode {
-            BarMode::Idle => strings::HINT_IDLE,
-            _ => strings::HINT_TALK,
+        let hint = match (self.hearing, mode) {
+            (Hearing::Speech, _) => strings::HINT_SPEECH,
+            (Hearing::Understanding, _) => strings::HINT_UNDERSTANDING,
+            (Hearing::Nothing, BarMode::Idle) => strings::HINT_IDLE,
+            (Hearing::Nothing, _) => strings::HINT_TALK,
         };
         BarView { mode, hint, caption: self.caption(mode) }
     }
@@ -661,6 +668,22 @@ mod tests {
         assert_eq!(caption(&s), Some((CaptionKind::Word, "Which one?".into())));
         s.dismiss_caption();
         assert_eq!(caption(&s), None);
+    }
+
+    #[test]
+    fn the_bar_tells_whether_it_still_listens() {
+        let mut s = ViewState::new(true, false);
+        s.apply_event(Event::State { state: SessionState::Listening }, 0);
+        s.apply_event(Event::Capturing { screen: false, microphone: true }, 0);
+        for (hearing, hint) in [
+            (Hearing::Nothing, strings::HINT_TALK),
+            (Hearing::Speech, strings::HINT_SPEECH),
+            (Hearing::Understanding, strings::HINT_UNDERSTANDING),
+            (Hearing::Nothing, strings::HINT_TALK),
+        ] {
+            s.apply_event(Event::Hearing { hearing }, 10);
+            assert_eq!((s.bar().mode, s.bar().hint), (BarMode::Listening, hint));
+        }
     }
 
     #[test]
