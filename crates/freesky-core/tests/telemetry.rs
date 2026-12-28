@@ -186,7 +186,7 @@ async fn the_windows_hear_what_the_environment_decides_and_how_a_test_went() {
     let overruled = Overruled { usage: Some(UsageLevel::Off), ..Overruled::default() };
     *notebook.overruled.lock().unwrap() = overruled;
     let mut rig = Rig::measured(tempfile::tempdir().unwrap(), [], notebook.clone());
-    let expected = Event::TelemetryOverruled { usage: Some(UsageLevel::Off), receivers: [].into() };
+    let expected = Event::TelemetryOverruled { usage: Some(UsageLevel::Off), receivers: [].into(), token: false };
     rig.until("what is decided", |e| (*e == expected).then_some(())).await;
     for (endpoint, error) in [("http://here", None), ("http://there", Some("Nobody is there.".to_string()))] {
         rig.core.send(Command::TestTelemetry { signal: Signal::Logs, endpoint: endpoint.into() });
@@ -197,4 +197,57 @@ async fn the_windows_hear_what_the_environment_decides_and_how_a_test_went() {
     drop(core);
     while events.recv().await.is_some() {}
     assert!(notebook.closed.load(SeqCst), "It gets a last chance to pass something on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_token_for_the_receivers_is_kept_with_the_keys() {
+    let (mut rig, notebook) = start(config(), [vec![Say::Hang]]);
+    let says = |wanted: Option<&'static str>| {
+        move |e: &Event| matches!(e, Event::TelemetryToken { error } if error.as_deref() == wanted).then_some(())
+    };
+    let set = |token: Option<&str>| Command::SetTelemetryToken { token: token.map(String::from) };
+    let kept = |rig: &Rig| rig.secrets.0.lock().unwrap().values().cloned().collect::<Vec<_>>();
+    let file = |rig: &Rig| std::fs::read_to_string(rig.dir.path().join("config.toml")).unwrap();
+
+    rig.core.send(set(Some("nonsense")));
+    rig.until("a refusal", says(Some("This is no token."))).await;
+    assert!(kept(&rig).is_empty());
+
+    rig.core.send(set(Some(" zanzibar ")));
+    rig.until("it is stored", says(None)).await;
+    assert_eq!(kept(&rig), ["zanzibar"]);
+    assert!(file(&rig).contains("has_token = true") && !file(&rig).contains("zanzibar"), "{}", file(&rig));
+    assert!(!format!("{:?}", rig.seen).contains("zanzibar"), "No window hears it");
+
+    // A window that has not heard of it does not take it away, and the agent cannot change it.
+    rig.core.send(Command::SetConfig { config: Box::new(config()) });
+    rig.until("the settings", |e| matches!(e, Event::ConfigChanged { .. }).then_some(())).await;
+    assert!(file(&rig).contains("has_token = true"));
+    rig.begin("open the file");
+    rig.eventually("a request", |r| r.requests() == 1).await;
+    rig.core.send(set(Some("another")));
+    assert!(rig.problem().await.contains("while the agent is working"));
+    rig.core.send(Command::Stop);
+    rig.state(SessionState::Idle).await;
+
+    rig.core.send(set(None));
+    rig.until("it is gone", says(None)).await;
+    assert!(kept(&rig).is_empty() && file(&rig).contains("has_token = false"));
+    assert_eq!(*notebook.tokens.lock().unwrap(), [Some("zanzibar".into()), None]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_credential_store_is_asked_only_if_it_has_something() {
+    let (rig, without) = start(config(), []);
+    sleep(Duration::from_secs(1)).await;
+    assert!(without.tokens.lock().unwrap().is_empty(), "macOS may ask for a password");
+    drop(rig);
+
+    let mut with = config();
+    with.telemetry.has_token = true;
+    let (mut rig, notebook) = start(with, []);
+    // The entry has been removed by somebody else, so it is not looked for again.
+    let gone = |e: &Event| matches!(e, Event::ConfigChanged { config } if !config.telemetry.has_token).then_some(());
+    rig.until("the settings know", gone).await;
+    assert!(notebook.tokens.lock().unwrap().is_empty());
 }

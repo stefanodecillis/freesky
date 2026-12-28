@@ -76,6 +76,11 @@ pub struct DiagnosticsPage {
     shown: RefCell<Option<Vec<Incident>>>,
     keep: libadwaita::SwitchRow,
     receivers: BTreeMap<Signal, Receiver>,
+    token: libadwaita::PasswordEntryRow,
+    /// Instead of what is in it, which nobody shows.
+    kept_token: libadwaita::ActionRow,
+    remove_token: gtk4::Button,
+    token_answers: Cell<u32>,
     wrong: gtk4::Label,
     syncing: Rc<Cell<bool>>,
     times_configured: Cell<Option<u32>>,
@@ -122,6 +127,28 @@ impl DiagnosticsPage {
             (*signal, receiver)
         });
         let receivers = receivers.collect();
+        let kept_token =
+            libadwaita::ActionRow::builder().title(strings::TOKEN_KEPT).subtitle(strings::TOKEN_ABOUT).build();
+        let remove_token = gtk4::Button::with_label(strings::TOKEN_REMOVE);
+        remove_token.set_valign(gtk4::Align::Center);
+        remove_token.connect_clicked({
+            let on_command = on_command.clone();
+            move |_| on_command(Command::SetTelemetryToken { token: None })
+        });
+        kept_token.add_suffix(&remove_token);
+        to.add(&kept_token);
+        let token = libadwaita::PasswordEntryRow::builder().title(strings::TOKEN).show_apply_button(true).build();
+        token.set_tooltip_text(Some(strings::TOKEN_ABOUT));
+        token.connect_apply({
+            let on_command = on_command.clone();
+            move |row| {
+                let token = row.text().trim().to_string();
+                if !token.is_empty() {
+                    on_command(Command::SetTelemetryToken { token: Some(token) });
+                }
+            }
+        });
+        to.add(&token);
         let wrong = gtk4::Label::builder().wrap(true).xalign(0.0).margin_top(8).visible(false).build();
         wrong.add_css_class("caption");
         wrong.add_css_class("error");
@@ -147,6 +174,10 @@ impl DiagnosticsPage {
             shown: RefCell::default(),
             keep,
             receivers,
+            token,
+            kept_token,
+            remove_token,
+            token_answers: Cell::default(),
             wrong,
             syncing,
             times_configured: Cell::default(),
@@ -164,8 +195,22 @@ impl DiagnosticsPage {
             self.keep.set_active(state.config.telemetry.keep);
             self.syncing.set(false);
         }
-        let wrong: Vec<_> =
-            self.receivers.iter().filter_map(|(signal, receiver)| receiver.render(*signal, state)).collect();
+        // It is emptied once it is kept, so that nothing has to be written again if it is refused.
+        if self.token_answers.replace(state.token_answers) != state.token_answers && state.token_refused.is_none() {
+            self.token.set_text("");
+        }
+        let has_token = state.config.telemetry.has_token;
+        self.kept_token.set_visible(has_token || state.token_overruled);
+        self.kept_token.set_title(if state.token_overruled { strings::TOKEN_ENVIRONMENT } else { strings::TOKEN_KEPT });
+        self.remove_token.set_visible(!state.token_overruled);
+        self.token.set_visible(!state.token_overruled);
+        self.token.set_title(if has_token { strings::TOKEN_NEW } else { strings::TOKEN });
+        let wrong: Vec<_> = self
+            .receivers
+            .iter()
+            .filter_map(|(signal, receiver)| receiver.render(*signal, state))
+            .chain(state.token_refused.clone())
+            .collect();
         self.wrong.set_text(&wrong.join("\n"));
         self.wrong.set_visible(!wrong.is_empty());
         if self.page.is_mapped() {

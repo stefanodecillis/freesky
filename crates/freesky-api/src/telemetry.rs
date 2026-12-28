@@ -485,6 +485,8 @@ pub struct Overruled {
     pub usage: Option<config::UsageLevel>,
     /// The environment says where these of the user's own measurements go. Empty for nowhere.
     pub receivers: BTreeMap<Signal, String>,
+    /// The environment says what the receivers want to see.
+    pub token: bool,
 }
 
 /// Takes the measurements and passes them on as the settings say.
@@ -501,6 +503,11 @@ pub trait Telemetry: Send + Sync {
     /// Whether somebody takes these measurements at this address. The error is for the user.
     async fn test(&self, _signal: Signal, _endpoint: &str) -> Result<(), String> {
         Err("This build of FreeSky cannot export measurements.".into())
+    }
+    /// What the user's receivers want to see, a token or whole headers. The error is for the user, and then
+    /// nothing has changed.
+    fn authorize(&self, _token: Option<&str>) -> Result<(), String> {
+        Ok(())
     }
     /// What there is to show now. Whoever asks is taken to be looking, and to ask again soon.
     async fn diagnostics(&self) -> Diagnostics {

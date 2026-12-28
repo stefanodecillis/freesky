@@ -23,7 +23,7 @@ use freesky_telemetry::{Environment, Options, Recorder};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
-    matchers::{method, path_regex},
+    matchers::{header, method, path_regex},
 };
 
 const SECRET: &str = "zanzibar";
@@ -287,4 +287,48 @@ async fn a_receiver_that_never_answers_holds_nobody_up() {
     recorder.close().await;
     assert!(begun.elapsed() < Duration::from_millis(1500), "Quitting must not wait: {:?}", begun.elapsed());
     assert_eq!(logs(&server).await.len(), 1, "The other signals arrive");
+}
+
+#[tokio::test]
+async fn a_receiver_that_wants_a_token_gets_everything_once_it_is_there() {
+    let server = MockServer::start().await;
+    let fine = ResponseTemplate::new(200);
+    let with_token = Mock::given(header("authorization", "Bearer abc123")).respond_with(fine);
+    with_token.with_priority(1).mount(&server).await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(401)).with_priority(2).mount(&server).await;
+    let recorder = exporting(&server);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let test = async || recorder.test(Signal::Logs, &server.uri()).await;
+    assert_eq!(test().await, Err("The receiver wants an access token. Enter it below.".into()));
+    recorder.authorize(Some("wrong")).unwrap();
+    assert_eq!(test().await, Err("The receiver does not accept the access token.".into()));
+    assert!(recorder.authorize(Some("X Team: 7")).is_err(), "And the one before stays");
+    recorder.authorize(Some("abc123")).unwrap();
+    assert_eq!(test().await, Ok(()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let asked = server.received_requests().await.unwrap();
+    let logs: Vec<_> = asked.iter().filter(|r| r.url.path() == "/v1/logs" && r.body.len() > 40).collect();
+    let tokens: Vec<_> = logs.iter().map(|r| r.headers.get("authorization").and_then(|v| v.to_str().ok())).collect();
+    assert_eq!(tokens.first(), Some(&None));
+    assert_eq!(tokens.last(), Some(&Some("Bearer abc123")), "What was refused is sent again, at once: {tokens:?}");
+}
+
+#[tokio::test]
+async fn computers_can_be_told_apart_and_only_by_their_user() {
+    let (requests, kept, dir) = session(UsageLevel::Full).await;
+    let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+    let (instance, usage) = (read("instance-id"), read("usage-id"));
+    assert_ne!(instance, usage);
+    assert!(kept.contains(&instance) && !kept.contains(&usage));
+    for request in &requests {
+        let body = String::from_utf8_lossy(&request.body);
+        let is_for_makers = request.url.path() == "/i/v1/analytics/events";
+        assert_eq!((body.contains(&usage), body.contains(&instance)), (is_for_makers, !is_for_makers));
+    }
+    #[cfg(unix)]
+    for name in ["instance-id", "usage-id", "measurements.jsonl"] {
+        let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(dir.path().join(name)).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
 }

@@ -7,10 +7,12 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     pin::Pin,
+    sync::{Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use freesky_api::telemetry::{ActionEnd, ActionKind, Fault, Part, Signal, TaskEnd, Trigger};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value as Json, json};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -20,6 +22,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    environment::pairs,
     monitor::{About, Alarm, Monitor},
     tally::{Moment, Span, Task},
     value::{Attributes, Value, any},
@@ -78,14 +81,29 @@ const INFO: (u8, &str) = (9, "INFO");
 const WARNING: (u8, &str) = (13, "WARN");
 
 impl Writer {
-    /// `given`: what the user has named their computer by, in the environment.
-    pub fn new(about: &Attributes, version: Option<&str>, given: &[(String, String)]) -> Self {
-        let text = |key: &str, value: &str| json!({"key": key, "value": {"stringValue": value}});
-        let mut attributes = vec![text("service.name", "freesky")];
-        attributes.extend(version.map(|version| text("service.version", version)));
-        attributes.extend(any(about).as_array().cloned().unwrap_or_default());
-        attributes.extend(given.iter().map(|(key, value)| text(key, value)));
-        Self { resource: json!({"attributes": attributes}), started: SystemTime::now() }
+    pub fn new() -> Self {
+        Self { resource: json!({}), started: SystemTime::now() }
+    }
+
+    /// `instance` tells the user's computers apart. `given`: what they have named this one by, in the environment.
+    /// That counts more, except for the name of the service, on which dashboards are built. Each key is there once.
+    pub fn introduce(
+        &mut self,
+        about: &Attributes,
+        version: Option<&str>,
+        instance: Option<Uuid>,
+        given: &[(String, String)],
+    ) {
+        let text = |value: &str| json!({"stringValue": value});
+        let mut attributes = BTreeMap::new();
+        attributes.extend(about.iter().map(|(key, value)| (key.to_string(), value.any())));
+        attributes.extend(version.map(|version| ("service.version".to_string(), text(version))));
+        attributes.extend(instance.map(|id| ("service.instance.id".to_string(), text(&id.to_string()))));
+        attributes.extend(given.iter().map(|(key, value)| (key.clone(), text(value))));
+        attributes.insert("service.name".into(), text("freesky"));
+        let attributes: Vec<_> =
+            attributes.into_iter().map(|(key, value)| json!({"key": key, "value": value})).collect();
+        self.resource = json!({"attributes": attributes});
     }
 
     fn request(&self, group: &str, scope: &str, items: &str, all: Vec<Json>) -> Json {
@@ -256,8 +274,62 @@ pub(crate) fn address(signal: Signal, written: &str) -> Option<String> {
     Some(if is_bare { format!("{base}/v1/{}", signal.name()) } else { address.to_string() })
 }
 
-fn request(client: &reqwest::Client, address: &str, headers: &[(String, String)]) -> reqwest::RequestBuilder {
-    headers.iter().fold(client.post(address), |request, (name, value)| request.header(name, value))
+/// What the receivers want to see. It may come, or change, while something is waiting to be sent.
+#[derive(Clone, Default)]
+pub(crate) struct Headers(Arc<RwLock<HeaderMap>>);
+
+impl Headers {
+    pub fn set(&self, headers: HeaderMap) {
+        *self.0.write().unwrap() = headers;
+    }
+
+    fn now(&self) -> HeaderMap {
+        self.0.read().unwrap().clone()
+    }
+}
+
+/// Only what can be a header. The values do not show up in what is printed about a request.
+pub(crate) fn header_map(headers: &[(String, String)]) -> Option<HeaderMap> {
+    let header = |(name, value): &(String, String)| {
+        let mut value = HeaderValue::from_str(value).ok()?;
+        value.set_sensitive(true);
+        Some((HeaderName::from_bytes(name.as_bytes()).ok()?, value))
+    };
+    headers.iter().map(header).collect()
+}
+
+/// What the user has entered: "abc123" is a token, "Basic YTpi" says itself what it is, and other receivers want a
+/// header of their own, "X-Team: 7", or several with commas between them. The error is for the user.
+pub(crate) fn access(entered: &str) -> Result<HeaderMap, String> {
+    let entered = entered.trim();
+    let authorization = |value: String| vec![("Authorization".to_string(), value)];
+    // As in the environment: "Authorization=Bearer%20abc". A token may end with "=", too.
+    let is_pair = |name: &str| name.eq_ignore_ascii_case("authorization") || name.to_lowercase().starts_with("x-");
+    let headers = if entered.contains(':') {
+        let mut headers: Vec<(String, String)> = vec![];
+        for part in entered.split([',', '\n']) {
+            match (part.split_once(':'), headers.last_mut()) {
+                (Some((name, value)), _) => headers.push((name.trim().into(), value.trim().into())),
+                // The comma was part of the value.
+                (None, Some((_, value))) => *value = format!("{value},{part}"),
+                (None, None) => headers.push((part.into(), String::new())),
+            }
+        }
+        headers
+    } else if entered.split_once('=').is_some_and(|(name, _)| is_pair(name.trim())) {
+        pairs(entered)
+    } else if entered.contains(' ') {
+        authorization(entered.into())
+    } else {
+        authorization(format!("Bearer {entered}"))
+    };
+    let fine = headers.iter().all(|(_, value)| !value.is_empty());
+    let wrong = "This is neither a token nor a header. A header looks like this: X-Team: 7.";
+    header_map(&headers).filter(|_| fine).ok_or(wrong.into())
+}
+
+fn request(client: &reqwest::Client, address: &str, headers: &Headers) -> reqwest::RequestBuilder {
+    client.post(address).headers(headers.now())
 }
 
 /// Sends nothing but an empty list. The error is for the user.
@@ -265,7 +337,7 @@ pub(crate) async fn test(
     client: &reqwest::Client,
     signal: Signal,
     endpoint: &str,
-    headers: &[(String, String)],
+    headers: &Headers,
 ) -> Result<(), String> {
     let example = format!("This is not an address. It looks like http://localhost:4318/v1/{}.", signal.name());
     let address = address(signal, endpoint).ok_or(example)?;
@@ -279,15 +351,21 @@ pub(crate) async fn test(
     let status = answer.map_err(|_| "Nothing can be reached at this address.")?.status();
     match status.as_u16() {
         200..=299 => Ok(()),
-        401 | 403 => Err("The receiver wants to know who sends. Set OTEL_EXPORTER_OTLP_HEADERS.".into()),
+        401 | 403 if headers.now().is_empty() => Err("The receiver wants an access token. Enter it below.".into()),
+        401 | 403 => Err("The receiver does not accept the access token.".into()),
         code @ (404 | 405) => Err(format!("There is a server, but it takes no {} here (HTTP {code}).", signal.name())),
         code => Err(format!("The receiver refuses it (HTTP {code}).")),
     }
 }
 
 pub(crate) enum Msg {
-    Where { keep: bool, receivers: BTreeMap<Signal, String> },
+    Where {
+        keep: bool,
+        receivers: BTreeMap<Signal, String>,
+    },
     Request(Signal, Json),
+    /// The receivers see something else now.
+    Authorized,
     Close(oneshot::Sender<()>),
 }
 
@@ -299,10 +377,10 @@ pub(crate) struct Exporter {
 }
 
 impl Exporter {
-    pub fn new(client: &reqwest::Client, headers: &[(String, String)], dir: PathBuf) -> Self {
+    pub fn new(client: &reqwest::Client, headers: &Headers, dir: PathBuf) -> Self {
         let lane = |signal: &Signal| {
             let (lane, inbox) = mpsc::unbounded_channel();
-            tokio::spawn(Lane::new(*signal, client.clone(), headers.to_vec()).run(inbox));
+            tokio::spawn(Lane::new(*signal, client.clone(), headers.clone()).run(inbox));
             (*signal, lane)
         };
         Self { dir, keep: false, lanes: Signal::ALL.iter().map(lane).collect() }
@@ -330,6 +408,9 @@ impl Exporter {
                     }
                     let _ = self.lanes[&signal].send(ForLane::Request(request));
                 }
+                Msg::Authorized => {
+                    self.lanes.values().for_each(|lane| drop(lane.send(ForLane::Authorized)));
+                }
                 Msg::Close(done) => {
                     let closing = self.lanes.values().map(|lane| {
                         let (done, closed) = oneshot::channel();
@@ -349,6 +430,7 @@ impl Exporter {
 enum ForLane {
     To(Option<String>),
     Request(Json),
+    Authorized,
     Close(oneshot::Sender<()>),
 }
 
@@ -360,7 +442,7 @@ type Flight = Pin<Box<dyn Future<Output = bool> + Send>>;
 struct Lane {
     signal: Signal,
     client: reqwest::Client,
-    headers: Vec<(String, String)>,
+    headers: Headers,
     to: Option<String>,
     waiting: VecDeque<Json>,
     flying: Option<(Json, Flight)>,
@@ -369,7 +451,7 @@ struct Lane {
 }
 
 impl Lane {
-    fn new(signal: Signal, client: reqwest::Client, headers: Vec<(String, String)>) -> Self {
+    fn new(signal: Signal, client: reqwest::Client, headers: Headers) -> Self {
         Self { signal, client, headers, to: None, waiting: VecDeque::new(), flying: None, again: None }
     }
 
@@ -385,6 +467,11 @@ impl Lane {
                         (self.to, self.flying, self.again) = (to, None, None);
                     }
                     Some(ForLane::Request(request)) => self.take(request),
+                    // What is on its way with the token before would be refused, and then wait.
+                    Some(ForLane::Authorized) => {
+                        self.waiting.extend(self.flying.take().map(|(body, _)| body));
+                        self.again = None;
+                    }
                     Some(ForLane::Close(done)) => {
                         let _ = timeout(CLOSE_LIMIT, self.send_all()).await;
                         let _ = done.send(());
@@ -421,8 +508,8 @@ impl Lane {
             let Some(body) = self.waiting.pop_front() else { return };
             let sent = request(&self.client, to, &self.headers).json(&body).send();
             let flight = async move {
-                // Whoever refuses it will do so again.
-                let fine = |code: u16| code < 500 && code != 429;
+                // Whoever refuses it will do so again, except if only the token is missing. That may still come.
+                let fine = |code: u16| code < 500 && !matches!(code, 401 | 403 | 429);
                 timeout(SEND_LIMIT, sent).await.is_ok_and(|sent| sent.is_ok_and(|a| fine(a.status().as_u16())))
             };
             self.flying = Some((body, Box::pin(flight)));
@@ -452,11 +539,16 @@ fn append(dir: &Path, line: &str) -> io::Result<()> {
         fs::rename(&path, dir.join(OLDER_FILE))?;
     }
     fs::create_dir_all(dir)?;
+    private_file().append(true).open(path)?.write_all(format!("{line}\n").as_bytes())
+}
+
+/// To create one that only the user can read.
+pub(crate) fn private_file() -> OpenOptions {
     let mut options = OpenOptions::new();
-    options.create(true).append(true);
+    options.create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(format!("{line}\n").as_bytes())
+    options
 }
 
 #[cfg(test)]
@@ -475,6 +567,40 @@ mod tests {
         for not in ["", "localhost:4318", "ftp://x", "file:///etc/passwd", "http://"] {
             assert_eq!(place(not), None, "{not}");
         }
+    }
+
+    #[test]
+    fn a_token_may_be_entered_as_people_have_it() {
+        let read = |entered: &str| {
+            let headers = access(entered)?;
+            let text = |value: &HeaderValue| value.to_str().unwrap().to_string();
+            Ok::<_, String>(headers.iter().map(|(name, value)| format!("{name}: {}", text(value))).collect::<Vec<_>>())
+        };
+        let bearer = Ok(vec!["authorization: Bearer abc123==".to_string()]);
+        for same in ["abc123==", " abc123== ", "Bearer abc123==", "Authorization: Bearer abc123=="] {
+            assert_eq!(read(same), bearer, "{same}");
+        }
+        assert_eq!(read("Authorization=Bearer%20abc123=="), bearer, "As in the environment");
+        assert_eq!(read("Basic YTpi").unwrap(), ["authorization: Basic YTpi"]);
+        assert_eq!(read("X-Team: 7, X-Data: a,b").unwrap(), ["x-team: 7", "x-data: a,b"]);
+        for not in ["X Team: 7", "X-Team:", "caf\u{e9}\u{1}", ": 7"] {
+            assert!(read(not).unwrap_err().contains("neither"), "{not}");
+        }
+        assert!(!format!("{:?}", access("abc123").unwrap()).contains("abc123"), "It is not printed");
+    }
+
+    #[test]
+    fn the_name_of_the_service_is_always_the_same_and_every_key_is_there_once() {
+        let mut writer = Writer::new();
+        let given = |key: &str, value: &str| (key.to_string(), value.to_string());
+        let id = Uuid::new_v4();
+        let environment = [given("service.name", "mine"), given("host.name", "desk"), given("os.type", "other")];
+        writer.introduce(&vec![("os.type", Value::Word("linux"))], Some("0.1.0"), Some(id), &environment);
+        let attributes = writer.resource["attributes"].as_array().unwrap();
+        let read = |one: &Json| format!("{}={}", one["key"], one["value"]["stringValue"]).replace('"', "");
+        let instance = format!("service.instance.id={id}");
+        let expected = ["host.name=desk", "os.type=other", &instance, "service.name=freesky", "service.version=0.1.0"];
+        assert_eq!(attributes.iter().map(read).collect::<Vec<_>>(), expected);
     }
 
     #[test]

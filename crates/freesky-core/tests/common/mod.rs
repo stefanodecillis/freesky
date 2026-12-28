@@ -732,6 +732,7 @@ pub struct Notebook {
     pub closed: AtomicBool,
     /// What the environment is said to decide.
     pub overruled: Mutex<Overruled>,
+    pub tokens: Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait]
@@ -744,6 +745,13 @@ impl Telemetry for Notebook {
     }
     fn overruled(&self) -> Overruled {
         self.overruled.lock().unwrap().clone()
+    }
+    fn authorize(&self, token: Option<&str>) -> Result<(), String> {
+        if token == Some("nonsense") {
+            return Err("This is no token.".into());
+        }
+        self.tokens.lock().unwrap().push(token.map(String::from));
+        Ok(())
     }
     async fn test(&self, _: Signal, endpoint: &str) -> Result<(), String> {
         if endpoint == "http://here" { Ok(()) } else { Err("Nobody is there.".into()) }

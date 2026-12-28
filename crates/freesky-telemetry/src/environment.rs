@@ -10,7 +10,7 @@ pub struct Environment {
     pub(crate) usage: Option<UsageLevel>,
     /// Where these signals go, whatever the settings say. Empty for nowhere.
     pub(crate) receivers: BTreeMap<Signal, String>,
-    /// For a receiver that wants to know who sends. Settings are not kept in a safe place, so they have none.
+    /// For receivers that want to know who sends. They count more than the token of the settings.
     pub(crate) headers: Vec<(String, String)>,
     /// What the user wants to tell their computers apart by. Goes only to their own receiver.
     pub(crate) attributes: Vec<(String, String)>,
@@ -52,16 +52,15 @@ impl Environment {
         Self {
             usage,
             receivers: Signal::ALL.iter().filter_map(receiver).collect(),
-            headers: pairs(get("OTEL_EXPORTER_OTLP_HEADERS")),
-            attributes: pairs(get("OTEL_RESOURCE_ATTRIBUTES")),
+            headers: pairs(&get("OTEL_EXPORTER_OTLP_HEADERS").unwrap_or_default()),
+            attributes: pairs(&get("OTEL_RESOURCE_ATTRIBUTES").unwrap_or_default()),
             usage_host: get("FREESKY_USAGE_HOST"),
         }
     }
 }
 
 /// `key=value,other=value`, with `%2C` and the like in the values.
-fn pairs(text: Option<String>) -> Vec<(String, String)> {
-    let text = text.unwrap_or_default();
+pub(crate) fn pairs(text: &str) -> Vec<(String, String)> {
     text.split(',')
         .filter_map(|pair| pair.split_once('='))
         .map(|(key, value)| (key.trim().to_string(), decoded(value.trim())))

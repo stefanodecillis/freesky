@@ -279,11 +279,14 @@ pub struct Telemetry {
     pub keep: bool,
     /// For the user: where OpenTelemetry goes.
     pub receivers: Receivers,
+    /// The credential store has an access token for the receivers. The core sets this. Without it nobody looks
+    /// there, because macOS may ask for a password then.
+    pub has_token: bool,
 }
 
 impl Default for Telemetry {
     fn default() -> Self {
-        Self { usage: UsageLevel::default(), keep: true, receivers: Receivers::default() }
+        Self { usage: UsageLevel::default(), keep: true, receivers: Receivers::default(), has_token: false }
     }
 }
 
