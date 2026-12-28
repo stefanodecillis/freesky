@@ -186,12 +186,12 @@ public final class AppViewModel {
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
-    /// The agent has a desktop of its own just now, with whatever it has opened there.
-    public var ownDesktopIsOpen = false
-    /// The agent is working on it, not on the user's.
-    public var isOnOwnDesktop = false
-    /// The last picture it has taken there, for a user who wants to look.
-    public var ownDesktopPicture: FreeSkyKit.Picture?
+    /// The application the agent works inside, behind what the user does. `nil`: on the whole screen.
+    public var insideApp: String?
+    /// It is not there yet: somebody is being asked.
+    public var isWaitingToGoInside = false
+    /// The last picture it has taken there, for a question about a step that the user cannot see.
+    public var insidePicture: FreeSkyKit.Picture?
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -228,7 +228,6 @@ public final class AppViewModel {
     public var onTaskOver: (() -> Void)?
     /// Whether the Mac must stay on although nobody touches it.
     public var onStayAwake: ((Bool) -> Void)?
-    public var onShowOwnDesktop: (() -> Void)?
 
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
@@ -285,7 +284,7 @@ public final class AppViewModel {
 
     /// With a pointer of its own, nothing the owner does with theirs pauses it.
     public var pausesForTheOwner: Bool { capabilities?.ownKeyboard == false }
-    public var canHaveOwnDesktop: Bool { capabilities?.ownDesktop == true }
+    public var canWorkInsideApps: Bool { capabilities?.insideApps == true }
 
     public var isCapturingAnything: Bool {
         capturingScreen || capturingMicrophone
@@ -472,13 +471,13 @@ public final class AppViewModel {
         case .stayAwake(let on):
             onStayAwake?(on)
 
-        case .ownDesktop(let open, let current):
-            ownDesktopIsOpen = open
-            isOnOwnDesktop = current
-            if !open { ownDesktopPicture = nil }
+        case .inside(let app, let waiting):
+            insideApp = app
+            isWaitingToGoInside = app != nil && waiting
+            if app == nil { insidePicture = nil }
 
-        case .ownDesktopPicture(let picture):
-            ownDesktopPicture = picture
+        case .insidePicture(let picture):
+            insidePicture = picture
 
         case .sessionForgotten:
             dismissDesktopText()
@@ -496,10 +495,6 @@ public final class AppViewModel {
 
     // MARK: - User Intents
 
-    /// With everything that is open there. What has something unsaved comes to the user with its question.
-    public func closeOwnDesktop() {
-        _ = core.send(.closeOwnDesktop)
-    }
 
     public func togglePanel() {
         if isPanelVisible {

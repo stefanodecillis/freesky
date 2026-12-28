@@ -48,7 +48,7 @@ public final class OverlayWindowController {
         guard primaryHeight > 0 else { return }
 
         var activeDisplayIDs = Set<DisplayId>()
-        for screen in NSScreen.ofTheUser {
+        for screen in NSScreen.screens {
             guard let id = Self.displayID(for: screen) else { continue }
             activeDisplayIDs.insert(id)
             let bounds = CoordinateSpaceConverter.appKitToTopLeft(

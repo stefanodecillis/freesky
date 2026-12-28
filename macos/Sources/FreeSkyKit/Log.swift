@@ -30,7 +30,6 @@ extension Command {
         case .listModels(let provider): "list models of \(provider)"
         case .requestPermission(let permission): "request permission \(permission.rawValue)"
         case .resetMemory: "reset_memory"
-        case .closeOwnDesktop: "close its own desktop"
         case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
         case .setOwnWindows, .dismissOverlay: nil
         }
@@ -66,8 +65,8 @@ extension Event {
         case .sessionForgotten: "session forgotten"
         case .stayAwake(let on): "stay awake \(on)"
         case .memoryCleared: "memory cleared"
-        case .ownDesktop(let open, let current): "its own desktop open \(open), in use \(current)"
-        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .ownDesktopPicture: nil
+        case .inside(let app, let waiting): app == nil ? "on the whole screen" : "inside an application\(waiting ? ", waiting" : "")"
+        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture: nil
         }
     }
 }

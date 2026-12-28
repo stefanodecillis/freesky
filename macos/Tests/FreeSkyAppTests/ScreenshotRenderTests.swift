@@ -434,7 +434,7 @@ final class ScreenshotRenderTests: XCTestCase {
         // The picture of the Lab page shows what it offers on a Mac that can do it.
         if section == .lab {
             var capabilities = Capabilities.currentMacOS()
-            capabilities.ownDesktop = true
+            capabilities.insideApps = true
             vm.apply(.capabilities(capabilities: capabilities))
         }
         return vm

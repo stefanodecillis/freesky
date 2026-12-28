@@ -46,7 +46,7 @@ final class RealFFIIntegrationTests: XCTestCase {
                 return .okNull
             case .stopPlayback:
                 return .ok(UInt32(0))
-            case .openApp, .startInput, .stopInput, .setSecret, .deleteSecret, .switchDesktop, .closeOwnDesktop:
+            case .openApp, .startInput, .stopInput, .setSecret, .deleteSecret, .workInside, .leaveApp:
                 return .okNull
             }
         }

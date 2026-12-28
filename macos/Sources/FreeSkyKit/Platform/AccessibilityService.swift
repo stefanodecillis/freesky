@@ -682,13 +682,18 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
 
     let waker = PageWaker()
 
-    init(keyboardPID: @escaping @Sendable () -> Int32?) {
+    /// Asked instead of the whole system what lies at a point: an application answers for its own
+    /// windows, whatever of another one lies over them.
+    private let hitApplication: (@Sendable () -> Int32?)?
+
+    init(keyboardPID: @escaping @Sendable () -> Int32?, hitApplication: (@Sendable () -> Int32?)? = nil) {
         self.keyboardPID = keyboardPID
+        self.hitApplication = hitApplication
     }
 
     func hitTest(at point: Point, timeout: TimeInterval) -> AXElementRef? {
         let start = ProcessInfo.processInfo.systemUptime
-        let systemWide = AXUIElementCreateSystemWide()
+        let systemWide = hitApplication.map { AXUIElementCreateApplication($0() ?? -1) } ?? AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
         var hit: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit)
@@ -887,28 +892,6 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
     }
 }
 
-/// Which application and which of its windows a question is about.
-public enum DesktopQuestions {
-    /// On its own desktop the agent never asks about what the user has in front: it would judge its
-    /// next step by their window, and type into it.
-    public static func application(target: Int32?, frontmost: Int32?, isAway: Bool) -> Int32? {
-        isAway ? target : target ?? frontmost
-    }
-
-    /// Of an application's windows the one the agent works in on its own desktop, by its place in
-    /// `windows`: the focused one, which takes its keys, else the one it has clicked, else any, but only
-    /// one that lies there. An application can have windows on both desktops, and the others are the
-    /// user's. What is judged for a key is so the window that gets it.
-    public static func window(
-        among windows: [(id: UInt32?, bounds: Rect?)], focused: Int?, target: UInt32?, on own: AgentDesktopState.Own
-    ) -> Int? {
-        let there = windows.indices.filter { windows[$0].bounds.map(own.holds) ?? false }
-        if let focused, there.contains(focused) { return focused }
-        if let target, let clicked = there.first(where: { windows[$0].id == target }) { return clicked }
-        return there.first
-    }
-}
-
 /// Real macOS Accessibility (AXUIElement) implementation. Compiled here; never invoked in unit tests.
 ///
 /// The active window and the focused element are those of the application the agent works in, because
@@ -924,58 +907,26 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
     private let ignoredWindowRegistry: IgnoredWindowRegistry
     private let targets: AgentTargetStore
     private let frontmost: FrontmostTracker
-    private let desktop: AgentDesktopState?
 
     public init(
         ignoredWindowRegistry: IgnoredWindowRegistry,
         targets: AgentTargetStore,
-        frontmost: FrontmostTracker,
-        desktop: AgentDesktopState? = nil
+        frontmost: FrontmostTracker
     ) {
         self.ignoredWindowRegistry = ignoredWindowRegistry
         self.targets = targets
         self.frontmost = frontmost
-        self.desktop = desktop
         // The first question to the window server takes long.
         _ = MacAgentInputSystem.owner(at: .zero, ignoring: [])
         reader = SystemAXNodeReader {
-            let pid = DesktopQuestions.application(
-                target: targets.current?.pid, frontmost: frontmost.frontmostPID, isAway: desktop?.isAway ?? false
-            )
-            guard let pid else { return nil }
+            guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
             targets.noteFocus(of: pid)
             return pid
         }
     }
 
-    private var isAway: Bool { desktop?.isAway ?? false }
-
-    private func application() -> pid_t? {
-        DesktopQuestions.application(target: targets.current?.pid, frontmost: frontmost.frontmostPID, isAway: isAway)
-    }
-
-    /// The window of an application that questions are about. On the user's desktop the one that has
-    /// its keyboard, on the agent's own only one that lies there.
-    private func workWindow(of app: AXUIElement) -> AXUIElement? {
-        let focused = reader.copyElementAttribute(app, attribute: kAXFocusedWindowAttribute)
-            ?? reader.copyElementAttribute(app, attribute: kAXMainWindowAttribute)
-        guard isAway else { return focused }
-        guard let own = desktop?.place else { return nil }
-        let windows = reader.copyElementArrayAttribute(app, attribute: kAXWindowsAttribute)
-        let known = windows.map { window -> (id: UInt32?, bounds: Rect?) in
-            var id: UInt32 = 0
-            let found = WindowServer.shared?.windowOfElement(window, &id) == 0 && id != 0
-            return (found ? id : nil, reader.copyWindowTitleAndBounds(window, timeout: 0.02).bounds)
-        }
-        let chosen = DesktopQuestions.window(
-            among: known, focused: focused.flatMap { windows.firstIndex(of: $0) },
-            target: targets.current?.windowID, on: own
-        )
-        return chosen.map { windows[$0] }
-    }
-
     private func keyboardApp() -> (pid: pid_t, bundleID: String, name: String)? {
-        guard let pid = application() else { return nil }
+        guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
         targets.noteWindow(of: pid)
         let app = NSRunningApplication(processIdentifier: pid)
         return (pid, app?.bundleIdentifier ?? "", app?.localizedName ?? "")
@@ -999,9 +950,11 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         let appElement = AXUIElementCreateApplication(frontApp.pid)
         AXUIElementSetMessagingTimeout(appElement, Float(remaining1))
 
-        guard let windowElement = workWindow(of: appElement) else {
-            // Whose it is stays said, also if it has no window on the agent's desktop or did not
-            // answer in time: an excluded application is known by that.
+        let windowElement: AXUIElement? =
+            reader.copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
+            ?? reader.copyElementAttribute(appElement, attribute: kAXMainWindowAttribute)
+
+        guard let windowElement else {
             return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: "", bounds: nil)
         }
 
@@ -1016,8 +969,6 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
     public func windowAt(_ point: Point) async -> WindowInfo? {
         let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
         targets.note(nil, under: point)
-        // Beyond its own display, and on that display's menu bar, there is nothing for the agent.
-        if isAway, desktop?.place?.work.contains(point) != true { return nil }
         guard let rawList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
@@ -1060,7 +1011,6 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
             guard let hit else { return nil }
             let app = NSRunningApplication(processIdentifier: hit.pid)
             let window = candidates.first { $0.windowID == hit.windowID }
-            if isAway, window.flatMap({ desktop?.place?.holds($0.bounds) }) != true { return nil }
             // The core does not wait longer, and what it did not hear it did not judge.
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             targets.note(hit, under: point)
@@ -1089,36 +1039,31 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
 
     public func elementAt(_ point: Point) async -> Element? {
         guard AXIsProcessTrusted() else { return nil }
-        if isAway, desktop?.place?.work.contains(point) != true { return nil }
+        return AccessibilityLookup.elementAt(point, reader: reader, budget: Self.fastLookupBudgetSeconds)
+    }
+
+    /// The control of one application at a point, whatever lies over its window there.
+    public func element(at point: Point, in pid: Int32) async -> Element? {
+        guard AXIsProcessTrusted() else { return nil }
+        let reader = SystemAXNodeReader(keyboardPID: { pid }, hitApplication: { pid })
         return AccessibilityLookup.elementAt(point, reader: reader, budget: Self.fastLookupBudgetSeconds)
     }
 
     public func focusedElement() async -> Element? {
         guard AXIsProcessTrusted() else { return nil }
-        if isAway, !focusIsOnOwnDesktop() { return nil }
         return AccessibilityLookup.focusedElement(reader: reader, budget: Self.fastLookupBudgetSeconds)
-    }
-
-    /// The focus of an application can be in a window that the user has on their desktop. What the
-    /// agent would type is then not judged by it, and does not go there either.
-    private func focusIsOnOwnDesktop() -> Bool {
-        guard let own = desktop?.place, let pid = application() else { return false }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.02)
-        guard let focused = reader.copyElementAttribute(app, attribute: kAXFocusedUIElementAttribute),
-              let window = reader.copyElementAttribute(focused, attribute: kAXWindowAttribute) else {
-            return false
-        }
-        return reader.copyWindowTitleAndBounds(window, timeout: 0.02).bounds.map(own.holds) ?? false
     }
 
     public func elements(limit: Int) async -> [Element] {
         guard limit > 0, AXIsProcessTrusted() else { return [] }
-        guard let pid = application() else { return [] }
+        guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return [] }
 
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, Float(Self.treeTraversalElementTimeoutSeconds))
-        guard let root = workWindow(of: appElement) else { return [] }
+        guard let root = reader.copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
+            ?? reader.copyElementAttribute(appElement, attribute: kAXMainWindowAttribute) else {
+            return []
+        }
 
         let deadline = ProcessInfo.processInfo.systemUptime + Self.maxTreeTraversalWallTime
         var collected: [Element] = []

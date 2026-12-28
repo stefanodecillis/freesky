@@ -44,10 +44,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var settingsController: SettingsWindowController?
     private var firstRunController: FirstRunWindowController?
-    private var ownDesktopWindow: OwnDesktopWindowController?
-    private var ownDesktop: OwnDesktopController?
-    private var ownDesktopObserver: OwnDesktopObserver?
-    private let desktop = AgentDesktopState()
+    private var insideObserver: InsideObserver?
 
     private let layoutProvider = SystemKeyboardLayoutProvider()
     private var captureManager: ScreenCaptureManager?
@@ -69,38 +66,38 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let permissions = PermissionCoordinator(backend: SystemPermissionBackend())
         self.permissionCoordinator = permissions
 
-        // The core sees the displays of the desktop the agent is on. Without a desktop of its own,
-        // those are all there are.
-        let desktop = self.desktop
-        let capture = ScreenCaptureManager(
-            backend: DesktopCaptureBackend(inner: SystemScreenCaptureBackend(), desktop: desktop)
-        )
+        let overlayWindowRegistry = IgnoredWindowRegistry()
+        let targets = AgentTargetStore()
+        let frontmost = FrontmostTracker()
+        // Where the agent works: on the whole screen, as always, or inside one application, if macOS
+        // offers what that needs. On the whole screen everything below does what it did without it.
+        let place = AgentPlace()
+        let launcher = SystemAppLauncher(targets: targets)
+        let insideSystem = SystemInside(launcher: launcher, frontmost: frontmost)
+
+        let wholeScreen = SystemScreenCaptureBackend()
+        let capture = ScreenCaptureManager(backend: insideSystem.map { system in
+            PlaceCaptureBackend(whole: wholeScreen, window: SystemWindowCapture(), place: place) { system.bounds(of: $0) }
+        } ?? wholeScreen)
         self.captureManager = capture
         let envObserver = SystemCaptureEnvironmentObserver(manager: capture)
         envObserver.start()
         self.captureObserver = envObserver
 
-        let overlayWindowRegistry = IgnoredWindowRegistry()
-        let targets = AgentTargetStore()
-        let frontmost = FrontmostTracker()
         // The agent has a pointer and a keyboard of its own where macOS offers what that needs.
         // Else it shares the owner's, and then everything the owner does counts as taking over.
         let inputSystem = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
-        let ownInput = inputSystem.map { AgentInputBackend(system: $0, targets: targets, desktop: desktop) }
-        let launcher = SystemAppLauncher(targets: targets)
-        // A desktop of its own needs the display for it, and hands that do not need the user's pointer.
-        let ownDesktop = inputSystem.flatMap { system -> OwnDesktopController? in
-            guard AgentDisplay.isAvailable else { return nil }
-            return OwnDesktopController(
-                system: SystemOwnDesktop(launcher: launcher, frontmost: frontmost),
-                state: desktop,
-                targets: targets,
-                letGo: { system.letGo(of: $0) }
+        let ownInput = inputSystem.map { AgentInputBackend(system: $0, targets: targets) }
+        let inside = insideSystem.map { system in
+            InsideController(
+                system: system, place: place, targets: targets,
+                letGo: { inputSystem?.letGo(of: $0) },
+                // Its picture follows the window.
+                onChange: { Task { await capture.handleDisplaysChanged() } }
             )
         }
-        self.ownDesktop = ownDesktop
-        ownDesktopObserver = ownDesktop.map { OwnDesktopObserver(controller: $0, state: desktop) }
-        ownDesktopObserver?.start()
+        insideObserver = inside.map(InsideObserver.init)
+        insideObserver?.start()
         let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
         self.hotKeyController = hotKeys
         let surroundings = SystemTakeoverSurroundings(
@@ -112,30 +109,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             @MainActor weak var overlay: OverlayWindowController?
         }
         let overlayBox = WeakOverlayBox()
+        let wholeHands: any InputPostingBackend = ownInput ?? SystemInputBackend()
         let input = InputController(
-            backend: ownInput ?? SystemInputBackend(),
+            backend: insideSystem.map { system in
+                PlaceInputBackend(whole: wholeHands, inside: InsideInputBackend(system: system, place: place), place: place)
+            } ?? wholeHands,
             layout: layoutProvider,
             onPress: { point in
-                // What it presses on its own desktop is on no screen that the user sees.
-                guard !desktop.isAway else { return }
+                // What it presses inside an application may lie under a window of the user's.
+                guard !place.isInside else { return }
                 Task { @MainActor in overlayBox.overlay?.showPress(at: point) }
             }
+        )
+        let controls = SystemAccessibilityBackend(
+            ignoredWindowRegistry: overlayWindowRegistry,
+            targets: targets,
+            frontmost: frontmost
         )
         let dispatcher = HostDispatcher(
             capture: capture,
             input: input,
-            accessibility: SystemAccessibilityBackend(
-                ignoredWindowRegistry: overlayWindowRegistry,
-                targets: targets,
-                frontmost: frontmost,
-                desktop: desktop
-            ),
+            accessibility: insideSystem.map { system in
+                PlaceAccessibilityBackend(whole: controls, place: place, system: system) { await controls.element(at: $0, in: $1) }
+            } ?? controls,
             audio: SystemAudioBackend(),
             permissions: permissions,
             secrets: KeychainSecretStore(),
             appLauncher: launcher,
-            desktop: desktop,
-            ownDesktop: ownDesktop
+            inside: inside
         )
 
         let activeCore = makeCore(dispatcher: dispatcher)
@@ -170,12 +171,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let drawings = Flag()
         let coordinator = TakeoverCoordinator(
-            monitor: SystemTakeoverMonitor(
-                surroundings: ownInput == nil ? nil : surroundings,
-                // A menu of the agent's on its own desktop must not keep what the user types.
-                onKey: { ownDesktop?.userActed() }
-            ) { point, scrolled in
-                if !scrolled { ownDesktop?.userActed() }
+            monitor: SystemTakeoverMonitor(surroundings: ownInput == nil ? nil : surroundings) { point, scrolled in
                 guard drawings.isOn else { return }
                 Task { @MainActor in vmBox.vm?.touched(at: point, scrolled: scrolled) }
             },
@@ -223,9 +219,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusBarController = statusBar
         self.settingsController = settings
         self.firstRunController = firstRun
-        let itsDesktop = OwnDesktopWindowController(viewModel: vm, tracker: windowTracker)
-        self.ownDesktopWindow = itsDesktop
-        vm.onShowOwnDesktop = { [weak itsDesktop] in itsDesktop?.show() }
 
         hotKeys.setHandler { [weak vm] slot in
             HotKeyActionRouter.handle(
@@ -310,7 +303,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
-        closeOwnDesktop()
         keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
         screenLock?.stop()
         wakefulness.keep(false)
@@ -321,19 +313,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         layoutProvider.stopObserving()
         viewModel?.stopListeningToCore()
         core?.shutdown()
-    }
-
-    /// Its display goes with FreeSky, so what the agent has opened there is asked to close first. Only
-    /// if there is such a desktop, and no longer than the applications take to answer.
-    private func closeOwnDesktop() {
-        ownDesktopObserver?.stop()
-        guard let ownDesktop, desktop.own != nil else { return }
-        let done = DispatchSemaphore(value: 0)
-        Task.detached {
-            await ownDesktop.close()
-            done.signal()
-        }
-        _ = done.wait(timeout: .now() + 4)
     }
 
     /// Says whether the owner types to one of FreeSky's own windows.
@@ -397,9 +376,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.isTyping
             _ = vm.word
             _ = vm.draftText
-            _ = vm.ownDesktopIsOpen
-            _ = vm.isOnOwnDesktop
-            _ = vm.ownDesktopPicture
+            _ = vm.insideApp
+            _ = vm.insidePicture
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.isShuttingDown else { return }
@@ -407,7 +385,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.confirmationController?.sync()
                 self.desktopTextController?.sync()
                 self.overlayController?.sync()
-                self.ownDesktopWindow?.sync()
                 self.observeViewModel()
             }
         }
