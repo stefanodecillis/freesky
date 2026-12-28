@@ -395,9 +395,6 @@ impl ViewState {
             Event::ConfigChanged { config } => {
                 self.configured = true;
                 self.times_configured += 1;
-                if self.config.telemetry.endpoint != config.telemetry.endpoint {
-                    self.telemetry_test = None;
-                }
                 self.config = *config;
                 let connected = |id: &String| self.config.providers.iter().any(|provider| provider.id == *id);
                 self.models.retain(|id, _| connected(id));
@@ -1041,10 +1038,11 @@ mod tests {
         assert_eq!(s.telemetry_test.as_ref().unwrap().result, None, "The answer about the first comes too late");
         s.apply_event(tested("http://b", None), 20);
         assert_eq!(s.telemetry_test.as_ref().unwrap().result, Some(Ok(())));
-        let mut config = Config::default();
-        config.telemetry.endpoint = "http://c".into();
-        s.apply_event(Event::ConfigChanged { config: Box::new(config) }, 30);
-        assert_eq!(s.telemetry_test, None, "And says nothing about another address");
+        // A test saves the address first, and the core confirms that while the test is under way.
+        s.sent(&test("http://c"));
+        s.apply_event(Event::ConfigChanged { config: Box::new(Config::default()) }, 30);
+        s.apply_event(tested("http://c", Some("Nobody answers")), 35);
+        assert_eq!(s.telemetry_test.as_ref().unwrap().result, Some(Err("Nobody answers".into())));
         s.apply_event(Event::TelemetryOverruled { usage: Some(UsageLevel::Off), endpoint: None }, 40);
         assert_eq!((s.usage_overruled, s.endpoint_overruled), (Some(UsageLevel::Off), None));
     }

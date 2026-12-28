@@ -20,15 +20,15 @@ press() { $atspi click-widget --window "$window" --name "$1"; }
 fail() { echo "FAIL: $1"; cat "$dir"/*.toml "$got" /tmp/freesky.log; exit 1; }
 within() { for _ in $(seq $(($1 * 10))); do "${@:2}" 2>/dev/null && return; sleep 0.1; done; return 1; }
 open_page() {
-  "$bin" settings >/tmp/freesky.log 2>&1 &
+  "$bin" settings >/tmp/freesky.log 2>&1 & app=$!
   $atspi wait-window --name "$window" --timeout 15; sleep 0.5
   python3 /src/tests/desktop/wl_click.py 112 285; sees "Share usage data"; sleep 0.4
 }
-close() { pkill -f "$bin"; within 5 bash -c "! pgrep -f '$bin' >/dev/null" || fail "it does not end"; }
+close() { kill $app; wait $app 2>/dev/null || true; }
 
 open_page
 sees "That FreeSky is used, and how tasks end"
-within 5 test -s "$dir/measurements.jsonl" || true
+sleep 11 # Usage data waits for ten seconds, so that several events go together.
 close
 [[ ! -s $got && ! -e $dir/usage-id ]] || fail "a debug build has sent something"
 echo "PASS: the page shows the level, and a build for trying things out sends nothing"
@@ -44,19 +44,17 @@ assert [line["path"] for line in lines] == ["/i/v1/analytics/events"], lines
 [event] = lines[0]["body"]["batch"]
 says = event["properties"]
 assert event["event"] == "app_active" and event["distinct_id"] == open(sys.argv[2]).read()
-assert says["$ip"] == "0.0.0.0" and says["$geoip_disable"] is True and says["freesky.desktop"] == "sway"
-assert set(says) == {"os.type", "host.arch", "freesky.desktop", "usage_level", "$ip", "$geoip_disable"}, says
+assert says["$ip"] == "0.0.0.0" and says["$geoip_disable"] is True and says["desktop"] == "sway"
+assert set(says) == {"os_type", "arch", "desktop", "usage_level", "$ip", "$geoip_disable"}, says
 PY
 echo "PASS: one event says that FreeSky is used, and no more"
 close; unset FREESKY_TELEMETRY FREESKY_USAGE_HOST; : > "$got"
 
 open_page
-$atspi click-widget --window "$window" --name "OpenTelemetry receiver (for example http://localhost:4318)" || true
-python3 /src/tests/desktop/wl_click.py 600 "${ENTRY_Y:-400}"; sleep 0.3
+python3 /src/tests/desktop/wl_click.py 600 414; sleep 0.3
 wtype "nonsense"; sleep 0.2; press "Test"; sees "This is not an address."
 wtype -M ctrl -k a -m ctrl "http://localhost:4318"; sleep 0.2; press "Test"
 sees "The receiver takes traces, metrics and logs."
-wtype -k Return
 within 5 grep -qF 'endpoint = "http://localhost:4318"' "$dir/config.toml" || fail "the address is not in the settings"
 within 70 grep -q resourceMetrics "$dir/measurements.jsonl" || fail "nothing is kept"
 within 5 grep -q '"window_server"' "$got" || fail "the receiver knows nothing of the window server"

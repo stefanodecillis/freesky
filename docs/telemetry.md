@@ -28,8 +28,8 @@ was measured before and has not been sent. If the settings are damaged, FreeSky 
 
 ### With every event
 
-`app_version`, `os.type`, `os.version` (macOS, the first number only), `host.arch`, `freesky.desktop` (Linux: sway,
-hyprland, gnome, kde, cosmic, niri, wayfire or other), `usage_level`, the time, and a random number.
+`app_version`, `os_type`, `os_version` (macOS, the first number only), `arch`, `desktop` (Linux: sway, hyprland, gnome,
+kde, cosmic, niri, wayfire or other), `usage_level`, the time, and a random number.
 
 The random number tells one copy of FreeSky from another, so that ten tasks of one person are not taken for ten
 people. It is made up on your computer, in the file `usage-id` beside the settings, and says nothing about you or it.

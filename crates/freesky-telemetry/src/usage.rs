@@ -227,6 +227,12 @@ pub(crate) fn plain_version(version: &str) -> Option<String> {
     fine.then(|| version.to_string())
 }
 
+/// OpenTelemetry's "host.arch" is "arch" here: a dot in a name is in the way when one asks PostHog for it.
+fn plain_name(name: &str) -> String {
+    let name = name.strip_prefix("freesky.").or(name.strip_prefix("host.")).unwrap_or(name);
+    name.replace('.', "_")
+}
+
 struct Waiting {
     id: Uuid,
     event: Event,
@@ -394,7 +400,7 @@ impl Sender {
         let Event { name, properties, .. } = &waiting.event;
         let mut says: Map<String, serde_json::Value> =
             properties.iter().map(|(name, _, value)| (name.clone(), value.plain())).collect();
-        says.extend(self.copy.system.iter().map(|(name, value)| (name.to_string(), value.plain())));
+        says.extend(self.copy.system.iter().map(|(name, value)| (plain_name(name), value.plain())));
         says.insert("usage_level".into(), json!(self.level.name()));
         says.extend(self.copy.version.as_ref().map(|version| ("app_version".to_string(), json!(version))));
         // PostHog puts the address the request came from where there is none, and an empty one counts as none.

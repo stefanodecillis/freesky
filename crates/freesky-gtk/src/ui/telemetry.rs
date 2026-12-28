@@ -111,15 +111,23 @@ impl TelemetryGroups {
 
         let endpoint =
             libadwaita::EntryRow::builder().title(strings::MEASUREMENTS_RECEIVER).show_apply_button(true).build();
-        endpoint.connect_apply(move |row| {
+        let save = move |row: &libadwaita::EntryRow| {
             let address = row.text().trim().to_string();
             change(&move |telemetry| telemetry.endpoint = address.clone());
-        });
+        };
+        endpoint.connect_apply(save.clone());
         let test = gtk4::Button::with_label(strings::MEASUREMENTS_TEST);
         test.set_valign(gtk4::Align::Center);
+        test.set_sensitive(false);
         test.connect_clicked({
             let endpoint = endpoint.clone();
-            move |_| on_command(Command::TestTelemetry { endpoint: endpoint.text().trim().to_string() })
+            move |_| {
+                // Whoever tests an address means it.
+                if endpoint.is_editable() {
+                    save(&endpoint);
+                }
+                on_command(Command::TestTelemetry { endpoint: endpoint.text().trim().to_string() });
+            }
         });
         endpoint.add_suffix(&test);
         own_group.add(&endpoint);
@@ -127,6 +135,14 @@ impl TelemetryGroups {
         let result = gtk4::Label::builder().wrap(true).xalign(0.0).margin_top(8).visible(false).build();
         result.add_css_class("caption");
         own_group.add(&result);
+        endpoint.connect_changed({
+            let (test, result) = (test.clone(), result.clone());
+            move |row| {
+                test.set_sensitive(!row.text().trim().is_empty());
+                // It was about another address.
+                result.set_visible(false);
+            }
+        });
 
         let saved = Rc::new(Cell::new(None));
         Rc::new(Self {
@@ -167,7 +183,9 @@ impl TelemetryGroups {
             strings::MEASUREMENTS_RECEIVER
         });
 
-        let (text, class) = match &state.telemetry_test {
+        let written = self.endpoint.text();
+        let about_this = state.telemetry_test.as_ref().filter(|test| test.endpoint == written.trim());
+        let (text, class) = match about_this {
             None => ("", None),
             Some(TelemetryTest { result: None, .. }) => (strings::MEASUREMENTS_TESTING, None),
             Some(TelemetryTest { result: Some(Ok(())), .. }) => (strings::MEASUREMENTS_TEST_FINE, Some("success")),
@@ -179,6 +197,7 @@ impl TelemetryGroups {
             self.result.remove_css_class(known);
         }
         class.into_iter().for_each(|class| self.result.add_css_class(class));
-        self.test.set_sensitive(!matches!(state.telemetry_test, Some(TelemetryTest { result: None, .. })));
+        let running = about_this.is_some_and(|test| test.result.is_none());
+        self.test.set_sensitive(!running && !written.trim().is_empty());
     }
 }
