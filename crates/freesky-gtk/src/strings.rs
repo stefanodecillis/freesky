@@ -485,7 +485,7 @@ fn fault_name(fault: Fault) -> &'static str {
         Fault::RequestRefused => "the provider refused the request",
         Fault::Network => "the provider could not be reached",
         Fault::UnexpectedAnswer => "the provider sent something unexpected",
-        Fault::System => "the system did not do it",
+        Fault::System => "it could not be used",
         Fault::Internal => "FreeSky has made a mistake",
     }
 }
