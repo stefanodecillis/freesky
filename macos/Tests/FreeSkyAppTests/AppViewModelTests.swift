@@ -434,7 +434,8 @@ final class AppViewModelTests: XCTestCase {
             Strings.Models.otherDetail,
             Strings.FirstRun.aiSubtitle,
             Strings.FirstRun.permissionsSubtitle,
-            Strings.FirstRun.taskSubtitle,
+            Strings.FirstRun.taskSubtitle(nil),
+            Strings.FirstRun.taskSubtitle("⌥Space"),
         ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
           + ActionSpeed.allCases.map(Strings.Tasks.detail)
           + AIService.allCases.flatMap { [Strings.Connect.detail($0), Strings.Connect.explanation($0)] }
@@ -889,6 +890,14 @@ final class AppViewModelTests: XCTestCase {
                 XCTAssertTrue(visible.contains(text), "\(text)")
             }
         }
+    }
+
+    /// Half of the room would not be enough for the second column, but the first one needs much less.
+    func testALongColumnGetsTheRoomThatAShortOneLeaves() {
+        let table = DesktopText("| Plan | Projects |\n|---|---|\n| Free | Three projects a month |")
+        let (writing, size) = DesktopTextController.fitted(table, in: NSSize(width: 1440, height: 800))
+        XCTAssertEqual(writing.size, DesktopWriting.sizes[2])
+        XCTAssertLessThan(size.height - 2 * DesktopWriting.reach, 3 * writing.size, "Two rows of one line")
     }
 
     func testAClickBesideAnAnswerIsForTheAnswer() {

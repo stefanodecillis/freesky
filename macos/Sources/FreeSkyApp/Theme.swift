@@ -5,6 +5,9 @@ extension ShapeStyle where Self == Color {
     /// small text: 3.9 to 1, and 4.5 is the least that is easy to read.
     static var explanation: Color { Color(nsColor: .labelColor).opacity(0.74) }
 
+    /// The one that `onAccent` is made for. SwiftUI's own is blue in a picture, whatever the owner has chosen.
+    static var ownersAccent: Color { Color(nsColor: .controlAccentColor) }
+
     /// For text on the owner's accent colour. White cannot be read on yellow or orange.
     static var onAccent: Color {
         guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return .white }
