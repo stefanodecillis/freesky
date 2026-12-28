@@ -1,4 +1,5 @@
 import AppKit
+import FreeSkyKit
 import SwiftUI
 
 /// Non-activating confirmation panel that intercepts Escape/Return only after the 400 ms guard
@@ -27,6 +28,8 @@ public final class ConfirmationWindowController {
     private let below: () -> CGPoint?
     private var panel: ConfirmationNSPanel?
 
+    private var shownPlace: (picture: FreeSkyKit.Picture, image: NSImage)?
+
     public init(viewModel: AppViewModel, tracker: OwnWindowTracker, below: @escaping () -> CGPoint? = { nil }) {
         self.viewModel = viewModel
         self.tracker = tracker
@@ -43,6 +46,7 @@ public final class ConfirmationWindowController {
             confirmation: pending,
             isInteractive: viewModel.confirmationInputUnlocked,
             isListening: viewModel.capturingMicrophone,
+            place: placeOfTheStep(),
             onDontAllow: { [weak self] in
                 self?.viewModel.answerConfirmation(approve: false)
             },
@@ -98,6 +102,18 @@ public final class ConfirmationWindowController {
         tracker.register(created)
         present(created)
         tracker.publishCurrentFrames()
+    }
+
+    /// The picture is not read again for every change of the card.
+    private func placeOfTheStep() -> NSImage? {
+        guard viewModel.isOnOwnDesktop, let picture = viewModel.ownDesktopPicture else {
+            shownPlace = nil
+            return nil
+        }
+        if shownPlace?.picture != picture {
+            shownPlace = NSImage(data: picture.jpeg).map { (picture, $0) }
+        }
+        return shownPlace?.image
     }
 
     public func hide() {

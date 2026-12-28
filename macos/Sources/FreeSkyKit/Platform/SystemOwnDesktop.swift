@@ -247,6 +247,12 @@ public final class SystemOwnDesktop: OwnDesktopSystem, @unchecked Sendable {
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
+    public var userHasJustChosen: Bool {
+        let presses: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let pressed = presses.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
+        return pressed < 0.6 || CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
+    }
+
     public var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     public func pause(_ seconds: TimeInterval) async {

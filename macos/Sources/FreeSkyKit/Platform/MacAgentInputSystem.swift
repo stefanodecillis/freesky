@@ -193,13 +193,17 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 
     public var frontmostPID: Int32? { frontmost.frontmostPID }
 
-    /// The window `prepare` would give the keys to: the focused one, else the topmost.
-    public func keyWindowBounds(of pid: Int32) -> Rect? {
+    /// The window `prepare` would give the keys to: the focused one, else the topmost. If a service
+    /// draws it, that takes its keys.
+    public func keyWindow(of pid: Int32) -> KeyWindow? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.05)
         let focused = Self.element(app, kAXFocusedWindowAttribute).flatMap(windowID(of:))
-        guard let id = focused ?? topWindow(of: pid) else { return nil }
-        return Self.list(.optionIncludingWindow, relativeTo: id).first.map { Self.rect($0.bounds) }
+        guard let id = focused ?? topWindow(of: pid),
+              let listed = Self.list(.optionIncludingWindow, relativeTo: id).first else {
+            return nil
+        }
+        return KeyWindow(bounds: Self.rect(listed.bounds), hostPID: hostOfTwin(windowID: id, pid: pid))
     }
 
     /// The window under a point and its owner, not counting FreeSky's click-through windows. Judging,

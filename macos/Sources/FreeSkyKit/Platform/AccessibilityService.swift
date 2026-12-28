@@ -896,14 +896,15 @@ public enum DesktopQuestions {
     }
 
     /// Of an application's windows the one the agent works in on its own desktop, by its place in
-    /// `windows`: the one it has clicked, else the focused one, else any, but only one that lies there.
-    /// An application can have windows on both desktops, and the others are the user's.
+    /// `windows`: the focused one, which takes its keys, else the one it has clicked, else any, but only
+    /// one that lies there. An application can have windows on both desktops, and the others are the
+    /// user's. What is judged for a key is so the window that gets it.
     public static func window(
         among windows: [(id: UInt32?, bounds: Rect?)], focused: Int?, target: UInt32?, on own: AgentDesktopState.Own
     ) -> Int? {
         let there = windows.indices.filter { windows[$0].bounds.map(own.holds) ?? false }
-        if let target, let clicked = there.first(where: { windows[$0].id == target }) { return clicked }
         if let focused, there.contains(focused) { return focused }
+        if let target, let clicked = there.first(where: { windows[$0].id == target }) { return clicked }
         return there.first
     }
 }
@@ -999,8 +1000,9 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         AXUIElementSetMessagingTimeout(appElement, Float(remaining1))
 
         guard let windowElement = workWindow(of: appElement) else {
-            // An application without a window on the agent's desktop is not there for it at all.
-            return isAway ? nil : WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: "", bounds: nil)
+            // Whose it is stays said, also if it has no window on the agent's desktop or did not
+            // answer in time: an excluded application is known by that.
+            return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: "", bounds: nil)
         }
 
         let remaining2 = deadline - ProcessInfo.processInfo.systemUptime

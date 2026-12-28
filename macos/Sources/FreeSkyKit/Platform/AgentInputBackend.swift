@@ -81,14 +81,26 @@ public protocol AgentInputSystem: Sendable {
 
     /// The application the user has in front.
     var frontmostPID: Int32? { get }
-    /// Where the window lies that would take this application's keys.
-    func keyWindowBounds(of pid: Int32) -> Rect?
+    /// The window that would take this application's keys.
+    func keyWindow(of pid: Int32) -> KeyWindow?
+}
+
+/// The window of an application that takes its keys.
+public struct KeyWindow: Equatable, Sendable {
+    public let bounds: Rect
+    /// The service that draws it and takes the keys in its place, if it is a panel for opening or saving.
+    public let hostPID: Int32?
+
+    public init(bounds: Rect, hostPID: Int32? = nil) {
+        self.bounds = bounds
+        self.hostPID = hostPID
+    }
 }
 
 /// Asked only on the agent's own desktop. Who knows nothing of it is never asked.
 extension AgentInputSystem {
     public var frontmostPID: Int32? { nil }
-    public func keyWindowBounds(of pid: Int32) -> Rect? { nil }
+    public func keyWindow(of pid: Int32) -> KeyWindow? { nil }
 }
 
 public enum DeliveryRoute: Equatable, Sendable {
@@ -144,8 +156,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     private var press: Press?
     /// Who got the key down also gets the key up, whatever the target is by then.
     private var keyReceivers: [UInt16: Int32] = [:]
-    /// Whether keys may go to an application on the agent's own desktop, asked not long ago.
-    private var keysAllowed: (pid: Int32, allowed: Bool, at: TimeInterval)?
+    /// The window that takes the keys of an application on the agent's own desktop, asked not long ago.
+    private var keyWindow: (pid: Int32, window: KeyWindow?, at: TimeInterval)?
 
     /// On its own desktop the agent's hands reach less far, see `isInReach`. Without `desktop` there is
     /// only the user's.
@@ -244,6 +256,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             return false
         }
         let route = DeliveryRoute.choose(for: window)
+        // A press can give the keys to another window.
+        keyWindow = nil
         if window.layer == 20 {
             // The Dock brings another application forward, and that is where the work goes on.
             targets.clear()
@@ -384,11 +398,17 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     }
 
     private func keyboardReceiver() -> Int32? {
-        guard let target = targets.adoptForKeyboard(), mayReach(target.pid), keysMayGo(to: target.pid) else {
-            return nil
-        }
+        guard let target = targets.adoptForKeyboard(), mayReach(target.pid) else { return nil }
         // Also what draws the panel: macOS can show its own prompts within an application.
-        let receiver = system.keyboardPID(for: target.pid)
+        let receiver: Int32
+        if isAway {
+            // The same window decides whether a key may go and who gets it. An application can have
+            // a panel open on the user's desktop, and its service must not get the agent's keys.
+            guard let window = keyWindowThere(of: target.pid) else { return nil }
+            receiver = window.hostPID ?? target.pid
+        } else {
+            receiver = system.keyboardPID(for: target.pid)
+        }
         guard mayReach(receiver) else { return nil }
         system.prepare(pid: target.pid, windowID: nil)
         return receiver
@@ -417,16 +437,20 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
 
     /// Keys go to an application, not to a window. So on its own desktop the agent types only if the
     /// window that takes them lies there, and never into an application the user has in front: what
-    /// it types would land in their work.
-    private func keysMayGo(to pid: Int32) -> Bool {
-        guard let desktop, desktop.isAway else { return true }
+    /// it types would land in their work. `nil` if no key may go.
+    private func keyWindowThere(of pid: Int32) -> KeyWindow? {
+        // Asked for every key: the user can bring it forward between two letters.
+        guard let own = desktop?.place, system.frontmostPID != pid else { return nil }
         let now = clock()
+        let window: KeyWindow?
         // Text comes letter by letter, and each question to the application takes its time.
-        if let known = keysAllowed, known.pid == pid, now - known.at < 0.25, now >= known.at { return known.allowed }
-        let allowed = system.frontmostPID != pid
-            && desktop.place.flatMap { own in system.keyWindowBounds(of: pid).map(own.holds) } ?? false
-        keysAllowed = (pid, allowed, now)
-        return allowed
+        if let known = keyWindow, known.pid == pid, now - known.at < 0.25, now >= known.at {
+            window = known.window
+        } else {
+            window = system.keyWindow(of: pid)
+            keyWindow = (pid, window, now)
+        }
+        return window.flatMap { own.holds($0.bounds) ? $0 : nil }
     }
 
     private func hover(at point: Point, modifiers: CGEventFlags) {

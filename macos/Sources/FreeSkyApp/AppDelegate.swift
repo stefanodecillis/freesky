@@ -393,6 +393,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.word
             _ = vm.draftText
             _ = vm.ownDesktopIsOpen
+            _ = vm.isOnOwnDesktop
             _ = vm.ownDesktopPicture
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in

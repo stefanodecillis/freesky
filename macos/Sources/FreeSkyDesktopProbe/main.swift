@@ -22,15 +22,18 @@ guard arguments.count >= 3, ["run", "user"].contains(arguments[1]) else {
 let directory = arguments[2]
 let mark: Int64 = 0x4653_5052_4F42_4534
 
-func timestamp() -> Double { CFAbsoluteTimeGetCurrent().truncatingRemainder(dividingBy: 100_000) }
+/// Outside of the main actor, so that timers may use them.
+enum Notes {
+    static func timestamp() -> Double { CFAbsoluteTimeGetCurrent().truncatingRemainder(dividingBy: 100_000) }
 
-func append(_ file: String, _ line: String) {
-    let path = directory + "/" + file
-    if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
-    guard let handle = FileHandle(forWritingAtPath: path) else { return }
-    handle.seekToEndOfFile()
-    handle.write(Data((line + "\n").utf8))
-    handle.closeFile()
+    static func append(_ file: String, to directory: String, _ line: String) {
+        let path = directory + "/" + file
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        guard let handle = FileHandle(forWritingAtPath: path) else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data((line + "\n").utf8))
+        handle.closeFile()
+    }
 }
 
 /// The stand-in for the user.
@@ -66,7 +69,7 @@ final class User: NSObject, NSApplicationDelegate {
                 let isNow = NSApp.isActive && window.isKeyWindow
                 if isNow != was {
                     was = isNow
-                    append("user-events.log", (isNow ? "become " : "resign ") + String(format: "%.3f", timestamp()))
+                    Notes.append("user-events.log", to: directory, (isNow ? "become " : "resign ") + String(format: "%.3f", Notes.timestamp()))
                 }
             }
         }
@@ -175,6 +178,15 @@ final class Probe: @unchecked Sendable {
         )
         observer = OwnDesktopObserver(controller: controller, state: desktop)
         observer.start()
+        // Which application macOS says has come forward, to see what the rules are told.
+        let began = CFAbsoluteTimeGetCurrent()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
+        ) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+            print(String(format: "     [%.1f s] macOS: %@ (%d) came forward, front is %d", CFAbsoluteTimeGetCurrent() - began, app?.localizedName ?? "?", app?.processIdentifier ?? 0, front))
+        }
         dispatcher = HostDispatcher(
             capture: ScreenCaptureManager(backend: DesktopCaptureBackend(inner: SystemScreenCaptureBackend(), desktop: desktop)),
             input: InputController(backend: AgentInputBackend(system: system, targets: targets, desktop: desktop), layout: layout),
@@ -301,6 +313,22 @@ final class Probe: @unchecked Sendable {
     var userIsInFront: Bool {
         let state = userState
         return frontmost.frontmostPID == userPID && state.active && state.key
+    }
+
+    /// Said when something is wrong with it.
+    var userDetail: String {
+        let state = userState
+        return userIsInFront ? "" : "front \(frontmost.frontmostPID ?? 0), user \(userPID) active \(state.active) key \(state.key)"
+    }
+
+    /// Whether a click in the middle of the application's window there would reach that application.
+    func isOnTop(_ pid: Int32) -> Bool {
+        guard let own = desktop.own,
+              let window = listed().first(where: { $0.pid == pid && $0.layer == 0 && own.bounds.contains($0.bounds.origin.point) }) else {
+            return false
+        }
+        let middle = Point(x: window.bounds.midX, y: window.bounds.midY)
+        return MacAgentInputSystem.owner(at: middle, ignoring: [])?.pid == pid
     }
 
     /// How long the stand-in was without the keyboard since a line of its log.
@@ -478,7 +506,7 @@ final class Probe: @unchecked Sendable {
         let after = ownersWindows(besides: ours.union(apps))
         let moved = before.filter { id, frame in after[id].map { $0 != frame } ?? false }
         check("no window of the owner has moved", moved.isEmpty, "\(moved.count) of \(before.count) moved, \(before.count - before.keys.filter { after[$0] != nil }.count) gone")
-        check("the user was in front to the end", userIsInFront, "foreign keys \(userState.foreign)")
+        check("the user was in front to the end", userIsInFront, "foreign keys \(userState.foreign) \(userDetail)")
         await finish(apps: apps)
     }
 
@@ -532,7 +560,7 @@ final class Probe: @unchecked Sendable {
         let typed = await type(text)
         check("click and type in TextEdit", clicked && typed)
         // Saving, all by keyboard: name, folder, and yes.
-        let name = "fsdesk-\(round)-\(Int(timestamp()))"
+        let name = "fsdesk-\(round)-\(Int(Notes.timestamp()))"
         _ = await press(["mod", "s"])
         await pause(1.2)
         _ = await type(name)
@@ -569,7 +597,7 @@ final class Probe: @unchecked Sendable {
         } else {
             note("TextEdit shows no pop-up button. Left out.")
         }
-        check("the user is in front after TextEdit", userIsInFront)
+        check("the user is in front after TextEdit", userIsInFront, userDetail)
     }
 
     func safari(_ apps: inout [Int32]) async {
@@ -594,9 +622,12 @@ final class Probe: @unchecked Sendable {
         if running == nil { apps.append(pid) }
         let new = listed().filter { $0.pid == pid && $0.layer == 0 && !theirs.contains($0.id) && $0.bounds.height > 100 }
         let lost = lostFront(since: line)
-        check("Safari opens a new window there", new.count == 1 && own.bounds.contains(new[0].bounds.origin.point),
+        // Started anew it may open more than one, and all of them are for the agent then.
+        check("Safari opens a new window there",
+              !new.isEmpty && (running == nil || new.count == 1) && new.allSatisfy { own.bounds.contains($0.bounds.origin.point) },
               "\(ms) ms, \(new.count) new, user without keyboard \(lost.times)x \(lost.ms) ms")
-        check("the user is in front after it", userIsInFront)
+        check("the user is in front after it", userIsInFront, userDetail)
+        check("Safari's window lies on top there", isOnTop(pid))
         // Started anew it may have brought back windows of the owner. Then nothing is typed there.
         guard new.count == 1 else { return note("Safari has \(new.count) windows there. Nothing is typed into them.") }
         // Only a local file, in that new window.
@@ -638,6 +669,7 @@ final class Probe: @unchecked Sendable {
         check("the user is in front after it", userIsInFront)
         let title: () async -> String = { (await self.window())?.title ?? "" }
         _ = await until(6) { await title().contains("fps=") }
+        check("Chrome's window lies on top there", isOnTop(pid))
         check("Chrome draws there at full speed", await until(3) { let now = await title(); return now.contains("fps=6") || now.contains("fps=5") }, await title())
         _ = await until(4) { await self.element("button", named: "FSPButton") != nil }
         if let button = await element("button", named: "FSPButton"), let bounds = button.bounds {
@@ -674,7 +706,7 @@ final class Probe: @unchecked Sendable {
                 check("Chrome's pop-up menu opens there and takes a click", false, "no menu window")
             }
         }
-        check("the user is in front after Chrome", userIsInFront)
+        check("the user is in front after Chrome", userIsInFront, userDetail)
     }
 
     /// Whether the user's pointer can get onto the agent's display, and whether it is brought back.
