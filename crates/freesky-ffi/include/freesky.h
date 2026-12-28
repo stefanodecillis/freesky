@@ -13,7 +13,13 @@ extern "C" {
 typedef struct FreeSky FreeSky;
 
 // Result of `input`.
-enum { FREESKY_INPUT_OK = 0, FREESKY_INPUT_NOT_PERMITTED = 1, FREESKY_INPUT_FAILED = 2 };
+enum {
+  FREESKY_INPUT_OK = 0,
+  FREESKY_INPUT_NOT_PERMITTED = 1,
+  FREESKY_INPUT_FAILED = 2,
+  // On the agent's own desktop: the user has that application now, or its window is elsewhere.
+  FREESKY_INPUT_NOT_THERE = 3
+};
 // Argument of freesky_human_activity.
 enum { FREESKY_POINTER = 0, FREESKY_KEYBOARD = 1, FREESKY_EMERGENCY_STOP = 2 };
 

@@ -512,7 +512,9 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
         );
         text.push_str(if parts.desktop.starts_with("macOS") {
             "- An application the user is working in right now cannot be opened on yours. If one does not open there, use it on \
-             theirs.\n"
+             theirs.\n\
+             - While a menu or a pop-up list is open on yours, the user cannot type. So open it and choose from it in one \
+             reply: click it, type the beginning of the entry, press enter. Never leave one open to look at it.\n"
         } else {
             "- Yours starts empty: nothing that is open on theirs is there, and the browser on it is not signed in anywhere. If \
              an application does not open there, use it on theirs.\n"

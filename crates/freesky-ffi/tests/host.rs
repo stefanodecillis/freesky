@@ -122,6 +122,15 @@ async fn a_missing_permission_is_named() {
 }
 
 #[tokio::test]
+async fn an_application_the_user_has_taken_is_told_from_one_that_does_not_react() {
+    for (code, words) in [(2, "did not accept"), (3, "the user has this application in front")] {
+        let (_, platform) = start(|_| None, code);
+        let error = platform.input(InputEvent::Text { grapheme: "a".into() }).await.unwrap_err();
+        assert!(error.to_string().contains(words), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn a_silent_shell_cannot_hold_up_a_click() {
     let (_, platform) = start(|_| None, 0);
     let before = Instant::now();

@@ -276,6 +276,10 @@ impl Platform for HostPlatform {
         match self.call(|host| (host.input)(host.context, json(&event).as_ptr()))? {
             0 => Ok(()),
             1 => Err(PlatformError::PermissionDenied { permission: Permission::InputControl }),
+            3 => Err(failed(
+                "nothing was done there: the user has this application in front now, or its window is no longer on \
+                 your own desktop. Open it again with open_app, or use another one",
+            )),
             _ => Err(failed("macOS did not accept the input")),
         }
     }
