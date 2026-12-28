@@ -434,7 +434,8 @@ final class AppViewModelTests: XCTestCase {
             Strings.Models.otherDetail,
             Strings.FirstRun.aiSubtitle,
             Strings.FirstRun.permissionsSubtitle,
-            Strings.FirstRun.taskSubtitle,
+            Strings.FirstRun.taskSubtitle(nil),
+            Strings.FirstRun.taskSubtitle("⌥Space"),
         ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
           + ActionSpeed.allCases.map(Strings.Tasks.detail)
           + AIService.allCases.flatMap { [Strings.Connect.detail($0), Strings.Connect.explanation($0)] }
