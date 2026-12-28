@@ -160,7 +160,13 @@ impl Bench {
     }
 
     async fn pass(&self, minutes: u64) {
-        sleep(MINUTE * minutes as u32 + Duration::from_secs(1)).await;
+        tokio::time::sleep(MINUTE * minutes as u32 + Duration::from_secs(1)).await;
+    }
+
+    async fn report(&self) -> Diagnostics {
+        let (report, reported) = oneshot::channel();
+        let _ = self.inbox.send(Msg::Diagnose(report));
+        reported.await.unwrap()
     }
 
     /// The events for FreeSky's makers since the last time, as `name {property: value}`.
@@ -297,4 +303,79 @@ async fn the_same_fault_again_and_again_is_one_report_with_a_number() {
     bench.pass(0).await;
     let counts: Vec<_> = bench.named("fault_reported").iter().map(|says| says["count"].clone()).collect();
     assert_eq!(counts, [1, 30]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_task_does_not_keep_freesky_from_looking_at_itself() {
+    let mut bench = Bench::new(Some("0.1.0"), Environment::default(), config(UsageLevel::Full, true));
+    bench.measure(Measure::State(SessionState::Executing));
+    bench.load.set(0.3, 0.2);
+    for second in 0..600 {
+        bench.measure(Measure::Capturing { screen: second % 2 == 0, microphone: false });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let metrics = bench.exported().iter().filter(|(signal, _)| *signal == Signal::Metrics).count();
+    assert!((9..=10).contains(&metrics), "One a minute: {metrics}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_used_while_nobody_wanted_to_know_is_not_told_later() {
+    let mut bench = Bench::new(Some("0.1.0"), Environment::default(), config(UsageLevel::Full, false));
+    bench.pass(2).await;
+    bench.configure(config(UsageLevel::Minimal, false));
+    bench.load.set(0.9, 0.9);
+    bench.pass(120).await;
+    bench.load.set(0.01, 0.1);
+    bench.configure(config(UsageLevel::Full, false));
+    bench.pass(361).await;
+    let summaries = bench.named("health_summary");
+    assert_eq!(summaries[0]["idle_cpu_percent"], 1.0, "{summaries:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_page_shows_the_last_hour_and_what_went_wrong_in_it() {
+    let bench = Bench::new(None, Environment::default(), config(UsageLevel::Off, true));
+    bench.measure(task());
+    bench.measure(Measure::Step(freesky_api::telemetry::Step {
+        look: Duration::from_millis(300),
+        answer: Duration::from_millis(900),
+        whole: Duration::from_millis(900),
+        ..Default::default()
+    }));
+    bench.measure(Measure::ActionBegan { id: 1, kind: ActionKind::Drag });
+    bench.measure(Measure::ActionEnded { id: 1, end: freesky_api::telemetry::ActionEnd::Failed });
+    bench.measure(Measure::TaskEnded(TaskEnd::Done));
+    bench.pass(10).await;
+    bench.load.set(0.52, 0.76);
+    bench.pass(5).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    bench.report().await;
+    bench.load.set(0.02, 0.34);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let report = bench.report().await;
+
+    use freesky_api::telemetry::{IncidentKind, Who};
+    let of = |who| report.processes.iter().find(|process| process.who == who).unwrap();
+    let percent = |share: Option<f32>| (share.unwrap() * 100.0).round();
+    let (own, server) = (of(Who::FreeSky), of(Who::WindowServer));
+    assert_eq!((percent(own.now), percent(server.now)), (2.0, 34.0), "Since the last look");
+    assert_eq!((percent(own.peak), percent(server.peak)), (52.0, 76.0));
+    assert_eq!((own.memory, server.memory), (64 << 20, 1 << 20));
+    assert!((14..=16).contains(&report.minutes.len()), "{}", report.minutes.len());
+    assert_eq!(percent(report.minutes.last().unwrap().freesky), 52.0);
+    let [incident] = &report.incidents[..] else { panic!("{:?}", report.incidents) };
+    assert_eq!((incident.kind, incident.last_action), (IncidentKind::BusyWhileIdle, Some(ActionKind::Drag)));
+    let timing = |what| *report.timings.iter().find(|timing| timing.what == what).unwrap();
+    assert_eq!((timing(Timed::Look).average_ms, timing(Timed::Model).longest_ms), (300, 900));
+    assert_eq!((timing(Timed::Action).count, timing(Timed::Action).failed), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_looks_sees_something_although_nothing_is_kept() {
+    let bench = Bench::new(None, Environment::default(), config(UsageLevel::Off, false));
+    bench.load.set(0.25, 0.5);
+    bench.pass(30).await;
+    assert_eq!(bench.report().await.processes[0].now, None, "Nobody has looked before");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(bench.report().await.processes[0].now, Some(0.25));
 }

@@ -6,10 +6,11 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    pin::Pin,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use freesky_api::telemetry::{ActionEnd, ActionKind, Fault, Part, TaskEnd, Trigger};
+use freesky_api::telemetry::{ActionEnd, ActionKind, Fault, Part, Signal, TaskEnd, Trigger};
 use serde_json::{Value as Json, json};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -33,23 +34,6 @@ const TEST_LIMIT: Duration = Duration::from_secs(5);
 const CLOSE_LIMIT: Duration = Duration::from_millis(800);
 const RETRY: Duration = Duration::from_secs(60);
 const MOST_WAITING: usize = 100;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Signal {
-    Traces,
-    Metrics,
-    Logs,
-}
-
-impl Signal {
-    fn path(self) -> &'static str {
-        match self {
-            Self::Traces => "traces",
-            Self::Metrics => "metrics",
-            Self::Logs => "logs",
-        }
-    }
-}
 
 /// Counted since the start.
 #[derive(Default)]
@@ -260,153 +244,204 @@ fn spans(span: &Span, trace: &str, parent: &str, all: &mut Vec<Json>) {
     span.within.iter().for_each(|part| spans(part, trace, &id, all));
 }
 
-/// Where `/v1/traces` and the others begin. `None` if that is no address.
-pub(crate) fn base(endpoint: &str) -> Option<String> {
-    let endpoint = endpoint.trim().trim_end_matches('/');
-    let address = reqwest::Url::parse(endpoint).ok()?;
-    let fine = matches!(address.scheme(), "http" | "https") && address.has_host();
-    let base = [Signal::Traces, Signal::Metrics, Signal::Logs]
-        .iter()
-        .find_map(|signal| endpoint.strip_suffix(&format!("/v1/{}", signal.path())))
-        .unwrap_or(endpoint);
-    fine.then(|| base.to_string())
+/// Where a signal goes. Whoever gives only a server, as in `http://localhost:4318`, means the usual place on it.
+/// `None` if that is no address.
+pub(crate) fn address(signal: Signal, written: &str) -> Option<String> {
+    let address = reqwest::Url::parse(written.trim()).ok()?;
+    if !matches!(address.scheme(), "http" | "https") || !address.has_host() {
+        return None;
+    }
+    let is_bare = address.path() == "/" && address.query().is_none();
+    let base = address.as_str().trim_end_matches('/');
+    Some(if is_bare { format!("{base}/v1/{}", signal.name()) } else { address.to_string() })
 }
 
-fn request(
-    client: &reqwest::Client,
-    base: &str,
-    headers: &[(String, String)],
-    signal: Signal,
-) -> reqwest::RequestBuilder {
-    let request = client.post(format!("{base}/v1/{}", signal.path()));
-    headers.iter().fold(request, |request, (name, value)| request.header(name, value))
+fn request(client: &reqwest::Client, address: &str, headers: &[(String, String)]) -> reqwest::RequestBuilder {
+    headers.iter().fold(client.post(address), |request, (name, value)| request.header(name, value))
 }
 
 /// Sends nothing but an empty list. The error is for the user.
-pub(crate) async fn test(client: &reqwest::Client, endpoint: &str, headers: &[(String, String)]) -> Result<(), String> {
-    let base = base(endpoint).ok_or("This is not an address. It looks like http://localhost:4318.")?;
-    for signal in [Signal::Traces, Signal::Metrics, Signal::Logs] {
-        let empty = match signal {
-            Signal::Traces => json!({"resourceSpans": []}),
-            Signal::Metrics => json!({"resourceMetrics": []}),
-            Signal::Logs => json!({"resourceLogs": []}),
-        };
-        let sent = timeout(TEST_LIMIT, request(client, &base, headers, signal).json(&empty).send()).await;
-        match sent {
-            Err(_) => return Err("Nobody answers at this address.".into()),
-            Ok(Err(_)) => return Err("Nothing can be reached at this address.".into()),
-            Ok(Ok(answer)) if answer.status().is_success() => {}
-            Ok(Ok(answer)) => {
-                let status = answer.status().as_u16();
-                return Err(match status {
-                    401 | 403 => "The receiver wants to know who sends. Set OTEL_EXPORTER_OTLP_HEADERS.".into(),
-                    404 | 405 => format!("There is a server, but it takes no {} (HTTP {status}).", signal.path()),
-                    _ => format!("The receiver refuses {} (HTTP {status}).", signal.path()),
-                });
-            }
-        }
+pub(crate) async fn test(
+    client: &reqwest::Client,
+    signal: Signal,
+    endpoint: &str,
+    headers: &[(String, String)],
+) -> Result<(), String> {
+    let example = format!("This is not an address. It looks like http://localhost:4318/v1/{}.", signal.name());
+    let address = address(signal, endpoint).ok_or(example)?;
+    let empty = match signal {
+        Signal::Traces => json!({"resourceSpans": []}),
+        Signal::Metrics => json!({"resourceMetrics": []}),
+        Signal::Logs => json!({"resourceLogs": []}),
+    };
+    let sent = timeout(TEST_LIMIT, request(client, &address, headers).json(&empty).send()).await;
+    let answer = sent.map_err(|_| "Nobody answers at this address.")?;
+    let status = answer.map_err(|_| "Nothing can be reached at this address.")?.status();
+    match status.as_u16() {
+        200..=299 => Ok(()),
+        401 | 403 => Err("The receiver wants to know who sends. Set OTEL_EXPORTER_OTLP_HEADERS.".into()),
+        code @ (404 | 405) => Err(format!("There is a server, but it takes no {} here (HTTP {code}).", signal.name())),
+        code => Err(format!("The receiver refuses it (HTTP {code}).")),
     }
-    Ok(())
 }
 
 pub(crate) enum Msg {
-    Where { keep: bool, endpoint: Option<String> },
+    Where { keep: bool, receivers: BTreeMap<Signal, String> },
     Request(Signal, Json),
     Close(oneshot::Sender<()>),
 }
 
-/// Brings requests to the file and to the receiver.
+/// Writes requests to the file and hands them to the lane of their signal.
 pub(crate) struct Exporter {
-    client: reqwest::Client,
-    headers: Vec<(String, String)>,
     dir: PathBuf,
     keep: bool,
-    base: Option<String>,
-    waiting: VecDeque<(Signal, Json)>,
+    lanes: BTreeMap<Signal, mpsc::UnboundedSender<ForLane>>,
+}
+
+impl Exporter {
+    pub fn new(client: &reqwest::Client, headers: &[(String, String)], dir: PathBuf) -> Self {
+        let lane = |signal: &Signal| {
+            let (lane, inbox) = mpsc::unbounded_channel();
+            tokio::spawn(Lane::new(*signal, client.clone(), headers.to_vec()).run(inbox));
+            (*signal, lane)
+        };
+        Self { dir, keep: false, lanes: Signal::ALL.iter().map(lane).collect() }
+    }
+
+    pub async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Msg>) {
+        while let Some(msg) = inbox.recv().await {
+            match msg {
+                Msg::Where { keep, mut receivers } => {
+                    self.keep = keep;
+                    if !keep {
+                        for name in [FILE, OLDER_FILE] {
+                            let _ = fs::remove_file(self.dir.join(name));
+                        }
+                    }
+                    for (signal, lane) in &self.lanes {
+                        let _ = lane.send(ForLane::To(receivers.remove(signal)));
+                    }
+                }
+                Msg::Request(signal, request) => {
+                    if self.keep {
+                        let (dir, line) = (self.dir.clone(), request.to_string());
+                        // Nothing depends on it, and the user can do nothing about a full disk here.
+                        let _ = spawn_blocking(move || append(&dir, &line)).await;
+                    }
+                    let _ = self.lanes[&signal].send(ForLane::Request(request));
+                }
+                Msg::Close(done) => {
+                    let closing = self.lanes.values().map(|lane| {
+                        let (done, closed) = oneshot::channel();
+                        let _ = lane.send(ForLane::Close(done));
+                        closed
+                    });
+                    for closed in closing.collect::<Vec<_>>() {
+                        let _ = closed.await;
+                    }
+                    let _ = done.send(());
+                }
+            }
+        }
+    }
+}
+
+enum ForLane {
+    To(Option<String>),
+    Request(Json),
+    Close(oneshot::Sender<()>),
+}
+
+/// On its way to the receiver. `true` once it need not be sent again.
+type Flight = Pin<Box<dyn Future<Output = bool> + Send>>;
+
+/// One signal on its way to its receiver. Each has its own lane, so that a receiver that is away holds nobody else
+/// up. It goes on listening while a request is on its way: the user may name another receiver meanwhile.
+struct Lane {
+    signal: Signal,
+    client: reqwest::Client,
+    headers: Vec<(String, String)>,
+    to: Option<String>,
+    waiting: VecDeque<Json>,
+    flying: Option<(Json, Flight)>,
     /// The receiver did not answer, so it is left alone for a while.
     again: Option<Instant>,
 }
 
-impl Exporter {
-    pub fn new(client: reqwest::Client, headers: Vec<(String, String)>, dir: PathBuf) -> Self {
-        Self { client, headers, dir, keep: false, base: None, waiting: VecDeque::new(), again: None }
+impl Lane {
+    fn new(signal: Signal, client: reqwest::Client, headers: Vec<(String, String)>) -> Self {
+        Self { signal, client, headers, to: None, waiting: VecDeque::new(), flying: None, again: None }
     }
 
-    pub async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Msg>) {
+    async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<ForLane>) {
         loop {
-            let again = self.again;
             tokio::select! {
                 biased;
                 msg = inbox.recv() => match msg {
-                    Some(msg) => self.take(msg).await,
+                    Some(ForLane::To(to)) if to == self.to => {}
+                    // What was meant for one receiver does not go to another.
+                    Some(ForLane::To(to)) => {
+                        self.waiting.clear();
+                        (self.to, self.flying, self.again) = (to, None, None);
+                    }
+                    Some(ForLane::Request(request)) => self.take(request),
+                    Some(ForLane::Close(done)) => {
+                        let _ = timeout(CLOSE_LIMIT, self.send_all()).await;
+                        let _ = done.send(());
+                    }
                     None => return,
                 },
-                () = sleep_until(again.unwrap_or_else(Instant::now)), if again.is_some() => {
-                    self.again = None;
-                    self.send().await;
-                }
+                () = self.send_next() => {}
             }
         }
     }
 
-    async fn take(&mut self, msg: Msg) {
-        match msg {
-            Msg::Where { keep, endpoint } => {
-                let base = endpoint.as_deref().and_then(base);
-                if base != self.base {
-                    // What was meant for one receiver does not go to another.
-                    self.waiting.clear();
-                    self.again = None;
-                }
-                (self.keep, self.base) = (keep, base);
-                if !keep {
-                    for name in [FILE, OLDER_FILE] {
-                        let _ = fs::remove_file(self.dir.join(name));
-                    }
-                }
-            }
-            Msg::Request(signal, request) => {
-                if self.keep {
-                    let (dir, line) = (self.dir.clone(), request.to_string());
-                    // Nothing depends on it, and the user can do nothing about a full disk here.
-                    let _ = spawn_blocking(move || append(&dir, &line)).await;
-                }
-                if self.base.is_none() {
-                    return;
-                }
-                if signal == Signal::Metrics {
-                    // They count from the start, so the newest says it all.
-                    self.waiting.retain(|(waiting, _)| *waiting != Signal::Metrics);
-                }
-                if self.waiting.len() >= MOST_WAITING {
-                    self.waiting.pop_front();
-                }
-                self.waiting.push_back((signal, request));
-                if self.again.is_none() {
-                    self.send().await;
-                }
-            }
-            Msg::Close(done) => {
-                let _ = timeout(CLOSE_LIMIT, self.send()).await;
-                let _ = done.send(());
-            }
+    fn take(&mut self, request: Json) {
+        if self.to.is_none() {
+            return;
         }
-    }
-
-    async fn send(&mut self) {
-        let Some(base) = self.base.clone() else { return };
-        while let Some((signal, body)) = self.waiting.front() {
-            let sent = timeout(SEND_LIMIT, request(&self.client, &base, &self.headers, *signal).json(body).send());
-            let taken = match sent.await {
-                // Whoever refuses it will do so again.
-                Ok(Ok(answer)) => !answer.status().is_server_error() && answer.status().as_u16() != 429,
-                _ => false,
-            };
-            if !taken {
-                self.again = Some(Instant::now() + RETRY);
-                return;
-            }
+        // Metrics count from the start, so the newest says it all.
+        let most = if self.signal == Signal::Metrics { 1 } else { MOST_WAITING };
+        while self.waiting.len() >= most {
             self.waiting.pop_front();
+        }
+        self.waiting.push_back(request);
+    }
+
+    /// Waits for ever if there is nothing to send. May be broken off at any time and begun again.
+    async fn send_next(&mut self) {
+        if let Some(again) = self.again {
+            sleep_until(again).await;
+            self.again = None;
+        }
+        if self.flying.is_none() {
+            let Some(to) = self.to.as_ref().filter(|_| !self.waiting.is_empty()) else {
+                return std::future::pending().await;
+            };
+            let Some(body) = self.waiting.pop_front() else { return };
+            let sent = request(&self.client, to, &self.headers).json(&body).send();
+            let flight = async move {
+                // Whoever refuses it will do so again.
+                let fine = |code: u16| code < 500 && code != 429;
+                timeout(SEND_LIMIT, sent).await.is_ok_and(|sent| sent.is_ok_and(|a| fine(a.status().as_u16())))
+            };
+            self.flying = Some((body, Box::pin(flight)));
+        }
+        let Some((_, flight)) = &mut self.flying else { return };
+        let is_over = flight.await;
+        if let Some((body, _)) = self.flying.take().filter(|_| !is_over) {
+            if self.signal != Signal::Metrics || self.waiting.is_empty() {
+                self.waiting.push_front(body);
+            }
+            self.again = Some(Instant::now() + RETRY);
+        }
+    }
+
+    /// A last try, also with a receiver that is being left alone.
+    async fn send_all(&mut self) {
+        self.again = None;
+        while self.again.is_none() && self.to.is_some() && (self.flying.is_some() || !self.waiting.is_empty()) {
+            self.send_next().await;
         }
     }
 }
@@ -429,14 +464,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_address_may_be_written_as_people_find_it() {
-        let expected = Some("http://localhost:4318".to_string());
+    fn an_address_may_be_that_of_a_server_or_of_the_place_on_it() {
+        let place = |written| address(Signal::Traces, written);
+        let usual = Some("http://localhost:4318/v1/traces".to_string());
         for written in ["http://localhost:4318", " http://localhost:4318/ ", "http://localhost:4318/v1/traces"] {
-            assert_eq!(base(written), expected, "{written}");
+            assert_eq!(place(written), usual, "{written}");
         }
-        assert_eq!(base("https://otel.example/team/v1/logs").as_deref(), Some("https://otel.example/team"));
+        let own = "https://otel.example/team/in?key=1";
+        assert_eq!(place(own).as_deref(), Some(own));
         for not in ["", "localhost:4318", "ftp://x", "file:///etc/passwd", "http://"] {
-            assert_eq!(base(not), None, "{not}");
+            assert_eq!(place(not), None, "{not}");
         }
     }
 

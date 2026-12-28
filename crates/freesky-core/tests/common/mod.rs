@@ -17,7 +17,7 @@ use freesky_api::{
     config::{Account, ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
     model::*,
     platform::*,
-    telemetry::{Measure, NoTelemetry, Overruled, Telemetry},
+    telemetry::{Measure, NoTelemetry, Overruled, Signal, Telemetry},
 };
 use freesky_core::{Core, CoreHandle, ModelFactory, Parts, Services, SignedIn};
 use futures_util::StreamExt;
@@ -745,7 +745,7 @@ impl Telemetry for Notebook {
     fn overruled(&self) -> Overruled {
         self.overruled.lock().unwrap().clone()
     }
-    async fn test(&self, endpoint: &str) -> Result<(), String> {
+    async fn test(&self, _: Signal, endpoint: &str) -> Result<(), String> {
         if endpoint == "http://here" { Ok(()) } else { Err("Nobody is there.".into()) }
     }
     async fn close(&self) {

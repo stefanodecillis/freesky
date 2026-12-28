@@ -4,9 +4,10 @@
 //! name of an application, a window, a server or a person. That is the protection, so keep it that way: a
 //! text field in a [`Measure`] would be one mistake away from somebody else's computer.
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use async_trait::async_trait;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 use crate::{
     action::{Action, Risk},
@@ -27,6 +28,21 @@ macro_rules! named {
 
             pub fn name(self) -> &'static str {
                 match self { $(Self::$entry => $name,)* }
+            }
+        }
+
+        /// For the windows, see [`Diagnostics`].
+        impl Serialize for $list {
+            fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+                to.serialize_str(self.name())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $list {
+            fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+                let name = String::deserialize(from)?;
+                let known = Self::ALL.iter().find(|known| known.name() == name);
+                known.copied().ok_or_else(|| D::Error::custom(format!("{name:?} is not on the list")))
             }
         }
     };
@@ -361,13 +377,114 @@ impl Measure {
     }
 }
 
+named! {
+    /// What OpenTelemetry tells apart. Each can go to a receiver of its own.
+    Signal {
+        /// Each task, with what it consists of.
+        Traces = "traces",
+        /// Numbers, once a minute.
+        Metrics = "metrics",
+        /// Single events, such as something that went wrong.
+        Logs = "logs",
+    }
+}
+
+named! {
+    /// FreeSky, or a part of the system that works for it.
+    Who {
+        FreeSky = "freesky",
+        /// Draws the screen, and on Wayland takes FreeSky's clicks and keys.
+        WindowServer = "window_server",
+        AudioServer = "audio_server",
+        /// Records the screen.
+        ScreenCapture = "screen_capture",
+        /// Says what controls there are.
+        Accessibility = "accessibility",
+    }
+}
+
+named! {
+    /// What takes its time.
+    Timed {
+        Task = "task",
+        Look = "look",
+        Model = "model",
+        Action = "action",
+        MicrophoneStart = "microphone_start",
+        Transcription = "transcription",
+    }
+}
+
+named! {
+    IncidentKind {
+        /// FreeSky took processor time for nothing.
+        BusyWhileIdle = "busy_while_idle",
+        HeldWhileIdle = "held_while_idle",
+        Fault = "fault",
+    }
+}
+
+/// Shares are of one processor, so 1.0 is all of one, and more is possible.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ProcessUse {
+    pub who: Who,
+    pub now: Option<f32>,
+    /// In the last hour.
+    pub average: Option<f32>,
+    /// The minute with the most.
+    pub peak: Option<f32>,
+    /// Bytes.
+    pub memory: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Minute {
+    pub freesky: Option<f32>,
+    pub window_server: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Timing {
+    pub what: Timed,
+    pub count: u32,
+    pub failed: u32,
+    pub average_ms: u32,
+    pub longest_ms: u32,
+}
+
+/// Something that went wrong, once or more often.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Incident {
+    pub kind: IncidentKind,
+    pub held: Option<Held>,
+    pub part: Option<Part>,
+    pub fault: Option<Fault>,
+    /// What FreeSky had last done on the desktop.
+    pub last_action: Option<ActionKind>,
+    pub count: u32,
+    /// The last time.
+    pub minutes_ago: u32,
+}
+
+/// For the user, on a page of the settings. Since FreeSky was started, and an hour at most.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Diagnostics {
+    /// FreeSky first.
+    pub processes: Vec<ProcessUse>,
+    /// The oldest first.
+    pub minutes: Vec<Minute>,
+    pub timings: Vec<Timing>,
+    /// The latest first.
+    pub incidents: Vec<Incident>,
+}
+
 /// Something about this that is not as the settings say.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Overruled {
     /// The environment decides how much goes to FreeSky's makers.
     pub usage: Option<config::UsageLevel>,
-    /// The environment says where the user's own measurements go.
-    pub endpoint: Option<String>,
+    /// The environment says where these of the user's own measurements go. Empty for nowhere.
+    pub receivers: BTreeMap<Signal, String>,
 }
 
 /// Takes the measurements and passes them on as the settings say.
@@ -381,9 +498,13 @@ pub trait Telemetry: Send + Sync {
     fn overruled(&self) -> Overruled {
         Overruled::default()
     }
-    /// Whether somebody takes measurements at this address. The error is for the user.
-    async fn test(&self, _endpoint: &str) -> Result<(), String> {
+    /// Whether somebody takes these measurements at this address. The error is for the user.
+    async fn test(&self, _signal: Signal, _endpoint: &str) -> Result<(), String> {
         Err("This build of FreeSky cannot export measurements.".into())
+    }
+    /// What there is to show now. Whoever asks is taken to be looking, and to ask again soon.
+    async fn diagnostics(&self) -> Diagnostics {
+        Diagnostics::default()
     }
     /// The last chance to pass something on. Does not take longer than a moment.
     async fn close(&self) {}
@@ -457,5 +578,8 @@ mod tests {
         check(Held::ALL.iter().map(|x| x.name()));
         check(Service::ALL.iter().map(|x| x.name()));
         check(Family::ALL.iter().map(|x| x.name()));
+        check(Who::ALL.iter().map(|x| x.name()));
+        check(Timed::ALL.iter().map(|x| x.name()));
+        check(IncidentKind::ALL.iter().map(|x| x.name()));
     }
 }

@@ -4,6 +4,7 @@ use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{Decision, Safety, UsageLevel},
     protocol::{MemoryEntry, Picture},
+    telemetry::{Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Timing, Who},
 };
 
 #[test]
@@ -71,14 +72,49 @@ fn json_shapes_the_swift_shell_relies_on() {
     assert_eq!(json(&Event::Memory { entries, refused: None }), memory);
     let save: Command = serde_json::from_str(r#"{"type":"save_memory","id":null,"text":"x"}"#).unwrap();
     assert_eq!(save, Command::SaveMemory { id: None, text: "x".into() });
-    let telemetry = r#""telemetry":{"usage":"minimal","keep":true,"endpoint":""}"#;
+    let telemetry = r#""telemetry":{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""}}"#;
     assert!(json(&Config::default()).contains(telemetry));
-    let overruled = Event::TelemetryOverruled { usage: Some(UsageLevel::Off), endpoint: None };
-    assert_eq!(json(&overruled), r#"{"type":"telemetry_overruled","usage":"off","endpoint":null}"#);
-    let tested = Event::TelemetryTested { endpoint: "http://localhost:4318".into(), error: None };
-    assert_eq!(json(&tested), r#"{"type":"telemetry_tested","endpoint":"http://localhost:4318","error":null}"#);
-    let test: Command = serde_json::from_str(r#"{"type":"test_telemetry","endpoint":"x"}"#).unwrap();
-    assert_eq!(test, Command::TestTelemetry { endpoint: "x".into() });
+    let overruled = Event::TelemetryOverruled {
+        usage: Some(UsageLevel::Off),
+        receivers: [(Signal::Logs, "http://x/v1/logs".to_string())].into(),
+    };
+    assert_eq!(
+        json(&overruled),
+        r#"{"type":"telemetry_overruled","usage":"off","receivers":{"logs":"http://x/v1/logs"}}"#
+    );
+    let tested = Event::TelemetryTested { signal: Signal::Traces, endpoint: "x".into(), error: None };
+    assert_eq!(json(&tested), r#"{"type":"telemetry_tested","signal":"traces","endpoint":"x","error":null}"#);
+    let watch: Command = serde_json::from_str(r#"{"type":"watch_diagnostics","on":true}"#).unwrap();
+    assert_eq!(watch, Command::WatchDiagnostics { on: true });
+    let server = ProcessUse { who: Who::WindowServer, now: Some(0.5), average: None, peak: None, memory: 7 };
+    let minute = Minute { freesky: Some(0.25), window_server: None };
+    let timing = Timing { what: Timed::Model, count: 3, failed: 1, average_ms: 900, longest_ms: 1200 };
+    let incident = Incident {
+        kind: IncidentKind::Fault,
+        held: None,
+        part: Some(Part::Speech),
+        fault: Some(Fault::RateLimited),
+        last_action: None,
+        count: 2,
+        minutes_ago: 5,
+    };
+    let report = Diagnostics {
+        processes: vec![server],
+        minutes: vec![minute],
+        timings: vec![timing],
+        incidents: vec![incident],
+    };
+    let diagnostics = concat!(
+        r#"{"type":"diagnostics","report":{"processes":[{"who":"window_server","now":0.5,"average":null,"peak":null,"#,
+        r#""memory":7}],"minutes":[{"freesky":0.25,"window_server":null}],"timings":[{"what":"model","count":3,"failed":1,"#,
+        r#""average_ms":900,"longest_ms":1200}],"incidents":[{"kind":"fault","held":null,"part":"speech","#,
+        r#""fault":"rate_limited","last_action":null,"count":2,"minutes_ago":5}]}}"#
+    );
+    assert_eq!(json(&Event::Diagnostics { report: Box::new(report.clone()) }), diagnostics);
+    let read: Event = serde_json::from_str(diagnostics).unwrap();
+    assert_eq!(read, Event::Diagnostics { report: Box::new(report) });
+    let test: Command = serde_json::from_str(r#"{"type":"test_telemetry","signal":"metrics","endpoint":"x"}"#).unwrap();
+    assert_eq!(test, Command::TestTelemetry { signal: Signal::Metrics, endpoint: "x".into() });
     let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
     assert!(click.is_input());
 }

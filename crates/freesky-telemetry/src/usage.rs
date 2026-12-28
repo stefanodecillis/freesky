@@ -12,7 +12,7 @@ use std::{
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use freesky_api::{
-    config::{Config, UsageLevel},
+    config::{Config, Receivers, UsageLevel},
     telemetry::{ActionEnd, ActionKind, Fault, Part},
 };
 use serde_json::{Map, json};
@@ -95,7 +95,7 @@ pub(crate) fn active(config: &Config) -> Event {
         ("listen_on_open", config.voice.listen_on_open),
         ("voice", config.live.is_some() || config.transcriber.is_some()),
         ("instructions", !config.general.custom_instructions.trim().is_empty()),
-        ("own_receiver", !config.telemetry.endpoint.is_empty()),
+        ("own_receiver", config.telemetry.receivers != Receivers::default()),
     ];
     let features = set.into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect();
     Event::new("app_active", Minimal).with(Full, vec![("features", Value::Words(features))])
@@ -385,14 +385,18 @@ impl Sender {
             .header("PostHog-Request-Timestamp", &now)
             .json(&json!({"created_at": now, "batch": events}));
         async move {
-            match timeout(SEND_LIMIT, request.send()).await {
-                Ok(Ok(answer)) => match answer.status().as_u16() {
-                    200..=299 => Sent::Taken { again: wanted_again(&answer.json().await.unwrap_or_default()) },
-                    400..=499 if !matches!(answer.status().as_u16(), 404 | 408 | 429) => Sent::Refused,
-                    _ => Sent::Failed,
-                },
-                _ => Sent::Failed,
-            }
+            let sent = async {
+                match request.send().await {
+                    Ok(answer) => match answer.status().as_u16() {
+                        200..=299 => Sent::Taken { again: wanted_again(&answer.json().await.unwrap_or_default()) },
+                        400..=499 if !matches!(answer.status().as_u16(), 404 | 408 | 429) => Sent::Refused,
+                        _ => Sent::Failed,
+                    },
+                    Err(_) => Sent::Failed,
+                }
+            };
+            // Of the whole answer: somebody on the way may begin one and never end it.
+            timeout(SEND_LIMIT, sent).await.unwrap_or(Sent::Failed)
         }
     }
 

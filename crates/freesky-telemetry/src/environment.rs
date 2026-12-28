@@ -1,14 +1,15 @@
 //! What the environment decides over the settings, for people who start FreeSky from a shell or manage
 //! computers for others.
 
-use freesky_api::config::UsageLevel;
+use std::collections::BTreeMap;
+
+use freesky_api::{config::UsageLevel, telemetry::Signal};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Environment {
     pub(crate) usage: Option<UsageLevel>,
-    /// No export of the user's own measurements to a receiver, whatever the settings say.
-    pub(crate) export_disabled: bool,
-    pub(crate) endpoint: Option<String>,
+    /// Where these signals go, whatever the settings say. Empty for nowhere.
+    pub(crate) receivers: BTreeMap<Signal, String>,
     /// For a receiver that wants to know who sends. Settings are not kept in a safe place, so they have none.
     pub(crate) headers: Vec<(String, String)>,
     /// What the user wants to tell their computers apart by. Goes only to their own receiver.
@@ -34,10 +35,23 @@ impl Environment {
             // Tests are not people who use FreeSky.
             is_on("CI").then_some(UsageLevel::Off)
         };
+        let disabled = get("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true"));
+        let receiver = |signal: &Signal| {
+            let name = signal.name().to_uppercase();
+            let none = get(&format!("OTEL_{name}_EXPORTER")).is_some_and(|value| value.eq_ignore_ascii_case("none"));
+            if disabled || none {
+                return Some((*signal, String::new()));
+            }
+            // The general one says where `/v1/traces` and the others begin.
+            let general = || {
+                let base = get("OTEL_EXPORTER_OTLP_ENDPOINT")?;
+                Some(format!("{}/v1/{}", base.trim_end_matches('/'), signal.name()))
+            };
+            Some((*signal, get(&format!("OTEL_EXPORTER_OTLP_{name}_ENDPOINT")).or_else(general)?))
+        };
         Self {
             usage,
-            export_disabled: get("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true")),
-            endpoint: get("OTEL_EXPORTER_OTLP_ENDPOINT"),
+            receivers: Signal::ALL.iter().filter_map(receiver).collect(),
             headers: pairs(get("OTEL_EXPORTER_OTLP_HEADERS")),
             attributes: pairs(get("OTEL_RESOURCE_ATTRIBUTES")),
             usage_host: get("FREESKY_USAGE_HOST"),
@@ -100,12 +114,16 @@ mod tests {
             ("OTEL_EXPORTER_OTLP_ENDPOINT", " https://otel.example:4318 "),
             ("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Basic%20YTpi, x-team = 7,,broken"),
             ("OTEL_RESOURCE_ATTRIBUTES", "host.name=desk,note=100%"),
-            ("OTEL_SDK_DISABLED", "TRUE"),
+            ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://logs.example/in"),
+            ("OTEL_METRICS_EXPORTER", "none"),
         ]);
-        assert_eq!(environment.endpoint.as_deref(), Some("https://otel.example:4318"));
+        let receivers: Vec<_> = environment.receivers.values().map(String::as_str).collect();
+        assert_eq!(receivers, ["https://otel.example:4318/v1/traces", "", "http://logs.example/in"]);
         let pair = |key: &str, value: &str| (key.to_string(), value.to_string());
         assert_eq!(environment.headers, [pair("Authorization", "Basic YTpi"), pair("x-team", "7")]);
         assert_eq!(environment.attributes, [pair("host.name", "desk"), pair("note", "100%")]);
-        assert!(environment.export_disabled);
+        let disabled = with(&[("OTEL_SDK_DISABLED", "TRUE"), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://x")]).receivers;
+        assert!(disabled.len() == 3 && disabled.values().all(String::is_empty));
+        assert!(with(&[]).receivers.is_empty(), "Then the settings say it");
     }
 }

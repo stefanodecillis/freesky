@@ -20,8 +20,8 @@ use freesky_api::{
 use futures_util::StreamExt;
 use tokio::{
     sync::{broadcast, mpsc, oneshot},
-    task::spawn_blocking,
-    time::{Instant, sleep_until, timeout},
+    task::{JoinHandle, spawn_blocking},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -55,6 +55,7 @@ const WHILE_WORKING: &str = "This cannot be changed while the agent is working."
 const STOP_FIRST: &str = "Press Stop, then change it.";
 /// If no setting says how long: the user has done what the agent asked for.
 const AFTER_CLICK: Duration = Duration::from_secs(3);
+const DIAGNOSTICS_EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) enum Msg {
     Command(Command),
@@ -140,6 +141,8 @@ struct Session {
     drawn_until: Option<Instant>,
     /// An attempt to connect a provider.
     connecting: Option<CancellationToken>,
+    /// Tells the windows what is measured, while the user is looking at it.
+    diagnostics: Option<JoinHandle<()>>,
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Msg>) {
@@ -166,6 +169,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         closed_at: None,
         drawn_until: None,
         connecting: None,
+        diagnostics: None,
     };
     session.announce();
     loop {
@@ -186,6 +190,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         }
     }
     session.shared.gate.stop();
+    session.watch_diagnostics(false);
     session.go_idle();
     watcher.abort();
     session.shared.forget_apps().await;
@@ -239,9 +244,9 @@ impl Session {
         shared.events.emit(Event::State { state: self.state });
         shared.events.emit(Event::Capabilities { capabilities: shared.platform.capabilities() });
         shared.events.emit(Event::ConfigChanged { config: Box::new((*shared.config()).clone()) });
-        let Overruled { usage, endpoint } = shared.events.0.telemetry.overruled();
-        if usage.is_some() || endpoint.is_some() {
-            shared.events.emit(Event::TelemetryOverruled { usage, endpoint });
+        let Overruled { usage, receivers } = shared.events.0.telemetry.overruled();
+        if usage.is_some() || !receivers.is_empty() {
+            shared.events.emit(Event::TelemetryOverruled { usage, receivers });
         }
         shared.announce_memory(None);
         for trouble in shared.trouble.lock().unwrap().drain(..) {
@@ -362,11 +367,12 @@ impl Session {
             Command::SaveMemory { id, text } => self.change_memory(|store| store.save_memory(id, &text, false)),
             Command::RemoveMemory { id } => self.change_memory(|store| store.remove_memory(id)),
             Command::ResetMemory => self.change_memory(Store::clear_memory),
-            Command::TestTelemetry { endpoint } => {
+            Command::WatchDiagnostics { on } => self.watch_diagnostics(on),
+            Command::TestTelemetry { signal, endpoint } => {
                 let events = self.shared.events.clone();
                 tokio::spawn(async move {
-                    let error = events.0.telemetry.test(&endpoint).await.err();
-                    events.emit(Event::TelemetryTested { endpoint, error });
+                    let error = events.0.telemetry.test(signal, &endpoint).await.err();
+                    events.emit(Event::TelemetryTested { signal, endpoint, error });
                 });
             }
         }
@@ -437,6 +443,22 @@ impl Session {
         }
     }
 
+    fn watch_diagnostics(&mut self, on: bool) {
+        if let Some(before) = self.diagnostics.take() {
+            before.abort();
+        }
+        self.diagnostics = on.then(|| {
+            let events = self.shared.events.clone();
+            tokio::spawn(async move {
+                loop {
+                    let report = Box::new(events.0.telemetry.diagnostics().await);
+                    events.emit(Event::Diagnostics { report });
+                    sleep(DIAGNOSTICS_EVERY).await;
+                }
+            })
+        });
+    }
+
     /// Counts a task from the first word to the end, whatever pauses and corrections there are between.
     fn measure_start(&mut self, start: &Start, answers: bool) {
         let events = &self.shared.events;
@@ -444,7 +466,7 @@ impl Session {
             return events.measure(Measure::TaskSteered);
         }
         let by = match start {
-            Start::Instruct(_) | Start::Heard(..) if answers => Trigger::Answer,
+            Start::Instruct(_) | Start::Heard(..) | Start::Relayed(_) if answers => Trigger::Answer,
             Start::Instruct(_) => Trigger::Typed,
             Start::Heard(..) => Trigger::Spoken,
             Start::Relayed(_) => Trigger::Relayed,
@@ -879,7 +901,12 @@ impl Session {
         }
         let old = self.shared.config();
         let refused = match self.state {
-            SessionState::Executing => guarded(&old) != guarded(&config),
+            SessionState::Executing => {
+                // Nobody has to wait for the end of a task to say that less is to be sent.
+                let mut asked = config.clone();
+                asked.telemetry.usage = asked.telemetry.usage.max(old.telemetry.usage);
+                guarded(&old) != guarded(&asked)
+            }
             SessionState::AwaitingConfirmation => old.lab != config.lab,
             _ => false,
         };

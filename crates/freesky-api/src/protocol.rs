@@ -1,7 +1,7 @@
 //! Messages between a UI shell and the core. The GTK shell uses the Rust types,
 //! the Swift shell the same messages as JSON.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,7 @@ use crate::{
     geometry::{Point, Rect},
     model::{ModelInfo, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
+    telemetry::{Diagnostics, Signal},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -94,9 +95,14 @@ pub enum Command {
     },
     /// Removes all of it.
     ResetMemory,
-    /// Whether a receiver for OpenTelemetry takes measurements at this address.
+    /// Whether a receiver for OpenTelemetry takes these measurements at this address.
     TestTelemetry {
+        signal: Signal,
         endpoint: String,
+    },
+    /// The user is looking at the page with the measurements, or no longer.
+    WatchDiagnostics {
+        on: bool,
     },
 }
 
@@ -359,12 +365,17 @@ pub enum Event {
     TelemetryOverruled {
         /// How much goes to FreeSky's makers.
         usage: Option<UsageLevel>,
-        /// Where the user's own measurements go.
-        endpoint: Option<String>,
+        /// Where the user's own measurements go, for those it says something about. Empty for nowhere.
+        receivers: BTreeMap<Signal, String>,
     },
     TelemetryTested {
+        signal: Signal,
         endpoint: String,
         error: Option<String>,
+    },
+    /// Every two seconds while the user is looking.
+    Diagnostics {
+        report: Box<Diagnostics>,
     },
     /// `hint` says what the user can do about it.
     Problem {

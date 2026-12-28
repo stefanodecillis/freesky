@@ -115,6 +115,11 @@ impl CoreHandle {
         }
     }
 
+    /// For an application that ends without waiting for the core: what was measured is passed on.
+    pub async fn close_telemetry(&self) {
+        self.shared.events.0.telemetry.close().await;
+    }
+
     /// Takes the desktop away from the agent. Once this returns, no further input call
     /// starts; whatever is still held down is released right after.
     ///

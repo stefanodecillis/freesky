@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{action::Risk, model::CoordinateSpace};
+use crate::{action::Risk, model::CoordinateSpace, telemetry::Signal};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -277,13 +277,40 @@ pub struct Telemetry {
     pub usage: UsageLevel,
     /// For the user: the last few days in a file on this computer.
     pub keep: bool,
-    /// For the user: a receiver for OpenTelemetry, up to where `/v1/traces` begins. Empty for none.
-    pub endpoint: String,
+    /// For the user: where OpenTelemetry goes.
+    pub receivers: Receivers,
 }
 
 impl Default for Telemetry {
     fn default() -> Self {
-        Self { usage: UsageLevel::default(), keep: true, endpoint: String::new() }
+        Self { usage: UsageLevel::default(), keep: true, receivers: Receivers::default() }
+    }
+}
+
+/// An address for each signal, as people write it. Empty for none.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Receivers {
+    pub traces: String,
+    pub metrics: String,
+    pub logs: String,
+}
+
+impl Receivers {
+    pub fn of(&self, signal: Signal) -> &str {
+        match signal {
+            Signal::Traces => &self.traces,
+            Signal::Metrics => &self.metrics,
+            Signal::Logs => &self.logs,
+        }
+    }
+
+    pub fn set(&mut self, signal: Signal, address: String) {
+        *match signal {
+            Signal::Traces => &mut self.traces,
+            Signal::Metrics => &mut self.metrics,
+            Signal::Logs => &mut self.logs,
+        } = address;
     }
 }
 

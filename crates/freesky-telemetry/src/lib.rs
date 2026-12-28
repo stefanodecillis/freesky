@@ -4,6 +4,7 @@
 //! receiver of theirs and to a file on their computer. [`usage`] is for FreeSky's makers, as little or as much
 //! as the user allows. Both get [`freesky_api::telemetry::Measure`]s, which have no room for text.
 
+mod diagnostics;
 mod environment;
 mod export;
 mod monitor;
@@ -23,16 +24,17 @@ use async_trait::async_trait;
 use freesky_api::{
     config::{Config, UsageLevel},
     platform::Platform,
-    telemetry::{Fault, Measure, Overruled, Part, Telemetry},
+    telemetry::{Diagnostics, Fault, Measure, Overruled, Part, Signal, Telemetry, Timed},
 };
 use tokio::{
     sync::{mpsc, oneshot},
     task::spawn_blocking,
-    time::{Instant, sleep, timeout},
+    time::{Instant, sleep_until, timeout},
 };
 
+use diagnostics::History;
 pub use environment::Environment;
-use export::{Counted, Signal, Writer};
+use export::{Counted, Writer};
 use monitor::{Monitor, Phase, Spent};
 use system::{System, ThisComputer};
 use tally::{Moment, Tally, Task};
@@ -49,6 +51,9 @@ const RELATED_SPACING: Duration = Duration::from_secs(5);
 /// The same fault or alarm is not reported more often than this, but counted.
 const REPEATED_AFTER: Duration = HOUR;
 const HELD_LIMIT: Duration = Duration::from_secs(2);
+/// The page asks every two seconds. Whoever has not asked for this long is no longer looking.
+const LOOKING: Duration = Duration::from_secs(10);
+const CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 pub struct Options {
     /// Where the settings are. The file with measurements and the random number lie there, too.
@@ -63,6 +68,7 @@ pub struct Options {
 enum Msg {
     Configure(Box<Config>),
     Measure(Measure, Moment),
+    Diagnose(oneshot::Sender<Diagnostics>),
     Close(oneshot::Sender<()>),
 }
 
@@ -92,7 +98,7 @@ impl Recorder {
         tokio::spawn(usage::Sender::new(client.clone(), host, copy, options.dir.clone()).run(for_usage));
         let (export, for_export) = mpsc::unbounded_channel();
         let headers = options.environment.headers.clone();
-        tokio::spawn(export::Exporter::new(client.clone(), headers, options.dir.clone()).run(for_export));
+        tokio::spawn(export::Exporter::new(&client, &headers, options.dir.clone()).run(for_export));
         tokio::spawn(Worker::new(options, Box::new(ThisComputer), usage, export).run(messages));
         Arc::new(Self { inbox, environment, client })
     }
@@ -109,18 +115,23 @@ impl Telemetry for Recorder {
     }
 
     fn overruled(&self) -> Overruled {
-        let Environment { usage, export_disabled, endpoint, .. } = &self.environment;
-        Overruled { usage: *usage, endpoint: if *export_disabled { Some(String::new()) } else { endpoint.clone() } }
+        Overruled { usage: self.environment.usage, receivers: self.environment.receivers.clone() }
     }
 
-    async fn test(&self, endpoint: &str) -> Result<(), String> {
-        export::test(&self.client, endpoint, &self.environment.headers).await
+    async fn test(&self, signal: Signal, endpoint: &str) -> Result<(), String> {
+        export::test(&self.client, signal, endpoint, &self.environment.headers).await
     }
 
     async fn close(&self) {
         let (done, closed) = oneshot::channel();
         let _ = self.inbox.send(Msg::Close(done));
-        let _ = closed.await;
+        let _ = timeout(CLOSE_LIMIT, closed).await;
+    }
+
+    async fn diagnostics(&self) -> Diagnostics {
+        let (report, reported) = oneshot::channel();
+        let _ = self.inbox.send(Msg::Diagnose(report));
+        reported.await.unwrap_or_default()
     }
 }
 
@@ -136,6 +147,11 @@ struct Worker {
     exports: bool,
     tally: Tally,
     monitor: Monitor,
+    history: History,
+    /// When the user last looked at the page with the measurements.
+    looked_at: Option<Instant>,
+    /// When FreeSky looks at itself again.
+    next_look: Instant,
     counted: Counted,
     /// Since the last summary.
     health: Health,
@@ -167,6 +183,9 @@ impl Worker {
             exports: false,
             tally: Tally::default(),
             monitor: Monitor::default(),
+            history: History::default(),
+            looked_at: None,
+            next_look: Instant::now() + MINUTE,
             counted: Counted::default(),
             health: Health::default(),
             spent_before: BTreeMap::new(),
@@ -180,26 +199,40 @@ impl Worker {
 
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Msg>) {
         loop {
-            let pause = if self.watches() { MINUTE } else { HOUR };
             tokio::select! {
                 biased;
                 msg = inbox.recv() => match msg {
                     Some(Msg::Configure(config)) => self.configure(config).await,
                     Some(Msg::Measure(measure, now)) => self.measure(measure, now).await,
+                    Some(Msg::Diagnose(report)) => {
+                        self.looked_at = Some(Instant::now());
+                        self.look_within(MINUTE);
+                        self.read(true).await;
+                        let _ = report.send(self.history.report());
+                    }
                     Some(Msg::Close(done)) => {
                         self.close().await;
                         let _ = done.send(());
                     }
                     None => return,
                 },
-                () = sleep(pause) => self.look().await,
+                // A time and not a pause, or it would never come while something is measured all the time.
+                () = sleep_until(self.next_look) => {
+                    self.next_look = Instant::now() + if self.watches() { MINUTE } else { HOUR };
+                    self.look().await;
+                }
             }
         }
     }
 
+    fn look_within(&mut self, time: Duration) {
+        self.next_look = self.next_look.min(Instant::now() + time);
+    }
+
     /// Whether anybody wants to know what FreeSky costs the computer.
     fn watches(&self) -> bool {
-        self.exports || self.level == UsageLevel::Full
+        let is_looking = self.looked_at.is_some_and(|at| at.elapsed() < LOOKING);
+        self.exports || self.level == UsageLevel::Full || is_looking
     }
 
     async fn configure(&mut self, config: Box<Config>) {
@@ -207,10 +240,15 @@ impl Worker {
         let may_say = environment.usage.or(self.options.version.as_ref().map(|_| config.telemetry.usage));
         // Before the end of the first setup the user has not seen what they can choose.
         let level = may_say.filter(|_| config.general.onboarded).unwrap_or(UsageLevel::Off);
-        let endpoint = environment.endpoint.clone().unwrap_or_else(|| config.telemetry.endpoint.clone());
-        let endpoint = Some(endpoint).filter(|endpoint| !environment.export_disabled && !endpoint.trim().is_empty());
+        let receiver = |signal: &Signal| {
+            let settings = config.telemetry.receivers.of(*signal);
+            let address = environment.receivers.get(signal).map_or(settings, String::as_str);
+            Some((*signal, export::address(*signal, address)?))
+        };
+        let receivers: BTreeMap<_, _> = Signal::ALL.iter().filter_map(receiver).collect();
         let keep = config.telemetry.keep;
-        self.exports = keep || endpoint.is_some();
+        self.read(true).await;
+        self.exports = keep || !receivers.is_empty();
         if level != self.level {
             // What was measured below a level is not told once it is raised.
             (self.health, self.summary_at) = (Health::default(), Instant::now());
@@ -219,10 +257,13 @@ impl Worker {
         }
         self.level = level;
         let _ = self.usage.send(usage::Msg::Level(level));
-        let _ = self.export.send(export::Msg::Where { keep, endpoint });
+        let _ = self.export.send(export::Msg::Where { keep, receivers });
         self.config = Some(config);
         self.say_active();
-        self.read(true).await;
+        if self.watches() {
+            self.look_within(MINUTE);
+            self.read(true).await;
+        }
     }
 
     fn tell(&self, event: usage::Event) {
@@ -251,9 +292,12 @@ impl Worker {
     /// `all`: also what is only worth asking for if something changes or a while has passed.
     async fn read(&mut self, all: bool) {
         let now = Instant::now();
-        let Some(mut system) = self.system.take_if(|_| all && (self.exports || self.level == UsageLevel::Full)) else {
+        if !self.watches() {
+            self.monitor.lose_track();
+            self.history.lose_track();
             return self.monitor.read(now, None, None);
-        };
+        }
+        let Some(mut system) = self.system.take_if(|_| all) else { return self.monitor.read(now, None, None) };
         let wants_related = self.monitor.wants_related(now, RELATED_SPACING);
         let asked = spawn_blocking(move || {
             let own = system.own();
@@ -262,7 +306,9 @@ impl Worker {
         });
         if let Ok((system, own, related)) = asked.await {
             self.system = Some(system);
-            self.monitor.read(Instant::now(), own, related);
+            let now = Instant::now();
+            self.history.read(now, own, related.as_deref());
+            self.monitor.read(now, own, related);
         }
     }
 
@@ -280,6 +326,7 @@ impl Worker {
             }
             Measure::Heard { speech, took, characters } => {
                 let nothing = characters == 0;
+                self.history.took(Timed::Transcription, took, false);
                 self.health.heard += 1;
                 self.health.heard_nothing += u32::from(nothing);
                 self.counted.heard[usize::from(nothing)] += 1;
@@ -292,6 +339,7 @@ impl Worker {
             }
             Measure::MicrophoneStarted { took } => {
                 self.health.microphone_starts.add(took);
+                self.history.took(Timed::MicrophoneStart, took, false);
                 let says = vec![("freesky.took_ms", Value::Count(took.as_millis() as u64))];
                 self.keep(Signal::Logs, |writer| writer.note(now, "microphone_started", says));
             }
@@ -305,12 +353,14 @@ impl Worker {
 
     fn finished(&mut self, task: &Task) {
         self.counted.add(task);
+        self.history.finished(task);
         self.tell(usage::task(task));
         self.keep(Signal::Traces, |writer| writer.task(task));
     }
 
     fn fault(&mut self, part: Part, fault: Fault, now: Moment) {
         *self.counted.faults.entry((part, fault)).or_default() += 1;
+        self.history.fault(part, fault);
         self.keep(Signal::Logs, |writer| writer.fault(now, part, fault));
         if self.level != UsageLevel::Full {
             return;
@@ -333,6 +383,7 @@ impl Worker {
             return;
         }
         self.read(true).await;
+        self.history.end_minute();
         self.judge().await;
         self.keep_metrics();
         if self.level == UsageLevel::Full && self.summary_at.elapsed() >= SUMMARY_EVERY {
@@ -357,6 +408,7 @@ impl Worker {
                 continue;
             }
             self.alarms.insert(alarm.about, Instant::now());
+            self.history.alarm(alarm.about, alarm.last_input.map(|(kind, _)| kind));
             self.keep(Signal::Logs, |writer| writer.alarm(Moment::now(), &alarm));
             self.tell(usage::alarm(&alarm));
         }

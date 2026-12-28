@@ -9,7 +9,7 @@ use freesky_api::{
     Command, Config, Event, SessionState,
     config::UsageLevel,
     model::ModelError,
-    telemetry::{ActionEnd, ActionKind, Fault, Measure, Overruled, Part, TaskEnd, Trigger},
+    telemetry::{ActionEnd, ActionKind, Fault, Measure, Overruled, Part, Signal, TaskEnd, Trigger},
 };
 use serde_json::json;
 use tokio::time::sleep;
@@ -138,33 +138,59 @@ async fn whoever_lost_their_settings_has_agreed_to_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_change_applies_at_once_but_not_by_the_agents_hand() {
+async fn less_applies_at_once_and_more_only_by_the_users_own_hand() {
     let (mut rig, notebook) = start(config(), [vec![Say::Hang]]);
-    let mut off = config();
-    off.telemetry.usage = UsageLevel::Off;
+    let with = |usage, endpoint: &str| {
+        let mut config = config();
+        (config.telemetry.usage, config.telemetry.receivers.logs) = (usage, endpoint.into());
+        config
+    };
     rig.begin("open the file");
     rig.eventually("a request", |r| r.requests() == 1).await;
-    rig.core.send(Command::SetConfig { config: Box::new(off.clone()) });
-    assert!(rig.problem().await.contains("while the agent is working"));
-    rig.core.send(Command::Stop);
-    rig.state(SessionState::Idle).await;
+    for more in [with(UsageLevel::Full, ""), with(UsageLevel::Off, "http://elsewhere")] {
+        rig.core.send(Command::SetConfig { config: Box::new(more) });
+        assert!(rig.problem().await.contains("while the agent is working"));
+    }
+    let off = with(UsageLevel::Off, "");
     rig.core.send(Command::SetConfig { config: Box::new(off.clone()) });
     rig.until("the change", |e| matches!(e, Event::ConfigChanged { config } if **config == off).then_some(())).await;
     let levels: Vec<_> = notebook.configs.lock().unwrap().iter().map(|config| config.telemetry.usage).collect();
     assert_eq!(levels, [UsageLevel::Minimal, UsageLevel::Off]);
+    assert_eq!(notebook.ended(), [], "The task goes on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_measurements_are_told_only_while_somebody_looks() {
+    let (mut rig, _) = start(config(), []);
+    let count = |rig: &mut Rig| {
+        std::iter::from_fn(|| rig.events.try_recv().ok()).filter(|e| matches!(e, Event::Diagnostics { .. })).count()
+    };
+    sleep(Duration::from_secs(10)).await;
+    assert_eq!(count(&mut rig), 0);
+    rig.core.send(Command::WatchDiagnostics { on: true });
+    sleep(Duration::from_secs(9)).await;
+    assert_eq!(count(&mut rig), 5);
+    rig.core.send(Command::WatchDiagnostics { on: false });
+    sleep(Duration::from_secs(10)).await;
+    assert_eq!(count(&mut rig), 0);
+    // Closing FreeSky with the page open ends it, too.
+    rig.core.send(Command::WatchDiagnostics { on: true });
+    let Rig { core, mut events, .. } = rig;
+    drop(core);
+    while events.recv().await.is_some() {}
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_windows_hear_what_the_environment_decides_and_how_a_test_went() {
     let notebook = Arc::new(Notebook::default());
-    let overruled = Overruled { usage: Some(UsageLevel::Off), endpoint: None };
+    let overruled = Overruled { usage: Some(UsageLevel::Off), ..Overruled::default() };
     *notebook.overruled.lock().unwrap() = overruled;
     let mut rig = Rig::measured(tempfile::tempdir().unwrap(), [], notebook.clone());
-    let expected = Event::TelemetryOverruled { usage: Some(UsageLevel::Off), endpoint: None };
+    let expected = Event::TelemetryOverruled { usage: Some(UsageLevel::Off), receivers: [].into() };
     rig.until("what is decided", |e| (*e == expected).then_some(())).await;
     for (endpoint, error) in [("http://here", None), ("http://there", Some("Nobody is there.".to_string()))] {
-        rig.core.send(Command::TestTelemetry { endpoint: endpoint.into() });
-        let expected = Event::TelemetryTested { endpoint: endpoint.into(), error };
+        rig.core.send(Command::TestTelemetry { signal: Signal::Logs, endpoint: endpoint.into() });
+        let expected = Event::TelemetryTested { signal: Signal::Logs, endpoint: endpoint.into(), error };
         rig.until("the result", |e| (*e == expected).then_some(())).await;
     }
     let Rig { core, mut events, .. } = rig;

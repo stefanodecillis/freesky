@@ -222,6 +222,11 @@ impl Monitor {
         }
     }
 
+    /// Nobody was looking for a while. What was used in it belongs to nothing that is known here.
+    pub fn lose_track(&mut self) {
+        (self.last, self.last_related) = (None, None);
+    }
+
     /// After [`Self::read`].
     pub fn change(&mut self, state: Option<SessionState>, capturing: Option<(bool, bool)>) {
         let before = self.phase();

@@ -4,7 +4,12 @@
 #[path = "../../freesky-core/tests/common/mod.rs"]
 mod common;
 
-use std::{collections::BTreeSet, fs, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use common::*;
 use freesky_api::{
@@ -12,7 +17,7 @@ use freesky_api::{
     config::{ModelRef, UsageLevel},
     model::ModelError,
     platform::{Platform, WindowInfo},
-    telemetry::{ActionEnd, ActionKind, Family, Fault, Measure, Part, Service, TaskEnd, Telemetry, Trigger},
+    telemetry::{ActionEnd, ActionKind, Family, Fault, Measure, Part, Service, Signal, TaskEnd, Telemetry, Trigger},
 };
 use freesky_telemetry::{Environment, Options, Recorder};
 use serde_json::{Value, json};
@@ -48,7 +53,9 @@ fn private(level: UsageLevel, receiver: &str) -> Config {
     config.agent =
         ModelRef { provider: config.providers[0].id.clone(), model: format!("{SECRET}-gpt-7"), coordinates: None };
     config.telemetry.usage = level;
-    config.telemetry.endpoint = receiver.into();
+    for signal in Signal::ALL {
+        config.telemetry.receivers.set(*signal, receiver.into());
+    }
     config
 }
 
@@ -151,7 +158,7 @@ async fn nothing_private_leaves_at_any_level() {
         for event in &events {
             for (key, value) in event["properties"].as_object().unwrap() {
                 assert!(DOCS.contains(&format!("`{key}`")), "docs/telemetry.md does not name {key}");
-                if key == "os.version" {
+                if key == "os_version" {
                     // Of "27.2.1" only the first number, because the rest would tell people apart.
                     assert!(value.as_str().unwrap().parse::<u8>().is_ok(), "{key} says {value}");
                     continue;
@@ -221,22 +228,22 @@ async fn a_receiver_is_tested_and_what_is_wrong_is_said() {
         platform: Desktop::new() as Arc<dyn Platform>,
         environment: Environment::default(),
     });
-    assert_eq!(recorder.test(&server.uri()).await, Ok(()));
+    for signal in Signal::ALL {
+        assert_eq!(recorder.test(*signal, &server.uri()).await, Ok(()));
+    }
     let asked = server.received_requests().await.unwrap();
     let paths: Vec<_> = asked.iter().map(|request| request.url.path()).collect();
     assert_eq!(paths, ["/v1/traces", "/v1/metrics", "/v1/logs"]);
-    assert!(recorder.test("localhost").await.unwrap_err().contains("not an address"));
-    assert!(recorder.test("http://127.0.0.1:9").await.unwrap_err().contains("reached"));
-    let closed = MockServer::start().await;
-    assert!(recorder.test(&closed.uri()).await.unwrap_err().contains("404"));
+    let wrong = async |address: &str| recorder.test(Signal::Logs, address).await.unwrap_err();
+    assert!(wrong("localhost").await.contains("not an address"));
+    assert!(wrong("http://127.0.0.1:9").await.contains("reached"));
+    let only_traces = MockServer::start().await;
+    Mock::given(path_regex("traces$")).respond_with(ResponseTemplate::new(200)).mount(&only_traces).await;
+    assert_eq!(recorder.test(Signal::Traces, &only_traces.uri()).await, Ok(()));
+    assert_eq!(wrong(&only_traces.uri()).await, "There is a server, but it takes no logs here (HTTP 404).");
 }
 
-#[tokio::test]
-async fn a_receiver_that_is_away_for_a_while_misses_nothing_important() {
-    let server = MockServer::start().await;
-    let busy = Mock::given(method("POST")).respond_with(ResponseTemplate::new(503)).up_to_n_times(1);
-    busy.with_priority(1).mount(&server).await;
-    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).with_priority(2).mount(&server).await;
+fn exporting(server: &MockServer) -> Arc<Recorder> {
     let mut config = private(UsageLevel::Off, &server.uri());
     config.telemetry.keep = false;
     let recorder = Recorder::start(Options {
@@ -247,9 +254,37 @@ async fn a_receiver_that_is_away_for_a_while_misses_nothing_important() {
     });
     recorder.configure(&config);
     recorder.record(Measure::Fault { part: Part::Speech, fault: Fault::Network });
-    recorder.close().await;
+    recorder
+}
+
+async fn logs(server: &MockServer) -> Vec<Vec<u8>> {
     let asked = server.received_requests().await.unwrap();
-    let logs: Vec<_> = asked.iter().filter(|request| request.url.path() == "/v1/logs").map(|r| &r.body).collect();
+    asked.into_iter().filter(|request| request.url.path() == "/v1/logs").map(|request| request.body).collect()
+}
+
+#[tokio::test]
+async fn a_receiver_that_is_away_for_a_while_misses_nothing_important() {
+    let server = MockServer::start().await;
+    let busy = Mock::given(path_regex("logs$")).respond_with(ResponseTemplate::new(503)).up_to_n_times(1);
+    busy.with_priority(1).mount(&server).await;
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200)).with_priority(2).mount(&server).await;
+    let recorder = exporting(&server);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    recorder.close().await;
+    let logs = logs(&server).await;
     assert_eq!(logs.len(), 2, "Once in vain, and once more");
     assert_eq!(logs[0], logs[1]);
+}
+
+#[tokio::test]
+async fn a_receiver_that_never_answers_holds_nobody_up() {
+    let server = MockServer::start().await;
+    let slow = ResponseTemplate::new(200).set_delay(Duration::from_secs(30));
+    Mock::given(path_regex("metrics$")).respond_with(slow).mount(&server).await;
+    Mock::given(path_regex("logs$")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+    let recorder = exporting(&server);
+    let begun = Instant::now();
+    recorder.close().await;
+    assert!(begun.elapsed() < Duration::from_millis(1500), "Quitting must not wait: {:?}", begun.elapsed());
+    assert_eq!(logs(&server).await.len(), 1, "The other signals arrive");
 }
