@@ -151,6 +151,11 @@ async fn nothing_private_leaves_at_any_level() {
         for event in &events {
             for (key, value) in event["properties"].as_object().unwrap() {
                 assert!(DOCS.contains(&format!("`{key}`")), "docs/telemetry.md does not name {key}");
+                if key == "os.version" {
+                    // Of "27.2.1" only the first number, because the rest would tell people apart.
+                    assert!(value.as_str().unwrap().parse::<u8>().is_ok(), "{key} says {value}");
+                    continue;
+                }
                 let mut found = vec![];
                 texts(value, &mut found);
                 for text in found.into_iter().filter(|_| key != "model_version") {
