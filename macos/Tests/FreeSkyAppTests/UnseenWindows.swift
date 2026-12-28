@@ -50,10 +50,14 @@ extension XCTestCase {
         return ((view as? Control).map { [$0] } ?? []) + view.subviews.flatMap { all(Control.self, in: $0) }
     }
 
-    func field(_ example: String, in window: NSWindow) throws -> NSTextField {
-        try XCTUnwrap(all(NSTextField.self, in: window.contentView).first {
+    func anyField(_ example: String, in window: NSWindow) -> NSTextField? {
+        all(NSTextField.self, in: window.contentView).first {
             $0.placeholderString == example || $0.placeholderAttributedString?.string == example
-        })
+        }
+    }
+
+    func field(_ example: String, in window: NSWindow) throws -> NSTextField {
+        try XCTUnwrap(anyField(example, in: window))
     }
 
     func field(_ signal: Signal, in window: NSWindow) throws -> NSTextField {
@@ -68,5 +72,15 @@ extension XCTestCase {
         editor.insertText(text, replacementRange: editor.selectedRange())
         settle()
         return editor
+    }
+
+    func click(_ window: NSWindow, at place: NSPoint) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )))
+        }
+        settle()
     }
 }

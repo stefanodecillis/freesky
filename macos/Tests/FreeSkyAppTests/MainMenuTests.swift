@@ -137,35 +137,23 @@ final class MainMenuTests: XCTestCase {
         }.frame(width: 200))
         defer { window.orderOut(nil) }
         XCTAssertTrue(window.makeFirstResponder(nil))
+        let middle = NSPoint(x: 100, y: 45)
         // Else the clipboard would be in danger if this did not work.
         for action in [#selector(NSText.copy(_:)), #selector(NSText.paste(_:))] {
             guard try withKeyboard(window, { NSApp.target(forAction: action) }) == nil else { return XCTFail("\(action)") }
         }
         for key in ["c", "v"] {
-            try click(window)
+            try click(window, at: middle)
             try press(key, in: window)
             XCTAssertEqual(written.shortcut, "mod+\(key)")
         }
 
         let editor = try write("words", into: field("a field", in: window), of: window)
-        try click(window)
+        try click(window, at: middle)
         try press("a", in: window)
         XCTAssertEqual(written.shortcut, "mod+a")
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 5, length: 0))
         try press("a", in: window)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 5), "It takes one, and then no more")
-    }
-
-    /// In the middle.
-    private func click(_ window: NSWindow) throws {
-        let content = try XCTUnwrap(window.contentView).frame
-        let middle = NSPoint(x: content.midX, y: content.midY)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
-                with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-            )))
-        }
-        settle()
     }
 }

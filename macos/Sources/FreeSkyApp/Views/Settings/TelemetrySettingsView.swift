@@ -35,6 +35,8 @@ struct OwnMeasurementsSection: View {
             }
             Text(Strings.Telemetry.receivers)
             ForEach(Signal.allCases, id: \.self) { ReceiverRow(viewModel: viewModel, signal: $0) }
+            // The core says "Enter it below" about an address.
+            TokenRow(viewModel: viewModel)
         } header: {
             Text(Strings.Telemetry.ownHeading)
         } footer: {
@@ -43,6 +45,9 @@ struct OwnMeasurementsSection: View {
         .disabled(viewModel.areProtectedSettingsLocked)
     }
 }
+
+/// As wide as the longest word on a button there, so that all fields begin at the same place.
+private let besideField: CGFloat = 32
 
 /// Where one signal goes, and whether somebody takes it there.
 private struct ReceiverRow: View {
@@ -64,9 +69,11 @@ private struct ReceiverRow: View {
                     .focused($isWriting)
                     .disabled(isOverruled)
                     .onSubmit(save)
-                Button(Strings.Telemetry.test) {
+                Button {
                     save()
                     viewModel.testTelemetry(signal, endpoint: written)
+                } label: {
+                    Text(Strings.Telemetry.test).frame(minWidth: besideField)
                 }
                 .accessibilityLabel("\(Strings.Telemetry.test): \(Strings.Telemetry.name(signal))")
                 .disabled(written.isEmpty || state == .testing)
@@ -95,6 +102,77 @@ private struct ReceiverRow: View {
         let new = written
         guard !isOverruled, !viewModel.areProtectedSettingsLocked, new != saved else { return }
         viewModel.updateConfig { $0.telemetry.receivers[signal] = new }
+    }
+}
+
+/// What the receivers want to see. It is written here, and never shown again.
+private struct TokenRow: View {
+    let viewModel: AppViewModel
+    @State private var entered = ""
+    @State private var isReplacing = false
+    @FocusState private var isWriting: Bool
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                if viewModel.isTokenOverruled {
+                    EmptyView()
+                } else if isKept && !isReplacing {
+                    Button(Strings.Telemetry.replace) { isReplacing = true }
+                        .accessibilityLabel("\(Strings.Telemetry.replace): \(Strings.Telemetry.token)")
+                    Button(Strings.Telemetry.remove) { viewModel.setTelemetryToken(nil) }
+                        .accessibilityLabel("\(Strings.Telemetry.remove): \(Strings.Telemetry.token)")
+                } else {
+                    SecureField(Strings.Telemetry.token, text: $entered, prompt: Text(verbatim: prompt))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.leading)
+                        // The second button takes its room from the field, so that nothing moves.
+                        .frame(width: isKept ? 176 : 250)
+                        .focused($isWriting)
+                        .onAppear { isWriting = isReplacing }
+                        .onSubmit(save)
+                    if isKept { Button(Strings.Connect.cancel, action: giveUp) }
+                    Button(action: save) { Text(Strings.Telemetry.save).frame(minWidth: besideField) }
+                        .accessibilityLabel("\(Strings.Telemetry.save): \(Strings.Telemetry.token)")
+                        .disabled(written.isEmpty)
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Strings.Telemetry.token)
+                if viewModel.isTokenOverruled {
+                    StateLine(state: .setByEnvironment(isOff: false))
+                } else if let refusal = viewModel.tokenRefusal {
+                    StateLine(state: .failed(refusal))
+                } else {
+                    Text(isKept ? Strings.Telemetry.tokenKept : Strings.Telemetry.tokenAbout)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        // It was about what stood there before.
+        .onChange(of: entered) { viewModel.dismissTokenRefusal() }
+        .onChange(of: viewModel.tokenRevision, giveUp)
+        // Nobody has said that it counts, so it does not wait in a window nobody sees.
+        .onChange(of: viewModel.areSettingsOpen) { if !viewModel.areSettingsOpen { giveUp() } }
+        .onDisappear(perform: giveUp)
+    }
+
+    private var isKept: Bool { viewModel.config.telemetry.hasToken }
+    private var prompt: String { isKept ? Strings.Telemetry.tokenOrHeader : Strings.Telemetry.tokenExample }
+    private var written: String { entered.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save() {
+        if !written.isEmpty { viewModel.setTelemetryToken(written) }
+    }
+
+    private func giveUp() {
+        entered = ""
+        isReplacing = false
+        viewModel.dismissTokenRefusal()
     }
 }
 

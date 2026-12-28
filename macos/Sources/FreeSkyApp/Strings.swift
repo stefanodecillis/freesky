@@ -411,6 +411,14 @@ public enum Strings {
         }
         public static func example(_ signal: Signal) -> String { "http://localhost:4318/v1/\(signal.rawValue)" }
         public static let test = "Test"
+        public static let token = "Access token"
+        public static let tokenAbout = "Only if your receivers want one."
+        public static let tokenKept = "Kept in your Keychain, and sent to all three."
+        public static let tokenExample = "Token or header, like X-Team: 7"
+        public static let tokenOrHeader = "Token or header"
+        public static let save = "Save"
+        public static let replace = "Replace..."
+        public static let remove = "Remove"
         public static func state(_ state: ReceiverState) -> String {
             switch state {
             case .off: "Off"
