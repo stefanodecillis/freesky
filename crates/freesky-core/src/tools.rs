@@ -519,9 +519,11 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
              it there, where everything works.\n",
         );
         text.push_str(if parts.desktop.starts_with("macOS") {
-            "- In a browser begin with a new tab (mod+t), unless the task is about a page that is open.\n\
+            "- In a browser the tab that is open is the user's page. Before you go to any address or search, press mod+t, so that \
+             theirs stays as it is. Only if the task is about the page that is open, work in that tab.\n\
              - Lists and menus: do not leave one open. Click the list, and type the beginning of the entry you want in the same \
-             reply, then press enter.\n"
+             reply, then press enter.\n\
+             - The panels for opening and saving a file do not react from inside. Do that step on the whole screen.\n"
         } else {
             "- It works in a browser that is already open, and you begin there in a new tab. You see the page, but not the bar \
              with the address: that is written beside the screenshot. The shortcuts work as always: mod+l, then type an address \
