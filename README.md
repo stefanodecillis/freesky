@@ -70,10 +70,11 @@ when that fits; "in the background" or "on my screen" decides it for it.
   and a question about a step there shows the place.
 - What is open there stays for the next request, and is closed with the session, five minutes after you have
   closed the bar. Files are where you always have them.
-- **macOS** makes a display for it that is on no desk. An application that does not run starts there. One that
-  runs opens a new window there, and your own windows of it stay where they are. What you have in front is
-  never used there, and an application you bring forward yourself comes to you with its windows. It needs
-  functions of macOS that Apple does not document: where they are missing, the switch is disabled.
+- **macOS** does the task inside one application, in a window of yours, behind what you have in front: no
+  window comes forward, your pointer stays yours, and what you type goes where you type it. If you use that
+  very application yourself, it waits. Menus, right clicks and windows on another desktop are not for this: it
+  uses the whole screen for those. It needs functions of macOS that Apple does not document: where they are
+  missing, the switch is disabled.
 - **Linux** needs Sway for it, also on GNOME and KDE Plasma: FreeSky starts a second one without a screen.
   Applications start anew there, without sound and without your saved passwords, and the browser has a profile
   of its own. Flatpak and Snap applications open only on your desktop so far.

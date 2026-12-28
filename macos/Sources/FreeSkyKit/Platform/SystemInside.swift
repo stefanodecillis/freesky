@@ -54,6 +54,12 @@ public final class SystemInside: InsideSystem, @unchecked Sendable {
         try await launcher.find(named: name)
     }
 
+    public func isOffLimits(pid: Int32?, bundleID: String) -> Bool {
+        if let own = Bundle.main.bundleIdentifier, own.caseInsensitiveCompare(bundleID) == .orderedSame { return true }
+        guard let pid else { return false }
+        return pid == ProcessInfo.processInfo.processIdentifier || MacAgentInputSystem.isSystemPrompt(pid: pid)
+    }
+
     public var frontmostPID: Int32? { frontmost.frontmostPID }
 
     public func isRunning(_ pid: Int32) -> Bool {

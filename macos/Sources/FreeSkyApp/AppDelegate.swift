@@ -88,12 +88,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Else it shares the owner's, and then everything the owner does counts as taking over.
         let inputSystem = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
         let ownInput = inputSystem.map { AgentInputBackend(system: $0, targets: targets) }
+        let excluded = ExcludedApps()
         let inside = insideSystem.map { system in
             InsideController(
                 system: system, place: place, targets: targets,
                 letGo: { inputSystem?.letGo(of: $0) },
                 // Its picture follows the window.
-                onChange: { Task { await capture.handleDisplaysChanged() } }
+                onChange: { Task { await capture.handleDisplaysChanged() } },
+                isExcluded: { excluded.contains($0) }
             )
         }
         insideObserver = inside.map(InsideObserver.init)
@@ -136,7 +138,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             permissions: permissions,
             secrets: KeychainSecretStore(),
             appLauncher: launcher,
-            inside: inside
+            inside: inside,
+            place: place
         )
 
         let activeCore = makeCore(dispatcher: dispatcher)
@@ -249,6 +252,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         vm.onExcludedAppsChanged = { [weak capture] apps in
+            excluded.set(apps)
             Task { await capture?.updateExcludedApps(apps) }
         }
         vm.onOpenPermissionSettings = { [weak permissions] permission in
@@ -285,6 +289,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // between First Run and the floating panel so saved user settings take effect once.
         vm.onInitialConfigReceived = { [weak self, weak firstRun, weak vm, weak capture] initialConfig in
             self?.registerGlobalShortcuts(initialConfig.general)
+            excluded.set(initialConfig.privacy.excludedApps)
             Task { await capture?.updateExcludedApps(initialConfig.privacy.excludedApps) }
             if !initialConfig.general.onboarded {
                 firstRun?.show()

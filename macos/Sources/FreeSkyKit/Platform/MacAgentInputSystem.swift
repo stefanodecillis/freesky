@@ -230,13 +230,15 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
     ]
 
     /// What cannot be named might be one.
-    public func isSystemPrompt(pid: Int32) -> Bool {
+    public func isSystemPrompt(pid: Int32) -> Bool { Self.isSystemPrompt(pid: pid) }
+
+    static func isSystemPrompt(pid: Int32) -> Bool {
         var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let length = Int(proc_pidpath(pid, &path, UInt32(path.count)))
         guard length > 0 else { return true }
         let text = String(decoding: path.prefix(length).map(UInt8.init(bitPattern:)), as: UTF8.self)
         guard let name = text.split(separator: "/").last else { return true }
-        return Self.promptNames.contains(String(name)) || name.hasPrefix("pinentry")
+        return promptNames.contains(String(name)) || name.hasPrefix("pinentry")
     }
 
     // MARK: Focus

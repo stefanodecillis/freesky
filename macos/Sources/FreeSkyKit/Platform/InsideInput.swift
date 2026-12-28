@@ -20,6 +20,7 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
     static let listTime: TimeInterval = 4
     /// Far outside every window: a press there wakes a browser's page without touching anything.
     static let nowhere = (screen: Point(x: -1, y: -1), local: Point(x: -10_000, y: -10_000))
+    static let keyWindowRetry: TimeInterval = 0.05
     static let returnKeys: Set<UInt16> = [36, 76]
     /// Lists that open a menu when pressed. A menu takes the keyboard of the whole Mac while it is open.
     static let listRoles: Set<String> = ["AXPopUpButton"]
@@ -67,6 +68,8 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
     /// using the application themselves.
     private func window() -> (inside: InsideWindow, bounds: Rect)? {
         guard let inside = place.inside else { return nil }
+        // Never FreeSky itself, and never where macOS asks for a password or a permission.
+        guard !system.isOffLimits(pid: inside.pid, bundleID: inside.appID) else { return nil }
         guard let bounds = system.bounds(of: inside.windowID),
               !(system.frontmostPID == inside.pid && system.userIdle < Self.usersTime) else {
             refusalLock.withLock { refused = true }
@@ -148,6 +151,8 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
             return true
         }
         let window = system.window(of: aim.inside.pid, at: aim.screen) ?? aim.inside.windowID
+        // A sheet has come or gone since the core looked at this place: it has to look again.
+        if let judged = place.judgement(at: point), judged != window { return false }
         let local = local(aim, in: window)
         prepare(aim.inside, window: window)
         let pid = aim.inside.pid
@@ -203,7 +208,15 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
     /// in is the one that takes them.
     private func receiver() -> InsideWindow? {
         guard let (inside, _) = window() else { return nil }
-        guard system.keyWindow(of: inside.pid).map({ $0 == inside.windowID }) ?? true else {
+        // An application that is slow to answer is asked once more. Without an answer nothing is sent:
+        // nobody knows where it would arrive.
+        var key = system.keyWindow(of: inside.pid)
+        if key == nil {
+            system.wait(Self.keyWindowRetry)
+            key = system.keyWindow(of: inside.pid)
+        }
+        guard let key else { return nil }
+        guard key == inside.windowID else {
             // A window of the user's in the same application has its keyboard now.
             refusalLock.withLock { refused = true }
             return nil

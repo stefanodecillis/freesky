@@ -44,8 +44,6 @@ public final class PlaceCaptureBackend: CaptureBackend, @unchecked Sendable {
         guard let now = bounds(inside.windowID), now.w > 0, now.h > 0 else {
             throw PlatformError.sessionLost(reason: "the window of \(inside.appName) is gone")
         }
-        // The points the core sends next are counted from here.
-        place.pictured = now
         let scale = await window.scale(at: now)
         return [DisplayInfo(id: AgentPlace.displayID, name: inside.appName, bounds: now, scale: scale, primary: true)]
     }
@@ -273,7 +271,15 @@ public final class PlaceAccessibilityBackend: AccessibilityBackend, @unchecked S
     public func windowAt(_ point: Point) async -> WindowInfo? {
         guard let inside = place.inside else { return await whole.windowAt(point) }
         guard let shown = window(inside), shown.bounds?.contains(point) == true else { return nil }
+        note(point, in: inside)
         return shown
+    }
+
+    /// Which window of the application the core is answered about: a click there reaches no other.
+    private func note(_ point: Point, in inside: InsideWindow) {
+        guard let local = place.local(point), let now = system.bounds(of: inside.windowID) else { return }
+        let screen = Point(x: now.x + local.x, y: now.y + local.y)
+        place.judge(point, as: system.window(of: inside.pid, at: screen) ?? inside.windowID)
     }
 
     public func elementAt(_ point: Point) async -> Element? {
@@ -283,10 +289,28 @@ public final class PlaceAccessibilityBackend: AccessibilityBackend, @unchecked S
               local.x >= 0, local.y >= 0, local.x < now.w, local.y < now.h else {
             return nil
         }
-        return await elementInside(Point(x: now.x + local.x, y: now.y + local.y), inside.pid)
+        note(point, in: inside)
+        return await elementInside(Point(x: now.x + local.x, y: now.y + local.y), inside.pid).map { asPictured($0) }
+    }
+
+    /// Controls are where the window is now. The core has them where its picture shows them.
+    private func asPictured(_ element: Element) -> Element {
+        guard let inside = place.inside, let shown = place.pictured, let now = system.bounds(of: inside.windowID),
+              let bounds = element.bounds, shown.x != now.x || shown.y != now.y else {
+            return element
+        }
+        var moved = element
+        moved.bounds = Rect(x: bounds.x - now.x + shown.x, y: bounds.y - now.y + shown.y, w: bounds.w, h: bounds.h)
+        return moved
     }
 
     /// The application the agent works in is its target, and these two are about the target already.
-    public func focusedElement() async -> Element? { await whole.focusedElement() }
-    public func elements(limit: Int) async -> [Element] { await whole.elements(limit: limit) }
+    public func focusedElement() async -> Element? {
+        await whole.focusedElement().map { place.isInside ? asPictured($0) : $0 }
+    }
+
+    public func elements(limit: Int) async -> [Element] {
+        let all = await whole.elements(limit: limit)
+        return place.isInside ? all.map { asPictured($0) } : all
+    }
 }

@@ -23,28 +23,56 @@ public final class AgentPlace: @unchecked Sendable {
 
     private let lock = NSLock()
     private var window: InsideWindow?
-    private var shown: Rect?
+    private var shown: (window: UInt32, bounds: Rect)?
+    private var judged: (point: Point, window: UInt32)?
 
     public init() {}
 
     /// `nil` on the whole screen.
     public var inside: InsideWindow? {
         get { lock.withLock { window } }
-        set { lock.withLock { window = newValue; if newValue == nil { shown = nil } } }
+        set {
+            lock.withLock {
+                // What was shown and judged of another window says nothing about this one.
+                if newValue?.windowID != window?.windowID {
+                    shown = nil
+                    judged = nil
+                }
+                window = newValue
+            }
+        }
     }
 
     /// Where the window was when the core was last told of it. The points the core sends are counted
-    /// from there, and the window may have been moved since.
-    public var pictured: Rect? {
-        get { lock.withLock { shown } }
-        set { lock.withLock { shown = newValue } }
+    /// from there, and the window may have been moved since. `nil` until the core has been told of
+    /// the window the agent works in now.
+    public var pictured: Rect? { lock.withLock { shown?.bounds } }
+
+    /// The core is told where a window is. Nothing, if the agent works in another one by now.
+    public func show(_ bounds: Rect, of window: UInt32) {
+        lock.withLock {
+            guard self.window?.windowID == window else { return }
+            shown = (window, bounds)
+        }
     }
 
     public var isInside: Bool { lock.withLock { window != nil } }
 
-    /// A point of the last picture, counted from the corner of the window. `nil` on the whole screen.
+    /// A point of the last picture, counted from the corner of the window. `nil` on the whole screen,
+    /// and while the core has no picture of the window the agent works in now.
     public func local(_ point: Point) -> Point? {
-        lock.withLock { shown.map { Point(x: point.x - $0.x, y: point.y - $0.y) } }
+        lock.withLock { shown.map { Point(x: point.x - $0.bounds.x, y: point.y - $0.bounds.y) } }
+    }
+
+    /// The core has asked what is at a point, and was answered about this window of the application:
+    /// the one the agent works in, or a sheet of it.
+    public func judge(_ point: Point, as window: UInt32) {
+        lock.withLock { judged = (point, window) }
+    }
+
+    /// The window the core was answered about at this point, `nil` if it has not asked there.
+    public func judgement(at point: Point) -> UInt32? {
+        lock.withLock { judged.flatMap { $0.point == point ? $0.window : nil } }
     }
 }
 
@@ -89,6 +117,9 @@ public enum InsideMouse: Equatable, Sendable {
 /// `InsideController` and `InsideInputBackend`, and are tested with a stand-in for this.
 public protocol InsideSystem: Sendable {
     func find(_ name: String) async throws -> FoundApp
+    /// FreeSky itself, or a process in whose windows macOS asks for a password or a permission. The
+    /// agent works in neither, on the whole screen or here.
+    func isOffLimits(pid: Int32?, bundleID: String) -> Bool
     var frontmostPID: Int32? { get }
     func isRunning(_ pid: Int32) -> Bool
     /// Without bringing it forward, as far as the application lets that be.
@@ -134,6 +165,23 @@ public protocol InsideSystem: Sendable {
     func pause(_ seconds: TimeInterval) async
     /// On the thread that asks, for the few milliseconds between two events.
     func wait(_ seconds: TimeInterval)
+}
+
+/// The applications the user has excluded from FreeSky, as the settings have them now. Until the
+/// settings are known, every application counts as excluded.
+public final class ExcludedApps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: Set<String>?
+
+    public init() {}
+
+    public func set(_ apps: [String]) {
+        lock.withLock { ids = Set(apps.map { $0.lowercased() }) }
+    }
+
+    public func contains(_ bundleID: String) -> Bool {
+        lock.withLock { ids.map { $0.contains(bundleID.lowercased()) } ?? true }
+    }
 }
 
 /// What the host asks for.
@@ -195,6 +243,7 @@ public actor InsideController: InsideControlling {
     private let targets: AgentTargetStore
     private let letGo: @Sendable (AgentTarget) -> Void
     private let onChange: @Sendable () -> Void
+    private let isExcluded: @Sendable (String) -> Bool
     private let keeper = FrontKeeper()
     private let watches: Bool
     private var watch: Task<Void, Never>?
@@ -206,13 +255,15 @@ public actor InsideController: InsideControlling {
 
     /// `letGo` ends what the agent's keyboard began in an application on the whole screen. `onChange`
     /// is told when the window the agent works in is another one, or has moved: its picture has to
-    /// follow. Without `watches` nobody looks between two requests.
+    /// follow. `isExcluded` says whether the user has excluded an application, by its identifier.
+    /// Without `watches` nobody looks between two requests.
     public init(
         system: any InsideSystem,
         place: AgentPlace,
         targets: AgentTargetStore,
         letGo: @escaping @Sendable (AgentTarget) -> Void = { _ in },
         onChange: @escaping @Sendable () -> Void = {},
+        isExcluded: @escaping @Sendable (String) -> Bool = { _ in false },
         watches: Bool = true
     ) {
         self.system = system
@@ -220,6 +271,7 @@ public actor InsideController: InsideControlling {
         self.targets = targets
         self.letGo = letGo
         self.onChange = onChange
+        self.isExcluded = isExcluded
         self.watches = watches
     }
 
@@ -227,6 +279,13 @@ public actor InsideController: InsideControlling {
         visit += 1
         let asked = visit
         let app = try await system.find(name)
+        // Before anything is started or opened.
+        guard !system.isOffLimits(pid: app.pid, bundleID: app.bundleID) else {
+            throw PlatformError.failed(message: "\(app.name) is not for FreeSky to work in. Only the user may use it.")
+        }
+        guard !isExcluded(app.bundleID) else {
+            throw PlatformError.failed(message: "The user has excluded \(app.name) from FreeSky.")
+        }
         let usersFront = system.frontmostPID
         let elsewhere = "Use it on the whole screen."
         let pid: Int32
@@ -271,8 +330,12 @@ public actor InsideController: InsideControlling {
             outside = old
             letGo(old)
         }
+        // What was started may be another process than what was found.
+        guard !system.isOffLimits(pid: pid, bundleID: app.bundleID) else {
+            throw PlatformError.failed(message: "\(app.name) is not for FreeSky to work in. Only the user may use it.")
+        }
         place.inside = InsideWindow(pid: pid, windowID: window.id, appID: app.bundleID, appName: app.name)
-        place.pictured = window.bounds
+        place.show(window.bounds, of: window.id)
         lastBounds = window.bounds
         targets.set(AgentTarget(pid: pid, windowID: window.id))
         if usersFront != pid { keeper.usersFront = usersFront }

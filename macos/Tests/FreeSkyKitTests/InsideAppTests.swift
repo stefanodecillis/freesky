@@ -20,6 +20,12 @@ final class InsideAppTests: XCTestCase {
         var launchedPID: Int32 = 50
         var activated: [Int32] = []
         var userHasJustChosen = false
+        var excluded: Set<String> = []
+        var offLimits: Set<String> = []
+        var promptPIDs: Set<Int32> = []
+        func isOffLimits(pid: Int32?, bundleID: String) -> Bool {
+            offLimits.contains(bundleID) || pid.map(promptPIDs.contains) ?? false
+        }
         var userIdle: TimeInterval = 60
 
         var all: [Int32: [AppWindow]] = [:]
@@ -148,8 +154,11 @@ final class InsideAppTests: XCTestCase {
         let hands: InsideInputBackend
 
         init() {
-            let changes = self.changes
-            controller = InsideController(system: mac, place: place, targets: targets, onChange: { changes.add() }, watches: false)
+            let (changes, mac) = (self.changes, self.mac)
+            controller = InsideController(
+                system: mac, place: place, targets: targets, onChange: { changes.add() },
+                isExcluded: { mac.excluded.contains($0) }, watches: false
+            )
             hands = InsideInputBackend(system: mac, place: place)
         }
 
@@ -281,6 +290,43 @@ final class InsideAppTests: XCTestCase {
         XCTAssertEqual(silent.mac.asksForNew, [50], "Asked once, not again and again")
         XCTAssertLessThanOrEqual(silent.mac.clock - began, 13, "The core waits 15 s")
         XCTAssertNil(silent.place.inside)
+    }
+
+    func testWhereTheAgentMustNotWorkNothingIsStartedOrOpened() async throws {
+        // FreeSky itself, a window in which macOS asks for a password, an application the user has excluded.
+        for (forbid, words) in [
+            ({ (mac: FakeMac) in mac.offLimits = ["test.Editor", "test.Browser"] }, "Only the user"),
+            ({ (mac: FakeMac) in mac.promptPIDs = [50, InsideAppTests.browser] }, "Only the user"),
+            ({ (mac: FakeMac) in mac.excluded = ["test.Editor", "test.Browser"] }, "excluded"),
+        ] {
+            for name in ["Editor", "Browser"] {
+                let rig = Rig()
+                let mac = rig.mac
+                mac.app("Editor")
+                mac.app("Browser", pid: Self.browser)
+                mac.onNewWindow = { _ in true }
+                mac.later.append((mac.clock + 0.2, { mac.all[50] = [AppWindow(id: 7, bounds: InsideAppTests.home)] }))
+                forbid(mac)
+                let said = await message { _ = try await rig.controller.workInside(name) }
+                // What is started only then turns out to be a prompt is at least never worked in.
+                if name == "Editor", !mac.promptPIDs.isEmpty {
+                    XCTAssertEqual(mac.launches, ["Editor"])
+                } else {
+                    XCTAssertTrue(mac.launches.isEmpty && mac.asksForNew.isEmpty, "\(name): \(mac.launches) \(mac.asksForNew)")
+                }
+                XCTAssertTrue(said.contains(words), "\(name): \(said)")
+                XCTAssertNil(rig.place.inside)
+            }
+        }
+
+        // And if it becomes one while the agent is inside, its hands stay off.
+        let rig = Rig()
+        try await rig.inside()
+        rig.mac.promptPIDs = [Self.browser]
+        XCTAssertFalse(rig.click(Point(x: 500, y: 300)))
+        XCTAssertFalse(rig.hands.postUnicodeText("a"))
+        XCTAssertFalse(rig.hands.postScroll(dx: 0, dy: 10))
+        XCTAssertTrue(rig.mac.sent.isEmpty, "\(rig.mac.sent)")
     }
 
     func testIfTheCoreHasGoneElsewhereMeanwhileNothingIsTaken() async throws {
@@ -484,6 +530,59 @@ final class InsideAppTests: XCTestCase {
         XCTAssertTrue(mac.sent.isEmpty)
     }
 
+    func testWithoutAnAnswerWhichWindowTakesTheKeysNoneAreSent() async throws {
+        let rig = Rig()
+        try await rig.inside()
+        rig.mac.keys[Self.browser] = nil
+        XCTAssertFalse(rig.hands.postUnicodeText("a"))
+        XCTAssertFalse(rig.hands.postKey(keyCode: 0, down: true, isModifier: false, modifiers: []))
+        XCTAssertTrue(rig.mac.sent.isEmpty, "\(rig.mac.sent)")
+        XCTAssertFalse(rig.hands.wasRefusedThere, "Not the user: it failed")
+    }
+
+    func testPointsOfAPictureOfAnotherWindowAreNotUsed() async throws {
+        let rig = Rig()
+        try await rig.inside()
+        let mac = rig.mac
+        // Its own step has opened another window, and the agent works there now.
+        mac.all[Self.browser]?.append(AppWindow(id: 2, bounds: Rect(x: 1300, y: 100, w: 800, h: 600)))
+        mac.keys[Self.browser] = 2
+        await rig.controller.follow()
+        XCTAssertEqual(rig.place.inside?.windowID, 2)
+        XCTAssertNil(rig.place.pictured)
+        // The core has seen only the old window so far.
+        XCTAssertFalse(rig.click(Point(x: 500, y: 300)))
+        XCTAssertTrue(mac.sent.isEmpty, "\(mac.sent)")
+        // A picture of the old window that arrives late changes nothing.
+        rig.place.show(Self.home, of: 1)
+        XCTAssertFalse(rig.click(Point(x: 500, y: 300)))
+        XCTAssertTrue(mac.sent.isEmpty, "\(mac.sent)")
+        rig.place.show(Rect(x: 1300, y: 100, w: 800, h: 600), of: 2)
+        XCTAssertTrue(rig.click(Point(x: 1700, y: 300)))
+        XCTAssertTrue(mac.sent.contains("down 2 screen 1700,300 local 400,200 x1"), "\(mac.sent)")
+    }
+
+    func testASheetThatCameSinceTheCoreLookedThereIsNotClicked() async throws {
+        let rig = Rig()
+        try await rig.inside()
+        let mac = rig.mac
+        let questions = PlaceAccessibilityBackend(whole: WholeScreen(), place: rig.place, system: mac) { _, _ in nil }
+        let point = Point(x: 500, y: 300)
+        _ = await questions.windowAt(point)
+        mac.sheets[5] = Rect(x: 450, y: 250, w: 300, h: 200)
+        XCTAssertFalse(rig.click(point), "It was judged as the window, and is a sheet now")
+        XCTAssertTrue(mac.sent.isEmpty, "\(mac.sent)")
+        // Looked at again, it is the sheet that was judged.
+        _ = await questions.elementAt(point)
+        XCTAssertTrue(rig.click(point))
+        XCTAssertTrue(mac.sent.contains("down 5 screen 500,300 local 50,50 x1"), "\(mac.sent)")
+        // And one that has gone meanwhile is no place to click either.
+        mac.sheets[5] = nil
+        mac.events = []
+        XCTAssertFalse(rig.click(point))
+        XCTAssertTrue(mac.sent.isEmpty, "\(mac.sent)")
+    }
+
     func testASheetOfTheApplicationIsClickedInItsOwnPlace() async throws {
         let rig = Rig()
         try await rig.inside()
@@ -599,10 +698,22 @@ final class InsideAppTests: XCTestCase {
         XCTAssertEqual(covered, ["bank", "mail"])
         XCTAssertEqual(screens.updated, 0)
 
-        // The window is moved: the next picture is of where it is now, and points are counted from there.
+        // The window is moved: the picture follows by itself. The points the core sends are still
+        // counted from where it was told the window is, until it asks and is told again.
         mac.all[Self.browser] = [AppWindow(id: 1, bounds: Rect(x: 100, y: 100, w: 800, h: 600))]
         seen = try await capture.displays()
         XCTAssertEqual(seen[0].bounds, Rect(x: 100, y: 100, w: 800, h: 600))
+        XCTAssertEqual(rig.place.pictured, Self.home)
+        XCTAssertEqual(rig.place.local(Point(x: 450, y: 230)), Point(x: 50, y: 30))
+        let host = HostDispatcher(
+            capture: ScreenCaptureManager(backend: capture),
+            input: InputController(backend: NoInput(), layout: MappedKeyboardLayout.usQWERTY),
+            accessibility: WholeScreen(), audio: NoAudio(), permissions: PermissionCoordinator(backend: NoPermissions()),
+            secrets: InMemorySecretStore(), appLauncher: Launcher(), inside: rig.controller, place: rig.place
+        )
+        let told = await host.handleRequest(.displays).json
+        XCTAssertTrue(told.contains("\"ok\""), told)
+        XCTAssertEqual(rig.place.pictured, Rect(x: 100, y: 100, w: 800, h: 600))
         XCTAssertEqual(rig.place.local(Point(x: 150, y: 130)), Point(x: 50, y: 30))
 
         // The window is closed.
