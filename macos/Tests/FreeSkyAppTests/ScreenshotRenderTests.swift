@@ -431,6 +431,12 @@ final class ScreenshotRenderTests: XCTestCase {
         vm.apply(.permission(permission: .screenCapture, status: .granted))
         vm.apply(.permission(permission: .accessibility, status: .denied))
         vm.selectedSettingsSection = section
+        // The picture of the Lab page shows what it offers on a Mac that can do it.
+        if section == .lab {
+            var capabilities = Capabilities.currentMacOS()
+            capabilities.ownDesktop = true
+            vm.apply(.capabilities(capabilities: capabilities))
+        }
         return vm
     }
 

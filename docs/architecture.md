@@ -192,6 +192,33 @@ desktop that the user does not see, does the task there, and neither is in the o
 
 On Linux it is a second Sway without a screen, see [linux.md](linux.md#a-desktop-of-its-own).
 
+On macOS it is a display that is in the window server and on no desk (`AgentDisplay`). The classes for it
+are not documented, so they are looked up by name and never linked: where they are gone FreeSky still starts,
+and the switch is disabled. The display lies diagonal to the box around the real ones, so that the user's
+pointer finds no edge to cross, and a pointer that gets there all the same is brought back.
+`AgentDesktopState` says which desktop the agent is on, and everything below the core asks it:
+
+- **The core gets that display alone**, below its menu bar, which shows the user's menu bar items
+  (`DesktopCaptureBackend`). On the user's side the display does not exist, and none of our windows goes there.
+- **Its hands reach only what is there for it** (`AgentInputBackend`): windows of applications on that display.
+  No Dock, no menu bar, never the borrowed pointer, no file drag. A key goes only if the window that takes it
+  lies there, and never into an application the user has in front. The same window decides who gets the key.
+- **Its questions stay there** (`DesktopQuestions`): never about what the user has in front, and of an
+  application with windows on both desktops only about one on its own.
+- **Applications come without taking the user's place** (`OwnDesktopController`). One that does not run is
+  started, and the front place goes back at once if it takes it; one that runs opens a new window, and only
+  that window is taken over. What a started application opens later is gathered there. If the user brings
+  such an application forward themselves, its windows go to them and are theirs.
+- **In the end nothing is left.** What was started is asked to quit, what was opened to close, and what has
+  something unsaved comes to the user's display with its question. Nothing is killed.
+
+One thing the user can still notice: while a pop-up menu is open there, macOS gives that menu the keyboard,
+and what the user types does not reach their application until it has closed.
+
+The rules are tested with a stand-in for macOS (`OwnDesktopTests`), and tried on a real Mac through
+`HostDispatcher` with `swift run FreeSkyDesktopProbe run <directory> <round>`, see
+[macos-live-test.md](macos-live-test.md#7-a-desktop-of-its-own).
+
 ## Safety is ours, not the model's
 
 A model reports how risky it thinks an action is. The core forms its own opinion

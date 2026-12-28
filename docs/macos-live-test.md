@@ -96,7 +96,30 @@ With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 | Ask something, then talk over the reply | It goes quiet at once and does not hear itself |
 | With Delete still set to *Ask*, ask it to delete a scratch file, and say "yes" when it asks | It asks aloud, and deletes the file without a click |
 
-## 7. Quit and return
+## 7. A desktop of its own
+
+In Settings, Lab, switch on *A desktop of its own*. On a Mac that cannot do it the switch is disabled and
+says so. Keep a document of your own open and go on typing in it through all of this.
+
+| Do | Expect |
+|---|---|
+| Ask: *On your own desktop, write three lines about the weather in TextEdit and save them as "weather" in Documents* | The bar says "On its own desktop". Nothing opens on your screens, your application stays in front, and no letter of yours is lost or goes elsewhere. The file is there in the end. |
+| Open the menu of the icon in the menu bar while it works | "Show Its Desktop" and "Close Its Desktop" are there, and only now. The first opens a window with its last picture, to look at only. Your menu bar is not in the picture. |
+| Push the pointer into the corner of your screens where they end, in every corner | It stays on your screens |
+| Ask for something in a browser you have open, behind your document | A new window of it opens and is gone from your screen at once. Your windows and tabs are as they were. |
+| Ask for something in the application you are typing in | It does not use it there. It says so, or does it on your desktop. |
+| Click in the Dock on an application that it has started there | Its window comes to your screen, stays in front, and is yours from then on |
+| In Settings, Safety, set Sending to *Ask*, and ask it to send something from its own desktop | The card shows a picture of that desktop below the question |
+| Choose "Close Its Desktop" while something unsaved is open there | What it had opened closes. The unsaved document comes to your screen with its question. Both menu items are gone. |
+| Open System Settings, Displays, while its desktop is open | A display "FreeSky" is listed, and gone once the desktop is closed. Your displays are arranged as before. |
+| Quit FreeSky while its desktop is open | It closes what it had opened there first, within a few seconds |
+
+Without a model and without your hands: `swift run FreeSkyDesktopProbe run /tmp/some-empty-folder 1` in
+`macos/`, on a Mac that nobody is using. It puts a small application in front that stands in for you, opens
+TextEdit, Safari and Chrome (with a profile of its own) on the agent's desktop, uses them there and closes
+everything again.
+
+## 8. Quit and return
 
 | Do | Expect |
 |---|---|

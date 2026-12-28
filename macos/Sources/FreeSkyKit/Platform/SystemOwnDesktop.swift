@@ -221,9 +221,23 @@ public final class SystemOwnDesktop: OwnDesktopSystem, @unchecked Sendable {
         return false
     }
 
+    /// On top of the display it lies on, without bringing its application forward. An application
+    /// that has just started does not always follow the first time.
     public func raise(_ window: DesktopWindow) {
-        guard let element = Self.element(of: window) else { return }
-        AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+        for attempt in 0..<8 {
+            if let element = Self.element(of: window) {
+                AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            }
+            usleep(50_000)
+            guard let now = windows(of: window.pid).first(where: { $0.id == window.id }) else { return }
+            if MacAgentInputSystem.owner(at: now.bounds.center, ignoring: [])?.windowID == window.id { return }
+            // What a first click does to a window: its application takes it for the key window, and
+            // puts it in front of the others. The user's application stays where it is.
+            if attempt == 3 {
+                WindowServer.shared?.setActive(true, pid: window.pid, windowID: window.id)
+                WindowServer.shared?.makeKey(pid: window.pid, windowID: window.id)
+            }
+        }
     }
 
     public func askToClose(_ window: DesktopWindow) {

@@ -95,6 +95,23 @@ final class User: NSObject, NSApplicationDelegate {
     }
 }
 
+/// A page that says in its title what was done to it, so that nothing has to be read off a picture.
+let page = #"""
+<!doctype html><html><head><meta charset=utf-8><title>FSP|init</title>
+<style>body{margin:0;font:14px sans-serif;background:#fff}
+#b,#t,#s,#a{position:absolute;left:20px}
+#b{top:15px;width:140px;height:36px}#t{top:65px;width:200px;height:26px}
+#s{top:148px;width:140px;height:28px}#a{left:250px;top:15px;width:110px;height:110px}</style></head><body>
+<button id=b>FSPButton</button><input id=t><select id=s><option>alpha<option>beta<option>gamma</select><div id=a></div>
+<script>
+let nb=0,fr=0,fps=0,last=performance.now();
+b.onclick=()=>nb++;
+function raf(){fr++;a.style.background='hsl('+(fr*7%360)+',80%,50%)';requestAnimationFrame(raf)}requestAnimationFrame(raf);
+setInterval(()=>{const n=performance.now();fps=Math.round(fr*1000/(n-last));fr=0;last=n;
+document.title='FSP|b='+nb+'|t='+t.value+'|s='+s.value+'|fps='+fps+'|';},300);
+</script></body></html>
+"""#
+
 struct Failure: Error, CustomStringConvertible {
     let description: String
 }
@@ -178,15 +195,7 @@ final class Probe: @unchecked Sendable {
         )
         observer = OwnDesktopObserver(controller: controller, state: desktop)
         observer.start()
-        // Which application macOS says has come forward, to see what the rules are told.
-        let began = CFAbsoluteTimeGetCurrent()
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
-        ) { note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-            print(String(format: "     [%.1f s] macOS: %@ (%d) came forward, front is %d", CFAbsoluteTimeGetCurrent() - began, app?.localizedName ?? "?", app?.processIdentifier ?? 0, front))
-        }
+
         dispatcher = HostDispatcher(
             capture: ScreenCaptureManager(backend: DesktopCaptureBackend(inner: SystemScreenCaptureBackend(), desktop: desktop)),
             input: InputController(backend: AgentInputBackend(system: system, targets: targets, desktop: desktop), layout: layout),
@@ -405,6 +414,8 @@ final class Probe: @unchecked Sendable {
             print("The owner is at the Mac, or it is locked. Not started.")
             return
         }
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        try? page.write(toFile: directory + "/page.html", atomically: true, encoding: .utf8)
         previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         for file in ["user-state", "user-command", "user-events.log"] { try? FileManager.default.removeItem(atPath: directory + "/" + file) }
         let user = Process()
@@ -696,6 +707,10 @@ final class Probe: @unchecked Sendable {
             _ = await click(bounds.center)
             await pause(0.6)
             if let menu = listed().first(where: { $0.pid == pid && !known.contains($0.id) }) {
+                // A model takes seconds for its next step, and the menu is open meanwhile.
+                let state = userState
+                let reached = await f19()
+                note("while a menu is open there: user active \(state.active), key \(state.key), their key reached them: \(reached)")
                 _ = await click(Point(x: menu.bounds.midX, y: menu.bounds.midY))
                 let chosen = await until(3) { await title().contains("s=beta") }
                 if !chosen { _ = await press(["escape"]) }
