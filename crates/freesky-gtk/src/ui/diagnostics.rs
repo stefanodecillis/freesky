@@ -128,7 +128,7 @@ impl DiagnosticsPage {
         });
         let receivers = receivers.collect();
         let kept_token =
-            libadwaita::ActionRow::builder().title(strings::TOKEN_KEPT).subtitle(strings::TOKEN_ABOUT).build();
+            libadwaita::ActionRow::builder().title(strings::TOKEN_KEPT).subtitle(strings::TOKEN_KEPT_ABOUT).build();
         let remove_token = gtk4::Button::with_label(strings::TOKEN_REMOVE);
         remove_token.set_valign(gtk4::Align::Center);
         remove_token.connect_clicked({
@@ -198,6 +198,9 @@ impl DiagnosticsPage {
         // It is emptied once it is kept, so that nothing has to be written again if it is refused.
         if self.token_answers.replace(state.token_answers) != state.token_answers && state.token_refused.is_none() {
             self.token.set_text("");
+            // Otherwise it offers to keep nothing.
+            self.token.set_show_apply_button(false);
+            self.token.set_show_apply_button(true);
         }
         let has_token = state.config.telemetry.has_token;
         self.kept_token.set_visible(has_token || state.token_overruled);

@@ -528,7 +528,8 @@ pub const RECEIVERS_ABOUT: &str =
 pub const TOKEN: &str = "Access token, if your receivers want one";
 pub const TOKEN_NEW: &str = "Another access token";
 pub const TOKEN_KEPT: &str = "An access token is kept";
-pub const TOKEN_ABOUT: &str = "In your keyring, and sent to all three. Instead of a token, a header such as X-Team: 7";
+pub const TOKEN_KEPT_ABOUT: &str = "In your keyring, and sent to all three";
+pub const TOKEN_ABOUT: &str = "Instead of a token, a whole header works too, such as X-Team: 7";
 pub const TOKEN_REMOVE: &str = "Remove";
 pub const TOKEN_ENVIRONMENT: &str = "Access token, set by the environment";
 pub const RECEIVER_TEST: &str = "Test";
@@ -808,6 +809,7 @@ mod tests {
             TOKEN,
             TOKEN_KEPT,
             TOKEN_ABOUT,
+            TOKEN_KEPT_ABOUT,
             DIAGNOSTICS_NOW_ABOUT,
             DIAGNOSTICS_NO_TIMINGS,
             DIAGNOSTICS_NO_INCIDENTS,
