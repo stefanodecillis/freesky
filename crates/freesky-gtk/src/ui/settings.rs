@@ -20,6 +20,7 @@ use crate::{
     strings,
     ui::{
         ai::AiGroups,
+        apps::{self, App},
         diagnostics::DiagnosticsPage,
         memory::MemoryPage,
         motion::Motion,
@@ -118,7 +119,7 @@ impl SettingsWindow {
         let ai = AiGroups::new(callbacks.on_command.clone());
         let ai_page = libadwaita::PreferencesPage::new();
         ai.groups().into_iter().for_each(|group| ai_page.add(group));
-        let (appearance_page, animations) = build_appearance_page(&config, &syncing, &callbacks);
+        let (general_page, animations, launch_at_login_row) = build_general_page(&config, &syncing, &callbacks);
         let (
             control_page,
             action_speed_row,
@@ -154,26 +155,18 @@ impl SettingsWindow {
             safety_privileged,
             confirm_unknown_row,
         ) = build_safety_page(&config, &syncing, &callbacks);
-        let (
-            shortcuts_page,
-            shortcut_toggle_row,
-            shortcut_stop_row,
-            shortcut_mute_row,
-            launch_at_login_row,
-            sway_code_label,
-            hyprland_code_label,
-        ) = build_shortcuts_page(&config, &syncing, &callbacks);
+        let (shortcut_toggle_row, shortcut_stop_row, shortcut_mute_row, sway_code_label, hyprland_code_label) =
+            add_shortcuts(&general_page, &config, &syncing, &callbacks);
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
         let (lab_page, inside_row) = build_lab_page(&config, &syncing, &callbacks);
 
         stack.add_named(&ai_page, Some("ai"));
-        stack.add_named(&appearance_page, Some("appearance"));
+        stack.add_named(&general_page, Some("general"));
         stack.add_named(&control_page, Some("control"));
         stack.add_named(&voice_page, Some("voice"));
         stack.add_named(memory.widget(), Some("memory"));
         stack.add_named(&privacy_page, Some("privacy"));
         stack.add_named(&safety_page, Some("safety"));
-        stack.add_named(&shortcuts_page, Some("shortcuts"));
         stack.add_named(&instructions_page, Some("instructions"));
         stack.add_named(diagnostics.widget(), Some("diagnostics"));
         stack.add_named(&lab_page, Some("lab"));
@@ -181,13 +174,13 @@ impl SettingsWindow {
         // Left navigation sidebar
         let nav_items: &[(&str, &str, &str)] = &[
             ("ai", strings::NAV_AI, "network-server-symbolic"),
-            ("appearance", strings::NAV_APPEARANCE, "applications-graphics-symbolic"),
-            ("control", strings::NAV_CONTROL, "preferences-system-symbolic"),
+            // The same order as on macOS.
+            ("general", strings::NAV_GENERAL, "preferences-system-symbolic"),
+            ("control", strings::NAV_CONTROL, "input-mouse-symbolic"),
             ("voice", strings::NAV_VOICE, "audio-input-microphone-symbolic"),
             ("memory", strings::NAV_MEMORY, "user-bookmarks-symbolic"),
-            ("privacy", strings::NAV_PRIVACY, "security-medium-symbolic"),
             ("safety", strings::NAV_SAFETY, "security-high-symbolic"),
-            ("shortcuts", strings::NAV_SHORTCUTS, "input-keyboard-symbolic"),
+            ("privacy", strings::NAV_PRIVACY, "view-conceal-symbolic"),
             ("instructions", strings::NAV_INSTRUCTIONS, "document-edit-symbolic"),
             ("diagnostics", strings::NAV_DIAGNOSTICS, "power-profile-performance-symbolic"),
             ("lab", strings::NAV_LAB, "applications-science-symbolic"),
@@ -429,12 +422,14 @@ impl SettingsWindow {
             self.excluded_group.remove(&widget);
         }
         for app_id in apps {
-            let row = libadwaita::ActionRow::builder().title(app_id).build();
+            let app = App::named(app_id);
+            let row = app.row();
             let remove = gtk4::Button::from_icon_name("user-trash-symbolic");
             remove.add_css_class("flat");
             remove.set_valign(gtk4::Align::Center);
             remove.set_tooltip_text(Some(strings::PRIVACY_REMOVE_APP));
-            remove.update_property(&[gtk4::accessible::Property::Label(strings::PRIVACY_REMOVE_APP)]);
+            let label = strings::button_of(strings::PRIVACY_REMOVE_APP, &app.name);
+            remove.update_property(&[gtk4::accessible::Property::Label(&label)]);
             {
                 let target = app_id.clone();
                 let cfg_ref = self.config.clone();
@@ -453,12 +448,31 @@ impl SettingsWindow {
 }
 
 /// Every animation moves here as it does above the bar, so that nobody has to try them out.
-fn build_appearance_page(
+#[allow(clippy::type_complexity)]
+fn build_general_page(
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (libadwaita::PreferencesPage, Vec<(WorkingAnimation, gtk4::ToggleButton)>) {
+) -> (libadwaita::PreferencesPage, Vec<(WorkingAnimation, gtk4::ToggleButton)>, libadwaita::SwitchRow) {
     let page = libadwaita::PreferencesPage::new();
+    let launch_row = libadwaita::SwitchRow::builder()
+        .title(strings::SHORTCUTS_LAUNCH_AT_LOGIN)
+        .subtitle(strings::SHORTCUTS_LAUNCH_AT_LOGIN_SUB)
+        .build();
+    launch_row.connect_active_notify({
+        let (config, syncing, callbacks) = (config.clone(), syncing.clone(), callbacks.clone());
+        move |row| {
+            if *syncing.borrow() {
+                return;
+            }
+            let mut next = config.borrow().clone();
+            next.general.launch_at_login = row.is_active();
+            (callbacks.on_config_changed)(next);
+        }
+    });
+    let start = libadwaita::PreferencesGroup::new();
+    start.add(&launch_row);
+    page.add(&start);
     let group =
         libadwaita::PreferencesGroup::builder().title(strings::ANIMATION).description(strings::ANIMATION_ABOUT).build();
     let choices = gtk4::FlowBox::builder()
@@ -513,7 +527,7 @@ fn build_appearance_page(
     }
     group.add(&choices);
     page.add(&group);
-    (page, buttons)
+    (page, buttons, launch_row)
 }
 
 fn build_control_page(
@@ -756,31 +770,23 @@ fn build_privacy_page(
         .build();
     page.add(&excluded_group);
 
-    let add_app_group = libadwaita::PreferencesGroup::new();
-    let add_entry = libadwaita::EntryRow::builder().title(strings::PRIVACY_ADD_APP).build();
-    let add_btn = gtk4::Button::with_label(strings::PRIVACY_ADD_BTN);
-    add_btn.add_css_class("suggested-action");
-    add_btn.set_valign(gtk4::Align::Center);
-    {
-        let entry = add_entry.clone();
-        let cfg_ref = config.clone();
-        let cb = callbacks.clone();
-        add_btn.connect_clicked(move |_| {
-            let app_id = entry.text().trim().to_string();
-            if app_id.is_empty() {
-                return;
-            }
-            let mut next = cfg_ref.borrow().clone();
-            if !next.privacy.excluded_apps.contains(&app_id) {
-                next.privacy.excluded_apps.push(app_id);
-                (cb.on_config_changed)(next);
-            }
-            entry.set_text("");
-        });
-    }
-    add_entry.add_suffix(&add_btn);
-    add_app_group.add(&add_entry);
-    page.add(&add_app_group);
+    let add = gtk4::Button::with_label(strings::PRIVACY_ADD_APP);
+    add.add_css_class("flat");
+    add.set_valign(gtk4::Align::Center);
+    add.connect_clicked({
+        let (config, callbacks) = (config.clone(), callbacks.clone());
+        move |button| {
+            let (current, callbacks) = (config.clone(), callbacks.clone());
+            apps::choose(button, config.borrow().privacy.excluded_apps.clone(), move |id| {
+                let mut next = current.borrow().clone();
+                if !next.privacy.excluded_apps.contains(&id) {
+                    next.privacy.excluded_apps.push(id);
+                    (callbacks.on_config_changed)(next);
+                }
+            });
+        }
+    });
+    excluded_group.set_header_suffix(Some(&add));
     (page, excluded_group)
 }
 
@@ -802,30 +808,15 @@ fn build_safety_page(
 ) {
     let page = libadwaita::PreferencesPage::new();
 
-    // One line about each decision
-    let legend_group = libadwaita::PreferencesGroup::builder().title(strings::SAFETY_LEGEND_GROUP).build();
-    let legend_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    legend_box.add_css_class("freesky-legend-box");
-    for line in [
-        strings::SAFETY_LEGEND_DENY,
-        strings::SAFETY_LEGEND_ASK,
-        strings::SAFETY_LEGEND_AUTOMATIC,
-        strings::SAFETY_LEGEND_ALLOW,
-    ] {
-        let lbl = gtk4::Label::new(Some(line));
-        lbl.set_xalign(0.0);
-        lbl.set_wrap(true);
-        lbl.add_css_class("caption");
-        legend_box.append(&lbl);
-    }
-    legend_group.add(&legend_box);
-    page.add(&legend_group);
+    let group = libadwaita::PreferencesGroup::builder()
+        .title(strings::SAFETY_ACTIONS_GROUP)
+        .description(strings::SAFETY_ABOUT)
+        .build();
 
-    let group = libadwaita::PreferencesGroup::builder().title(strings::SAFETY_ACTIONS_GROUP).build();
-
-    let make_row = |title: &str, setter: fn(&mut Config, Decision)| -> libadwaita::ComboRow {
+    let make_row = |(title, about): (&str, &str), setter: fn(&mut Config, Decision)| -> libadwaita::ComboRow {
         let labels: Vec<&str> = DECISIONS.iter().map(|d| strings::decision_label(*d)).collect();
-        let row = libadwaita::ComboRow::builder().title(title).model(&gtk4::StringList::new(&labels)).build();
+        let row =
+            libadwaita::ComboRow::builder().title(title).subtitle(about).model(&gtk4::StringList::new(&labels)).build();
         let cfg_ref = config.clone();
         let sync = syncing.clone();
         let cb = callbacks.clone();
@@ -873,29 +864,17 @@ fn build_safety_page(
     (page, communicate, agree, delete, purchase, credential, security, privileged, confirm_unknown_row)
 }
 
-fn build_shortcuts_page(
+fn add_shortcuts(
+    page: &libadwaita::PreferencesPage,
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (
-    libadwaita::PreferencesPage,
-    libadwaita::EntryRow,
-    libadwaita::EntryRow,
-    libadwaita::EntryRow,
-    libadwaita::SwitchRow,
-    gtk4::Label,
-    gtk4::Label,
-) {
-    let page = libadwaita::PreferencesPage::new();
+) -> (libadwaita::EntryRow, libadwaita::EntryRow, libadwaita::EntryRow, gtk4::Label, gtk4::Label) {
     let group = libadwaita::PreferencesGroup::builder().title(strings::SHORTCUTS_GROUP).build();
 
     let toggle_row = libadwaita::EntryRow::builder().title(strings::SHORTCUTS_TOGGLE).build();
     let stop_row = libadwaita::EntryRow::builder().title(strings::SHORTCUTS_STOP).build();
     let mute_row = libadwaita::EntryRow::builder().title(strings::SHORTCUTS_MUTE).build();
-    let launch_row = libadwaita::SwitchRow::builder()
-        .title(strings::SHORTCUTS_LAUNCH_AT_LOGIN)
-        .subtitle(strings::SHORTCUTS_LAUNCH_AT_LOGIN_SUB)
-        .build();
 
     let wm_group = libadwaita::PreferencesGroup::builder()
         .title(strings::SHORTCUTS_WM_GROUP)
@@ -927,28 +906,14 @@ fn build_shortcuts_page(
     follow(&toggle_row, |general| &mut general.shortcut);
     follow(&stop_row, |general| &mut general.stop_shortcut);
     follow(&mute_row, |general| &mut general.mute_shortcut);
-    {
-        let cfg_ref = config.clone();
-        let sync = syncing.clone();
-        let cb = callbacks.clone();
-        launch_row.connect_active_notify(move |row| {
-            if *sync.borrow() {
-                return;
-            }
-            let mut next = cfg_ref.borrow().clone();
-            next.general.launch_at_login = row.is_active();
-            (cb.on_config_changed)(next);
-        });
-    }
 
     group.add(&toggle_row);
     group.add(&stop_row);
     group.add(&mute_row);
-    group.add(&launch_row);
     page.add(&group);
     page.add(&wm_group);
 
-    (page, toggle_row, stop_row, mute_row, launch_row, sway_code_label, hyprland_code_label)
+    (toggle_row, stop_row, mute_row, sway_code_label, hyprland_code_label)
 }
 
 fn build_snippet_card(title: &str) -> (gtk4::Box, gtk4::Label) {

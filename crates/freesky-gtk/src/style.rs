@@ -40,11 +40,12 @@ window.freesky-canvas-window {
 .bar:focus-within { border-color: rgba(167, 139, 250, 0.75); }
 .bar.listening { border-color: #a78bfa; }
 .bar.paused, .bar.asking { border-color: #f0b040; }
+.bar.asking.high-risk { border-color: #ff6159; }
 /* While it works. */
 .bar.small {
-    min-width: 104px;
-    min-height: 22px;
-    padding: 3px 4px 3px 12px;
+    min-width: 108px;
+    min-height: 24px;
+    padding: 2px 3px 2px 12px;
     border-color: rgba(255, 255, 255, 0.20);
 }
 .bar.small .bar-hint {
@@ -54,7 +55,7 @@ window.freesky-canvas-window {
     animation: bar-works 2400ms ease-in-out infinite;
 }
 @keyframes bar-works { from { color: #ffffff; } 50% { color: rgba(255, 255, 255, 0.62); } to { color: #ffffff; } }
-.bar.small button.bar-button { min-width: 22px; min-height: 22px; -gtk-icon-size: 11px; }
+.bar.small button.bar-button { min-width: 24px; min-height: 24px; -gtk-icon-size: 11px; }
 /* The microphone: thinner than the square that stops, and whether it is muted has to be seen. */
 .bar.small button.bar-button:not(.filled) { -gtk-icon-size: 15px; }
 .bar-body { transition: transform 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
@@ -97,8 +98,8 @@ button.bar-button.filled:hover { background-color: #e6e0fb; }
 button.bar-button.muted { color: rgba(255, 255, 255, 0.6); }
 
 button.bar-corner {
-    min-width: 18px;
-    min-height: 18px;
+    min-width: 22px;
+    min-height: 22px;
     padding: 0;
     border-radius: 999px;
     -gtk-icon-size: 10px;
@@ -111,7 +112,7 @@ button.bar-corner {
 }
 button.bar-corner:hover { background: rgb(96, 96, 104); }
 .bar-corner { opacity: 0; transition: opacity 160ms ease-out 80ms; }
-.bar-top:hover .bar-corner, .canvas-layers:hover .bar-corner, .bar-corner:focus-visible { opacity: 1; }
+.bar-top:hover .bar-corner, .canvas-writing:hover .bar-corner, .bar-corner:focus-visible { opacity: 1; }
 .bar-top.closed .bar-corner { opacity: 0; }
 
 /* What there is to say, in a label below. */
@@ -127,8 +128,8 @@ button.bar-corner:hover { background: rgb(96, 96, 104); }
 .bar-caption-detail { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
 .bar-caption.problem { border-color: #ff7b72; }
 button.bar-caption-close {
-    min-width: 18px;
-    min-height: 18px;
+    min-width: 24px;
+    min-height: 24px;
     padding: 0;
     border-radius: 999px;
     color: #ffffff;
@@ -188,25 +189,53 @@ button.freesky-capture-stop {
 .freesky-confirm-card button:hover { background: rgba(255, 255, 255, 0.22); }
 .freesky-confirm-card button.suggested-action { color: #1c1c20; background: #ffffff; border-color: #ffffff; }
 
-/* Written on the desktop, on a haze that is drawn. */
+/* Written on the screen, which darkens for it. At its top is the bar, which stays as it is. */
+.canvas-shade {
+    background-image: linear-gradient(to bottom, rgba(10, 12, 17, 0.0) 6px, rgba(10, 12, 17, 0.13) 24px,
+        rgba(10, 12, 17, 0.41) 45px, rgba(10, 12, 17, 0.69) 66px, rgba(10, 12, 17, 0.82) 84px);
+    animation: canvas-in 240ms ease-out;
+}
+/* What is pointed out on the screen has to be seen. */
+.bare .canvas-shade { background-image: none; }
+/* The room is inside of what scrolls, which would cut off the shadows of the letters. */
+.canvas-lines { margin: 30px; }
 .freesky-canvas {
-    margin: 90px;
     background: none;
     color: #ffffff;
+    text-shadow: 0 0 3px rgba(0, 0, 0, 0.75), 0 2px 14px rgba(0, 0, 0, 0.65);
 }
-.canvas-haze { animation: canvas-in 200ms ease-out; }
-.freesky-canvas.canvas-1 { font-size: 46px; }
-.freesky-canvas.canvas-2 { font-size: 39px; }
-.freesky-canvas.canvas-3 { font-size: 33px; }
-.freesky-canvas.canvas-4 { font-size: 28px; }
-.freesky-canvas.canvas-5 { font-size: 24px; }
-.freesky-canvas.canvas-6 { font-size: 21px; }
+.bare .freesky-canvas {
+    border-radius: 40px;
+    background-color: rgba(10, 12, 17, 0.82);
+    box-shadow: 0 0 44px 10px rgba(10, 12, 17, 0.82);
+}
+.freesky-canvas label selection { background-color: rgba(167, 139, 250, 0.55); color: #ffffff; }
+.freesky-canvas.canvas-1 { font-size: 92px; }
+.freesky-canvas.canvas-2 { font-size: 74px; }
+.freesky-canvas.canvas-3 { font-size: 58px; }
+.freesky-canvas.canvas-4 { font-size: 49px; }
+.freesky-canvas.canvas-5 { font-size: 41px; }
+.freesky-canvas.canvas-6 { font-size: 35px; }
+.freesky-canvas.canvas-7 { font-size: 29px; }
+.freesky-canvas.canvas-8 { font-size: 24px; }
+.canvas-fact { font-weight: 700; }
 .canvas-title { font-weight: 700; font-size: 1.22em; margin-bottom: 0.45em; }
 .canvas-text { margin-bottom: 0.5em; }
 .canvas-point { margin-bottom: 0.5em; }
-.canvas-source { font-size: 0.62em; margin-bottom: 0.4em; color: rgba(255, 255, 255, 0.78); }
+.canvas-aside { font-size: 0.62em; margin-bottom: 0.4em; color: rgba(255, 255, 255, 0.82); }
 .canvas-mark { color: #c4a5ff; font-weight: 700; margin-right: 0.55em; }
-.canvas-title, .canvas-text, .canvas-point, .canvas-source { animation: canvas-in 260ms ease-out both; }
+.canvas-table { margin-bottom: 0.5em; }
+.canvas-column { font-weight: 700; color: #c4a5ff; margin-bottom: 0.4em; }
+.canvas-cell { margin-bottom: 0.4em; }
+.canvas-code {
+    font-family: monospace;
+    font-size: 0.72em;
+    padding: 0.8em;
+    margin-bottom: 0.7em;
+    border-radius: 0.6em;
+    background-color: rgba(255, 255, 255, 0.10);
+}
+.canvas-fact, .canvas-title, .canvas-text, .canvas-point, .canvas-aside, .canvas-table, .canvas-code { animation: canvas-in 260ms ease-out both; }
 .canvas-d1 { animation-delay: 50ms; }
 .canvas-d2 { animation-delay: 100ms; }
 .canvas-d3 { animation-delay: 150ms; }
@@ -239,6 +268,9 @@ button.freesky-overlay-close:hover {
     background-color: var(--card-bg-color);
 }
 
+/* What explains a setting has to be read as easily as its name: 4.5 to 1 and more. */
+.dim-label, .dimmed, row .subtitle, preferencesgroup .body { opacity: 0.8; }
+
 /* In line with the text around it */
 button.freesky-link { padding-left: 0; padding-right: 0; }
 
@@ -260,17 +292,10 @@ button.freesky-link { padding-left: 0; padding-right: 0; }
     padding: 8px;
 }
 
-/* Safety legend card */
-.freesky-legend-box {
-    background-color: var(--card-bg-color);
-    border: 1px solid color-mix(in srgb, var(--window-fg-color) 12%, transparent);
-    border-radius: 10px;
-    padding: 10px 14px;
-}
-
 /* Clear visible focus outline on every interactive control */
 button.bar-button:focus-visible,
 button.bar-corner:focus-visible,
+button.bar-caption-close:focus-visible,
 .freesky-confirm-card button:focus-visible,
 .freesky-capture-pill button:focus-visible,
 button.freesky-overlay-close:focus-visible {
@@ -285,6 +310,8 @@ pub fn init_styling() {
         return;
     };
 
+    // An answer would come up marked as a whole.
+    gtk4::Settings::for_display(&display).set_gtk_label_select_on_focus(false);
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(APP_CSS);
     gtk4::style_context_add_provider_for_display(&display, &provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);

@@ -29,7 +29,7 @@ open_page() {
 }
 close() { kill $app; wait $app 2>/dev/null || true; }
 
-open_page 285 "Share usage data"
+open_page 323 "Share usage data"
 sees "That FreeSky is used, and how tasks end"
 sleep 11 # Usage data waits for ten seconds, so that several events go together.
 close
@@ -37,7 +37,7 @@ close
 echo "PASS: the page shows the level, and a build for trying things out sends nothing"
 
 export FREESKY_TELEMETRY=minimal FREESKY_USAGE_HOST=http://127.0.0.1:4318
-open_page 285 "Share usage data"
+open_page 323 "Share usage data"
 sees "Set by the environment FreeSky was started in"
 within 20 grep -q app_active "$got" || fail "nothing has arrived"
 python3 - "$got" "$dir/usage-id" <<'PY'
@@ -53,7 +53,7 @@ PY
 echo "PASS: one event says that FreeSky is used, and no more"
 close; unset FREESKY_TELEMETRY FREESKY_USAGE_HOST; : > "$got"
 
-open_page 437 "Where the time goes"
+open_page 399 "Where the time goes"
 sees "Nothing since FreeSky was started"; sees "Window server"
 # In the field of a signal, left of its button. The title Sway gives the window is 25 high.
 into() {

@@ -42,6 +42,7 @@ pub struct PanelCallbacks {
     pub on_minimise: Box<dyn Fn()>,
     pub on_escape: Box<dyn Fn()>,
     pub on_show_answer: Box<dyn Fn()>,
+    pub on_copy_answer: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
     pub on_quit: Box<dyn Fn()>,
@@ -127,7 +128,7 @@ pub struct PanelWindow {
     gnome_notice: gtk4::Box,
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
-    show_answer: gio::SimpleAction,
+    about_answer: [gio::SimpleAction; 2],
     mode: Rc<Cell<BarMode>>,
     escape_can_minimise: Rc<Cell<bool>>,
     last_policy: Rc<Cell<PanelKeyboardPolicy>>,
@@ -258,7 +259,8 @@ impl PanelWindow {
             action
         };
         let show_answer = entry("show-answer", strings::MENU_LAST_ANSWER, |cb| (cb.on_show_answer)());
-        show_answer.set_enabled(false);
+        let copy_answer = entry("copy-answer", strings::MENU_COPY_ANSWER, |cb| (cb.on_copy_answer)());
+        [&show_answer, &copy_answer].iter().for_each(|entry| entry.set_enabled(false));
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
@@ -367,7 +369,7 @@ impl PanelWindow {
             gnome_notice,
             gnome_notes,
             noted: RefCell::default(),
-            show_answer,
+            about_answer: [show_answer, copy_answer],
             mode,
             escape_can_minimise,
             last_policy,
@@ -578,6 +580,7 @@ impl PanelWindow {
         ] {
             set_class(&self.pill, class, mode == bar.mode);
         }
+        set_class(&self.pill, "high-risk", state.confirmation.as_ref().is_some_and(|asked| asked.is_high_risk()));
         self.hint_text.set(bar.hint);
         self.status.replace(bar.status);
         self.motion.set_animation(state.config.general.working_animation);
@@ -591,9 +594,15 @@ impl PanelWindow {
         let what_it_does = if state.capturing_mic { strings::A11Y_MIC_STOP } else { strings::A11Y_MIC_START };
         self.mic.set_tooltip_text(Some(what_it_does));
         self.mic.update_property(&[gtk4::accessible::Property::Label(what_it_does)]);
-        self.show_answer.set_enabled(state.last_answer.is_some());
+        self.about_answer.iter().for_each(|entry| entry.set_enabled(state.last_answer.is_some()));
 
         if let Some(caption) = &bar.caption {
+            // It comes up outside of what a screen reader is reading.
+            if self.caption_text.text() != caption.text || !self.caption.reveals_child() {
+                let words = [Some(caption.text.as_str()), caption.detail.as_deref()];
+                let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
+                self.window.announce(&words, gtk4::AccessibleAnnouncementPriority::High);
+            }
             self.caption_text.set_text(&caption.text);
             self.caption_detail.set_text(caption.detail.as_deref().unwrap_or_default());
             self.caption_detail.set_visible(caption.detail.is_some());

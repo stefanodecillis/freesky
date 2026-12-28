@@ -209,10 +209,10 @@ python3 - <<'PY'
 import json, subprocess
 data = json.loads(subprocess.check_output(["python3", "/src/tests/desktop/atspi_helper.py", "dump-texts", "--window", "FreeSky command bar"]).decode())
 panel = data.get("FreeSky command bar", [])
-for text in ["Resume the paused task", "Turn the microphone on", "Talk or type"]:
+for text in ["Resume the paused task", "Turn the microphone on", "Paused"]:
     assert text in panel, f"Expected {text}: {panel}"
 assert "Stop the running task" not in panel, f"Nothing works that could be stopped: {panel}"
-assert not any("Paused" in t for t in panel), f"Nobody needs a countdown: {panel}"
+assert not any("Paused" in t and t != "Paused" for t in panel), f"Nobody needs a countdown: {panel}"
 PY
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
@@ -340,32 +340,36 @@ capture_theme() {
   $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
   "$BIN" settings
   $ATSPI wait-window --name "FreeSky Settings" --timeout 18
-  $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for openai." --timeout 5
+  $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for OpenAI." --timeout 5
   sleep 0.45
   grim "$SHOTS/sway_${mode}_settings.png"
   # The rows at the side can only be clicked with a pointer.
   python3 /src/tests/desktop/wl_click.py 112 133
   $ATSPI wait-text --window "FreeSky Settings" --text "Eye" --timeout 5
   sleep 2
-  grim "$SHOTS/sway_${mode}_appearance.png"
+  grim "$SHOTS/sway_${mode}_general.png"
   python3 /src/tests/desktop/wl_click.py 112 247
   $ATSPI wait-text --window "FreeSky Settings" --text "Learned by FreeSky" --timeout 5
   sleep 0.5
   grim "$SHOTS/sway_${mode}_memory.png"
-  python3 /src/tests/desktop/wl_click.py 112 285
+  python3 /src/tests/desktop/wl_click.py 112 323
   $ATSPI wait-text --window "FreeSky Settings" --text "Share usage data" --timeout 5
   sleep 0.5
   grim "$SHOTS/sway_${mode}_privacy.png"
-  python3 /src/tests/desktop/wl_click.py 112 437
+  python3 /src/tests/desktop/wl_click.py 112 285
+  $ATSPI wait-text --window "FreeSky Settings" --text "Ask before unknown buttons" --timeout 5
+  sleep 0.5
+  grim "$SHOTS/sway_${mode}_safety.png"
+  python3 /src/tests/desktop/wl_click.py 112 399
   $ATSPI wait-text --window "FreeSky Settings" --text "Where the time goes" --timeout 5
   sleep 0.5
   grim "$SHOTS/sway_${mode}_diagnostics.png"
-  python3 /src/tests/desktop/wl_click.py 112 475
+  python3 /src/tests/desktop/wl_click.py 112 437
   $ATSPI wait-text --window "FreeSky Settings" --text "Work inside apps" --timeout 5
   sleep 0.5
   grim "$SHOTS/sway_${mode}_lab.png"
   python3 /src/tests/desktop/wl_click.py 112 95
-  $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for openai." --timeout 5
+  $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for OpenAI." --timeout 5
 
   $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Gemini"
   $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --timeout 5

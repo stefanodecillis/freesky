@@ -152,10 +152,10 @@ Two models share the work, because none is good at seeing and hearing:
 
 ### While it works
 
-![Five animations to choose from](docs/screenshots/sway_dark_appearance.png)
+![Five animations to choose from](docs/screenshots/sway_dark_general.png)
 
 What moves above the bar is up to you: the cloud, a globe, a crystal, an eye or an orb. Settings,
-General on macOS and Settings, Appearance on Linux show all five in motion. If your system is set to
+General show all five in motion. If your system is set to
 reduce motion, they stand still.
 
 ### Memory

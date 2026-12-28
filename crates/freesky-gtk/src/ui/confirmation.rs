@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use freesky_api::{Rect, Risk, protocol::Picture};
+use freesky_api::{Rect, protocol::Picture};
 use gtk4::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
@@ -141,9 +141,10 @@ impl ConfirmationCard {
         deny_btn.set_sensitive(false);
         deny_btn.update_property(&[gtk4::accessible::Property::Label(strings::CONFIRM_DENY)]);
 
-        // Place "Don't allow" as default focused safe option alongside "Allow once".
-        actions.append(&deny_btn);
+        // The safe one has the keyboard, and stands where the hand goes first. The same order as on macOS:
+        // whoever uses both must not press the wrong one by habit.
         actions.append(&allow_btn);
+        actions.append(&deny_btn);
         card.append(&actions);
 
         window.set_child(Some(&card));
@@ -254,9 +255,7 @@ impl ConfirmationCard {
             return;
         }
 
-        let high_risk =
-            matches!(conf.risk, Risk::Delete | Risk::Purchase | Risk::Credential | Risk::Security | Risk::Privileged);
-        if high_risk {
+        if conf.is_high_risk() {
             self.card.add_css_class("high-risk");
             self.risk_badge.add_css_class("high-risk");
             self.risk_icon.set_icon_name(Some("security-high-symbolic"));
@@ -283,6 +282,7 @@ impl ConfirmationCard {
         *self.active.borrow_mut() = Some(ActiveCard { id, opened_at: Instant::now() });
 
         self.window.present();
+        self.window.announce(&conf.message, gtk4::AccessibleAnnouncementPriority::High);
 
         let active = self.active.clone();
         let deny_btn = self.deny_btn.clone();

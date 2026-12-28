@@ -357,7 +357,7 @@ impl DemoState {
         let has_key = found.is_some_and(|known| known.keyless) || self.keys.get(&provider) == Some(&true);
         let (models, error) = match has_key {
             true => (Self::offers(&provider), None),
-            false => (vec![], Some(strings::demo_no_key(&provider))),
+            false => (vec![], Some(strings::demo_no_key(if provider == "openai" { "OpenAI" } else { &provider }))),
         };
         self.emit(Event::Models { provider, models, error });
     }
@@ -435,7 +435,22 @@ impl DemoState {
                 } else if lower.contains("week") {
                     self.run_answer_script(|| finished(strings::DEMO_ANSWER));
                 } else if lower.contains("weather") {
-                    self.run_answer_script(|| finished(strings::DEMO_SHORT_ANSWER));
+                    self.run_answer_script(|| finished(strings::DEMO_FACT));
+                } else if lower.contains("why") {
+                    self.run_answer_script(|| finished(strings::DEMO_REASON));
+                } else if lower.contains("plans") {
+                    self.run_answer_script(|| finished(strings::DEMO_TABLE));
+                } else if lower.contains("where is") {
+                    let shape = OverlayShape::Highlight {
+                        bounds: Rect::new(900.0, 600.0, 160.0, 40.0),
+                        label: Some(strings::DEMO_WHERE_LABEL.into()),
+                    };
+                    let items = vec![OverlayItem { id: self.alloc_id(), shape }];
+                    *self.overlays.lock().expect("overlays lock") = items.clone();
+                    let _ = self.ev_tx.send(Event::Overlays { items });
+                    self.run_answer_script(|| finished(strings::DEMO_WHERE));
+                } else if lower.contains("command") {
+                    self.run_answer_script(|| finished(strings::DEMO_CODE));
                 } else if lower.contains("report") {
                     self.run_answer_script(|| Event::Question { text: strings::DEMO_QUESTION.into() });
                 } else if lower.contains("tell ada") {

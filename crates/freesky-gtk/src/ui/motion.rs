@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use freesky_motion::{COLUMNS, FRAMES, FRAMES_PER_SECOND, WorkingAnimation, draw_sheet, sheet_length};
+use freesky_motion::{COLUMNS, FRAMES, FRAMES_PER_SECOND, WorkingAnimation, draw_sheet, picture, sheet_length};
 use gtk4::{gdk, gio, glib, prelude::*};
 
 use crate::style;
@@ -16,12 +16,16 @@ use crate::style;
 pub const SIDE: i32 = 64;
 /// Drawn for screens with small dots, whatever this one has.
 const PIXELS: u32 = 2 * SIDE as u32;
+const FORMAT: gdk::MemoryFormat = gdk::MemoryFormat::R8g8b8a8Premultiplied;
 /// As long as the style sheet takes to let it disappear.
 const LEAVING: Duration = Duration::from_millis(240);
 
-/// The pictures of one animation, for everybody who shows it. Empty until they are drawn.
-#[derive(Default)]
-struct Pictures(OnceCell<Vec<gdk::MemoryTexture>>);
+/// The pictures of one animation, for everybody who shows it.
+struct Pictures {
+    all: OnceCell<Vec<gdk::MemoryTexture>>,
+    /// There at once, until all are drawn.
+    first: gdk::MemoryTexture,
+}
 
 impl Pictures {
     fn of(animation: WorkingAnimation) -> Rc<Self> {
@@ -31,7 +35,9 @@ impl Pictures {
         if let Some(known) = KNOWN.with_borrow(|known| known.get(&animation).and_then(Weak::upgrade)) {
             return known;
         }
-        let new = Rc::new(Self::default());
+        let first = glib::Bytes::from_owned(picture(animation, 0, PIXELS));
+        let first = gdk::MemoryTexture::new(SIDE * 2, SIDE * 2, FORMAT, &first, PIXELS as usize * 4);
+        let new = Rc::new(Self { all: OnceCell::new(), first });
         KNOWN.with_borrow_mut(|known| known.insert(animation, Rc::downgrade(&new)));
         let waiting = Rc::downgrade(&new);
         glib::spawn_future_local(async move {
@@ -42,7 +48,7 @@ impl Pictures {
             });
             let Ok(sheet) = sheet.await else { return };
             if let Some(pictures) = waiting.upgrade() {
-                let _ = pictures.0.set(cut(sheet));
+                let _ = pictures.all.set(cut(sheet));
             }
         });
         new
@@ -54,12 +60,11 @@ fn cut(sheet: Vec<u8>) -> Vec<gdk::MemoryTexture> {
     let sheet = glib::Bytes::from_owned(sheet);
     let (side, across) = (PIXELS as usize, COLUMNS as usize);
     let line = side * across * 4;
-    let format = gdk::MemoryFormat::R8g8b8a8Premultiplied;
     (0..FRAMES as usize)
         .map(|frame| {
             let from = frame / across * side * line + frame % across * side * 4;
             let part = glib::Bytes::from_bytes(&sheet, from..from + (side - 1) * line + side * 4);
-            gdk::MemoryTexture::new(SIDE * 2, SIDE * 2, format, &part, line)
+            gdk::MemoryTexture::new(SIDE * 2, SIDE * 2, FORMAT, &part, line)
         })
         .collect()
 }
@@ -107,6 +112,7 @@ impl Motion {
         if self.animation.replace(animation) != animation {
             *self.pictures.borrow_mut() = Pictures::of(animation);
             self.shown.set(None);
+            self.picture.set_paintable(None::<&gdk::Paintable>);
         }
     }
 
@@ -139,7 +145,12 @@ impl Motion {
 
     fn step(&self) {
         let pictures = self.pictures.borrow();
-        let Some(all) = pictures.0.get() else { return };
+        let Some(all) = pictures.all.get() else {
+            if self.picture.paintable().is_none() {
+                self.picture.set_paintable(Some(&pictures.first));
+            }
+            return;
+        };
         // Whoever has switched animations off in their system sees it stand still.
         let seconds = if style::animations_enabled() { self.begun.elapsed().as_secs_f64() } else { 0.0 };
         let now = (seconds * f64::from(FRAMES_PER_SECOND)) as usize % all.len();

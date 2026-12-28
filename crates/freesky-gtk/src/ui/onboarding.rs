@@ -41,6 +41,8 @@ pub struct OnboardingWindow {
     step_label: gtk4::Label,
     ai: Rc<AiGroups>,
     continue_btn: gtk4::Button,
+    /// Names the shortcut.
+    try_it: gtk4::Label,
     screen_status: gtk4::Label,
     screen_btn: gtk4::Button,
     input_status: gtk4::Label,
@@ -99,6 +101,8 @@ impl OnboardingWindow {
         step1.set_margin_start(0);
         step1.set_margin_end(0);
         step1.append(&scroll);
+        // The list goes on below, and must not look cut off.
+        step1.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
 
         let nav1 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         nav1.set_halign(gtk4::Align::End);
@@ -164,7 +168,8 @@ impl OnboardingWindow {
         step2.append(&nav2);
 
         // --- Step 3: Try a first task ---
-        let step3 = make_step_box(strings::ONBOARDING_STEP_3_TITLE, strings::ONBOARDING_STEP_3_SUB);
+        let step3 = make_step_box(strings::ONBOARDING_STEP_3_TITLE, &strings::onboarding_try(""));
+        let try_it = step3.last_child().and_downcast::<gtk4::Label>().expect("the line below the title");
         let task_entry = gtk4::Entry::builder().placeholder_text(strings::ONBOARDING_FIRST_TASK_PLACEHOLDER).build();
         task_entry.update_property(&[gtk4::accessible::Property::Label(strings::ONBOARDING_STEP_3_TITLE)]);
         step3.append(&task_entry);
@@ -262,6 +267,7 @@ impl OnboardingWindow {
             step_label,
             ai,
             continue_btn: next1,
+            try_it,
             screen_status,
             screen_btn,
             input_status,
@@ -284,6 +290,7 @@ impl OnboardingWindow {
         self.ai.render(state);
         self.usage.render(state);
         self.continue_btn.set_sensitive(is_ready(&state.config));
+        self.try_it.set_text(&strings::onboarding_try(&state.config.general.shortcut));
 
         let screen =
             state.permissions.get(&Permission::ScreenCapture).copied().unwrap_or(PermissionStatus::NotDetermined);

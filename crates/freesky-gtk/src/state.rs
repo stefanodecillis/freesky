@@ -40,6 +40,13 @@ pub struct PendingConfirmation {
     pub opened_at_ms: u64,
 }
 
+impl PendingConfirmation {
+    /// Whether it is red, also at the bar.
+    pub fn is_high_risk(&self) -> bool {
+        matches!(self.risk, Risk::Delete | Risk::Purchase | Risk::Credential | Risk::Security | Risk::Privileged)
+    }
+}
+
 /// What the user wanted to know, written on the desktop until it has been read, they close it, or go on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Canvas {
@@ -477,6 +484,7 @@ impl ViewState {
             (Hearing::Speech, _) => strings::HINT_SPEECH,
             (Hearing::Understanding, _) => strings::HINT_UNDERSTANDING,
             (Hearing::Nothing, BarMode::Idle) => strings::HINT_IDLE,
+            (Hearing::Nothing, BarMode::Paused) => strings::HINT_PAUSED,
             (Hearing::Nothing, _) => strings::HINT_TALK,
         };
         // Otherwise nothing would show that it does anything.
@@ -576,7 +584,7 @@ impl ViewState {
 
     fn write(&mut self, text: String, now_ms: u64) {
         self.canvas = Some(Canvas { id: now_ms, text });
-        self.hover_canvas(false, now_ms);
+        self.read_canvas(false, now_ms);
     }
 
     pub fn show_last_answer(&mut self, now_ms: u64) {
@@ -585,8 +593,19 @@ impl ViewState {
         }
     }
 
-    /// Whoever has the pointer on it is still reading.
-    pub fn hover_canvas(&mut self, on: bool, now_ms: u64) {
+    /// How the last task ended, for whoever looks for it. Nobody is told on their own.
+    pub fn last_task(&self) -> Option<String> {
+        let summary = self.last_task_summary.as_deref().map(str::trim).filter(|text| !text.is_empty())?;
+        const LONGEST: usize = 60;
+        let mut short: String = summary.chars().take(LONGEST).collect();
+        if summary.chars().count() > LONGEST {
+            short = format!("{}…", short.trim_end());
+        }
+        Some(strings::last_task(&short))
+    }
+
+    /// Whoever has the pointer on it, or the keyboard in it, is still reading.
+    pub fn read_canvas(&mut self, on: bool, now_ms: u64) {
         let read = self.canvas.as_ref().filter(|_| !on);
         self.canvas_until = read.map(|canvas| now_ms + reading_ms(30_000, &canvas.text));
     }
@@ -701,7 +720,7 @@ mod tests {
         assert!(s.is_task_active());
 
         s.apply_event(Event::State { state: SessionState::HumanControl }, 300);
-        assert_eq!(shows(&s), (BarMode::Paused, "Talk or type"));
+        assert_eq!(shows(&s), (BarMode::Paused, "Paused"));
 
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
         assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
@@ -789,9 +808,9 @@ mod tests {
         s.panel_visible = true;
         s.write("It is 12.".into(), 0);
         assert!(!s.expire(31_000));
-        s.hover_canvas(true, 31_000);
+        s.read_canvas(true, 31_000);
         assert!(!s.expire(500_000), "still being read");
-        s.hover_canvas(false, 500_000);
+        s.read_canvas(false, 500_000);
         assert!(!s.expire(531_000) && s.expire(532_000));
         assert_eq!(s.visible_canvas(), None);
 
