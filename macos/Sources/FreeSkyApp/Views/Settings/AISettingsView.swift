@@ -173,7 +173,7 @@ private struct OtherModelSheet: View {
                     }
                     TextField(Strings.Models.name, text: $model, prompt: Text(Strings.Models.namePrompt))
                 } footer: {
-                    Text(Strings.Models.otherDetail).foregroundStyle(.secondary)
+                    Text(Strings.Models.otherDetail).foregroundStyle(.explanation)
                 }
             }
             .formStyle(.grouped)

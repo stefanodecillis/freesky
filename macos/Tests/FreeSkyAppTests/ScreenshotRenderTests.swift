@@ -69,28 +69,28 @@ final class ScreenshotRenderTests: XCTestCase {
                 }
                 try renderBar(name: "bar-problem.png") {
                     $0.apply(.problem(
-                        message: "openai: the usage limit has been reached.",
-                        hint: "It can be used again in 50 minutes. Until then, gemini writes down what you say."
+                        message: "OpenAI: the usage limit has been reached.",
+                        hint: "It can be used again in 50 minutes. Until then, Google Gemini writes down what you say."
                     ))
                 }
-                try renderBar(
-                    name: "bar-asking.png",
-                    question: PendingConfirmation(
-                        id: 1,
-                        message: "FreeSky wants to click \"Delete\" in Finder.\nThis may delete something for good.\nThe agent says: Remove the 14 old export files",
-                        risk: .delete,
-                        presentedAt: 0
-                    )
-                ) {
-                    $0.apply(.state(state: .awaitingConfirmation))
-                    $0.apply(.capturing(screen: true, microphone: false))
+                let question = PendingConfirmation(
+                    id: 1,
+                    message: "FreeSky wants to click \"Delete\" in Finder.\nThis may delete something for good.\nThe agent says: Remove the 14 old export files",
+                    risk: .delete,
+                    presentedAt: 0
+                )
+                for (name, hasKeyboard) in [("bar-asking.png", false), ("bar-asking-keyboard.png", true)] {
+                    try renderBar(name: name, question: question, hasKeyboard: hasKeyboard) {
+                        $0.apply(.confirmationNeeded(id: 1, message: question.message, risk: question.risk))
+                        $0.apply(.state(state: .awaitingConfirmation))
+                        $0.apply(.capturing(screen: true, microphone: false))
+                    }
                 }
-                try renderDesktopText(DesktopText("""
-                Le notizie principali di oggi:
-                - **Neve al Nord**, diverse strade chiuse e treni in ritardo
-                - **Elezioni**, i primi risultati attesi in serata
-                - **Milano**, apre il nuovo museo, gratis per una settimana
-                """), name: "desktop-text-answer.png")
+                for (name, answer) in Self.answers { try renderDesktopText(DesktopText(answer), name: "answer-\(name).png") }
+                try renderDesktopText(
+                    DesktopText("**Export** is in the menu File, below Print."), name: "answer-pointing.png",
+                    drawing: OverlayItem(id: 1, shape: .highlight(bounds: Rect(x: 1010, y: 640, w: 180, h: 44), label: "Here"))
+                )
                 try renderBar(name: "bar-question.png") {
                     $0.apply(.state(state: .listening))
                     $0.apply(.capturing(screen: false, microphone: true))
@@ -149,7 +149,7 @@ final class ScreenshotRenderTests: XCTestCase {
 
     /// At the top of a white page, where it has to stand out most.
     private func renderBar(
-        name: String, question: PendingConfirmation? = nil, _ prepare: (AppViewModel) -> Void
+        name: String, question: PendingConfirmation? = nil, hasKeyboard: Bool = false, _ prepare: (AppViewModel) -> Void
     ) throws {
         let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
         prepare(vm)
@@ -167,6 +167,7 @@ final class ScreenshotRenderTests: XCTestCase {
             if let question {
                 ConfirmationCardView(
                     confirmation: question, isInteractive: true, isListening: vm.capturingMicrophone,
+                    choice: hasKeyboard ? .dontAllow : nil, shortcut: "⌥Space",
                     onDontAllow: {}, onAllowOnce: {}
                 )
             }
@@ -182,11 +183,37 @@ final class ScreenshotRenderTests: XCTestCase {
         try renderDirect(picture, name: name, scheme: .light)
     }
 
+    /// One of each kind. The question decides which it is.
+    private static let answers = [
+        ("fact", "21 °C, and dry until Sunday"),
+        ("reason", """
+        The train is late because **a signal has failed** near Piacenza, and trains can use only one of the two tracks there.
+
+        The railway expects it to be repaired by **18:30**. Until then, trains to Bologna leave up to 40 minutes later than planned.
+        """),
+        ("list", """
+        Le notizie principali di oggi:
+        - **Neve al Nord**, diverse strade chiuse e treni in ritardo
+        - **Elezioni**, i primi risultati attesi in serata
+        - **Milano**, apre il nuovo museo, gratis per una settimana
+        """),
+        ("table", """
+        What the two plans have:
+        | | Free | Team |
+        |---|---|---|
+        | **Price** | 0 € | 12 € a month |
+        | **Projects** | 3 | As many as you like |
+        | **Support** | Forum | By email, within a day |
+        """),
+        ("code", "This shows what takes up the most room:\n```\ndu -h -d 1 ~ | sort -h | tail\n```"),
+    ]
+
     /// On a white page full of black text, which is the hardest thing to write over.
-    private func renderDesktopText(_ content: DesktopText, name: String) throws {
+    private func renderDesktopText(_ content: DesktopText, name: String, drawing: OverlayItem? = nil) throws {
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let (view, size) = DesktopTextController.fitted(content, in: screen.size)
-        let frame = DesktopTextController.frame(size, in: screen, besides: .topRight)
+        let (writing, size) = DesktopTextController.fitted(content, in: screen.size)
+        let place = DesktopTextController.place(in: screen, besides: .topCentre, drawings: drawing != nil)
+        let frame = drawing == nil ? screen : DesktopTextController.frame(size, in: screen, besides: .topCentre)
         let page = HStack(alignment: .top, spacing: 30) {
             ForEach(0..<3, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 10) {
@@ -204,8 +231,16 @@ final class ScreenshotRenderTests: XCTestCase {
         let desktop = ZStack(alignment: .topLeading) {
             Color.white
             page.frame(width: screen.width, height: screen.height, alignment: .top).clipped()
-            view.frame(width: size.width, height: size.height)
+            if let drawing {
+                OverlayView(displayBounds: Rect(x: 0, y: 0, w: screen.width, h: screen.height), items: [drawing])
+            }
+            DesktopTextView(writing: writing, place: place) {}
+                .frame(width: frame.width, height: frame.height)
                 .offset(x: frame.minX, y: screen.height - frame.maxY)
+            // As it lies above it on the screen.
+            FloatingPanelView(viewModel: AppViewModel(core: SilentCore()))
+                .frame(height: FloatingPanelView.pillHeight + 2 * FloatingPanelView.margin)
+                .frame(maxWidth: .infinity)
         }
         .frame(width: screen.width, height: screen.height)
         .clipped()

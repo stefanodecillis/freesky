@@ -19,7 +19,7 @@ struct MemorySettingsView: View {
             }
             Section {
                 if viewModel.memory.isEmpty {
-                    Text(Strings.Memory.nothing).foregroundStyle(.secondary)
+                    Text(Strings.Memory.nothing).foregroundStyle(.explanation)
                 }
                 ForEach(viewModel.memory) { MemoryRow(viewModel: viewModel, entry: $0) }
                 HStack(spacing: 8) {
@@ -36,7 +36,7 @@ struct MemorySettingsView: View {
             } header: {
                 Text(Strings.Memory.known)
             } footer: {
-                Text(Strings.Memory.knownDetail).foregroundStyle(.secondary)
+                Text(Strings.Memory.knownDetail).foregroundStyle(.explanation)
             }
             if !viewModel.memory.isEmpty {
                 Section {
@@ -91,14 +91,14 @@ private struct MemoryRow: View {
                     .focused($isWriting)
                     .onSubmit(save)
                 if entry.learned {
-                    Text(Strings.Memory.learned).font(.caption).foregroundStyle(.secondary)
+                    Text(Strings.Memory.learned).font(.caption).foregroundStyle(.explanation)
                 }
             }
             Button(role: .destructive) { viewModel.removeMemory(id: entry.id) } label: {
                 Image(systemName: "minus.circle.fill").frame(width: 24, height: 24)
             }
             .buttonStyle(.area)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.explanation)
             .help(Strings.Memory.remove)
             .accessibilityLabel("\(Strings.Memory.remove): \(entry.text)")
         }

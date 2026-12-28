@@ -25,9 +25,9 @@ struct FloatingPanelView: View {
         static let full = Measures(
             width: FloatingPanelView.pillWidth, height: FloatingPanelView.pillHeight, button: 28
         )
-        static let small = Measures(width: 126, height: 30, button: 20)
+        static let small = Measures(width: 134, height: 30, button: 24)
         /// With the meter in it.
-        static let smallListening = Measures(width: 160, height: 30, button: 20)
+        static let smallListening = Measures(width: 168, height: 30, button: 24)
 
         /// The small bar is as wide as its one word needs. Inside an application it says more than
         /// "Working", but never more than the open bar has room for.
@@ -149,6 +149,15 @@ struct FloatingPanelView: View {
                     .frame(height: measures.button)
                     .transition(.swap(isAnimated: isAnimated))
             }
+            if bar.mode == .working, hasText {
+                // The button beside the microphone stops. This is how a correction is sent.
+                Text("↩")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .frame(height: measures.button)
+                    .help(Strings.Bar.returnSends)
+                    .accessibilityLabel(Strings.Bar.returnSends)
+            }
             microphoneButton(size: measures.button)
             if let action = bar.action(hasText: hasText) {
                 mainButton(action, size: measures.button).transition(.scale(scale: 0.6).combined(with: .opacity))
@@ -162,7 +171,10 @@ struct FloatingPanelView: View {
         .frame(width: presentation.isOpen ? measures.width : 56)
         .clipShape(shape)
         .background(shape.fill(BarStyle.surface).shadow(color: .black.opacity(0.35), radius: 6, y: 2))
-        .overlay(shape.strokeBorder(BarStyle.border(bar.mode, isKey: isKey), lineWidth: 1.25))
+        .overlay(shape.strokeBorder(
+            BarStyle.border(bar.mode, isKey: isKey, isHighRisk: viewModel.pendingConfirmation?.risk.isHigh == true),
+            lineWidth: 1.25
+        ))
         .contentShape(shape)
         .gesture(
             DragGesture(minimumDistance: 4)
@@ -226,14 +238,14 @@ struct FloatingPanelView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size * (symbol == "stop.fill" ? 0.4 : 0.5), weight: .semibold))
+                .font(.system(size: (size < 28 ? 20 : size) * (symbol == "stop.fill" ? 0.4 : 0.5), weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(isFilled ? BarStyle.ink : Color.white)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.white.opacity(isFilled ? 1 : 0)))
-                .contentShape(Circle())
         }
-        .buttonStyle(.area)
+        // Up to the edge of the small bar, because whoever wants to stop is in a hurry.
+        .buttonStyle(.onDark(isFilled: isFilled, reach: size < 28 ? 3 : 0))
         .help(label)
         .accessibilityLabel(label)
     }
@@ -268,7 +280,7 @@ struct FloatingPanelView: View {
                     .foregroundStyle(Color.white)
                     .frame(width: 16, height: 16)
             }
-            .buttonStyle(.area)
+            .buttonStyle(.onDark(isFilled: false, reach: 5))
             .accessibilityLabel(Strings.Panel.dismissProblem)
         }
         .padding(.horizontal, 11)

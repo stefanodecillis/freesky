@@ -88,7 +88,7 @@ public struct OverlayView: View {
                     let badgeX = max(8, min(local.origin.x, displaySize.width - 140))
                     Text(label)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(.onAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(

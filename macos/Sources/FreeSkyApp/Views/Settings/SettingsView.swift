@@ -14,7 +14,12 @@ public struct SettingsView: View {
         NavigationSplitView {
             List(SettingsSection.allCases, selection: section) { section in
                 Label {
-                    Text(section.title)
+                    // Where the system would write in white on an accent colour as light as orange.
+                    if section == viewModel.selectedSettingsSection, Color.onAccent == .black {
+                        Text(section.title).foregroundStyle(Color.black)
+                    } else {
+                        Text(section.title)
+                    }
                 } icon: {
                     IconTile(look: section.look, size: 24)
                 }
@@ -85,7 +90,7 @@ struct RowLabel: View {
             if let detail {
                 Text(detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.explanation)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -100,7 +105,7 @@ struct LockedNotice: View {
         if viewModel.areProtectedSettingsLocked {
             Section {
                 Label(Strings.Settings.lockedWhileWorking, systemImage: "lock.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.explanation)
             }
         }
     }

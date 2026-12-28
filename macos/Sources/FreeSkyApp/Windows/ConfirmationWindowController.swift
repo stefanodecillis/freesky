@@ -2,21 +2,29 @@ import AppKit
 import FreeSkyKit
 import SwiftUI
 
-/// Non-activating confirmation panel that intercepts Escape/Return only after the 400 ms guard
-/// and maps both strictly to "Don't Allow" so stray keypresses can never approve an action.
+/// Never takes the keyboard by itself, so that nothing the owner types elsewhere can answer the question.
+/// The shortcut that opens the bar gives it the keyboard, or a click on it.
 private final class ConfirmationNSPanel: NSPanel {
-    var onCancelKey: (() -> Void)?
+    var onKey: ((ConfirmationKey) -> Void)?
+    var onKeyboard: ((Bool) -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     override func keyDown(with event: NSEvent) {
-        // Escape (53) or Return (36 / 76): trigger default "Don't Allow" (guarded by 400 ms check).
-        if event.keyCode == 53 || event.keyCode == 36 || event.keyCode == 76 {
-            onCancelKey?()
-            return
-        }
-        // Ignore all other keys while confirmation is open.
+        // A key that is held down was meant for something else.
+        guard !event.isARepeat, let key = ConfirmationKey(keyCode: event.keyCode) else { return }
+        onKey?(key)
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        onKeyboard?(true)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        onKeyboard?(false)
     }
 }
 
@@ -46,6 +54,8 @@ public final class ConfirmationWindowController {
             confirmation: pending,
             isInteractive: viewModel.confirmationInputUnlocked,
             isListening: viewModel.capturingMicrophone,
+            choice: viewModel.confirmationHasKeyboard ? viewModel.confirmationChoice : nil,
+            shortcut: ShortcutSpec.parse(viewModel.config.general.shortcut)?.displaySymbols,
             place: placeOfTheStep(),
             onDontAllow: { [weak self] in
                 self?.viewModel.answerConfirmation(approve: false)
@@ -94,9 +104,8 @@ public final class ConfirmationWindowController {
         created.backgroundColor = .clear
         created.hasShadow = false
         created.contentView = hosting
-        created.onCancelKey = { [weak self] in
-            self?.viewModel.answerConfirmation(approve: false)
-        }
+        created.onKey = { [weak self] in self?.viewModel.press($0) }
+        created.onKeyboard = { [weak self] in self?.viewModel.confirmationHasKeyboard = $0 }
 
         self.panel = created
         tracker.register(created)
@@ -114,6 +123,10 @@ public final class ConfirmationWindowController {
             shownPlace = NSImage(data: picture.jpeg).map { (picture, $0) }
         }
         return shownPlace?.image
+    }
+
+    public func takeKeyboard() {
+        panel?.makeKey()
     }
 
     public func hide() {

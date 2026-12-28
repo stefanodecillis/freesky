@@ -146,7 +146,7 @@ struct ConnectSheet: View {
     private var explanation: some View {
         VStack(spacing: 6) {
             Text(isDone ? Strings.Connect.planInUseDetail : Strings.Connect.explanation(service))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.explanation)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let page = service.keyPage {
@@ -190,7 +190,7 @@ struct ConnectSheet: View {
         case .failed(let message, let hint):
             VStack(spacing: 3) {
                 Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                if let hint { Text(hint).foregroundStyle(.secondary) }
+                if let hint { Text(hint).foregroundStyle(.explanation) }
             }
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)

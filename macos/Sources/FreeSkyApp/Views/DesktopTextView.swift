@@ -1,44 +1,80 @@
 import SwiftUI
 
-/// Large white letters on a dark haze, without a window around them.
-public struct DesktopTextView: View {
-    /// The room the haze needs around the text to fade away.
-    public static let haze: CGFloat = 90
-    /// So much of it still belongs to the text for the pointer: the button to close it is there.
-    private static let reach: CGFloat = 30
-    /// From a few words to a page. The largest that fits is taken.
-    public static let sizes: [CGFloat] = [46, 39, 33, 28, 24, 21]
+/// An answer on the screen itself: the whole of it is what is written on, without a window or a box around
+/// the text. If something is pointed out on the screen as well, that stays bright, and only what is right
+/// behind the letters darkens.
+struct DesktopTextView: View {
+    /// The room around the text, for the dark to fade away if it does not take the whole screen.
+    nonisolated static let haze: CGFloat = 90
+    nonisolated static let darkness = 0.82
 
+    enum Place: Equatable {
+        /// `isAtTheRight`: beside the bar at the left.
+        case wholeScreen(margin: CGFloat, isAtTheRight: Bool)
+        case besideDrawings
+    }
+
+    let writing: DesktopWriting
+    let place: Place
+    /// A click on nothing but the dark.
+    let onBeside: () -> Void
+
+    var body: some View {
+        switch place {
+        case .wholeScreen(let margin, let isAtTheRight):
+            ZStack(alignment: isAtTheRight ? .trailing : .leading) {
+                Haze.color.opacity(Self.darkness)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onBeside)
+                    .accessibilityHidden(true)
+                writing.padding(.horizontal, margin - DesktopWriting.reach)
+            }
+        case .besideDrawings:
+            writing
+                .padding(Self.haze - DesktopWriting.reach)
+                .background(Haze(fade: Self.haze))
+        }
+    }
+}
+
+/// The text with the button to close it.
+struct DesktopWriting: View {
+    /// So much around the text still belongs to it for the pointer: the button is there.
+    nonisolated static let reach: CGFloat = 30
+    /// From a few words to a page. The largest that fits is taken. The first two are only for a fact.
+    nonisolated static let sizes: [CGFloat] = [92, 74, 58, 49, 41, 35, 29, 24]
     /// Where a scrolling text fades out instead of being cut through a line.
     private static let scrollFade: CGFloat = 26
 
     let content: DesktopText
     let size: CGFloat
     /// Set if the text is longer than the screen even in the smallest letters. Then it scrolls.
-    let scrollHeight: CGFloat?
-    let onHover: (Bool) -> Void
-    let onClose: () -> Void
+    var scrollHeight: CGFloat?
+    var onHover: (Bool) -> Void = { _ in }
+    var onClose: () -> Void = {}
+    /// As measured, or it would take all the room there is.
+    private var width: CGFloat?
+
+    init(
+        content: DesktopText, size: CGFloat, scrollHeight: CGFloat? = nil,
+        onHover: @escaping (Bool) -> Void = { _ in }, onClose: @escaping () -> Void = {}
+    ) {
+        (self.content, self.size, self.scrollHeight) = (content, size, scrollHeight)
+        (self.onHover, self.onClose) = (onHover, onClose)
+    }
+
+    func wide(_ width: CGFloat) -> Self {
+        var view = self
+        view.width = width
+        return view
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
     @State private var isWritten = false
     @State private var isHovered = false
 
-    public init(
-        content: DesktopText,
-        size: CGFloat,
-        scrollHeight: CGFloat? = nil,
-        onHover: @escaping (Bool) -> Void = { _ in },
-        onClose: @escaping () -> Void = {}
-    ) {
-        self.content = content
-        self.size = size
-        self.scrollHeight = scrollHeight
-        self.onHover = onHover
-        self.onClose = onClose
-    }
-
-    public var body: some View {
+    var body: some View {
         Group {
             if let scrollHeight {
                 ScrollView {
@@ -53,6 +89,8 @@ public struct DesktopTextView: View {
             }
         }
         .padding(Self.reach)
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
         .overlay(alignment: .topLeading) {
             CornerButton(label: Strings.DesktopText.close, isShown: isHovered, action: onClose).offset(x: 2, y: 2)
         }
@@ -60,8 +98,6 @@ public struct DesktopTextView: View {
             isHovered = isInside
             onHover(isInside)
         }
-        .padding(Self.haze - Self.reach)
-        .background(Haze(fade: Self.haze))
         .onAppear { isWritten = true }
     }
 
@@ -73,29 +109,30 @@ public struct DesktopTextView: View {
         }
     }
 
-    /// All points begin at the same place, also when their numbers have one and two digits.
-    private var widestMark: String {
-        content.blocks.reduce("") { widest, block in
+    private var lines: some View {
+        let blocks = content.blocks
+        // All points begin at the same place, also when their numbers have one and two digits.
+        let widestMark = blocks.reduce("") { widest, block in
             if case .point(let mark, _) = block, mark.count > widest.count { mark } else { widest }
         }
-    }
-
-    private var lines: some View {
-        VStack(alignment: .leading, spacing: size * 0.5) {
-            ForEach(Array(content.blocks.enumerated()), id: \.offset) { index, block in
-                line(block)
+        return VStack(alignment: .leading, spacing: size * 0.5) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                line(block, widestMark: widestMark)
                     .opacity(isWritten || reduceMotion || isStaticPreviewRender ? 1 : 0)
                     .animation(.easeOut(duration: 0.26).delay(0.05 * Double(min(index, 8))), value: isWritten)
             }
         }
         .foregroundStyle(Color.white)
         .multilineTextAlignment(.leading)
+        .shadow(color: .black.opacity(0.55), radius: 5, y: 1)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private func line(_ block: DesktopText.Block) -> some View {
+    private func line(_ block: DesktopText.Block, widestMark: String) -> some View {
         switch block {
+        case .fact(let text):
+            words(text, size: size, weight: .bold)
         case .title(let text):
             words(text, size: size * 1.22, weight: .bold)
         case .point(let mark, let text):
@@ -105,13 +142,31 @@ public struct DesktopTextView: View {
                     Text(mark)
                 }
                 .font(.system(size: size, weight: .bold).monospacedDigit())
-                .foregroundStyle(Color(red: 0.77, green: 0.65, blue: 1.0))
+                .foregroundStyle(BarStyle.lightViolet)
                 words(text, size: size, weight: .regular)
             }
         case .text(let text):
             words(text, size: size, weight: .regular)
-        case .source(let text):
-            words(text, size: size * 0.62, weight: .regular).opacity(0.78)
+        case .aside(let text):
+            words(text, size: size * 0.62, weight: .regular).opacity(0.82)
+        case .table(let rows):
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: size * 1.2, verticalSpacing: size * 0.4) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { number, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            words(cell, size: size, weight: number == 0 ? .bold : .regular)
+                                .foregroundStyle(number == 0 ? BarStyle.lightViolet : Color.white)
+                        }
+                    }
+                }
+            }
+        case .code(let code):
+            Text(code)
+                .font(.system(size: size * 0.72, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(size * 0.55)
+                .background(RoundedRectangle(cornerRadius: size * 0.4, style: .continuous).fill(Color.white.opacity(0.1)))
         }
     }
 
@@ -122,7 +177,7 @@ public struct DesktopTextView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Bold as models like to write it.
+    /// Bold and code as models like to write them.
     static func styled(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
@@ -133,17 +188,18 @@ public struct DesktopTextView: View {
 private struct Haze: View {
     let fade: CGFloat
 
-    private static let color = Color(red: 0.04, green: 0.047, blue: 0.067)
+    static let color = Color(red: 0.04, green: 0.047, blue: 0.067)
     private static let gradient = Gradient(stops: (0...16).map { step in
         let t = Double(step) / 16
-        return .init(color: color.opacity(0.88 * (1 - t * t * (3 - 2 * t))), location: t)
+        return .init(color: color.opacity(DesktopTextView.darkness * (1 - t * t * (3 - 2 * t))), location: t)
     })
 
     var body: some View {
         Canvas { context, whole in
             let (w, h, r) = (whole.width, whole.height, fade)
             context.fill(
-                Path(CGRect(x: r, y: r, width: w - 2 * r, height: h - 2 * r)), with: .color(Self.color.opacity(0.88))
+                Path(CGRect(x: r, y: r, width: w - 2 * r, height: h - 2 * r)),
+                with: .color(Self.color.opacity(DesktopTextView.darkness))
             )
             let edges: [(CGRect, CGPoint, CGPoint)] = [
                 (CGRect(x: 0, y: r, width: r, height: h - 2 * r), CGPoint(x: r, y: 0), CGPoint(x: 0, y: 0)),

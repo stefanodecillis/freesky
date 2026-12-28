@@ -19,6 +19,16 @@ public struct ConfirmationMessageParts: Equatable, Sendable {
     }
 }
 
+extension Risk {
+    /// Whether the question about it is red, and the bar with it.
+    var isHigh: Bool {
+        switch self {
+        case .observe, .navigate, .edit, .communicate, .agree: false
+        case .delete, .purchase, .credential, .security, .privileged: true
+        }
+    }
+}
+
 public struct ConfirmationCardView: View {
     /// In line with the pill it hangs from.
     public static let width: CGFloat = FloatingPanelView.pillWidth
@@ -27,6 +37,10 @@ public struct ConfirmationCardView: View {
     let isInteractive: Bool
     /// It hears a yes or no as well.
     let isListening: Bool
+    /// The button that Return presses, if the keyboard is here.
+    let choice: ConfirmationChoice?
+    /// What gives it the keyboard.
+    let shortcut: String?
     /// The window the agent works in as it last saw it, if the question is about a step inside an
     /// application: something of the user's may lie over it.
     let place: NSImage?
@@ -37,6 +51,8 @@ public struct ConfirmationCardView: View {
         confirmation: PendingConfirmation,
         isInteractive: Bool,
         isListening: Bool,
+        choice: ConfirmationChoice? = nil,
+        shortcut: String? = nil,
         place: NSImage? = nil,
         onDontAllow: @escaping () -> Void,
         onAllowOnce: @escaping () -> Void
@@ -44,6 +60,8 @@ public struct ConfirmationCardView: View {
         self.confirmation = confirmation
         self.isInteractive = isInteractive
         self.isListening = isListening
+        self.choice = choice
+        self.shortcut = shortcut
         self.place = place
         self.onDontAllow = onDontAllow
         self.onAllowOnce = onAllowOnce
@@ -72,8 +90,8 @@ public struct ConfirmationCardView: View {
                 Text(Strings.Confirmation.explanationLine(confirmation.risk))
                     .fixedSize(horizontal: false, vertical: true)
                     .opacity(0.75)
-                if isListening {
-                    Text(Strings.Confirmation.byVoice)
+                if let how = Strings.Confirmation.how(byVoice: isListening, hasKeyboard: choice != nil, shortcut: shortcut) {
+                    Text(how)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 3)
                 }
@@ -93,8 +111,8 @@ public struct ConfirmationCardView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                button(Strings.Confirmation.allowOnce, isDefault: false, action: onAllowOnce)
-                button(Strings.Confirmation.dontAllow, isDefault: true, action: onDontAllow)
+                button(Strings.Confirmation.allowOnce, .allowOnce, action: onAllowOnce)
+                button(Strings.Confirmation.dontAllow, .dontAllow, action: onDontAllow)
             }
             .padding(.top, 3)
             .opacity(isInteractive ? 1 : 0.55)
@@ -109,8 +127,11 @@ public struct ConfirmationCardView: View {
         .accessibilityLabel(Strings.Confirmation.title)
     }
 
-    private func button(_ title: String, isDefault: Bool, action: @escaping () -> Void) -> some View {
-        Button {
+    private func button(
+        _ title: String, _ meaning: ConfirmationChoice, action: @escaping () -> Void
+    ) -> some View {
+        let isDefault = meaning == .dontAllow
+        return Button {
             guard isInteractive else { return }
             action()
         } label: {
@@ -121,20 +142,19 @@ public struct ConfirmationCardView: View {
                 .padding(.vertical, 6)
                 .background(Capsule().fill(Color.white.opacity(isDefault ? 1 : 0.14)))
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: isDefault ? 0 : 1))
-                .contentShape(Capsule())
         }
-        .buttonStyle(.area)
+        .buttonStyle(.onDark(isFilled: isDefault))
+        .overlay {
+            if choice == meaning {
+                Capsule().stroke(BarStyle.lightViolet, lineWidth: 2).padding(-3).allowsHitTesting(false)
+            }
+        }
         .disabled(!isInteractive)
         .accessibilityLabel(title)
-        .accessibilityAddTraits(isDefault ? .isSelected : [])
+        .accessibilityAddTraits(choice == meaning ? .isSelected : [])
     }
 
-    private static func accent(_ risk: Risk) -> Color {
-        switch risk {
-        case .observe, .navigate, .edit, .communicate, .agree, .purchase: BarStyle.amber
-        case .delete, .credential, .security, .privileged: BarStyle.red
-        }
-    }
+    private static func accent(_ risk: Risk) -> Color { risk.isHigh ? BarStyle.red : BarStyle.amber }
 
     private func riskIcon(_ risk: Risk) -> String {
         switch risk {

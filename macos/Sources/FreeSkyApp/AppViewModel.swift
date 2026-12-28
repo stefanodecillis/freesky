@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import FreeSkyKit
 import Observation
 
@@ -137,6 +137,29 @@ public struct ConfirmationInputGuard: Sendable {
     }
 }
 
+/// What Return does in a question that has the keyboard.
+public enum ConfirmationChoice: Sendable {
+    case dontAllow, allowOnce
+}
+
+public enum ConfirmationKey: Sendable {
+    /// Tab and the arrows. There are only two buttons.
+    case other
+    /// Return and Space.
+    case choose
+    /// Escape.
+    case refuse
+
+    init?(keyCode: UInt16) {
+        switch keyCode {
+        case 48, 123, 124: self = .other
+        case 36, 49, 76: self = .choose
+        case 53: self = .refuse
+        default: return nil
+        }
+    }
+}
+
 /// Pure policy determining whether the floating panel may keep keyboard focus.
 public enum PanelFocusPolicy {
     public static func canKeepKeyboardFocus(sessionState: SessionState, keepFocusSetting: Bool) -> Bool {
@@ -181,6 +204,11 @@ public final class AppViewModel {
     }
     public var pendingConfirmation: PendingConfirmation?
     public var confirmationInputUnlocked: Bool = false
+    /// Refusing is what Return does until the owner has gone over to the other button.
+    public private(set) var confirmationChoice = ConfirmationChoice.dontAllow
+    public var confirmationHasKeyboard = false {
+        didSet { if !confirmationHasKeyboard { confirmationChoice = .dontAllow } }
+    }
     public var capturingScreen: Bool = false
     public var capturingMicrophone: Bool = false
     /// Whether the owner is heard, and heard out.
@@ -267,6 +295,10 @@ public final class AppViewModel {
     public var onAgentCursor: ((Point?) -> Void)?
     /// The keys have to go to the bar now.
     public var onKeyboardWanted: (() -> Void)?
+    /// The question has to get them.
+    public var onKeyboardWantedForConfirmation: (() -> Void)?
+    /// For VoiceOver: what comes up outside of what it is reading, and whether it cannot wait.
+    public var onAnnounce: ((String, Bool) -> Void)?
     /// Whether something is drawn on the screen.
     public var onDrawings: ((Bool) -> Void)?
     /// The owner has clicked where the agent asked them to.
@@ -380,6 +412,8 @@ public final class AppViewModel {
                 problem = nil
                 dismissDesktopText()
                 dismissWord()
+            } else if previous == .executing && newState == .humanControl {
+                onAnnounce?(Strings.Bar.paused, false)
             } else if previous == .listening && newState == .humanControl {
                 // The owner has done what it asked for.
                 dismissWord()
@@ -417,7 +451,10 @@ public final class AppViewModel {
             let now = clock()
             pendingConfirmation = PendingConfirmation(id: id, message: message, risk: risk, presentedAt: now)
             confirmationInputUnlocked = false
+            confirmationChoice = .dontAllow
             scheduleConfirmationUnlock(presentedAt: now)
+            let shortcut = ShortcutSpec.parse(config.general.shortcut)?.accessibleName
+            onAnnounce?(Strings.Confirmation.announcement(message, shortcut: shortcut), true)
 
         case .confirmationClosed(let id):
             if pendingConfirmation?.id == id {
@@ -440,6 +477,7 @@ public final class AppViewModel {
         case .question(let text):
             dismissWord()
             word = AgentWord(isQuestion: true, text: text)
+            onAnnounce?(text, true)
 
         case .taskFinished(let summary, let note, let answer, let usage):
             lastTaskSummary = summary
@@ -447,10 +485,15 @@ public final class AppViewModel {
             if let answer, isSomething(answer) {
                 lastAnswer = answer
                 write(DesktopText(answer))
+                onAnnounce?(DesktopText(answer).spoken, false)
             } else if let note, isSomething(note) {
                 dismissWord()
                 word = AgentWord(isQuestion: false, text: note)
                 wordTask = after(DesktopText.readingTime(note, notice: 8)) { $0.word = nil }
+                onAnnounce?(note, true)
+            } else {
+                // Whoever sees the screen sees it, and is not told.
+                onAnnounce?(Strings.Bar.finished, false)
             }
             lastUsage = usage
 
@@ -559,14 +602,20 @@ public final class AppViewModel {
 
         case .problem(let message, let hint):
             problem = ProblemBanner(message: message, hint: hint)
+            onAnnounce?([message, hint].compactMap(\.self).joined(separator: " "), true)
         }
     }
 
     // MARK: - User Intents
 
 
+    /// For the shortcut, too. While a question waits, it first gives that the keyboard: there would be no
+    /// other way to it for whoever has no pointer.
     public func togglePanel() {
-        if isPanelVisible {
+        if isPanelVisible, pendingConfirmation != nil, !confirmationHasKeyboard,
+           let onKeyboardWantedForConfirmation {
+            onKeyboardWantedForConfirmation()
+        } else if isPanelVisible {
             minimisePanel()
         } else {
             showPanel()
@@ -694,6 +743,17 @@ public final class AppViewModel {
         return true
     }
 
+    /// In a question that has the keyboard.
+    public func press(_ key: ConfirmationKey) {
+        switch key {
+        case .other:
+            guard isConfirmationReady() else { return }
+            confirmationChoice = confirmationChoice == .dontAllow ? .allowOnce : .dontAllow
+        case .choose: answerConfirmation(approve: confirmationChoice == .allowOnce)
+        case .refuse: answerConfirmation(approve: false)
+        }
+    }
+
     public func dismissDesktopText() {
         desktopTextTask?.cancel()
         desktopText = nil
@@ -705,8 +765,22 @@ public final class AppViewModel {
         write(DesktopText(lastAnswer))
     }
 
-    /// Whoever has the pointer on it is still reading.
-    public func hoverDesktopText(_ isInside: Bool) {
+    public func copyLastAnswer() {
+        guard let lastAnswer else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lastAnswer, forType: .string)
+    }
+
+    /// How the last task ended, for whoever looks for it in the menu. Nobody is told on their own.
+    public var lastTask: String? {
+        guard let summary = lastTaskSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return nil }
+        let longest = 60
+        let short = summary.count > longest ? summary.prefix(longest).trimmingCharacters(in: .whitespaces) + "…" : summary
+        return Strings.MenuBar.lastTask(short)
+    }
+
+    /// Whoever has the pointer on it, or the keyboard in it, is still reading.
+    public func readDesktopText(_ isInside: Bool) {
         desktopTextTask?.cancel()
         guard !isInside, let desktopText else { return }
         desktopTextTask = after(desktopText.lasts) { $0.desktopText = nil }
@@ -729,7 +803,7 @@ public final class AppViewModel {
 
     private func write(_ text: DesktopText) {
         desktopText = text
-        hoverDesktopText(false)
+        readDesktopText(false)
     }
 
     /// Escape in the panel: what is written on the desktop goes first, then the panel.

@@ -56,7 +56,10 @@ public struct FirstRunView: View {
         let (title, subtitle) = switch step {
         case .ai: (Strings.FirstRun.aiHeading, Strings.FirstRun.aiSubtitle)
         case .permissions: (Strings.FirstRun.permissionsHeading, Strings.FirstRun.permissionsSubtitle)
-        case .task: (Strings.FirstRun.taskHeading, Strings.FirstRun.taskSubtitle)
+        case .task: (
+            Strings.FirstRun.taskHeading,
+            Strings.FirstRun.taskSubtitle(ShortcutSpec.parse(viewModel.config.general.shortcut)?.displaySymbols)
+        )
         }
         return VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -70,7 +73,7 @@ public struct FirstRunView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Strings.FirstRun.step(step.rawValue + 1, of: FirstRunStep.allCases.count))
             Text(title).font(.title.weight(.semibold))
-            Text(subtitle).foregroundStyle(.secondary)
+            Text(subtitle).foregroundStyle(.explanation)
         }
         .multilineTextAlignment(.center)
     }
@@ -104,7 +107,7 @@ public struct FirstRunView: View {
             ForEach(Strings.FirstRun.examples, id: \.self) { example in
                 Button { draft = example } label: {
                     Label(example, systemImage: "arrow.up.left")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.explanation)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.area)
@@ -113,7 +116,7 @@ public struct FirstRunView: View {
         Section {
             UsageLevelPicker(viewModel: viewModel)
         } footer: {
-            Text(Strings.Telemetry.firstRun).foregroundStyle(.secondary)
+            Text(Strings.Telemetry.firstRun).foregroundStyle(.explanation)
         }
     }
 
@@ -125,7 +128,11 @@ public struct FirstRunView: View {
             Spacer()
             switch step {
             case .ai:
-                next(.permissions).disabled(!Self.hasModel(viewModel.config))
+                let hasModel = Self.hasModel(viewModel.config)
+                if !hasModel {
+                    Button(Strings.FirstRun.skip) { step = .permissions }.quietButton()
+                }
+                next(.permissions).disabled(!hasModel)
             case .permissions:
                 next(.task)
             case .task:

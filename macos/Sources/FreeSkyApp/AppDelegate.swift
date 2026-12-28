@@ -245,6 +245,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             vm.hotKeyWarning = problem
         }
         vm.onKeyboardWanted = { [weak panel] in panel?.takeKeyboard() }
+        vm.onKeyboardWantedForConfirmation = { [weak confirmation] in confirmation?.takeKeyboard() }
+        vm.onAnnounce = Announcement.say
         vm.onRequestCornerChange = { [weak panel] corner in panel?.snapToCorner(corner, animated: true) }
         vm.onShortcutsChanged = { [weak self] general in self?.registerGlobalShortcuts(general) }
         vm.onOpenPage = { NSWorkspace.shared.open($0) }
@@ -380,6 +382,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.desktopText
             _ = vm.isPanelVisible
             _ = vm.confirmationInputUnlocked
+            _ = vm.confirmationHasKeyboard
+            _ = vm.confirmationChoice
             _ = vm.config.control.keepFocus
             _ = vm.configRevision
             _ = vm.isTyping

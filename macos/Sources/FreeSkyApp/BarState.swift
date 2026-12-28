@@ -67,7 +67,12 @@ extension AppViewModel {
         let hint = switch hearing {
         case .speech: Strings.Bar.speech
         case .understanding: Strings.Bar.understanding
-        case .nothing: mode == .idle ? Strings.Bar.idle : Strings.Bar.talk
+        case .nothing:
+            switch mode {
+            case .idle: Strings.Bar.idle
+            case .paused: Strings.Bar.paused
+            case .listening, .working, .asking: Strings.Bar.talk
+            }
         }
         return BarState(mode: mode, hint: hint, caption: caption(mode))
     }

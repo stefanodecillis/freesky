@@ -21,7 +21,7 @@ struct PrivacySettingsView: View {
             } header: {
                 Text(Strings.Telemetry.usageHeading)
             } footer: {
-                Text(Strings.Telemetry.usageAbout).foregroundStyle(.secondary)
+                Text(Strings.Telemetry.usageAbout).foregroundStyle(.explanation)
             }
             Section {
                 ForEach(viewModel.config.privacy.excludedApps, id: \.self) { id in
@@ -33,7 +33,7 @@ struct PrivacySettingsView: View {
                             Image(systemName: "minus.circle.fill").frame(width: 24, height: 24)
                         }
                         .buttonStyle(.area)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.explanation)
                         .help(Strings.Privacy.remove)
                         .accessibilityLabel("\(Strings.Privacy.remove) \(app.displayName)")
                     } label: {
@@ -45,11 +45,11 @@ struct PrivacySettingsView: View {
             } header: {
                 Text(Strings.Privacy.excluded)
             } footer: {
-                Text(Strings.Privacy.excludedDetail).foregroundStyle(.secondary)
+                Text(Strings.Privacy.excludedDetail).foregroundStyle(.explanation)
             }
             .disabled(viewModel.areProtectedSettingsLocked)
             Section {} footer: {
-                Text(Strings.Privacy.staysHere).foregroundStyle(.secondary)
+                Text(Strings.Privacy.staysHere).foregroundStyle(.explanation)
             }
         }
         .task {
@@ -71,13 +71,17 @@ struct PermissionRow: View {
         LabeledContent {
             switch status {
             case .granted:
-                Label(Strings.Permissions.granted, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label {
+                    Text(Strings.Permissions.granted)
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
             case .denied:
                 Button(Strings.Permissions.openSettings) { viewModel.openPermissionSettings(permission) }
             case .notDetermined:
                 Button(Strings.Permissions.allow) { viewModel.requestPermission(permission) }.leadingButton()
             case .unavailable:
-                Text(Strings.Permissions.unavailable).foregroundStyle(.secondary)
+                Text(Strings.Permissions.unavailable).foregroundStyle(.explanation)
             }
         } label: {
             RowLabel(Strings.Permissions.title(permission), Strings.Permissions.detail(permission))
@@ -128,7 +132,7 @@ private struct AppChooser: View {
                     }
                     .buttonStyle(.area)
                 } else if found.isEmpty {
-                    Text(Strings.Privacy.nothingFound).foregroundStyle(.secondary)
+                    Text(Strings.Privacy.nothingFound).foregroundStyle(.explanation)
                 }
             }
             .listStyle(.inset)

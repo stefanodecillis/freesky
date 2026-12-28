@@ -15,7 +15,7 @@ struct SafetySettingsView: View {
             } header: {
                 Text(Strings.Safety.heading)
             } footer: {
-                Text(Strings.Safety.intro).foregroundStyle(.secondary)
+                Text(Strings.Safety.intro).foregroundStyle(.explanation)
             }
             Section(Strings.Safety.sensitive) {
                 row(\.safety.credential, Strings.Safety.credential, Strings.Safety.credentialDetail)

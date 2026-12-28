@@ -18,7 +18,7 @@ struct InstructionsSettingsView: View {
                     .focused($isWriting)
                     .accessibilityLabel(Strings.Settings.Tabs.instructions)
             } footer: {
-                Text(Strings.Settings.instructionsDetail).foregroundStyle(.secondary)
+                Text(Strings.Settings.instructionsDetail).foregroundStyle(.explanation)
             }
         }
         .disabled(viewModel.areProtectedSettingsLocked)

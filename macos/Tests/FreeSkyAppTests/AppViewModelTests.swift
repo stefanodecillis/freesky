@@ -91,7 +91,7 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .humanControl))
-        expect(.paused, "Talk or type", .resume, withText: .send)
+        expect(.paused, "Paused", .resume, withText: .send)
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .awaitingConfirmation))
@@ -204,10 +204,10 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(DesktopText("It is 12.").lasts, 31.5)
         vm.hurry = 200
         vm.apply(.taskFinished(summary: "", answer: "It is 12.", usage: Usage()))
-        vm.hoverDesktopText(true)
+        vm.readDesktopText(true)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertNotNil(vm.desktopText, "Still being read")
-        vm.hoverDesktopText(false)
+        vm.readDesktopText(false)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertNil(vm.desktopText)
         vm.apply(.sessionForgotten)
@@ -335,11 +335,82 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.pendingConfirmation)
     }
 
+    /// Whoever cannot use a pointer has to be able to say yes, but no stray key may.
+    func testAQuestionCanBeAnsweredWithTheKeyboardButNotByAccident() {
+        final class Time: @unchecked Sendable { var now: TimeInterval = 100 }
+        let (core, time) = (RecordingCore(), Time())
+        let vm = AppViewModel(core: core, clock: { time.now })
+        var wanted = 0
+        vm.onKeyboardWantedForConfirmation = { wanted += 1; vm.confirmationHasKeyboard = true }
+        vm.showPanel()
+        func ask(_ id: UInt64) {
+            vm.apply(.confirmationNeeded(id: id, message: "Delete it", risk: .delete))
+            core.clearCommands()
+        }
+        ask(1)
+        XCTAssertEqual(vm.confirmationChoice, .dontAllow)
+        vm.togglePanel()
+        XCTAssertEqual(wanted, 1)
+        XCTAssertTrue(vm.isPanelVisible, "The shortcut has brought the keyboard, and closed nothing")
+
+        for key in [ConfirmationKey.other, .choose, .refuse] { vm.press(key) }
+        XCTAssertEqual(vm.confirmationChoice, .dontAllow)
+        XCTAssertEqual(core.commands, [], "Within 400 ms nothing counts")
+        time.now += 1
+        vm.press(.choose)
+        XCTAssertEqual(core.commands, [.answer(id: 1, approve: false)], "Return alone refuses")
+
+        ask(2)
+        time.now += 1
+        vm.press(.other)
+        XCTAssertEqual(vm.confirmationChoice, .allowOnce)
+        ask(3)
+        XCTAssertEqual(vm.confirmationChoice, .dontAllow, "Another question begins anew")
+        time.now += 1
+        vm.press(.other)
+        vm.confirmationHasKeyboard = false
+        XCTAssertEqual(vm.confirmationChoice, .dontAllow, "It has lost the keyboard")
+        vm.press(.other)
+        vm.press(.choose)
+        XCTAssertEqual(core.commands, [.answer(id: 3, approve: true)])
+        vm.press(.refuse)
+        XCTAssertEqual(core.commands.last, .answer(id: 3, approve: false))
+
+        let keys: [UInt16] = [48, 36, 53, 0]
+        XCTAssertEqual(keys.map { ConfirmationKey(keyCode: $0) }, [.other, .choose, .refuse, nil], "Letters do nothing")
+        vm.apply(.confirmationClosed(id: 3))
+        vm.togglePanel()
+        XCTAssertFalse(vm.isPanelVisible, "Without a question the shortcut closes the bar")
+    }
+
+    func testVoiceOverHearsWhatComesUp() {
+        let vm = AppViewModel(core: RecordingCore())
+        var said: [String] = []
+        vm.onAnnounce = { text, isUrgent in said.append((isUrgent ? "! " : "") + text) }
+        vm.showPanel()
+        vm.apply(.question(text: "Which one?"))
+        vm.apply(.problem(message: "No sound.", hint: "Check it."))
+        vm.apply(.taskFinished(summary: "", answer: "**Yes**", usage: Usage()))
+        vm.apply(.taskFinished(summary: "", note: "Not all of it.", usage: Usage()))
+        vm.apply(.taskFinished(summary: "Sent it.", usage: Usage()))
+        vm.apply(.state(state: .executing))
+        vm.apply(.state(state: .humanControl))
+        vm.apply(.confirmationNeeded(id: 1, message: "Delete it?", risk: .delete))
+        XCTAssertEqual(said.dropLast(), [
+            "! Which one?", "! No sound. Check it.", "Yes", "! Not all of it.", Strings.Bar.finished, Strings.Bar.paused,
+        ])
+        XCTAssertTrue(said.last?.hasPrefix("! Delete it?") == true)
+        XCTAssertEqual(vm.lastTask, Strings.MenuBar.lastTask("Sent it."))
+    }
+
     func testUITextHasNoExclamationMarksEmojiOrExtraConfirmationClaims() {
         let sampleStrings: [String] = [
             Strings.appName,
             Strings.Bar.idle,
             Strings.Bar.talk,
+            Strings.Bar.paused,
+            Strings.Bar.returnSends,
+            Strings.Bar.finished,
             Strings.Bar.working,
             Strings.General.animationDetail,
             Strings.Panel.inputLabel,
@@ -747,43 +818,93 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(vm.visibleDesktopText, answer)
     }
 
-    func testDesktopTextKnowsTitlesPointsAndSources() {
+    /// The same as in `answer.rs`.
+    func testAnAnswerIsReadForWhatItIs() {
         func blocks(_ text: String) -> [DesktopText.Block] { DesktopText(text).blocks }
-        XCTAssertEqual(blocks("Today:\n\n- **One**: a\n\n• Two\n12) Three\n\nSource: x"), [
+        XCTAssertEqual(blocks("Today:\n\n- **One**: a\n\n• Two\n12) Three\n\nThat is all.\n_Source: x_"), [
             .title("Today"), .point(mark: "•", "**One**: a"), .point(mark: "•", "Two"), .point(mark: "12", "Three"),
-            .source("Source: x"),
+            .text("That is all."), .aside("Source: x"),
         ])
         XCTAssertEqual(blocks("## News\n1.5 million"), [.title("News"), .text("1.5 million")])
+
+        // What is no list does not become one.
+        XCTAssertEqual(blocks("It is **12:40**."), [.fact("It is **12:40**.")])
+        XCTAssertEqual(blocks("-5 °C"), [.fact("-5 °C")])
+        XCTAssertEqual(blocks("**Yes**"), [.fact("**Yes**")])
+        XCTAssertEqual(blocks("#"), [.fact("#")])
         XCTAssertEqual(blocks("It is 12.\nReally."), [.text("It is 12."), .text("Really.")])
-        XCTAssertEqual(blocks("-5 °C"), [.text("-5 °C")])
+        let sentence = "It is late because the train before it has stopped at a red signal."
+        XCTAssertEqual(blocks(sentence), [.text(sentence)])
+        XCTAssertEqual(blocks(""), [])
+
+        XCTAssertEqual(blocks("The two plans:\n| Plan | Price |\n|:---|---:|\n| Free | 0 € |\n| Team |\n| Pro | - |\nDone."), [
+            .title("The two plans"), .table([["Plan", "Price"], ["Free", "0 €"], ["Team", ""], ["Pro", "-"]]), .text("Done."),
+        ])
+        XCTAssertEqual(blocks("Run this:\n```sh\nif a; then\n  # b\n\n- c\n```"), [
+            .text("Run this:"), .code("if a; then\n  # b\n\n- c"),
+        ])
+        XCTAssertEqual(blocks("```\n```"), [])
+        XCTAssertEqual(
+            DesktopText("Plans:\n| Plan | Price |\n|---|---|\n| **Free** | 0 € |\n1. Go there.").spoken,
+            "Plans.\nPlan, Price. Free, 0 €.\n1. Go there."
+        )
     }
 
-    func testDesktopTextDoesNotStretchItsWindow() {
+    func testAnAnswerDoesNotStretchItsWindow() {
         _ = NSApplication.shared
         let text = DesktopText("There are two files called \"Report\". Do you want the one from today?")
-        let (view, size) = DesktopTextController.fitted(text, in: NSSize(width: 1440, height: 800))
-        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = DesktopTextController.host(view)
-        window.setFrame(NSRect(origin: .zero, size: size), display: true)
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        XCTAssertEqual(window.frame.size, size)
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 800)
+        let (writing, size) = DesktopTextController.fitted(text, in: screen.size)
+        for (place, frame) in [
+            (DesktopTextController.place(in: screen, besides: .topCentre, drawings: false), screen),
+            (.besideDrawings, DesktopTextController.frame(size, in: screen, besides: .topCentre)),
+        ] {
+            let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = DesktopTextController.host(DesktopTextView(writing: writing, place: place) {})
+            window.setFrame(frame, display: true)
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            XCTAssertEqual(window.frame.size, frame.size)
+        }
     }
 
-    func testDesktopTextTakesTheLargestLettersThatFitAndStaysOnItsScreen() {
+    func testAnAnswerTakesTheLargestLettersThatFitAndStaysOnItsScreen() {
         let visible = NSRect(x: 1920, y: 30, width: 1440, height: 800)
-        let short = DesktopTextController.fitted(DesktopText("It is 21 °C."), in: visible.size)
-        XCTAssertEqual(short.0.size, DesktopTextView.sizes[0])
+        let fact = DesktopTextController.fitted(DesktopText("21 °C"), in: visible.size)
+        XCTAssertEqual(fact.0.size, DesktopWriting.sizes[0])
+        let sentences = DesktopTextController.fitted(DesktopText("It is late.\nA signal has failed."), in: visible.size)
+        XCTAssertEqual(sentences.0.size, DesktopWriting.sizes[2], "What is to be read is not as large as a fact")
+        // In one line, although two would fit in larger letters.
+        let longer = DesktopTextController.fitted(DesktopText("21 °C in Milan, and dry until Sunday"), in: visible.size)
+        XCTAssertLessThan(longer.1.height - 2 * DesktopWriting.reach, 2 * longer.0.size)
         let page = DesktopText(Array(repeating: "- " + String(repeating: "word ", count: 30), count: 40).joined(separator: "\n"))
         let long = DesktopTextController.fitted(page, in: visible.size)
         XCTAssertNotNil(long.0.scrollHeight)
-        XCTAssertLessThan(short.1.width, long.1.width)
-        for size in [short.1, long.1] {
+        for size in [fact.1, sentences.1, longer.1, long.1] {
+            XCTAssertLessThanOrEqual(size.width, visible.width * 0.72 + 2 * DesktopWriting.reach + 1)
             for corner in [TopCorner.topLeft, .topCentre, .topRight] {
                 let frame = DesktopTextController.frame(size, in: visible, besides: corner)
                 let text = frame.insetBy(dx: DesktopTextView.haze, dy: DesktopTextView.haze)
                 XCTAssertTrue(visible.contains(text), "\(text)")
             }
         }
+    }
+
+    func testAClickBesideAnAnswerIsForTheAnswer() {
+        _ = NSApplication.shared
+        var (closed, beside) = (0, 0)
+        let size = CGSize(width: 900, height: 500)
+        let (writing, _) = DesktopTextController.fitted(DesktopText("21 °C"), in: size, onClose: { closed += 1 })
+        let place = DesktopTextView.Place.wholeScreen(margin: 60, isAtTheRight: false)
+        let window = ButtonAreaTests.window(
+            size: size, showing: DesktopTextView(writing: writing, place: place) { beside += 1 }
+        )
+        defer { window.orderOut(nil) }
+        ButtonAreaTests.click(at: CGPoint(x: 100, y: 250), in: window)
+        XCTAssertEqual(beside, 0, "On the text it is for the text")
+        ButtonAreaTests.click(at: CGPoint(x: 880, y: 20), in: window)
+        XCTAssertEqual(beside, 1)
+        XCTAssertEqual(closed, 0)
     }
 }

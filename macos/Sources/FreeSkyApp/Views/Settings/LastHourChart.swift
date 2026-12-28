@@ -86,7 +86,7 @@ struct LastHourChart: View {
             ForEach([LastHour.Line.freesky, .windowServer], id: \.self) { line in
                 HStack(spacing: 6) {
                     Capsule().fill(colour(line)).frame(width: 14, height: 3)
-                    Text(name(line)).foregroundStyle(.secondary)
+                    Text(name(line)).foregroundStyle(.explanation)
                     if let place {
                         Text(hour.percent(of: line, at: place).map(Strings.Diagnostics.percent) ?? "").monospacedDigit()
                     }
@@ -94,7 +94,7 @@ struct LastHourChart: View {
             }
             Spacer(minLength: 0)
             if let place {
-                Text(Strings.Diagnostics.minute(endedAgo: LastHour.length - 1 - place)).foregroundStyle(.secondary)
+                Text(Strings.Diagnostics.minute(endedAgo: LastHour.length - 1 - place)).foregroundStyle(.explanation)
             }
         }
         .font(.callout)
