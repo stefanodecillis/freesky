@@ -90,6 +90,7 @@ async fn main() {
                     }
                 }
                 Event::StayAwake { on } => say(json!({"awake": on})),
+                Event::OwnDesktop { current, .. } => say(json!({"own_desktop": current})),
                 Event::Overlays { items } => {
                     say(json!({"marks": items.len()}));
                     marked = items.iter().find_map(|item| match item.shape {
