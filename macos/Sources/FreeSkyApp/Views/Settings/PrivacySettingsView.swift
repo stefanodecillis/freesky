@@ -14,7 +14,13 @@ struct PrivacySettingsView: View {
                     PermissionRow(viewModel: viewModel, permission: $0)
                 }
             }
-            TelemetrySections(viewModel: viewModel)
+            Section {
+                UsageLevelPicker(viewModel: viewModel)
+            } header: {
+                Text(Strings.Telemetry.usageHeading)
+            } footer: {
+                Text(Strings.Telemetry.usageAbout).foregroundStyle(.secondary)
+            }
             Section {
                 ForEach(viewModel.config.privacy.excludedApps, id: \.self) { id in
                     let app = AppCatalog.entry(for: id)

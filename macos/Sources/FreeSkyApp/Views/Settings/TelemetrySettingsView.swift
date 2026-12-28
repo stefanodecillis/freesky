@@ -23,71 +23,94 @@ struct UsageLevelPicker: View {
     }
 }
 
-/// What FreeSky's makers get, and what the owner keeps for themselves.
-struct TelemetrySections: View {
+/// What the owner keeps for themselves.
+struct OwnMeasurementsSection: View {
     let viewModel: AppViewModel
-    @State private var address = ""
 
     var body: some View {
-        Section {
-            UsageLevelPicker(viewModel: viewModel)
-        } header: {
-            Text(Strings.Telemetry.usageHeading)
-        } footer: {
-            Text(Strings.Telemetry.usageAbout).foregroundStyle(.secondary)
-        }
         Section {
             Toggle(isOn: viewModel.binding(\.telemetry.keep)) {
                 RowLabel(Strings.Telemetry.keep, Strings.Telemetry.keepDetail)
             }
-            receiver
+            Text(Strings.Telemetry.receivers)
+            ForEach(Signal.allCases, id: \.self) { ReceiverRow(viewModel: viewModel, signal: $0) }
         } header: {
             Text(Strings.Telemetry.ownHeading)
         } footer: {
             Text(Strings.Telemetry.ownAbout).foregroundStyle(.secondary)
         }
+        .disabled(viewModel.areProtectedSettingsLocked)
     }
+}
 
-    private var receiver: some View {
+/// Where one signal goes, and whether somebody takes it there.
+private struct ReceiverRow: View {
+    let viewModel: AppViewModel
+    let signal: Signal
+    @State private var address = ""
+    @FocusState private var isWriting: Bool
+
+    var body: some View {
+        let state = viewModel.receiverState(of: signal, address: written)
         LabeledContent {
             HStack(spacing: 8) {
-                TextField(Strings.Telemetry.receiver, text: $address, prompt: Text(verbatim: "http://localhost:4318"))
+                TextField(Strings.Telemetry.name(signal), text: $address, prompt: prompt)
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 210)
-                    .disabled(viewModel.endpointOverruled != nil)
+                    // On the right of a row it would be written from the right.
+                    .multilineTextAlignment(.leading)
+                    .frame(width: 250)
+                    .focused($isWriting)
+                    .disabled(isOverruled)
                     .onSubmit(save)
                 Button(Strings.Telemetry.test) {
                     save()
-                    viewModel.testTelemetry(endpoint: written)
+                    viewModel.testTelemetry(signal, endpoint: written)
                 }
-                .disabled(written.isEmpty || viewModel.telemetryTest == .running(endpoint: written))
+                .accessibilityLabel("\(Strings.Telemetry.test): \(Strings.Telemetry.name(signal))")
+                .disabled(written.isEmpty || state == .testing)
             }
         } label: {
-            RowLabel(Strings.Telemetry.receiver, detail)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Strings.Telemetry.name(signal))
+                StateLine(state: state)
+            }
         }
         .onAppear { address = saved }
         .onChange(of: saved) { _, new in address = new }
-        // Whoever closes the page has meant what they wrote.
+        // As everywhere on the Mac, what was written counts when the owner goes on to something else.
+        .onChange(of: isWriting) { if !isWriting { save() } }
+        .onChange(of: viewModel.areSettingsOpen) { if !viewModel.areSettingsOpen { save() } }
         .onDisappear(perform: save)
     }
 
-    private var saved: String { viewModel.endpointOverruled ?? viewModel.config.telemetry.endpoint }
+    private var isOverruled: Bool { viewModel.receiversOverruled[signal] != nil }
+    private var saved: String { viewModel.receiver(of: signal) }
     private var written: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private var detail: String {
-        if viewModel.endpointOverruled != nil { return Strings.Telemetry.setByEnvironment }
-        return switch viewModel.telemetryTest {
-        case .running(written): Strings.Telemetry.testing
-        case .done(written, nil): Strings.Telemetry.testFine
-        case .done(written, .some(let why)): why
-        default: Strings.Telemetry.receiverDetail
-        }
-    }
+    /// An example would look like an address where none can be written.
+    private var prompt: Text? { isOverruled ? nil : Text(verbatim: Strings.Telemetry.example(signal)) }
 
     private func save() {
         let new = written
-        guard viewModel.endpointOverruled == nil, new != viewModel.config.telemetry.endpoint else { return }
-        viewModel.updateConfig { $0.telemetry.endpoint = new }
+        guard !isOverruled, !viewModel.areProtectedSettingsLocked, new != saved else { return }
+        viewModel.updateConfig { $0.telemetry.receivers[signal] = new }
+    }
+}
+
+private struct StateLine: View {
+    let state: ReceiverState
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            switch state {
+            case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            default: EmptyView()
+            }
+            Text(Strings.Telemetry.state(state))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
     }
 }

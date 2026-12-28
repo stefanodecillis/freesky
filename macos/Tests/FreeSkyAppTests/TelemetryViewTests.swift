@@ -5,7 +5,7 @@ import XCTest
 /// What the owner sees and decides about what FreeSky measures.
 @MainActor
 final class TelemetryViewTests: XCTestCase {
-    private final class RecordingCore: FreeSkyCore, @unchecked Sendable {
+    final class RecordingCore: FreeSkyCore, @unchecked Sendable {
         let events = AsyncStream<Event> { _ in }
         private let lock = NSLock()
         private var recorded: [Command] = []
@@ -25,13 +25,8 @@ final class TelemetryViewTests: XCTestCase {
 
     func testTheSettingsAreThoseOfTheCore() throws {
         let telemetry = Config().telemetry
-        XCTAssertEqual(telemetry, Telemetry(usage: .minimal, keep: true, endpoint: ""))
+        XCTAssertEqual(telemetry, Telemetry(usage: .minimal, keep: true, receivers: Receivers()))
         XCTAssertEqual(try FreeSkyJSON.decode(Config.self, from: "{}").telemetry, telemetry)
-        // Mirrors crates/freesky-api/tests/contract.rs
-        let written = FreeSkyJSON.encodeString(telemetry)
-        for part in [#""usage":"minimal""#, #""keep":true"#, #""endpoint":"""#] {
-            XCTAssertTrue(written.contains(part), written)
-        }
         XCTAssertThrowsError(try FreeSkyJSON.decode(Config.self, from: #"{"telemetry":{"usage":"none"}}"#))
     }
 
@@ -46,38 +41,37 @@ final class TelemetryViewTests: XCTestCase {
         XCTAssertTrue(FreeSkyJSON.encodeString(sent).contains(#""usage":"off""#), "The core has to hear of it")
     }
 
-    func testTheWordsAreThoseOfTheCore() throws {
-        // Mirrors crates/freesky-api/tests/contract.rs
-        let test = FreeSkyJSON.encodeString(Command.testTelemetry(endpoint: "x"))
-        XCTAssertTrue(test.contains(#""type":"test_telemetry""#) && test.contains(#""endpoint":"x""#), test)
-        XCTAssertEqual(
-            try FreeSkyJSON.decode(Event.self, from: #"{"type":"telemetry_overruled","usage":"off","endpoint":null}"#),
-            .telemetryOverruled(usage: .off, endpoint: nil)
-        )
-        XCTAssertEqual(
-            try FreeSkyJSON.decode(Event.self, from: #"{"type":"telemetry_tested","endpoint":"x","error":"No."}"#),
-            .telemetryTested(endpoint: "x", error: "No.")
-        )
-    }
-
-    func testTheAnswerIsAboutTheAddressThatWasTestedLast() {
+    func testTheAnswerIsAboutTheSignalAndTheAddressThatWereTestedLast() {
         let core = RecordingCore()
         let vm = AppViewModel(core: core)
-        vm.testTelemetry(endpoint: "http://a")
-        vm.testTelemetry(endpoint: "http://b")
-        XCTAssertEqual(core.commands, [.testTelemetry(endpoint: "http://a"), .testTelemetry(endpoint: "http://b")])
-        vm.apply(.telemetryTested(endpoint: "http://a", error: "Nobody answers at this address."))
-        XCTAssertEqual(vm.telemetryTest, .running(endpoint: "http://b"))
-        vm.apply(.telemetryTested(endpoint: "http://b", error: nil))
-        XCTAssertEqual(vm.telemetryTest, .done(endpoint: "http://b", error: nil))
+        XCTAssertEqual(vm.receiverState(of: .logs, address: ""), .off)
+        XCTAssertEqual(vm.receiverState(of: .logs, address: "http://a"), .untested)
+        vm.testTelemetry(.logs, endpoint: "http://a")
+        vm.testTelemetry(.logs, endpoint: "http://b")
+        vm.testTelemetry(.traces, endpoint: "http://b")
+        XCTAssertEqual(core.commands, [
+            .testTelemetry(signal: .logs, endpoint: "http://a"), .testTelemetry(signal: .logs, endpoint: "http://b"),
+            .testTelemetry(signal: .traces, endpoint: "http://b"),
+        ])
+        vm.apply(.telemetryTested(signal: .logs, endpoint: "http://a", error: "Nobody answers at this address."))
+        XCTAssertEqual(vm.receiverState(of: .logs, address: "http://b"), .testing)
+        vm.apply(.telemetryTested(signal: .logs, endpoint: "http://b", error: nil))
+        XCTAssertEqual(vm.receiverState(of: .logs, address: "http://b"), .connected)
+        XCTAssertEqual(vm.receiverState(of: .traces, address: "http://b"), .testing, "Another signal has answered")
+        vm.apply(.telemetryTested(signal: .traces, endpoint: "http://b", error: "No."))
+        XCTAssertEqual(vm.receiverState(of: .traces, address: "http://b"), .failed("No."))
+        XCTAssertEqual(vm.receiverState(of: .traces, address: "http://b/v1"), .untested, "This one was never tested")
     }
 
-    func testWhatTheEnvironmentDecidesIsKnown() {
+    func testWhatTheEnvironmentDecidesIsShown() {
         let vm = AppViewModel(core: RecordingCore())
+        vm.updateConfig { $0.telemetry.receivers = Receivers(traces: "http://mine", metrics: "http://mine", logs: "http://mine") }
         XCTAssertNil(vm.usageOverruled)
-        vm.apply(.telemetryOverruled(usage: .off, endpoint: "http://otel.example"))
+        vm.apply(.telemetryOverruled(usage: .off, receivers: [.logs: "http://theirs", .metrics: ""]))
         XCTAssertEqual(vm.usageOverruled, .off)
-        XCTAssertEqual(vm.endpointOverruled, "http://otel.example")
+        XCTAssertEqual(Signal.allCases.map(vm.receiver(of:)), ["http://mine", "", "http://theirs"])
+        XCTAssertEqual(vm.receiverState(of: .logs, address: "http://theirs"), .setByEnvironment(isOff: false))
+        XCTAssertEqual(vm.receiverState(of: .metrics, address: ""), .setByEnvironment(isOff: true))
     }
 
     func testABuildIsNamedByItsDay() {

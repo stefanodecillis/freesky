@@ -46,6 +46,7 @@ public struct SettingsView: View {
         case .safety: SafetySettingsView(viewModel: viewModel)
         case .privacy: PrivacySettingsView(viewModel: viewModel)
         case .instructions: InstructionsSettingsView(viewModel: viewModel)
+        case .diagnostics: DiagnosticsSettingsView(viewModel: viewModel)
         case .lab: LabSettingsView(viewModel: viewModel)
         }
     }
@@ -62,6 +63,7 @@ private extension SettingsSection {
         case .safety: .init(icon: .safety, top: Color(hex: 0x3CCB7F), bottom: Color(hex: 0x14995A))
         case .privacy: .init(icon: .privacy, top: Color(hex: 0x6E7BFF), bottom: Color(hex: 0x4338CA))
         case .instructions: .init(icon: .instructions, top: Color(hex: 0xFFB04A), bottom: Color(hex: 0xEE7F12))
+        case .diagnostics: .init(icon: .diagnostics, top: Color(hex: 0xE070C8), bottom: Color(hex: 0xB03A98))
         case .lab: .init(icon: .lab, top: Color(hex: 0x3FC6D8), bottom: Color(hex: 0x1291A8))
         }
     }
