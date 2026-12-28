@@ -868,6 +868,7 @@ final class InsideAppTests: XCTestCase {
     private final class Launcher: AppLaunching, @unchecked Sendable {
         var opened: [String] = []
         func openApp(named name: String) async throws { opened.append(name) }
+        func defaultBrowser() -> String? { nil }
     }
 
     private func host(_ inside: (any InsideControlling)?, launcher: Launcher = Launcher()) -> HostDispatcher {
