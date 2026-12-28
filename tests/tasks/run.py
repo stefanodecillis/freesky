@@ -206,7 +206,7 @@ TASKS = {
 }
 
 
-def opened(name):
+def is_open(name):
     if "SWAYSOCK" not in os.environ:
         return None
     tree = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True).stdout
@@ -229,7 +229,7 @@ TASKS |= {
     "inside_look": Task("Look up in my browser on SITE what a night in berth B4 costs, while I go on writing here.",
                         lambda site, run, out: None if any("47" in str(e.get("answer", "")) for e in run)
                         else "47 was not reported", app="browser", place="inside", limit=120),
-    "inside_show": Task("Open the Calculator, I need it.", lambda site, run, out: opened("org.gnome.Calculator"),
+    "inside_show": Task("Open the Calculator, I need it.", lambda site, run, out: is_open("org.gnome.Calculator"),
                         app="browser", place="screen"),
     # Part of it is in the browser and part is not, so it has to come and go.
     "inside_both": Task("Find out in my browser on SITE what a night in berth C2 costs, then write only the number into the open "
