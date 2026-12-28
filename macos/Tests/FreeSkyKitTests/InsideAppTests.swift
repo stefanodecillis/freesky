@@ -885,7 +885,7 @@ final class InsideAppTests: XCTestCase {
         )
     }
 
-    func testTheHostSaysWhatItStillHoldsOfTheMac() async {
+    func testTheHostSaysWhatItStillHoldsOfTheMac() async throws {
         let audio = NoAudio()
         let host = HostDispatcher(
             capture: ScreenCaptureManager(backend: FakeScreens()),
@@ -893,11 +893,14 @@ final class InsideAppTests: XCTestCase {
             accessibility: WholeScreen(), audio: audio, permissions: PermissionCoordinator(backend: NoPermissions()),
             secrets: InMemorySecretStore(), appLauncher: Launcher()
         )
-        var held = await host.handleRequest(.held).json
+        // As the core asks, see crates/freesky-ffi/tests/host.rs
+        let request = try FreeSkyJSON.decode(HostRequest.self, from: #"{"type":"held"}"#)
+        var held = await host.handleRequest(request).json
         XCTAssertEqual(held, #"{"ok":[]}"#)
         audio.isVoiceProcessingOn = true
-        held = await host.handleRequest(.held).json
+        held = await host.handleRequest(request).json
         XCTAssertEqual(held, #"{"ok":["voice_processing"]}"#)
+        XCTAssertEqual(HostRequestLane.lane(for: request), .concurrent, "Also while an audio request hangs")
     }
 
     func testTheHostGoesInsideSaysWhereItIsAndLeaves() async throws {

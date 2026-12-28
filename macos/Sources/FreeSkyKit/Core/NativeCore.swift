@@ -122,7 +122,9 @@ public enum HostRequestLane: Equatable, Sendable {
             return .audio
         case .displays, .permission, .requestPermission,
              .activeWindow, .windowAt, .elementAt, .focusedElement, .elements,
-             .openApp, .defaultBrowser, .getSecret, .setSecret, .deleteSecret:
+             .openApp, .defaultBrowser, .getSecret, .setSecret, .deleteSecret,
+             // Not after the audio requests: one that hangs is what this is to find out about.
+             .held:
             return .concurrent
         }
     }

@@ -189,6 +189,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .elements(limit: 50),
             .openApp(name: "Finder"),
             .defaultBrowser,
+            .held,
             .startInput(rate: 24_000),
             .stopInput,
             .stopPlayback,
