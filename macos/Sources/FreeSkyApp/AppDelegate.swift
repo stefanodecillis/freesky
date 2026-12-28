@@ -44,6 +44,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var settingsController: SettingsWindowController?
     private var firstRunController: FirstRunWindowController?
+    private var ownDesktopWindow: OwnDesktopWindowController?
+    private var ownDesktop: OwnDesktopController?
+    private var ownDesktopObserver: OwnDesktopObserver?
+    private let desktop = AgentDesktopState()
 
     private let layoutProvider = SystemKeyboardLayoutProvider()
     private var captureManager: ScreenCaptureManager?
@@ -65,7 +69,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let permissions = PermissionCoordinator(backend: SystemPermissionBackend())
         self.permissionCoordinator = permissions
 
-        let capture = ScreenCaptureManager(backend: SystemScreenCaptureBackend())
+        // The core sees the displays of the desktop the agent is on. Without a desktop of its own,
+        // those are all there are.
+        let desktop = self.desktop
+        let capture = ScreenCaptureManager(
+            backend: DesktopCaptureBackend(inner: SystemScreenCaptureBackend(), desktop: desktop)
+        )
         self.captureManager = capture
         let envObserver = SystemCaptureEnvironmentObserver(manager: capture)
         envObserver.start()
@@ -76,8 +85,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontmost = FrontmostTracker()
         // The agent has a pointer and a keyboard of its own where macOS offers what that needs.
         // Else it shares the owner's, and then everything the owner does counts as taking over.
-        let ownInput = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
-            .map { AgentInputBackend(system: $0, targets: targets) }
+        let inputSystem = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
+        let ownInput = inputSystem.map { AgentInputBackend(system: $0, targets: targets, desktop: desktop) }
+        let launcher = SystemAppLauncher(targets: targets)
+        // A desktop of its own needs the display for it, and hands that do not need the user's pointer.
+        let ownDesktop = inputSystem.flatMap { system -> OwnDesktopController? in
+            guard AgentDisplay.isAvailable else { return nil }
+            return OwnDesktopController(
+                system: SystemOwnDesktop(launcher: launcher, frontmost: frontmost),
+                state: desktop,
+                targets: targets,
+                letGo: { system.letGo(of: $0) }
+            )
+        }
+        self.ownDesktop = ownDesktop
+        ownDesktopObserver = ownDesktop.map { OwnDesktopObserver(controller: $0, state: desktop) }
+        ownDesktopObserver?.start()
         let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
         self.hotKeyController = hotKeys
         let surroundings = SystemTakeoverSurroundings(
@@ -93,6 +116,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             backend: ownInput ?? SystemInputBackend(),
             layout: layoutProvider,
             onPress: { point in
+                // What it presses on its own desktop is on no screen that the user sees.
+                guard !desktop.isAway else { return }
                 Task { @MainActor in overlayBox.overlay?.showPress(at: point) }
             }
         )
@@ -102,12 +127,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             accessibility: SystemAccessibilityBackend(
                 ignoredWindowRegistry: overlayWindowRegistry,
                 targets: targets,
-                frontmost: frontmost
+                frontmost: frontmost,
+                desktop: desktop
             ),
             audio: SystemAudioBackend(),
             permissions: permissions,
             secrets: KeychainSecretStore(),
-            appLauncher: SystemAppLauncher(targets: targets)
+            appLauncher: launcher,
+            desktop: desktop,
+            ownDesktop: ownDesktop
         )
 
         let activeCore = makeCore(dispatcher: dispatcher)
@@ -190,6 +218,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusBarController = statusBar
         self.settingsController = settings
         self.firstRunController = firstRun
+        let itsDesktop = OwnDesktopWindowController(viewModel: vm, tracker: windowTracker)
+        self.ownDesktopWindow = itsDesktop
+        vm.onShowOwnDesktop = { [weak itsDesktop] in itsDesktop?.show() }
 
         hotKeys.setHandler { [weak vm] slot in
             HotKeyActionRouter.handle(
@@ -274,6 +305,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
+        closeOwnDesktop()
         keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
         screenLock?.stop()
         wakefulness.keep(false)
@@ -284,6 +316,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         layoutProvider.stopObserving()
         viewModel?.stopListeningToCore()
         core?.shutdown()
+    }
+
+    /// Its display goes with FreeSky, so what the agent has opened there is asked to close first. Only
+    /// if there is such a desktop, and no longer than the applications take to answer.
+    private func closeOwnDesktop() {
+        ownDesktopObserver?.stop()
+        guard let ownDesktop, desktop.own != nil else { return }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await ownDesktop.close()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 4)
     }
 
     /// Says whether the owner types to one of FreeSky's own windows.
@@ -347,6 +392,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.isTyping
             _ = vm.word
             _ = vm.draftText
+            _ = vm.ownDesktopIsOpen
+            _ = vm.ownDesktopPicture
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.isShuttingDown else { return }
@@ -354,6 +401,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.confirmationController?.sync()
                 self.desktopTextController?.sync()
                 self.overlayController?.sync()
+                self.ownDesktopWindow?.sync()
                 self.observeViewModel()
             }
         }

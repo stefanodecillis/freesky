@@ -126,6 +126,8 @@ public actor OwnDesktopController: OwnDesktopControlling {
     /// How long a display may take to appear. It took half a second in every measurement.
     static let displayWait: TimeInterval = 3
     static let menuBarWait: TimeInterval = 1.5
+    /// No menu bar of macOS is higher, for a display that has not shown its own in time.
+    static let assumedMenuBar: Double = 40
     /// The core waits 14 s for an application (`OPEN_THERE_TIMEOUT` in `crates/freesky-ffi/src/host.rs`).
     static let launchWait: TimeInterval = 10
     static let newWindowWait: TimeInterval = 5
@@ -136,7 +138,9 @@ public actor OwnDesktopController: OwnDesktopControlling {
     /// The core waits 10 s for the end (`SWITCH_TIMEOUT`).
     static let closeWait: TimeInterval = 3
     static let poll: TimeInterval = 0.05
-    static let pointerPoll: TimeInterval = 0.05
+    static let pointerPoll: TimeInterval = 0.03
+    /// An application that is started without coming forward often shows no window by itself.
+    static let firstWindowWait: TimeInterval = 2
 
     private let system: any OwnDesktopSystem
     private let state: AgentDesktopState
@@ -150,7 +154,7 @@ public actor OwnDesktopController: OwnDesktopControlling {
     private var opened: [DesktopWindow] = []
     /// Where the agent was working on each desktop when it left.
     private var left: [Desktop: AgentTarget] = [:]
-    private var pointerWatch: Task<Void, Never>?
+    private var watch: Task<Void, Never>?
 
     /// `letGo` ends what the agent's keyboard began in an application, see `AgentInputSystem.letGo`.
     public init(
@@ -202,8 +206,12 @@ public actor OwnDesktopController: OwnDesktopControlling {
             system.removeDisplay()
             throw failure
         }
-        state.own = AgentDesktopState.Own(displayID: id, bounds: bounds, menuBar: system.menuBarHeight(of: id))
-        watchPointer()
+        let menuBar = system.menuBarHeight(of: id)
+        // Better too much left out at the top than the user's menu bar items in the picture.
+        state.own = AgentDesktopState.Own(
+            displayID: id, bounds: bounds, menuBar: menuBar > 0 ? menuBar : Self.assumedMenuBar
+        )
+        keepWatch()
     }
 
     /// The displays were rearranged, or the Mac has woken up. The agent's display goes back to its
@@ -227,8 +235,8 @@ public actor OwnDesktopController: OwnDesktopControlling {
     private func forgetDisplay() {
         guard state.own != nil else { return }
         state.own = nil
-        pointerWatch?.cancel()
-        pointerWatch = nil
+        watch?.cancel()
+        watch = nil
         system.removeDisplay()
     }
 
@@ -281,9 +289,15 @@ public actor OwnDesktopController: OwnDesktopControlling {
         launched.insert(pid)
         var first: DesktopWindow?
         var quietSince: TimeInterval?
+        var askedForOne = false
         // Everything it shows in its first moments was opened for the agent, also what it restores.
         _ = await waited(Self.launchWait) {
             let waiting = self.system.windows(of: pid).filter { !own.holds($0.bounds) }
+            if first == nil, waiting.isEmpty, !askedForOne, self.system.now - began >= Self.firstWindowWait {
+                // As a user would who finds it without one.
+                askedForOne = true
+                _ = self.system.openNewWindow(in: pid)
+            }
             for window in waiting {
                 if let moved = self.move(window, on: own), first == nil { first = moved }
             }
@@ -378,14 +392,31 @@ public actor OwnDesktopController: OwnDesktopControlling {
         forgetDisplay()
     }
 
-    // MARK: The user's pointer
+    // MARK: Keeping the two apart
 
-    private func watchPointer() {
-        pointerWatch?.cancel()
-        pointerWatch = Task { [weak self] in
+    /// As long as the display is there.
+    private func keepWatch() {
+        watch?.cancel()
+        watch = Task { [weak self] in
+            var round = 0
             while !Task.isCancelled, let self {
                 await self.keepPointerOut()
+                // Windows are slower than a pointer, and asking for them costs more.
+                if round % 3 == 0 { await self.gatherWindows() }
+                round += 1
                 await self.system.pause(Self.pointerPoll)
+            }
+        }
+    }
+
+    /// An application opens its next window where macOS thinks best, and for one that was never in
+    /// front that is the user's main display. What an application shows that was started for the
+    /// agent belongs on the agent's desktop, so it is taken there.
+    func gatherWindows() {
+        guard let own = state.own, !launched.isEmpty else { return }
+        for pid in launched {
+            for window in system.windows(of: pid) where !own.holds(window.bounds) {
+                _ = move(window, on: own)
             }
         }
     }

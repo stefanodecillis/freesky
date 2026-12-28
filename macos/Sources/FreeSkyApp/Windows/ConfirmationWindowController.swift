@@ -108,7 +108,7 @@ public final class ConfirmationWindowController {
 
     /// Drops from the bar, which has turned to the same colour.
     private func present(_ panel: NSPanel) {
-        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let visible = NSScreen.mainOfTheUser?.visibleFrame ?? .zero
         let edge = below() ?? CGPoint(x: visible.midX, y: visible.maxY - 60)
         let place = CGPoint(
             x: (edge.x - panel.frame.width / 2).rounded(), y: edge.y - 8 - panel.frame.height

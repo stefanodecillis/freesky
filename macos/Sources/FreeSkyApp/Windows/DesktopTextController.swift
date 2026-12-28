@@ -54,7 +54,7 @@ public final class DesktopTextController {
         }
 
         let panel = self.panel ?? makePanel()
-        let visible = (screen() ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let visible = (screen() ?? NSScreen.mainOfTheUser)?.visibleFrame ?? .zero
         let (view, size) = Self.fitted(content, in: visible.size) { [weak self] isInside in
             self?.viewModel.hoverDesktopText(isInside)
         } onClose: { [weak self] in

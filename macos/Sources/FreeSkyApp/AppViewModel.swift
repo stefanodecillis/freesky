@@ -191,7 +191,7 @@ public final class AppViewModel {
     /// The agent is working on it, not on the user's.
     public var isOnOwnDesktop = false
     /// The last picture it has taken there, for a user who wants to look.
-    public var ownDesktopPicture: Picture?
+    public var ownDesktopPicture: FreeSkyKit.Picture?
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -228,6 +228,7 @@ public final class AppViewModel {
     public var onTaskOver: (() -> Void)?
     /// Whether the Mac must stay on although nobody touches it.
     public var onStayAwake: ((Bool) -> Void)?
+    public var onShowOwnDesktop: (() -> Void)?
 
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
@@ -494,6 +495,11 @@ public final class AppViewModel {
     }
 
     // MARK: - User Intents
+
+    /// With everything that is open there. What has something unsaved comes to the user with its question.
+    public func closeOwnDesktop() {
+        _ = core.send(.closeOwnDesktop)
+    }
 
     public func togglePanel() {
         if isPanelVisible {

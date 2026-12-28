@@ -171,7 +171,8 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
                 HitWindow(
                     windowID: window.id, pid: window.pid, layer: window.layer,
                     origin: Point(x: window.bounds.minX, y: window.bounds.minY),
-                    hostPID: hostOfTwin(windowID: window.id, pid: window.pid)
+                    hostPID: hostOfTwin(windowID: window.id, pid: window.pid),
+                    bounds: Self.rect(window.bounds)
                 )
             }
         }
@@ -181,8 +182,24 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
             pid: hit.pid,
             layer: listed?.layer ?? 0,
             origin: Point(x: point.x - hit.inside.x, y: point.y - hit.inside.y),
-            hostPID: hostOfTwin(windowID: hit.id, pid: hit.pid)
+            hostPID: hostOfTwin(windowID: hit.id, pid: hit.pid),
+            bounds: listed.map { Self.rect($0.bounds) }
         )
+    }
+
+    private static func rect(_ bounds: CGRect) -> Rect {
+        Rect(x: bounds.minX, y: bounds.minY, w: bounds.width, h: bounds.height)
+    }
+
+    public var frontmostPID: Int32? { frontmost.frontmostPID }
+
+    /// The window `prepare` would give the keys to: the focused one, else the topmost.
+    public func keyWindowBounds(of pid: Int32) -> Rect? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        let focused = Self.element(app, kAXFocusedWindowAttribute).flatMap(windowID(of:))
+        guard let id = focused ?? topWindow(of: pid) else { return nil }
+        return Self.list(.optionIncludingWindow, relativeTo: id).first.map { Self.rect($0.bounds) }
     }
 
     /// The window under a point and its owner, not counting FreeSky's click-through windows. Judging,

@@ -137,6 +137,50 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
         }
     }
 
+    /// Which application a name means, and whether it runs. Changes nothing.
+    public func find(named name: String) async throws -> FoundApp {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw PlatformError.failed(message: "Application name was empty.")
+        }
+        let running = await MainActor.run { () -> FoundApp? in
+            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }
+            let candidates = apps.map { app in
+                AppCandidate(
+                    bundleID: app.bundleIdentifier ?? "",
+                    localizedName: app.localizedName ?? "",
+                    displayName: app.bundleURL?.deletingPathExtension().lastPathComponent ?? ""
+                )
+            }
+            guard let matched = AppMatchResolver.bestMatch(query: trimmed, candidates: candidates),
+                  let app = apps.first(where: {
+                      ($0.bundleIdentifier ?? "") == matched.bundleID && ($0.localizedName ?? "") == matched.localizedName
+                  }),
+                  let url = app.bundleURL else {
+                return nil
+            }
+            return FoundApp(
+                name: matched.localizedName, bundleID: matched.bundleID, url: url, pid: app.processIdentifier
+            )
+        }
+        if let running { return running }
+        let installed = installedApps()
+        let direct = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmed)
+        let match = AppMatchResolver.bestMatch(query: trimmed, candidates: installed.map(\.0))
+        guard let url = direct ?? installed.first(where: { $0.0 == match })?.1 else {
+            let similar = AppMatchResolver.similarNames(to: trimmed, candidates: installed.map(\.0))
+            throw PlatformError.failed(
+                message: "There is no application named \"\(trimmed)\". Similar names: \(similar.joined(separator: ", "))."
+            )
+        }
+        let bundleID = Bundle(url: url)?.bundleIdentifier ?? ""
+        // It may run under a name the search above did not match.
+        let pid = await MainActor.run {
+            bundleID.isEmpty ? nil : NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
+        }
+        return FoundApp(name: match?.localizedName ?? trimmed, bundleID: bundleID, url: url, pid: pid)
+    }
+
     private func resolveInstalledAppURL(named query: String) -> URL? {
         if let direct = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query) {
             return direct
