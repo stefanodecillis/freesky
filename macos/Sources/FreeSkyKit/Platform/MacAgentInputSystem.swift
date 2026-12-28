@@ -584,21 +584,50 @@ private final class MouseHold: @unchecked Sendable {
         let (isHolding, onPress, tap) = lock.withLock {
             (ProcessInfo.processInfo.systemUptime < until, self.onPress, self.tap)
         }
-        guard isHolding else {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
-            return true
+        let isOurs = event.getIntegerValueField(.eventSourceUnixProcessID) == ProcessInfo.processInfo.processIdentifier
+        let step = MouseHoldRule.step(for: type, isHolding: isHolding, isOurs: isOurs)
+        switch step.tap {
+        case .on: if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        case .off: if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        case .leave: break
         }
+        if step.isPress { onPress?() }
+        return step.passes
+    }
+}
+
+/// What the tap of a mouse hold does with one event. Without a tap, so that it can be tested.
+enum MouseHoldRule {
+    enum Tap: Equatable {
+        case leave, on, off
+    }
+
+    struct Step: Equatable {
+        /// The event goes on to the applications.
+        var passes = true
+        var tap = Tap.leave
+        /// The user has pressed a mouse button during the hold.
+        var isPress = false
+    }
+
+    static func step(for type: CGEventType, isHolding: Bool, isOurs: Bool) -> Step {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            // macOS says that the tap is off. During a hold it is needed again. After the hold it is
+            // off because it was switched off here, and switching it off once more would be answered
+            // with the same message, thirty thousand times a second, for as long as the app runs.
+            return Step(tap: isHolding ? .on : .leave)
+        default:
+            break
+        }
+        guard isHolding else { return Step(tap: .off) }
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-            return event.getIntegerValueField(.eventSourceUnixProcessID) == ProcessInfo.processInfo.processIdentifier
+            return Step(passes: isOurs)
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            onPress?()
-            return true
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return true
+            return Step(isPress: true)
         default:
-            return true
+            return Step()
         }
     }
 }
