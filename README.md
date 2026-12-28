@@ -67,8 +67,9 @@ does not work from inside. "In the background" or "on my screen" decides it for 
 
 - The bar says where it is, for example "Working in Safari". A question about a step there shows the window, which you
   may not see.
-- It leaves your tabs and documents alone. In a browser it begins with a tab of its own.
-- **macOS**: any app, in a window of yours. If you use that very app yourself, it waits. Menus, right clicks and windows
+- It leaves your tabs and documents alone. In a browser on Linux it begins with a tab of its own.
+- **macOS**: any app, in a window of yours, as it finds it: in a browser that is the tab you have open there, until it
+  opens one. If you use that very app yourself, it waits. Menus, right clicks and windows
   on another desktop are not for this: it uses the whole screen for those. It needs functions of macOS that Apple does
   not document. Where they are missing, the switch is disabled.
 - **Linux**: a browser that is open, if it is Chrome, Chromium, Brave, Edge or another relative of theirs. Allow it
