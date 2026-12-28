@@ -74,10 +74,10 @@ public struct OverlayView: View {
         if intersects {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    .fill(Color.ownersAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: contrast == .increased ? 3.0 : 2.2)
+                            .strokeBorder(Color.ownersAccent, lineWidth: contrast == .increased ? 3.0 : 2.2)
                     )
                     .frame(width: max(8, local.width), height: max(8, local.height))
                     .offset(x: local.origin.x, y: local.origin.y)
@@ -93,7 +93,7 @@ public struct OverlayView: View {
                         .padding(.vertical, 3)
                         .background(
                             Capsule()
-                                .fill(Color.accentColor)
+                                .fill(Color.ownersAccent)
                         )
                         .shadow(color: Color.black.opacity(0.25), radius: 4, y: 2)
                         .offset(x: badgeX, y: badgeY)
@@ -113,10 +113,10 @@ public struct OverlayView: View {
                 path.move(to: localFrom)
                 path.addLine(to: localTo)
             }
-            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
+            .stroke(Color.ownersAccent, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
 
             ArrowHeadShape(from: localFrom, to: localTo, length: 12, width: 9)
-                .fill(Color.accentColor)
+                .fill(Color.ownersAccent)
 
             if let label, !label.isEmpty {
                 let midX = (localFrom.x + localTo.x) / 2
@@ -129,7 +129,7 @@ public struct OverlayView: View {
                     .background(
                         Capsule()
                             .fill(palette.panelSurface)
-                            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: 1.25))
+                            .overlay(Capsule().strokeBorder(Color.ownersAccent, lineWidth: 1.25))
                     )
                     .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
                     .position(x: midX, y: midY - 14)
