@@ -435,7 +435,7 @@ impl AudioIo for Audio {
 }
 
 #[derive(Default)]
-pub struct Secrets(pub Mutex<HashMap<String, String>>);
+pub struct Secrets(pub Mutex<HashMap<String, String>>, pub AtomicBool);
 
 #[async_trait]
 impl SecretStore for Secrets {
@@ -443,6 +443,9 @@ impl SecretStore for Secrets {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
     async fn set(&self, name: &str, value: &str) -> Result<(), PlatformError> {
+        if self.1.load(SeqCst) {
+            return Err(PlatformError::Failed { message: "it is locked".into() });
+        }
         self.0.lock().unwrap().insert(name.into(), value.into());
         Ok(())
     }
@@ -732,6 +735,7 @@ pub struct Notebook {
     pub closed: AtomicBool,
     /// What the environment is said to decide.
     pub overruled: Mutex<Overruled>,
+    pub tokens: Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait]
@@ -744,6 +748,13 @@ impl Telemetry for Notebook {
     }
     fn overruled(&self) -> Overruled {
         self.overruled.lock().unwrap().clone()
+    }
+    fn authorize(&self, token: Option<&str>) -> Result<(), String> {
+        if token == Some("nonsense") {
+            return Err("This is no token.".into());
+        }
+        self.tokens.lock().unwrap().push(token.map(String::from));
+        Ok(())
     }
     async fn test(&self, _: Signal, endpoint: &str) -> Result<(), String> {
         if endpoint == "http://here" { Ok(()) } else { Err("Nobody is there.".into()) }

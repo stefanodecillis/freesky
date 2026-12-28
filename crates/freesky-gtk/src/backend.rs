@@ -619,6 +619,11 @@ impl DemoState {
                 self.emit(Event::Diagnostics { report: Box::new(demo_diagnostics()) });
             }
             Command::WatchDiagnostics { on: false } => {}
+            Command::SetTelemetryToken { token } => {
+                self.config.telemetry.has_token = token.is_some();
+                self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
+                self.emit(Event::TelemetryToken { error: None });
+            }
             Command::TestTelemetry { signal, endpoint } => {
                 let tx = self.ev_tx.clone();
                 tokio::spawn(async move {

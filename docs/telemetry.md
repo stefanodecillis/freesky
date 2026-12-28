@@ -97,6 +97,20 @@ The addresses are then `http://localhost:4318/v1/traces`, `…/v1/metrics` and `
 `http://localhost:4318`, to which FreeSky adds the rest. Grafana is at `http://localhost:3000`. If a receiver does not
 answer, FreeSky tries again after a minute, and the other two do not wait for it.
 
+If a receiver wants to know who sends, enter its *access token* below the addresses. "abc123" is sent as
+`Authorization: Bearer abc123`. Where another header is wanted, enter that: `X-Team: 7`, or several with commas between
+them. It goes to the credential store of your system and to all three receivers, so all of them should be yours. What was
+refused before is sent again.
+
+What they get names itself like this, and you can rely on it in dashboards:
+
+| | |
+|---|---|
+| `service.name` | always `freesky` |
+| `service.version` | such as 0.1.0+20261228, with the day of the build |
+| `service.instance.id` | a random number that tells your computers apart, from the file `instance-id`. FreeSky's makers do not get it, and it is another one than theirs |
+| `os.type`, `os.version`, `host.arch`, `freesky.desktop` | the kind of system |
+
 - **Traces**: each task, with a span for every step (`look`, `model`) and every `action`.
 - **Metrics**, every minute. What counts up does so from the start of FreeSky.
 
@@ -150,8 +164,8 @@ They count more than the settings, which then show them and cannot be changed.
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `…_METRICS_ENDPOINT`, `…_LOGS_ENDPOINT` | where each signal goes |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | where those go for which the line above says nothing. `/v1/traces` and so on are added |
 | `OTEL_TRACES_EXPORTER=none`, `OTEL_METRICS_EXPORTER=none`, `OTEL_LOGS_EXPORTER=none` | this signal goes nowhere |
-| `OTEL_EXPORTER_OTLP_HEADERS` | for a receiver that wants to know who sends, such as `Authorization=Basic%20…`. The settings have no field for this, because they are not a safe place for a password |
-| `OTEL_RESOURCE_ATTRIBUTES` | goes only to your receiver and your file, to tell your computers apart |
+| `OTEL_EXPORTER_OTLP_HEADERS` | instead of the access token, such as `Authorization=Basic%20…` |
+| `OTEL_RESOURCE_ATTRIBUTES` | names of your own, such as `host.name=desk`. Only your receivers and your file get them. `service.name` stays what it is |
 | `OTEL_SDK_DISABLED=true` | nothing goes to a receiver |
 | `FREESKY_USAGE_HOST` | another PostHog, for trying things out |
 

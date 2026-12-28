@@ -7,34 +7,9 @@ import XCTest
 /// The page that shows what FreeSky costs the Mac, and what went wrong.
 @MainActor
 final class DiagnosticsViewTests: XCTestCase {
-    /// Never on a screen, and it leaves nothing in the settings of whoever runs the tests.
-    private final class UnseenWindow: OutsideWindow {
-        override func center() {}
-        override func setFrameAutosaveName(_ name: NSWindow.FrameAutosaveName) -> Bool { false }
-    }
-
     private func watching(_ core: TelemetryViewTests.RecordingCore) -> [Bool] {
         core.commands.compactMap { if case .watchDiagnostics(let on) = $0 { on } else { nil } }
     }
-
-    /// As the app does it, with a window that is far away from every screen.
-    private func open(_ vm: AppViewModel) throws -> (SettingsWindowController, () -> NSWindow) {
-        let controller = SettingsWindowController(viewModel: vm, tracker: OwnWindowTracker { _ in })
-        let window = UnseenWindow()
-        controller.newWindow = { window }
-        controller.bringForward = { window in
-            window.alphaValue = 0
-            window.ignoresMouseEvents = true
-            window.setFrameOrigin(NSPoint(x: -6000, y: -6000))
-            window.orderFrontRegardless()
-        }
-        controller.show()
-        settle()
-        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(window.frame) })
-        return (controller, { window })
-    }
-
-    private func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.15)) }
 
     // MARK: - Looking
 
@@ -76,26 +51,6 @@ final class DiagnosticsViewTests: XCTestCase {
 
     // MARK: - Addresses
 
-    private func all<Control: NSView>(_: Control.Type, in view: NSView?) -> [Control] {
-        guard let view else { return [] }
-        return ((view as? Control).map { [$0] } ?? []) + view.subviews.flatMap { all(Control.self, in: $0) }
-    }
-
-    private func field(_ signal: Signal, in window: NSWindow) throws -> NSTextField {
-        let example = Strings.Telemetry.example(signal)
-        return try XCTUnwrap(all(NSTextField.self, in: window.contentView).first {
-            $0.placeholderString == example || $0.placeholderAttributedString?.string == example
-        })
-    }
-
-    private func write(_ text: String, into field: NSTextField, of window: NSWindow) throws {
-        XCTAssertTrue(window.makeFirstResponder(field))
-        settle()
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.insertText(text, replacementRange: editor.selectedRange())
-        settle()
-    }
-
     func testAnAddressCountsWhenTheOwnerGoesOnOrClosesTheWindow() throws {
         let core = TelemetryViewTests.RecordingCore()
         let vm = AppViewModel(core: core)
@@ -124,6 +79,115 @@ final class DiagnosticsViewTests: XCTestCase {
         vm.apply(.state(state: .executing))
         settle()
         XCTAssertFalse(try field(.traces, in: window()).isEnabled)
+    }
+
+    // MARK: - The access token
+
+    /// The page at the row for the token, with the place of the last button in it.
+    private func openToken(_ vm: AppViewModel) throws -> (window: NSWindow, field: NSTextField, button: NSPoint) {
+        try openToken(vm, open(vm).1())
+    }
+
+    private func openToken(
+        _ vm: AppViewModel, _ window: NSWindow
+    ) throws -> (window: NSWindow, field: NSTextField, button: NSPoint) {
+        vm.selectedSettingsSection = .diagnostics
+        window.setContentSize(CGSize(width: SettingsView.size.width, height: 1530))
+        settle()
+        let field = try XCTUnwrap(tokenField(in: window))
+        let frame = field.convert(field.bounds, to: nil)
+        return (window, field, NSPoint(x: frame.maxX + 30, y: frame.midY))
+    }
+
+    private func tokenField(in window: NSWindow) -> NSTextField? {
+        anyField(Strings.Telemetry.tokenExample, in: window) ?? anyField(Strings.Telemetry.tokenOrHeader, in: window)
+    }
+
+    private func tokens(_ core: TelemetryViewTests.RecordingCore) -> [String?] {
+        core.commands.compactMap { if case .setTelemetryToken(let token) = $0 { .some(token) } else { nil } }
+    }
+
+    private func keep(_ isThere: Bool, _ vm: AppViewModel) {
+        var config = vm.config
+        config.telemetry.hasToken = isThere
+        vm.apply(.configChanged(config: config))
+        vm.apply(.telemetryToken(error: nil))
+        settle()
+    }
+
+    func testATokenCountsWhenItIsSavedAndStaysUntilItIsKept() throws {
+        let core = TelemetryViewTests.RecordingCore()
+        let vm = AppViewModel(core: core)
+        let (window, field, save) = try openToken(vm)
+        defer { window.orderOut(nil) }
+        XCTAssertTrue(field is NSSecureTextField, "Nobody may read it over their shoulder")
+        try click(window, at: save)
+        try write(" X-Team ", into: field, of: window)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        settle()
+        XCTAssertEqual(tokens(core), [], "They have not said that it counts")
+        try click(window, at: save)
+        XCTAssertEqual(tokens(core), ["X-Team"])
+
+        vm.apply(.telemetryToken(error: "This is neither a token nor a header."))
+        settle()
+        XCTAssertEqual(tokenField(in: window)?.stringValue, " X-Team ")
+        try write(" X-Team: 7", into: field, of: window)
+        XCTAssertNil(vm.tokenRefusal, "It was about another one")
+        window.firstResponder?.tryToPerform(#selector(NSResponder.insertNewline(_:)), with: nil)
+        settle()
+        XCTAssertEqual(tokens(core).count, 2, "Return saves it, too")
+
+        vm.apply(.telemetryToken(error: nil))
+        settle()
+        XCTAssertEqual(tokenField(in: window)?.stringValue, "")
+        keep(true, vm)
+        XCTAssertNil(tokenField(in: window), "There is one now, and it is not shown")
+        try click(window, at: save)
+        XCTAssertEqual(tokens(core).last, .some(nil), "The button is for removing it now")
+        keep(false, vm)
+        XCTAssertNotNil(tokenField(in: window))
+    }
+
+    func testATokenIsReplacedOnlyByAnother() throws {
+        let core = TelemetryViewTests.RecordingCore()
+        let vm = AppViewModel(core: core)
+        let (controller, made) = try open(vm)
+        let (window, _, button) = try openToken(vm, made())
+        defer { window.orderOut(nil) }
+        keep(true, vm)
+        let replace = NSPoint(x: button.x - 80, y: button.y)
+        try click(window, at: replace)
+        XCTAssertTrue(window.firstResponder === tokenField(in: window)?.currentEditor(), "It is what they want to write now")
+        try write("abc", into: XCTUnwrap(tokenField(in: window)), of: window)
+        // Closing the window is no way to save it.
+        window.close()
+        settle()
+        XCTAssertNil(tokenField(in: window), "It would wait there unseen")
+        controller.show()
+        settle()
+        try click(window, at: replace)
+        XCTAssertEqual(tokenField(in: window)?.stringValue, "")
+        try write("def", into: XCTUnwrap(tokenField(in: window)), of: window)
+        try click(window, at: button)
+        keep(true, vm)
+        XCTAssertNil(tokenField(in: window))
+        XCTAssertEqual(tokens(core), ["def"])
+    }
+
+    func testATokenCannotBeChangedWhileATaskRunsNorAgainstTheEnvironment() throws {
+        let vm = AppViewModel(core: TelemetryViewTests.RecordingCore())
+        let (window, field, _) = try openToken(vm)
+        defer { window.orderOut(nil) }
+        XCTAssertTrue(field.isEnabled)
+        vm.apply(.state(state: .executing))
+        settle()
+        XCTAssertEqual(tokenField(in: window)?.isEnabled, false)
+        vm.apply(.state(state: .idle))
+        vm.apply(.telemetryOverruled(usage: nil, receivers: [:], token: true))
+        settle()
+        XCTAssertNil(tokenField(in: window))
+        XCTAssertNotNil(try self.field(.logs, in: window), "Only the token is set there")
     }
 
     // MARK: - Words

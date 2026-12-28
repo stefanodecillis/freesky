@@ -55,6 +55,8 @@ const WHILE_WORKING: &str = "This cannot be changed while the agent is working."
 const STOP_FIRST: &str = "Press Stop, then change it.";
 /// If no setting says how long: the user has done what the agent asked for.
 const AFTER_CLICK: Duration = Duration::from_secs(3);
+/// In the credential store. No provider is called that.
+const TELEMETRY_TOKEN: &str = "opentelemetry receivers";
 const DIAGNOSTICS_EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) enum Msg {
@@ -68,6 +70,11 @@ pub(crate) enum Msg {
     Voice(u64, Heard),
     /// Unless that attempt was cancelled in the meantime.
     Connected(Connected, CancellationToken),
+    /// There is one now, or no longer. With an error if the credential store did not do its part.
+    TelemetryToken {
+        is_there: bool,
+        error: Option<String>,
+    },
 }
 
 struct Human {
@@ -244,9 +251,12 @@ impl Session {
         shared.events.emit(Event::State { state: self.state });
         shared.events.emit(Event::Capabilities { capabilities: shared.platform.capabilities() });
         shared.events.emit(Event::ConfigChanged { config: Box::new((*shared.config()).clone()) });
-        let Overruled { usage, receivers } = shared.events.0.telemetry.overruled();
-        if usage.is_some() || !receivers.is_empty() {
-            shared.events.emit(Event::TelemetryOverruled { usage, receivers });
+        let Overruled { usage, receivers, token } = shared.events.0.telemetry.overruled();
+        if usage.is_some() || !receivers.is_empty() || token {
+            shared.events.emit(Event::TelemetryOverruled { usage, receivers, token });
+        }
+        if shared.config().telemetry.has_token && !token {
+            self.fetch_telemetry_token();
         }
         shared.announce_memory(None);
         for trouble in shared.trouble.lock().unwrap().drain(..) {
@@ -292,6 +302,13 @@ impl Session {
                 }
             }
             Msg::Run(id, report) if self.run.as_ref().is_some_and(|run| run.id == id) => self.report(report),
+            Msg::TelemetryToken { is_there, error } => {
+                let mut config = (*self.shared.config()).clone();
+                if std::mem::replace(&mut config.telemetry.has_token, is_there) != is_there {
+                    self.set_config(config).await;
+                }
+                self.shared.events.emit(Event::TelemetryToken { error });
+            }
             Msg::Connected(_, over) if over.is_cancelled() => {}
             Msg::Connected(connected, _) => self.connected(connected).await,
             Msg::Voice(id, heard) if self.voice.as_ref().is_some_and(|voice| voice.id == id) => self.heard(heard),
@@ -317,7 +334,11 @@ impl Session {
             }
             Command::Answer { id, approve } => self.answer(id, approve),
             Command::SetMicrophone { on } => self.set_microphone(on),
-            Command::SetConfig { config } => self.set_config(*config).await,
+            Command::SetConfig { mut config } => {
+                // Only the core knows, and a window may not have heard of it yet.
+                config.telemetry.has_token = self.shared.config().telemetry.has_token;
+                self.set_config(*config).await;
+            }
             Command::SetKey { .. } if self.state == SessionState::Executing => self.refuse_while_working(),
             Command::SetKey { provider, key } => self.set_key(provider, key),
             Command::TestProvider { provider, model } => {
@@ -367,6 +388,12 @@ impl Session {
             Command::SaveMemory { id, text } => self.change_memory(|store| store.save_memory(id, &text, false)),
             Command::RemoveMemory { id } => self.change_memory(|store| store.remove_memory(id)),
             Command::ResetMemory => self.change_memory(Store::clear_memory),
+            // The field waits for this answer, and for no other.
+            Command::SetTelemetryToken { .. } if self.state == SessionState::Executing => {
+                let error = Some(format!("{WHILE_WORKING} {STOP_FIRST}"));
+                self.shared.events.emit(Event::TelemetryToken { error });
+            }
+            Command::SetTelemetryToken { token } => self.set_telemetry_token(token),
             Command::WatchDiagnostics { on } => self.watch_diagnostics(on),
             Command::TestTelemetry { signal, endpoint } => {
                 let events = self.shared.events.clone();
@@ -441,6 +468,44 @@ impl Session {
         if config.voice.listen_on_open && (config.live.is_some() || config.transcriber.is_some()) {
             self.set_microphone(true);
         }
+    }
+
+    /// macOS may ask the user first, so nobody waits for it.
+    fn fetch_telemetry_token(&self) {
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            let trouble = match shared.secrets.get(TELEMETRY_TOKEN).await {
+                Ok(Some(token)) => return drop(shared.events.0.telemetry.authorize(Some(&token))),
+                Ok(None) => return shared.tell(Msg::TelemetryToken { is_there: false, error: None }),
+                Err(error) => format!("The access token for your measurements could not be read: {error}."),
+            };
+            let hint = "Unlock the system's credential store, and enter it again in the settings, under Diagnostics.";
+            shared.events.problem((trouble, Some(hint.into())));
+        });
+    }
+
+    fn set_telemetry_token(&self, token: Option<String>) {
+        let token = token.map(|token| token.trim().to_string()).filter(|token| !token.is_empty());
+        if let Err(error) = self.shared.events.0.telemetry.authorize(token.as_deref()) {
+            return self.shared.events.emit(Event::TelemetryToken { error: Some(error) });
+        }
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            let stored = match &token {
+                Some(token) => shared.secrets.set(TELEMETRY_TOKEN, token).await,
+                None => shared.secrets.delete(TELEMETRY_TOKEN).await,
+            };
+            // One that could not be stored is in use all the same, so the user has to be able to take it back. The
+            // next start finds out that it is not there.
+            let (is_there, error) = match (stored, &token) {
+                (Ok(()), _) => (token.is_some(), None),
+                (Err(error), Some(_)) => {
+                    (true, Some(format!("It could not be stored: {error}. It counts until FreeSky is closed.")))
+                }
+                (Err(error), None) => (true, Some(format!("It could not be removed: {error}."))),
+            };
+            shared.tell(Msg::TelemetryToken { is_there, error });
+        });
     }
 
     fn watch_diagnostics(&mut self, on: bool) {
@@ -905,6 +970,7 @@ impl Session {
                 // Nobody has to wait for the end of a task to say that less is to be sent.
                 let mut asked = config.clone();
                 asked.telemetry.usage = asked.telemetry.usage.max(old.telemetry.usage);
+                asked.telemetry.has_token = old.telemetry.has_token;
                 guarded(&old) != guarded(&asked)
             }
             SessionState::AwaitingConfirmation => old.lab != config.lab,

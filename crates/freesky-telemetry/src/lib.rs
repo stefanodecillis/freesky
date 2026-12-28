@@ -34,13 +34,14 @@ use tokio::{
 
 use diagnostics::History;
 pub use environment::Environment;
-use export::{Counted, Writer};
+use export::{Counted, Headers, Writer};
 use monitor::{Monitor, Phase, Spent};
 use system::{System, ThisComputer};
 use tally::{Moment, Tally, Task};
 use usage::Health;
 use value::{Attributes, Value};
 
+const INSTANCE_FILE: &str = "instance-id";
 const MINUTE: Duration = Duration::from_secs(60);
 /// While nobody wants to know what FreeSky costs, it wakes up only to say once a day that it is still there.
 const HOUR: Duration = Duration::from_secs(3600);
@@ -77,6 +78,8 @@ pub struct Recorder {
     inbox: mpsc::UnboundedSender<Msg>,
     environment: Environment,
     client: reqwest::Client,
+    headers: Headers,
+    export: mpsc::UnboundedSender<export::Msg>,
 }
 
 impl Recorder {
@@ -97,10 +100,11 @@ impl Recorder {
         let (usage, for_usage) = mpsc::unbounded_channel();
         tokio::spawn(usage::Sender::new(client.clone(), host, copy, options.dir.clone()).run(for_usage));
         let (export, for_export) = mpsc::unbounded_channel();
-        let headers = options.environment.headers.clone();
+        let headers = Headers::default();
+        headers.set(export::header_map(&options.environment.headers).unwrap_or_default());
         tokio::spawn(export::Exporter::new(&client, &headers, options.dir.clone()).run(for_export));
-        tokio::spawn(Worker::new(options, Box::new(ThisComputer), usage, export).run(messages));
-        Arc::new(Self { inbox, environment, client })
+        tokio::spawn(Worker::new(options, Box::new(ThisComputer), usage, export.clone()).run(messages));
+        Arc::new(Self { inbox, environment, client, headers, export })
     }
 }
 
@@ -115,11 +119,21 @@ impl Telemetry for Recorder {
     }
 
     fn overruled(&self) -> Overruled {
-        Overruled { usage: self.environment.usage, receivers: self.environment.receivers.clone() }
+        let Environment { usage, receivers, headers, .. } = &self.environment;
+        Overruled { usage: *usage, receivers: receivers.clone(), token: !headers.is_empty() }
     }
 
     async fn test(&self, signal: Signal, endpoint: &str) -> Result<(), String> {
-        export::test(&self.client, signal, endpoint, &self.environment.headers).await
+        export::test(&self.client, signal, endpoint, &self.headers).await
+    }
+
+    fn authorize(&self, token: Option<&str>) -> Result<(), String> {
+        let headers = token.map(export::access).transpose()?.unwrap_or_default();
+        if self.environment.headers.is_empty() {
+            self.headers.set(headers);
+            let _ = self.export.send(export::Msg::Authorized);
+        }
+        Ok(())
     }
 
     async fn close(&self) {
@@ -170,13 +184,11 @@ impl Worker {
         usage: mpsc::UnboundedSender<usage::Msg>,
         export: mpsc::UnboundedSender<export::Msg>,
     ) -> Self {
-        let version = options.version.as_deref().and_then(usage::plain_version);
-        let writer = Writer::new(&this_computer(), version.as_deref(), &options.environment.attributes);
         Self {
             options,
             system: Some(system),
             config: None,
-            writer,
+            writer: Writer::new(),
             usage,
             export,
             level: UsageLevel::Off,
@@ -229,6 +241,20 @@ impl Worker {
         self.next_look = self.next_look.min(Instant::now() + time);
     }
 
+    /// The number tells the user's computers apart, at their own receivers. It is another one than that for
+    /// FreeSky's makers, so that nobody can put the two together, and goes when nothing is exported.
+    fn introduce(&mut self) {
+        let Options { dir, version, environment, .. } = &self.options;
+        let instance = if self.exports {
+            usage::kept_id(dir, INSTANCE_FILE).ok()
+        } else {
+            let _ = std::fs::remove_file(dir.join(INSTANCE_FILE));
+            None
+        };
+        let version = version.as_deref().and_then(usage::plain_version);
+        self.writer.introduce(&this_computer(), version.as_deref(), instance, &environment.attributes);
+    }
+
     /// Whether anybody wants to know what FreeSky costs the computer.
     fn watches(&self) -> bool {
         self.exports || self.level == UsageLevel::Full || self.is_looked_at()
@@ -252,6 +278,7 @@ impl Worker {
         let keep = config.telemetry.keep;
         self.read(true).await;
         self.exports = keep || !receivers.is_empty();
+        self.introduce();
         if level != self.level {
             // What was measured below a level is not told once it is raised.
             (self.health, self.summary_at) = (Health::default(), Instant::now());

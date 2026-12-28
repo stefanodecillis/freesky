@@ -53,6 +53,8 @@ final class ProtocolSerializationTests: XCTestCase {
             .removeMemory(id: 7),
             .resetMemory,
             .testTelemetry(signal: .logs, endpoint: "http://localhost:4318/v1/logs"),
+            .setTelemetryToken(token: "X-Team: 7"),
+            .setTelemetryToken(token: nil),
             .watchDiagnostics(on: true),
             .watchDiagnostics(on: false),
         ]
@@ -129,7 +131,10 @@ final class ProtocolSerializationTests: XCTestCase {
             .memory(entries: [MemoryEntry(id: 1, text: "Name: Ada")]),
             .memory(entries: [], refused: "The memory is full: 40 entries. Remove one first."),
             .telemetryOverruled(usage: nil, receivers: [.traces: "", .logs: "http://localhost:4318/v1/logs"]),
+            .telemetryOverruled(usage: .off, receivers: [:], token: true),
             .telemetryTested(signal: .metrics, endpoint: "http://x", error: "Nobody answers at this address."),
+            .telemetryToken(error: nil),
+            .telemetryToken(error: "It could not be stored."),
             .diagnostics(report: Diagnostics()),
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]
@@ -146,14 +151,25 @@ final class ProtocolSerializationTests: XCTestCase {
             XCTAssertEqual(try decodeJSON(T.self, json), value, line: line)
             XCTAssertEqual(try canonicalJSON(value), try canonicalJSONString(json), line: line)
         }
-        try check(Telemetry(), #"{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""}}"#)
+        try check(
+            Telemetry(),
+            #"{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""},"has_token":false}"#
+        )
+        XCTAssertTrue(try decodeJSON(Telemetry.self, #"{"has_token":true}"#).hasToken)
         XCTAssertEqual(
             try decodeJSON(Telemetry.self, #"{"receivers":{"logs":"x"}}"#), Telemetry(receivers: Receivers(logs: "x"))
         )
         try check(
-            Event.telemetryOverruled(usage: .off, receivers: [.logs: "http://x/v1/logs"]),
-            #"{"type":"telemetry_overruled","usage":"off","receivers":{"logs":"http://x/v1/logs"}}"#
+            Event.telemetryOverruled(usage: .off, receivers: [.logs: "http://x/v1/logs"], token: true),
+            #"{"type":"telemetry_overruled","usage":"off","receivers":{"logs":"http://x/v1/logs"},"token":true}"#
         )
+        XCTAssertEqual(
+            try decodeJSON(Event.self, #"{"type":"telemetry_overruled","usage":null,"receivers":{}}"#),
+            .telemetryOverruled(usage: nil, receivers: [:], token: false)
+        )
+        try check(Command.setTelemetryToken(token: "x"), #"{"type":"set_telemetry_token","token":"x"}"#)
+        try check(Command.setTelemetryToken(token: nil), #"{"type":"set_telemetry_token","token":null}"#)
+        try check(Event.telemetryToken(error: nil), #"{"type":"telemetry_token","error":null}"#)
         try check(
             Event.telemetryTested(signal: .traces, endpoint: "x", error: nil),
             #"{"type":"telemetry_tested","signal":"traces","endpoint":"x","error":null}"#
@@ -176,6 +192,19 @@ final class ProtocolSerializationTests: XCTestCase {
                 + #""failed":1,"average_ms":900,"longest_ms":1200}],"incidents":[{"kind":"fault","held":null,"#
                 + #""part":"speech","fault":"rate_limited","last_action":null,"count":2,"minutes_ago":5}]}}"#
         )
+    }
+
+    func testAKeyOrATokenIsInNoLogLineAndNoDescription() {
+        for command in [
+            Command.setTelemetryToken(token: "secret"), .setKey(provider: "openai", key: "secret"),
+            .connect(to: .service("openai", key: "secret")), .connect(to: .server(address: "my-server", key: "secret")),
+        ] {
+            let texts = [command.logLine ?? "", "\(command)", String(reflecting: command), "\([command])", "\(Optional(command) as Any)"]
+            for text in texts {
+                XCTAssertFalse(text.isEmpty || text.contains("secret"), text)
+            }
+        }
+        XCTAssertNotEqual(Command.setTelemetryToken(token: "x").logLine, Command.setTelemetryToken(token: nil).logLine)
     }
 
     /// The names in `crates/freesky-api/src/telemetry.rs`. One that is missing here takes the whole report away.

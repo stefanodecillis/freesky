@@ -57,6 +57,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let wakefulness = Wakefulness()
     private var isShuttingDown = false
 
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.make()
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         // LSUIElement in Info.plist keeps FreeSky out of the Dock; enforce accessory policy when launched unbundled.
         NSApp.setActivationPolicy(.accessory)

@@ -74,6 +74,44 @@ final class TelemetryViewTests: XCTestCase {
         XCTAssertEqual(vm.receiverState(of: .metrics, address: ""), .setByEnvironment(isOff: true))
     }
 
+    func testAnotherTokenForgetsWhatTheReceiversHaveSaid() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        let test = { (signal: Signal, error: String?) in
+            vm.testTelemetry(signal, endpoint: "http://a")
+            vm.apply(.telemetryTested(signal: signal, endpoint: "http://a", error: error))
+        }
+        test(.logs, "The receiver wants an access token. Enter it below.")
+        test(.traces, nil)
+        vm.testTelemetry(.metrics, endpoint: "http://a")
+        vm.setTelemetryToken("X-Team: 7")
+        XCTAssertEqual(core.commands.last, .setTelemetryToken(token: "X-Team: 7"))
+
+        vm.apply(.telemetryToken(error: "It could not be stored."))
+        XCTAssertEqual(vm.tokenRefusal, "It could not be stored.")
+        XCTAssertEqual(vm.receiverState(of: .traces, address: "http://a"), .connected, "Nothing has changed")
+
+        vm.apply(.telemetryToken(error: nil))
+        XCTAssertNil(vm.tokenRefusal)
+        vm.apply(.telemetryTested(signal: .metrics, endpoint: "http://a", error: nil))
+        for signal in Signal.allCases {
+            XCTAssertEqual(vm.receiverState(of: signal, address: "http://a"), .untested, "\(signal): with the old token")
+        }
+    }
+
+    /// The core refuses it as well, but its answer would come as a problem in the bar.
+    func testNoTokenIsSentWhileATaskRunsOrWhenTheEnvironmentHasOne() {
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        vm.apply(.state(state: .executing))
+        vm.setTelemetryToken("x")
+        vm.apply(.state(state: .idle))
+        vm.apply(.telemetryOverruled(usage: nil, receivers: [:], token: true))
+        vm.setTelemetryToken(nil)
+        XCTAssertEqual(core.commands, [])
+        XCTAssertNil(vm.usageOverruled)
+    }
+
     /// Whoever wants to send less need not stop a task for it. The core refuses a higher level.
     func testWhileATaskRunsThereAreOnlyLowerLevelsToChoose() {
         let vm = AppViewModel(core: RecordingCore())

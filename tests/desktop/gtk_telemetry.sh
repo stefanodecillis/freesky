@@ -11,7 +11,7 @@ got=$(mktemp)
 printf '[general]\nonboarded = true\n' > "$dir/config.toml"
 /usr/libexec/at-spi-bus-launcher --launch-immediately >/dev/null 2>&1 &
 wtype -s 90000 "" >/dev/null 2>&1 &
-python3 /src/tests/desktop/telemetry_receiver.py 4318 "$got" &
+python3 /src/tests/desktop/telemetry_receiver.py 4318 "$got" abc123 &
 trap 'kill $(jobs -p) 2>/dev/null; pkill -f "$bin" || true' EXIT
 
 window="FreeSky Settings"
@@ -62,7 +62,16 @@ into() {
   click "$x" "$y"; sleep 0.3; wtype -M ctrl -k a -m ctrl "$2"; sleep 0.2
 }
 into Traces nonsense; press "Test: Traces"; sees "Failed"; sees "Traces: This is not an address."
-into Traces http://localhost:4318; press "Test: Traces"; sees "Connected"; sees "Traces: This is not an address." --gone
+into Traces http://localhost:4318; press "Test: Traces"; sees "Traces: The receiver wants an access token. Enter it below."
+sees "Traces: This is not an address." --gone
+[[ ! -s $got ]] || fail "the receiver has taken something"
+# The row for it is the one below the last address.
+read -r x y < <($atspi widget-extents --in-window --window "$window" --name "Test: Logs" |
+  python3 -c 'import json, sys; e = json.load(sys.stdin); print(e["x"] - 260, e["y"] + e["h"] // 2 + 25 + 55)')
+click "$x" "$y"; sleep 0.3; wtype abc123; sleep 0.2; wtype -k Return; sleep 0.5
+press "Test: Traces"; sees "Connected"; sees "Traces: The receiver wants" --gone
+grep -q abc123 "$dir/config.toml" && fail "the token is in the settings"
+echo "PASS: a receiver that wants a token gets it, and the settings do not"
 into Metrics http://localhost:4318/v1/metrics; wtype -k Return
 within 5 grep -qF 'metrics = "http://localhost:4318/v1/metrics"' "$dir/config.toml" || fail "the address is not in the settings"
 within 70 grep -q resourceMetrics "$dir/measurements.jsonl" || fail "nothing is kept"

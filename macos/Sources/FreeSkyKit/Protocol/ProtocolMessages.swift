@@ -170,6 +170,8 @@ public enum Command: Equatable, Hashable, Sendable {
     case resetMemory
     /// Whether a receiver for OpenTelemetry takes this signal at this address.
     case testTelemetry(signal: Signal, endpoint: String)
+    /// What the receivers want to see: a token, or a whole header. `nil` removes it.
+    case setTelemetryToken(token: String?)
     /// Somebody looks at the page with the measurements, or no longer. Until then nothing is measured for it.
     case watchDiagnostics(on: Bool)
 }
@@ -218,6 +220,7 @@ extension Command: Codable {
         case scrolled
         case signal
         case endpoint
+        case token
         case to
     }
 
@@ -289,6 +292,8 @@ extension Command: Codable {
                 signal: try container.decode(Signal.self, forKey: .signal),
                 endpoint: try container.decode(String.self, forKey: .endpoint)
             )
+        case "set_telemetry_token":
+            self = .setTelemetryToken(token: try container.decodeIfPresent(String.self, forKey: .token))
         case "watch_diagnostics":
             self = .watchDiagnostics(on: try container.decode(Bool.self, forKey: .on))
         default:
@@ -371,6 +376,9 @@ extension Command: Codable {
             try container.encode("test_telemetry", forKey: .type)
             try container.encode(signal, forKey: .signal)
             try container.encode(endpoint, forKey: .endpoint)
+        case .setTelemetryToken(let token):
+            try container.encode("set_telemetry_token", forKey: .type)
+            try container.encode(token, forKey: .token)
         case .watchDiagnostics(let on):
             try container.encode("watch_diagnostics", forKey: .type)
             try container.encode(on, forKey: .on)
@@ -463,9 +471,11 @@ public enum Event: Equatable, Hashable, Sendable {
     /// `refused`: why nothing has come of what the owner has just wanted to change.
     case memory(entries: [MemoryEntry], refused: String? = nil)
     /// What the environment has decided over the settings, once at the start. Only the signals it decides
-    /// about are there, with an empty address for nowhere.
-    case telemetryOverruled(usage: UsageLevel?, receivers: [Signal: String])
+    /// about are there, with an empty address for nowhere. `token`: it says how to get into the receivers, too.
+    case telemetryOverruled(usage: UsageLevel?, receivers: [Signal: String], token: Bool = false)
     case telemetryTested(signal: Signal, endpoint: String, error: String?)
+    /// What has come of `Command.setTelemetryToken`. Without an error it is kept or gone.
+    case telemetryToken(error: String?)
     /// Every two seconds after `Command.watchDiagnostics`, the first at once.
     case diagnostics(report: Diagnostics)
     case problem(message: String, hint: String?)
@@ -514,6 +524,7 @@ extension Event: Codable {
         case signal
         case endpoint
         case receivers
+        case token
         case report
         case picture
         case entries
@@ -628,8 +639,11 @@ extension Event: Codable {
         case "telemetry_overruled":
             self = .telemetryOverruled(
                 usage: try container.decodeIfPresent(UsageLevel.self, forKey: .usage),
-                receivers: try container.decodeIfPresent([Signal: String].self, forKey: .receivers) ?? [:]
+                receivers: try container.decodeIfPresent([Signal: String].self, forKey: .receivers) ?? [:],
+                token: try container.decodeIfPresent(Bool.self, forKey: .token) ?? false
             )
+        case "telemetry_token":
+            self = .telemetryToken(error: try container.decodeIfPresent(String.self, forKey: .error))
         case "diagnostics":
             self = .diagnostics(report: try container.decode(Diagnostics.self, forKey: .report))
         case "telemetry_tested":
@@ -755,10 +769,14 @@ extension Event: Codable {
             try container.encode("memory", forKey: .type)
             try container.encode(entries, forKey: .entries)
             try container.encode(refused, forKey: .refused)
-        case .telemetryOverruled(let usage, let receivers):
+        case .telemetryOverruled(let usage, let receivers, let token):
             try container.encode("telemetry_overruled", forKey: .type)
             try container.encode(usage, forKey: .usage)
             try container.encode(receivers, forKey: .receivers)
+            try container.encode(token, forKey: .token)
+        case .telemetryToken(let error):
+            try container.encode("telemetry_token", forKey: .type)
+            try container.encode(error, forKey: .error)
         case .diagnostics(let report):
             try container.encode("diagnostics", forKey: .type)
             try container.encode(report, forKey: .report)

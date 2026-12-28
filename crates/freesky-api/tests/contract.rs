@@ -72,18 +72,22 @@ fn json_shapes_the_swift_shell_relies_on() {
     assert_eq!(json(&Event::Memory { entries, refused: None }), memory);
     let save: Command = serde_json::from_str(r#"{"type":"save_memory","id":null,"text":"x"}"#).unwrap();
     assert_eq!(save, Command::SaveMemory { id: None, text: "x".into() });
-    let telemetry = r#""telemetry":{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""}}"#;
+    let telemetry = r#""telemetry":{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""},"has_token":false}"#;
     assert!(json(&Config::default()).contains(telemetry));
     let overruled = Event::TelemetryOverruled {
         usage: Some(UsageLevel::Off),
         receivers: [(Signal::Logs, "http://x/v1/logs".to_string())].into(),
+        token: true,
     };
     assert_eq!(
         json(&overruled),
-        r#"{"type":"telemetry_overruled","usage":"off","receivers":{"logs":"http://x/v1/logs"}}"#
+        r#"{"type":"telemetry_overruled","usage":"off","receivers":{"logs":"http://x/v1/logs"},"token":true}"#
     );
     let tested = Event::TelemetryTested { signal: Signal::Traces, endpoint: "x".into(), error: None };
     assert_eq!(json(&tested), r#"{"type":"telemetry_tested","signal":"traces","endpoint":"x","error":null}"#);
+    let token: Command = serde_json::from_str(r#"{"type":"set_telemetry_token","token":"x"}"#).unwrap();
+    assert_eq!(token, Command::SetTelemetryToken { token: Some("x".into()) });
+    assert_eq!(json(&Event::TelemetryToken { error: None }), r#"{"type":"telemetry_token","error":null}"#);
     let watch: Command = serde_json::from_str(r#"{"type":"watch_diagnostics","on":true}"#).unwrap();
     assert_eq!(watch, Command::WatchDiagnostics { on: true });
     let server = ProcessUse { who: Who::WindowServer, now: Some(0.5), average: None, peak: None, memory: 7 };

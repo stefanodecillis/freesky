@@ -525,6 +525,13 @@ pub const MEASUREMENTS_KEEP_SUB: &str = "The last days, in measurements.jsonl be
 pub const RECEIVERS_GROUP: &str = "OpenTelemetry";
 pub const RECEIVERS_ABOUT: &str =
     "Send it to a receiver of your own, such as Grafana. Leave a line empty to send nothing.";
+pub const TOKEN: &str = "Access token, if your receivers want one";
+pub const TOKEN_NEW: &str = "Another access token";
+pub const TOKEN_KEPT: &str = "An access token is kept";
+pub const TOKEN_KEPT_ABOUT: &str = "In your keyring, and sent to all three";
+pub const TOKEN_ABOUT: &str = "Instead of a token, a whole header works too, such as X-Team: 7";
+pub const TOKEN_REMOVE: &str = "Remove";
+pub const TOKEN_ENVIRONMENT: &str = "Access token, set by the environment";
 pub const RECEIVER_TEST: &str = "Test";
 pub const RECEIVER_OFF: &str = "Off";
 pub const RECEIVER_TESTING: &str = "Testing…";
@@ -799,6 +806,10 @@ mod tests {
             MEASUREMENTS_ABOUT,
             MEASUREMENTS_KEEP_SUB,
             RECEIVERS_ABOUT,
+            TOKEN,
+            TOKEN_KEPT,
+            TOKEN_ABOUT,
+            TOKEN_KEPT_ABOUT,
             DIAGNOSTICS_NOW_ABOUT,
             DIAGNOSTICS_NO_TIMINGS,
             DIAGNOSTICS_NO_INCIDENTS,

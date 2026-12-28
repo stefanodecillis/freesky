@@ -100,6 +100,11 @@ pub enum Command {
         signal: Signal,
         endpoint: String,
     },
+    /// What the user's receivers want to see before they take anything: a token, or a header such as
+    /// `X-Team: 7`. Goes to the credential store. `None` removes it.
+    SetTelemetryToken {
+        token: Option<String>,
+    },
     /// The user is looking at the page with the measurements, or no longer.
     WatchDiagnostics {
         on: bool,
@@ -367,6 +372,13 @@ pub enum Event {
         usage: Option<UsageLevel>,
         /// Where the user's own measurements go, for those it says something about. Empty for nowhere.
         receivers: BTreeMap<Signal, String>,
+        /// It also says what the receivers want to see.
+        #[serde(default)]
+        token: bool,
+    },
+    /// What has become of [`Command::SetTelemetryToken`]. Whether there is one, the settings say.
+    TelemetryToken {
+        error: Option<String>,
     },
     TelemetryTested {
         signal: Signal,

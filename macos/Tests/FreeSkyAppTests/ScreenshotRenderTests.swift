@@ -107,7 +107,7 @@ final class ScreenshotRenderTests: XCTestCase {
                     makeSettingsViewModel(section: section), in: OutsideWindow(), forPicture: true
                 )
                 // These are longer than the window, and all of them is worth seeing.
-                if let height: CGFloat = [.privacy: 780, .diagnostics: 1465][section] {
+                if let height: CGFloat = [.privacy: 780, .diagnostics: 1519][section] {
                     window.setContentSize(CGSize(width: SettingsView.size.width, height: height))
                 }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)

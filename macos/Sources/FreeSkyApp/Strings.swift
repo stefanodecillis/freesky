@@ -89,6 +89,16 @@ public enum Strings {
         public static let stopSession = "Stop session"
     }
 
+    public enum Edit {
+        public static let title = "Edit"
+        public static let undo = "Undo"
+        public static let redo = "Redo"
+        public static let cut = "Cut"
+        public static let copy = "Copy"
+        public static let paste = "Paste"
+        public static let selectAll = "Select All"
+    }
+
     public enum Settings {
         public static let windowTitle = "FreeSky Settings"
         public static let lockedWhileWorking =
@@ -401,6 +411,14 @@ public enum Strings {
         }
         public static func example(_ signal: Signal) -> String { "http://localhost:4318/v1/\(signal.rawValue)" }
         public static let test = "Test"
+        public static let token = "Access token"
+        public static let tokenAbout = "Only if your receivers want one."
+        public static let tokenKept = "Kept in your Keychain, and sent to all three."
+        public static let tokenExample = "Token or header, like X-Team: 7"
+        public static let tokenOrHeader = "Token or header"
+        public static let save = "Save"
+        public static let replace = "Replace..."
+        public static let remove = "Remove"
         public static func state(_ state: ReceiverState) -> String {
             switch state {
             case .off: "Off"

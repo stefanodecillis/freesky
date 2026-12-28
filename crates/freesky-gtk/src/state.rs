@@ -205,7 +205,12 @@ pub struct ViewState {
     pub usage_overruled: Option<UsageLevel>,
     /// ...and where the user's own measurements go. Empty for nowhere.
     pub receivers_overruled: BTreeMap<Signal, String>,
+    /// ...and what the receivers want to see.
+    pub token_overruled: bool,
     pub telemetry_tests: BTreeMap<Signal, TelemetryTest>,
+    /// How often the core has answered to a new token, and why it refused the last one.
+    pub token_answers: u32,
+    pub token_refused: Option<String>,
     /// As it was told last. Nobody tells it while the page is closed.
     pub diagnostics: Diagnostics,
     pub problem: Option<ProblemNotice>,
@@ -271,7 +276,10 @@ impl ViewState {
             connecting: None,
             usage_overruled: None,
             receivers_overruled: BTreeMap::new(),
+            token_overruled: false,
             telemetry_tests: BTreeMap::new(),
+            token_answers: 0,
+            token_refused: None,
             diagnostics: Diagnostics::default(),
             problem: None,
             own_windows: Vec::new(),
@@ -431,8 +439,16 @@ impl ViewState {
                 (self.memory, self.memory_refused) = (entries, refused);
                 self.times_remembered += 1;
             }
-            Event::TelemetryOverruled { usage, receivers } => {
-                (self.usage_overruled, self.receivers_overruled) = (usage, receivers);
+            Event::TelemetryOverruled { usage, receivers, token } => {
+                (self.usage_overruled, self.receivers_overruled, self.token_overruled) = (usage, receivers, token);
+            }
+            Event::TelemetryToken { error } => {
+                self.token_answers += 1;
+                if error.is_none() {
+                    // What a receiver has said about another token no longer counts.
+                    self.telemetry_tests.clear();
+                }
+                self.token_refused = error;
             }
             Event::TelemetryTested { signal, endpoint, error } => {
                 // The user may have tested another one since.
@@ -1052,7 +1068,15 @@ mod tests {
         assert_eq!(s.telemetry_tests[&traces].result, Some(Ok(())));
         assert_eq!(s.telemetry_tests[&logs].result, Some(Err("Nobody answers".into())));
         let receivers = BTreeMap::from([(logs, "http://c".to_string())]);
-        s.apply_event(Event::TelemetryOverruled { usage: Some(UsageLevel::Off), receivers: receivers.clone() }, 40);
+        let overruled =
+            Event::TelemetryOverruled { usage: Some(UsageLevel::Off), receivers: receivers.clone(), token: true };
+        s.apply_event(overruled, 40);
+        assert!(s.token_overruled);
+        s.apply_event(Event::TelemetryToken { error: Some("This is no token".into()) }, 50);
+        assert_eq!((s.token_answers, s.telemetry_tests.len()), (1, 2));
+        assert_eq!(s.token_refused.as_deref(), Some("This is no token"));
+        s.apply_event(Event::TelemetryToken { error: None }, 60);
+        assert_eq!((s.token_answers, s.telemetry_tests.len(), &s.token_refused), (2, 0, &None));
         assert_eq!((s.usage_overruled, s.receivers_overruled), (Some(UsageLevel::Off), receivers));
     }
 

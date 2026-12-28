@@ -5,7 +5,8 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -23,6 +24,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    export::private_file,
     monitor::{About, Alarm, Phase, Spent},
     system::Related,
     tally::{Mean, Moment, Task},
@@ -33,7 +35,7 @@ use crate::{
 pub(crate) const HOST: &str = "https://eu.i.posthog.com";
 /// It can only add events, not read any. Every copy of FreeSky contains it, so it is no secret.
 const TOKEN: &str = "phc_yNXXywVPZt9xPUP7mQZ9aSbEnWCEbTzj3CsNxxGEsSBq";
-const ID_FILE: &str = "usage-id";
+pub(crate) const ID_FILE: &str = "usage-id";
 
 /// Events that come together are sent together.
 const GATHER: Duration = Duration::from_secs(10);
@@ -318,7 +320,7 @@ impl Sender {
         if self.waiting.is_empty() || self.level == UsageLevel::Off {
             return;
         }
-        let Some(id) = self.id.or_else(|| kept_id(&self.dir).ok()) else {
+        let Some(id) = self.id.or_else(|| kept_id(&self.dir, ID_FILE).ok()) else {
             // Without a place to keep it, each start would look like another person.
             self.waiting.clear();
             return;
@@ -437,15 +439,15 @@ fn wanted_again(answer: &serde_json::Value) -> Vec<Uuid> {
     again.filter_map(|(id, _)| id.parse().ok()).collect()
 }
 
-/// Random, so it says nothing about the computer or the person.
-fn kept_id(dir: &Path) -> io::Result<Uuid> {
-    let path = dir.join(ID_FILE);
+/// Random, so it says nothing about the computer or the person. Only the user can read the file.
+pub(crate) fn kept_id(dir: &Path, name: &str) -> io::Result<Uuid> {
+    let path = dir.join(name);
     if let Some(id) = fs::read_to_string(&path).ok().and_then(|text| text.trim().parse().ok()) {
         return Ok(id);
     }
     let id = Uuid::new_v4();
     fs::create_dir_all(dir)?;
-    fs::write(path, id.to_string())?;
+    private_file().write(true).truncate(true).open(path)?.write_all(id.to_string().as_bytes())?;
     Ok(id)
 }
 
