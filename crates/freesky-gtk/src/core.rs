@@ -11,7 +11,7 @@ use freesky_api::{
     protocol::ConnectStep,
 };
 use freesky_app::CoreHandle;
-use freesky_linux::{Keyring, LinuxAudio, LinuxDesktops, Shortcut, Shortcuts};
+use freesky_linux::{Keyring, LinuxAudio, LinuxComputer, Shortcut, Shortcuts};
 use futures_util::stream::{self, BoxStream};
 use gtk4::glib;
 use tokio::{
@@ -37,12 +37,12 @@ struct Shared {
     link: Mutex<Link>,
     events: UnboundedSender<Event>,
     presses: UnboundedSender<Press>,
-    /// To put the agent's own desktop away in the end.
-    desktops: OnceLock<Arc<LinuxDesktops>>,
+    /// To give an application's window back in the end.
+    computer: OnceLock<Arc<LinuxComputer>>,
 }
 
-/// Applications there are asked to close first, which takes a moment. Nobody waits for more than this.
-const CLOSING: Duration = Duration::from_secs(8);
+/// Nobody waits longer than this for FreeSky to end.
+const CLOSING: Duration = Duration::from_secs(3);
 
 pub struct CoreBackend {
     shared: Arc<Shared>,
@@ -60,7 +60,7 @@ impl CoreBackend {
             link: Mutex::new(Link::Connecting(Vec::new())),
             events: event_sender,
             presses: press_sender,
-            desktops: OnceLock::new(),
+            computer: OnceLock::new(),
         });
         runtime.spawn(shared.clone().run());
         Self { shared, events: Mutex::new(Some(events)), presses: Mutex::new(Some(presses)), runtime: Some(runtime) }
@@ -80,8 +80,8 @@ impl Drop for CoreBackend {
 
 impl Backend for CoreBackend {
     fn close(&self) {
-        if let (Some(runtime), Some(desktops)) = (&self.runtime, self.shared.desktops.get()) {
-            let _ = runtime.block_on(async { timeout(CLOSING, desktops.close_own_desktop()).await });
+        if let (Some(runtime), Some(computer)) = (&self.runtime, self.shared.computer.get()) {
+            let _ = runtime.block_on(async { timeout(CLOSING, computer.leave_app()).await });
         }
     }
 
@@ -130,8 +130,8 @@ impl Shared {
     }
 
     async fn run(self: Arc<Self>) {
-        let platform = match LinuxDesktops::connect(APP_ID).await {
-            Ok(platform) => self.desktops.get_or_init(|| Arc::new(platform)).clone(),
+        let platform = match LinuxComputer::connect(APP_ID).await {
+            Ok(platform) => self.computer.get_or_init(|| Arc::new(platform)).clone(),
             Err(error) => {
                 // Settings that say setup is done, so that the panel opens and shows why.
                 let mut config = Config::default();

@@ -14,7 +14,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::{
     state::{CONFIRMATION_INPUT_GUARD_MS, PendingConfirmation},
     strings,
-    ui::{apart::texture, monitor_rect_for_window, panel::BAR_BOTTOM, window_size},
+    ui::{monitor_rect_for_window, panel::BAR_BOTTOM, window_size},
 };
 
 const CARD_WIDTH: i32 = 350;
@@ -28,6 +28,11 @@ struct ActiveCard {
     opened_at: Instant,
 }
 
+/// `None` if it cannot be read.
+fn texture(picture: &Picture) -> Option<gdk::Texture> {
+    gdk::Texture::from_bytes(&glib::Bytes::from(&picture.jpeg[..])).ok()
+}
+
 pub struct ConfirmationCard {
     window: gtk4::Window,
     card: gtk4::Box,
@@ -36,7 +41,7 @@ pub struct ConfirmationCard {
     risk_label: gtk4::Label,
     message_label: gtk4::Label,
     explanation_label: gtk4::Label,
-    /// The agent's own desktop, if that is where it wants to do it. The user sees it nowhere else.
+    /// The window it wants to do it in, if it works behind the user's. They may not see it.
     place: gtk4::Picture,
     voice_label: gtk4::Label,
     guard_label: gtk4::Label,
@@ -108,7 +113,7 @@ impl ConfirmationCard {
         let place = gtk4::Picture::new();
         place.set_content_fit(gtk4::ContentFit::Contain);
         place.set_size_request(-1, 200);
-        place.update_property(&[gtk4::accessible::Property::Label(strings::APART_TITLE)]);
+        place.update_property(&[gtk4::accessible::Property::Label(strings::INSIDE_PICTURE)]);
         place.set_visible(false);
         card.append(&place);
 
@@ -233,7 +238,7 @@ impl ConfirmationCard {
         })
     }
 
-    /// `place`: what the agent's own desktop looks like, if it is there.
+    /// `place`: what the window looks like that the agent works in, if it is in one.
     pub fn render(&self, confirmation: Option<&PendingConfirmation>, listening: bool, place: Option<&Picture>) {
         let Some(conf) = confirmation else {
             *self.active.borrow_mut() = None;

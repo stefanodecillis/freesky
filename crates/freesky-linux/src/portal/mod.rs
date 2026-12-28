@@ -9,6 +9,7 @@ mod data_control;
 mod eis;
 mod layouts;
 mod session;
+pub mod share;
 mod stream;
 
 use std::{

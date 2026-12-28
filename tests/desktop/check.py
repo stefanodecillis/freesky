@@ -25,9 +25,7 @@ import approve
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
-# On a desktop of the agent's own, which the probe starts beside the one this runs in.
-OWN = bool(os.environ.get("FREESKY_TEST_OWN"))
-DESKTOP = "sway" if OWN else os.environ["XDG_CURRENT_DESKTOP"].lower()
+DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
 TMP = tempfile.mkdtemp(prefix="freesky-check-")
 load = []
 TEXT = "Perché 100€? 你好 🙂"
@@ -60,8 +58,7 @@ class Probe:
     """One FreeSky connection. A second one is, to the first, somebody else."""
 
     def __init__(self):
-        self.process = subprocess.Popen([PROBE, *["--own"] * OWN, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        text=True)
+        self.process = subprocess.Popen([PROBE, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def ask(self, line):
         self.process.stdin.write(line + "\n")
@@ -879,9 +876,6 @@ def main():
     install()
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
-    if OWN:
-        for name, value in probe("environment").items():
-            os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
     if not {"audio"} >= set(sys.argv[1:]):
         agree()
         probe("capture 30")

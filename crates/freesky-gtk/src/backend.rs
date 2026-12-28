@@ -65,7 +65,7 @@ fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
         excludes_apps: desktop_env.eq_ignore_ascii_case("sway") || desktop_env.eq_ignore_ascii_case("hyprland"),
         overlays: layer_shell_supported,
         own_keyboard: false,
-        own_desktop: true,
+        inside_apps: true,
     }
 }
 
@@ -327,7 +327,6 @@ impl DemoState {
 
     fn handle(&mut self, cmd: Command) {
         match cmd {
-            Command::CloseOwnDesktop => {}
             Command::Activate => {
                 if self.config.voice.listen_on_open {
                     self.handle(Command::SetMicrophone { on: true });

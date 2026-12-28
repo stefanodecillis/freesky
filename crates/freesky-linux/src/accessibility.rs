@@ -25,9 +25,8 @@ use futures_util::{StreamExt, future::join_all, stream::FuturesUnordered};
 use tokio::time::timeout;
 
 use crate::{
-    error::Result,
+    error::{Result, failed},
     news::{AppNews, Chain, Focus, News},
-    session::Session,
     windows::Window,
 };
 
@@ -38,9 +37,8 @@ const MOST_VISITED: usize = 3000;
 /// From a control to its window. Deeper than any real interface.
 const MOST_LEVELS: usize = 40;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Accessibility {
-    session: Session,
     connection: Arc<tokio::sync::Mutex<Connection>>,
     urgent: Arc<AtomicUsize>,
 }
@@ -115,11 +113,8 @@ impl Accessibility {
 
     /// Qt, Firefox and Chromium describe themselves only once this is on.
     pub async fn enable() -> Result<()> {
-        Session::Users.enable_accessibility().await
-    }
-
-    pub fn of(session: Session) -> Self {
-        Self { session, connection: Arc::default(), urgent: Arc::default() }
+        let done = atspi::connection::set_session_accessibility(true).await;
+        done.map_err(|_| failed("accessibility could not be turned on. Is at-spi2-core installed?"))
     }
 
     async fn tree(&self) -> Option<Tree> {
@@ -145,7 +140,7 @@ impl Accessibility {
             return None;
         }
         connection.tried = Some(Instant::now());
-        connection.tree = Tree::connect(&self.session, self.urgent.clone()).await;
+        connection.tree = Tree::connect(self.urgent.clone()).await;
         connection.tree.clone()
     }
 
@@ -281,8 +276,8 @@ fn which<'a>(found: &'a [Front], window: &Window) -> Option<&'a Front> {
 }
 
 impl Tree {
-    async fn connect(session: &Session, urgent: Arc<AtomicUsize>) -> Option<Self> {
-        let connection = session.accessibility().await?;
+    async fn connect(urgent: Arc<AtomicUsize>) -> Option<Self> {
+        let connection = AccessibilityConnection::new().await.ok()?;
         let bus = connection.connection().clone();
         let news = News::follow(&bus).await?;
         let tree = Self {

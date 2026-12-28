@@ -42,8 +42,6 @@ pub struct PanelCallbacks {
     pub on_minimise: Box<dyn Fn()>,
     pub on_escape: Box<dyn Fn()>,
     pub on_show_answer: Box<dyn Fn()>,
-    pub on_show_apart: Box<dyn Fn()>,
-    pub on_close_apart: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
     pub on_quit: Box<dyn Fn()>,
@@ -111,7 +109,7 @@ pub struct PanelWindow {
     motion: Rc<Motion>,
     hovered: Cell<bool>,
     hint_text: Cell<&'static str>,
-    status: Cell<&'static str>,
+    status: RefCell<String>,
     /// Whether the user is heard, and heard out. There while the microphone is on.
     meter: Rc<Meter>,
     /// Mutes and unmutes, whatever else is going on. Never filled like the main button: nobody has to
@@ -130,8 +128,6 @@ pub struct PanelWindow {
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
     show_answer: gio::SimpleAction,
-    /// To look at the agent's own desktop, and to close it.
-    apart: [gio::SimpleAction; 2],
     mode: Rc<Cell<BarMode>>,
     escape_can_minimise: Rc<Cell<bool>>,
     last_policy: Rc<Cell<PanelKeyboardPolicy>>,
@@ -258,21 +254,11 @@ impl PanelWindow {
             let cb = callbacks.clone();
             action.connect_activate(move |_, _| run(&cb));
             window.add_action(&action);
-            let item = gio::MenuItem::new(Some(label), Some(&format!("win.{name}")));
-            if name.ends_with("-apart") {
-                // Whoever does not use it is not to wonder what it is.
-                item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
-            }
-            entries.append_item(&item);
+            entries.append(Some(label), Some(&format!("win.{name}")));
             action
         };
         let show_answer = entry("show-answer", strings::MENU_LAST_ANSWER, |cb| (cb.on_show_answer)());
         show_answer.set_enabled(false);
-        let apart = [
-            entry("show-apart", strings::MENU_SHOW_APART, |cb| (cb.on_show_apart)()),
-            entry("close-apart", strings::MENU_CLOSE_APART, |cb| (cb.on_close_apart)()),
-        ];
-        apart.iter().for_each(|action| action.set_enabled(false));
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
@@ -366,7 +352,7 @@ impl PanelWindow {
             motion,
             hovered: Cell::default(),
             hint_text: Cell::new(strings::HINT_IDLE),
-            status: Cell::new(strings::STATUS_WORKING),
+            status: RefCell::new(strings::STATUS_WORKING.into()),
             meter,
             mic,
             listening,
@@ -382,7 +368,6 @@ impl PanelWindow {
             gnome_notes,
             noted: RefCell::default(),
             show_answer,
-            apart,
             mode,
             escape_can_minimise,
             last_policy,
@@ -594,7 +579,7 @@ impl PanelWindow {
             set_class(&self.pill, class, mode == bar.mode);
         }
         self.hint_text.set(bar.hint);
-        self.status.set(bar.status);
+        self.status.replace(bar.status);
         self.motion.set_animation(state.config.general.working_animation);
         self.motion.show(bar.mode == BarMode::Working && self.open.get());
         // It stays down for the whole task, or it would jump with every question.
@@ -607,7 +592,6 @@ impl PanelWindow {
         self.mic.set_tooltip_text(Some(what_it_does));
         self.mic.update_property(&[gtk4::accessible::Property::Label(what_it_does)]);
         self.show_answer.set_enabled(state.last_answer.is_some());
-        self.apart.iter().for_each(|action| action.set_enabled(state.own_desktop.open));
 
         if let Some(caption) = &bar.caption {
             self.caption_text.set_text(&caption.text);
@@ -656,7 +640,8 @@ impl PanelWindow {
             && text.is_empty();
         set_class(&self.pill, "small", is_small);
         self.scroll.set_visible(!is_small);
-        let hint = if is_small { self.status.get() } else { self.hint_text.get() };
+        let status = self.status.borrow();
+        let hint = if is_small { &*status } else { self.hint_text.get() };
         if self.hint.text() != hint {
             self.hint.set_text(hint);
             // The same movement under two names: a name that stays starts nothing.

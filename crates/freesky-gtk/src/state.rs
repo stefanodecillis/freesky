@@ -95,7 +95,7 @@ pub struct BarView {
     /// Stands in the text field while it is empty.
     pub hint: &'static str,
     /// What the small bar says while the agent works.
-    pub status: &'static str,
+    pub status: String,
     pub caption: Option<Caption>,
 }
 
@@ -134,12 +134,12 @@ pub struct StateEffects {
     pub session_over: bool,
 }
 
-/// The desktop of the agent's own, which the user does not see.
+/// The application the agent works inside, behind what the user does.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct OwnDesktop {
-    pub open: bool,
-    /// The agent is there, not here.
-    pub current: bool,
+pub struct Inside {
+    pub app: Option<String>,
+    /// Somebody is being asked whether it may.
+    pub waiting: bool,
     /// What it saw there last.
     pub picture: Option<Picture>,
 }
@@ -165,7 +165,7 @@ pub struct ViewState {
     pub word: Option<Word>,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
-    pub own_desktop: OwnDesktop,
+    pub inside: Inside,
     pub confirmation: Option<PendingConfirmation>,
     pub capturing_screen: bool,
     pub capturing_mic: bool,
@@ -221,7 +221,7 @@ impl ViewState {
             word: None,
             overlays: Vec::new(),
             agent_cursor: None,
-            own_desktop: OwnDesktop::default(),
+            inside: Inside::default(),
             confirmation: None,
             capturing_screen: false,
             capturing_mic: false,
@@ -234,7 +234,7 @@ impl ViewState {
                 excludes_apps: false,
                 overlays: layer_shell_available,
                 own_keyboard: false,
-                own_desktop: false,
+                inside_apps: false,
             },
             layer_shell_available,
             gnome_overlay_notice_pending: false,
@@ -305,14 +305,8 @@ impl ViewState {
                     }
                 }
             }
-            Event::OwnDesktop { open, current } => {
-                self.own_desktop.open = open;
-                self.own_desktop.current = current;
-                if !open {
-                    self.own_desktop.picture = None;
-                }
-            }
-            Event::OwnDesktopPicture { picture } => self.own_desktop.picture = Some(picture),
+            Event::Inside { app, waiting } => self.inside = Inside { app, waiting, picture: None },
+            Event::InsidePicture { picture } => self.inside.picture = Some(picture),
             // The pointer shows it.
             Event::ActionStarted { .. } | Event::ActionFinished { .. } => {}
             Event::Overlays { items } => {
@@ -428,7 +422,11 @@ impl ViewState {
             (Hearing::Nothing, _) => strings::HINT_TALK,
         };
         // Otherwise nothing would show that it does anything.
-        let status = if self.own_desktop.current { strings::STATUS_WORKING_APART } else { strings::STATUS_WORKING };
+        let status = match &self.inside.app {
+            Some(app) if self.inside.waiting => strings::status_waiting(app),
+            Some(app) => strings::status_inside(app),
+            None => strings::STATUS_WORKING.into(),
+        };
         BarView { mode, hint, status, caption: self.caption(mode) }
     }
 
@@ -653,19 +651,19 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_says_when_it_works_out_of_sight() {
+    fn the_bar_says_where_it_works_out_of_sight() {
         let mut s = ViewState::new(true, false);
         s.apply_event(Event::State { state: SessionState::Executing }, 0);
         assert_eq!(s.bar().status, "Working");
-        s.apply_event(Event::OwnDesktop { open: true, current: true }, 0);
+        s.apply_event(Event::Inside { app: Some("Chromium".into()), waiting: true }, 0);
+        assert_eq!(s.bar().status, "Waiting for Chromium");
+        s.apply_event(Event::Inside { app: Some("Chromium".into()), waiting: false }, 0);
         let picture = Picture { width: 1, height: 1, jpeg: Vec::new().into() };
-        s.apply_event(Event::OwnDesktopPicture { picture }, 0);
-        assert_eq!(s.bar().status, "On its own desktop");
-        s.apply_event(Event::OwnDesktop { open: true, current: false }, 0);
-        assert_eq!(s.bar().status, "Working");
-        assert!(s.own_desktop.open && s.own_desktop.picture.is_some(), "one can still look at it");
-        s.apply_event(Event::OwnDesktop { open: false, current: false }, 0);
-        assert_eq!(s.own_desktop, OwnDesktop::default());
+        s.apply_event(Event::InsidePicture { picture }, 0);
+        assert_eq!(s.bar().status, "Working in Chromium");
+        assert!(s.inside.picture.is_some());
+        s.apply_event(Event::Inside { app: None, waiting: false }, 0);
+        assert_eq!((s.bar().status, s.inside), ("Working".into(), Inside::default()));
     }
 
     #[test]

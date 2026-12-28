@@ -963,6 +963,7 @@ dependencies = [
  "ashpd",
  "async-trait",
  "atspi",
+ "base64 0.23.1",
  "evdev",
  "freesky-api",
  "futures-util",
@@ -973,12 +974,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "xkbcommon",
  "zbus 6.8.0",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4396,6 +4399,21 @@ dependencies = [
  "futures-core",
  "futures-io",
  "tracing",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

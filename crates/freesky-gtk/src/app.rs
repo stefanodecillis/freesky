@@ -7,7 +7,6 @@ use std::{
 };
 
 use freesky_api::{Command, Event, SessionState};
-use freesky_linux::is_on_own_desktop;
 use futures_util::StreamExt;
 use gtk4::{gio, glib, prelude::*};
 
@@ -18,7 +17,6 @@ use crate::{
     state::ViewState,
     strings, style,
     ui::{
-        apart::ApartWindow,
         canvas::CanvasView,
         confirmation::ConfirmationCard,
         indicator::CaptureIndicator,
@@ -41,8 +39,6 @@ struct AppRuntime {
     overlays: Rc<OverlayManager>,
     settings: Rc<SettingsWindow>,
     onboarding: Rc<OnboardingWindow>,
-    /// A look at the agent's own desktop.
-    apart: Rc<ApartWindow>,
     tray: Tray,
     started_at: Instant,
     /// Asked to open before the settings had arrived, which decide what to open.
@@ -176,7 +172,7 @@ impl AppRuntime {
         let snapshot = self.state.borrow().clone();
         self.panel.render(&snapshot);
         self.indicator.render(&snapshot);
-        let place = snapshot.own_desktop.picture.as_ref().filter(|_| snapshot.own_desktop.current);
+        let place = snapshot.inside.picture.as_ref().filter(|_| snapshot.inside.app.is_some());
         self.confirmation.render(snapshot.confirmation.as_ref(), snapshot.capturing_mic, place);
         let working = snapshot.session == SessionState::Executing;
         self.canvas.render(snapshot.visible_canvas(), self.panel.monitor(), working);
@@ -184,7 +180,6 @@ impl AppRuntime {
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);
         self.onboarding.render(&snapshot);
-        self.apart.render(&snapshot);
         self.keep_awake(snapshot.stays_awake);
     }
 
@@ -240,10 +235,6 @@ pub fn run() -> glib::ExitCode {
     // Handle --help and --version locally before contacting any running instance.
     app.connect_handle_local_options(|_, _| {
         // The agent would be talking to itself, and nobody would see it.
-        if is_on_own_desktop() {
-            eprintln!("{}", strings::CLI_ON_OWN_DESKTOP);
-            return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
-        }
         let raw_args: Vec<String> = std::env::args().collect();
         match parse_args(&raw_args) {
             Ok(cmd) if cmd.action == CliAction::Help => {
@@ -346,7 +337,6 @@ fn init_runtime(
         let slot_escape = runtime_slot.clone();
         let slot_submit = runtime_slot.clone();
         let slot_quit = runtime_slot.clone();
-        let slot_apart = runtime_slot.clone();
         let app_quit = app.clone();
         let render = render_now.clone();
         let geom = report_geom.clone();
@@ -405,15 +395,6 @@ fn init_runtime(
                         state.borrow_mut().show_last_answer(started_at.elapsed().as_millis() as u64);
                         render();
                     })
-                },
-                on_show_apart: Box::new(move || {
-                    if let Some(rt) = slot_apart.borrow().as_ref() {
-                        rt.apart.present();
-                    }
-                }),
-                on_close_apart: {
-                    let backend = backend.clone();
-                    Box::new(move || backend.send(Command::CloseOwnDesktop))
                 },
                 on_open_settings: Box::new(move || {
                     if let Some(rt) = slot_settings.borrow().as_ref() {
@@ -577,7 +558,6 @@ fn init_runtime(
         )
     };
 
-    let apart = ApartWindow::new(app);
     let (tray, mut choices) = Tray::start();
     let rt = Rc::new(AppRuntime {
         backend: backend.clone(),
@@ -589,7 +569,6 @@ fn init_runtime(
         overlays,
         settings,
         onboarding,
-        apart,
         tray,
         started_at,
         opening: Cell::new(false),
@@ -664,8 +643,6 @@ fn init_runtime(
                     }
                     rt.render_all();
                 }
-                TrayChoice::ShowApart => rt.apart.present(),
-                TrayChoice::CloseApart => rt.backend.send(Command::CloseOwnDesktop),
                 TrayChoice::Settings => rt.open_settings(),
                 TrayChoice::FirstRun => rt.open_onboarding(),
                 TrayChoice::Quit => {

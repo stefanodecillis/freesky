@@ -120,7 +120,7 @@ impl Session {
         };
 
         let portal = Arc::new(remote.create_session(Default::default()).await.map_err(refused)?);
-        let token = read_token();
+        let token = read_token(TOKEN);
         let devices = SelectDevicesOptions::default()
             .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
             .set_persist_mode(PersistMode::ExplicitlyRevoked)
@@ -156,7 +156,7 @@ impl Session {
         let started = remote.start(&portal, None, Default::default()).await.and_then(|request| request.response());
         let started = started.map_err(refused)?;
         if let Some(token) = started.restore_token() {
-            write_token(token);
+            write_token(TOKEN, token);
         }
         if !started.devices().contains(DeviceType::KEYBOARD | DeviceType::POINTER) {
             return Err(PlatformError::PermissionDenied { permission: Permission::InputControl });
@@ -403,26 +403,28 @@ fn casts(streams: &[Offered], outputs: &[Output]) -> Option<Vec<Cast>> {
     streams.iter().map(cast).collect()
 }
 
+const TOKEN: &str = "portal-session";
+
 /// The desktop's proof that the user has agreed before. Useless to any other program.
-fn token_file() -> Option<PathBuf> {
+fn token_file(name: &str) -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from);
     let state = state.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/state")))?;
-    Some(state.join("freesky/portal-session"))
+    Some(state.join("freesky").join(name))
 }
 
 pub fn remembered() -> bool {
-    read_token().is_some()
+    read_token(TOKEN).is_some()
 }
 
-fn read_token() -> Option<String> {
-    let token = fs::read_to_string(token_file()?).ok()?;
+pub(super) fn read_token(name: &str) -> Option<String> {
+    let token = fs::read_to_string(token_file(name)?).ok()?;
     Some(token.trim().to_owned()).filter(|token| !token.is_empty())
 }
 
 /// Each token works once and is replaced by the next. Losing it only means that the
 /// user is asked again.
-fn write_token(token: &str) {
-    let Some(path) = token_file() else { return };
+pub(super) fn write_token(name: &str, token: &str) {
+    let Some(path) = token_file(name) else { return };
     let _ = fs::create_dir_all(path.parent().expect("has a directory"));
     let file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path);
     let _ = file.and_then(|mut file| file.write_all(token.as_bytes()));

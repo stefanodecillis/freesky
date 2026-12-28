@@ -36,7 +36,6 @@ use crate::{
     error::{Context, Result, unsupported},
     frames::{FrameSink, Picture, PixelRect, Pool, Source},
     scene::Scene,
-    session::Session,
 };
 
 /// Runs until dropped or until nobody reads the frames.
@@ -47,8 +46,8 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn start(session: &Session, scene: impl Scene, sink: FrameSink, max_fps: u32) -> Result<Self> {
-        let conn = session.wayland()?;
+    pub fn start(scene: impl Scene, sink: FrameSink, max_fps: u32) -> Result<Self> {
+        let conn = Connection::connect_to_env().context("could not reach the compositor")?;
         let (globals, queue) = registry_queue_init::<State>(&conn).context("could not talk to the compositor")?;
         let qh = queue.handle();
         let manager: ZwlrScreencopyManagerV1 = globals
@@ -65,7 +64,7 @@ impl Capture {
             pool: Pool::default(),
         };
         for global in globals.contents().clone_list() {
-            if global.interface == WlOutput::interface().name {
+            if global.interface == WlOutput::interface().name && state.scene.shows(global.name) {
                 state.add(globals.registry(), &qh, global.name, global.version);
             }
         }

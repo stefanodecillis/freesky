@@ -48,7 +48,6 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 use crate::{
     error::{Context, Result, lost, unsupported},
     layout::{self, Output},
-    session::Session,
     takeover::Takeover,
 };
 
@@ -76,8 +75,13 @@ pub struct Wayland {
 
 impl Wayland {
     /// `watch_activity` matters only where nothing better is available.
-    pub fn connect(session: &Session, takeover: Arc<Takeover>, watch_activity: bool) -> Result<Self> {
-        let conn = session.wayland().map_err(|_| {
+    pub fn connect(takeover: Arc<Takeover>, watch_activity: bool) -> Result<Self> {
+        Self::connect_as(takeover, watch_activity, None)
+    }
+
+    /// `seat`: whose pointer and keyboard to use, if the compositor has more than one.
+    pub fn connect_as(takeover: Arc<Takeover>, watch_activity: bool, seat: Option<&str>) -> Result<Self> {
+        let conn = Connection::connect_to_env().map_err(|_| {
             unsupported("no Wayland session was found. FreeSky needs GNOME, KDE Plasma, Sway or Hyprland on Wayland")
         })?;
         let (globals, mut queue) = registry_queue_init::<State>(&conn).context("could not talk to the compositor")?;
@@ -90,11 +94,28 @@ impl Wayland {
             closing: AtomicBool::new(false),
             dead: AtomicBool::new(false),
         });
-        let seat: WlSeat =
-            globals.bind(&qh, 1..=7, ()).map_err(|_| unsupported("this compositor has no input seat"))?;
-        let mut state =
-            State { shared: shared.clone(), xdg_outputs: globals.bind(&qh, 1..=3, ()).ok(), outputs: HashMap::new() };
+        let no_seat = || unsupported("this compositor has no input seat");
+        let mut state = State {
+            shared: shared.clone(),
+            xdg_outputs: globals.bind(&qh, 1..=3, ()).ok(),
+            outputs: HashMap::new(),
+            seats: Vec::new(),
+        };
         let registry = globals.registry();
+        let seat: WlSeat = match seat {
+            None => globals.bind(&qh, 1..=7, ()).map_err(|_| no_seat())?,
+            Some(name) => {
+                for global in globals.contents().clone_list() {
+                    if global.interface == WlSeat::interface().name {
+                        let _: WlSeat = registry.bind(global.name, global.version.min(7), &qh, ());
+                    }
+                }
+                queue.roundtrip(&mut state).context("could not talk to the compositor")?;
+                queue.roundtrip(&mut state).context("could not talk to the compositor")?;
+                let named = state.seats.iter().find(|(_, known)| known == name);
+                named.map(|(seat, _)| seat.clone()).ok_or_else(no_seat)?
+            }
+        };
         for global in globals.contents().clone_list() {
             if global.interface == WlOutput::interface().name {
                 state.add_output(registry, &qh, global.name, global.version);
@@ -240,6 +261,7 @@ pub struct State {
     shared: Arc<Shared>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
     outputs: HashMap<u32, (WlOutput, Option<ZxdgOutputV1>, Output)>,
+    seats: Vec<(WlSeat, String)>,
 }
 
 impl State {
@@ -340,7 +362,10 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
 }
 
 impl Dispatch<WlSeat, ()> for State {
-    fn event(state: &mut Self, _: &WlSeat, event: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(state: &mut Self, seat: &WlSeat, event: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_seat::Event::Name { name } = event {
+            return state.seats.push((seat.clone(), name));
+        }
         let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event else { return };
         let both = wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard;
         state.shared.has_input_devices.store(has.contains(both), Ordering::SeqCst);

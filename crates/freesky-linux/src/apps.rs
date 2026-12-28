@@ -3,17 +3,12 @@
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
-    os::unix::{fs::DirBuilderExt, process::CommandExt},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-use tokio::sync::oneshot;
-
-use crate::{
-    error::{Context, Result, failed},
-    session::Session,
-};
+use crate::error::{Context, Result, failed};
 
 /// The parts of a desktop entry FreeSky uses.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -114,7 +109,7 @@ fn locales(value: &str) -> Vec<String> {
     out
 }
 
-pub fn data_dirs() -> Vec<PathBuf> {
+fn data_dirs() -> Vec<PathBuf> {
     let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let mut dirs = vec![env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"))];
     let system = env::var("XDG_DATA_DIRS").ok().filter(|dirs| !dirs.is_empty());
@@ -246,6 +241,18 @@ impl App {
         let first = self.exec.split_whitespace().next()?.trim_matches('"');
         Some(first.rsplit('/').next().unwrap_or(first)).filter(|name| !LAUNCHERS.contains(name))
     }
+
+    /// Everything its programs and windows may be called.
+    pub fn names(&self) -> Vec<&str> {
+        let mut names = vec![&*self.id, short_id(&self.id)];
+        names.extend(self.program().into_iter().chain(self.wm_class.as_deref()));
+        names
+    }
+
+    #[cfg(test)]
+    pub fn named(id: &str, name: &str, exec: &str) -> Self {
+        Self { id: id.into(), name: name.into(), exec: exec.into(), ..Self::default() }
+    }
 }
 
 /// Whether a window belongs to an application the user named by id. X11 programs and
@@ -261,87 +268,6 @@ pub fn same_app(id: &str, window: &str, apps: &[App]) -> bool {
         || apps.iter().find(|app| same(&app.id, id)).is_some_and(|app| {
             app.wm_class.iter().map(String::as_str).chain(app.program()).any(|name| same(name, window))
         })
-}
-
-/// Browsers, by the name of their program. A second one with the same profile only tells the first to open a
-/// window, and that one is on the user's desktop. So on the agent's own each has a profile of its own there.
-const CHROMIUMS: &[&str] = &[
-    "brave",
-    "brave-browser",
-    "chrome",
-    "chromium",
-    "chromium-browser",
-    "google-chrome",
-    "google-chrome-beta",
-    "google-chrome-stable",
-    "helium",
-    "helium-browser",
-    "microsoft-edge",
-    "microsoft-edge-stable",
-    "opera",
-    "thorium-browser",
-    "vivaldi",
-    "vivaldi-stable",
-];
-const FIREFOXES: &[&str] =
-    &["firefox", "firefox-esr", "floorp", "icecat", "librewolf", "waterfox", "zen", "zen-browser"];
-
-/// So that it opens with a page, not with questions.
-const FIREFOX_SETTINGS: &str = r#"user_pref("browser.aboutwelcome.enabled", false);
-user_pref("browser.shell.checkDefaultBrowser", false);
-user_pref("datareporting.policy.dataSubmissionEnabled", false);
-user_pref("browser.startup.homepage_override.mstone", "ignore");
-"#;
-
-impl App {
-    /// Its files are elsewhere, and so is its bus.
-    pub fn is_boxed(&self) -> bool {
-        let mut words = self.exec.split_whitespace().map(|word| word.trim_matches('"'));
-        words.any(|word| ["flatpak", "snap"].iter().any(|name| word == *name || word.ends_with(&format!("/{name}"))))
-            || self.file.starts_with("/var/lib/snapd")
-    }
-
-    /// What it has to be started with to keep out of the user's way, if anything. `home` is where the agent's
-    /// own profiles lie.
-    pub fn apart(&self, home: &Path) -> Result<Vec<String>> {
-        let command = arguments(self)?;
-        let program = program_in(&command).map(|place| command[place].rsplit('/').next().unwrap_or_default());
-        let program = program.unwrap_or_default();
-        let folder = home.join(&self.id);
-        let path = folder.to_string_lossy().into_owned();
-        let words: &[&str] = if CHROMIUMS.contains(&program) {
-            // Without the last one it would ask for the user's passwords.
-            &[
-                &format!("--user-data-dir={path}"),
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--password-store=basic",
-            ]
-        } else if FIREFOXES.contains(&program) {
-            &["--new-instance", "--profile", &path]
-        } else {
-            return Ok(Vec::new());
-        };
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).context("could not make a profile")?;
-        if FIREFOXES.contains(&program) {
-            fs::write(folder.join("user.js"), FIREFOX_SETTINGS).context("could not make a profile")?;
-        }
-        Ok(words.iter().map(|word| (*word).to_owned()).collect())
-    }
-}
-
-/// Where the program itself stands in a command, behind what `env` is told.
-fn program_in(words: &[String]) -> Option<usize> {
-    if words.first()?.rsplit('/').next() != Some("env") {
-        return Some(0);
-    }
-    let mut value_follows = false;
-    let after = words[1..].iter().position(|word| {
-        let is_program = !value_follows && !word.starts_with('-') && !word.contains('=');
-        value_follows = ["-u", "-C", "-S"].contains(&word.as_str());
-        is_program
-    })?;
-    Some(after + 1)
 }
 
 /// The entry a window's app id refers to.
@@ -408,22 +334,13 @@ const TERMINALS: &[(&str, &[&str])] = &[
     ("xterm", &["-e"]),
 ];
 
-pub fn on_path(program: &str) -> bool {
+fn on_path(program: &str) -> bool {
     env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
-/// Starts an application so that it outlives us, and says when what was started has ended. The window may
-/// well be that of another process.
-pub fn launch(
-    app: &App,
-    more: &[String],
-    session: &Session,
-    activation_token: Option<&str>,
-) -> Result<oneshot::Receiver<()>> {
+/// Starts an application so that it outlives us.
+pub fn launch(app: &App, activation_token: Option<&str>) -> Result<()> {
     let mut words = arguments(app)?;
-    // Right behind the program: after a "--" they would be taken for addresses.
-    let behind = program_in(&words).map_or(words.len(), |place| place + 1);
-    words.splice(behind..behind, more.iter().cloned());
     if app.terminal {
         let (terminal, flags) = TERMINALS
             .iter()
@@ -438,7 +355,6 @@ pub fn launch(
         Some(token) => command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token),
         None => command.env_remove("XDG_ACTIVATION_TOKEN").env_remove("DESKTOP_STARTUP_ID"),
     };
-    session.lead(&mut command);
     if let Some(dir) = app.path.as_ref().map(PathBuf::from).or_else(|| env::var_os("HOME").map(PathBuf::from)) {
         command.current_dir(dir);
     }
@@ -446,12 +362,8 @@ pub fn launch(
     unsafe { command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into)) };
     let mut child = command.spawn().context(&format!("could not start {}", app.name))?;
     // Someone has to collect the exit status while we are still running.
-    let (over, ended) = oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = child.wait();
-        let _ = over.send(());
-    });
-    Ok(ended)
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -483,26 +395,6 @@ mod tests {
             entry("firefox-helper", "Name=Firefox\nNoDisplay=true\nExec=x"),
             entry("com.bitwarden.desktop", "Name=Bitwarden\nExec=x\nStartupWMClass=Bitwarden"),
         ]
-    }
-
-    #[test]
-    fn browsers_are_kept_apart_from_the_users_however_they_are_started() {
-        let home = std::env::temp_dir().join(format!("freesky-apart-{}", std::process::id()));
-        let apart = |exec: &str| entry("browser", &format!("Name=Browser\nExec={exec}")).apart(&home).unwrap();
-        for exec in
-            ["chromium %U", "/usr/bin/chromium -- %U", "env A=b -u C /usr/bin/brave %U", "\"/opt/My Apps/chrome\" %U"]
-        {
-            assert!(apart(exec)[0].starts_with("--user-data-dir="), "{exec}: {:?}", apart(exec));
-        }
-        for exec in ["firefox %u", "env MOZ_ENABLE_WAYLAND=1 /usr/lib/firefox/firefox %u"] {
-            assert_eq!(apart(exec)[..2], ["--new-instance", "--profile"], "{exec}");
-        }
-        assert!(home.join("browser/user.js").exists());
-        assert!(apart("gnome-text-editor %U").is_empty() && apart("env").is_empty());
-        fs::remove_dir_all(home).unwrap();
-        let place = |words: &[&str]| program_in(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>());
-        assert_eq!(place(&["env", "A=b", "-i", "firefox", "x=y"]), Some(3));
-        assert_eq!((place(&["firefox", "--", "x"]), place(&["env", "A=b"]), place(&[])), (Some(0), None, None));
     }
 
     #[test]
