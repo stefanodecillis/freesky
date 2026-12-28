@@ -7,34 +7,9 @@ import XCTest
 /// The page that shows what FreeSky costs the Mac, and what went wrong.
 @MainActor
 final class DiagnosticsViewTests: XCTestCase {
-    /// Never on a screen, and it leaves nothing in the settings of whoever runs the tests.
-    private final class UnseenWindow: OutsideWindow {
-        override func center() {}
-        override func setFrameAutosaveName(_ name: NSWindow.FrameAutosaveName) -> Bool { false }
-    }
-
     private func watching(_ core: TelemetryViewTests.RecordingCore) -> [Bool] {
         core.commands.compactMap { if case .watchDiagnostics(let on) = $0 { on } else { nil } }
     }
-
-    /// As the app does it, with a window that is far away from every screen.
-    private func open(_ vm: AppViewModel) throws -> (SettingsWindowController, () -> NSWindow) {
-        let controller = SettingsWindowController(viewModel: vm, tracker: OwnWindowTracker { _ in })
-        let window = UnseenWindow()
-        controller.newWindow = { window }
-        controller.bringForward = { window in
-            window.alphaValue = 0
-            window.ignoresMouseEvents = true
-            window.setFrameOrigin(NSPoint(x: -6000, y: -6000))
-            window.orderFrontRegardless()
-        }
-        controller.show()
-        settle()
-        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(window.frame) })
-        return (controller, { window })
-    }
-
-    private func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.15)) }
 
     // MARK: - Looking
 
@@ -75,26 +50,6 @@ final class DiagnosticsViewTests: XCTestCase {
     }
 
     // MARK: - Addresses
-
-    private func all<Control: NSView>(_: Control.Type, in view: NSView?) -> [Control] {
-        guard let view else { return [] }
-        return ((view as? Control).map { [$0] } ?? []) + view.subviews.flatMap { all(Control.self, in: $0) }
-    }
-
-    private func field(_ signal: Signal, in window: NSWindow) throws -> NSTextField {
-        let example = Strings.Telemetry.example(signal)
-        return try XCTUnwrap(all(NSTextField.self, in: window.contentView).first {
-            $0.placeholderString == example || $0.placeholderAttributedString?.string == example
-        })
-    }
-
-    private func write(_ text: String, into field: NSTextField, of window: NSWindow) throws {
-        XCTAssertTrue(window.makeFirstResponder(field))
-        settle()
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.insertText(text, replacementRange: editor.selectedRange())
-        settle()
-    }
 
     func testAnAddressCountsWhenTheOwnerGoesOnOrClosesTheWindow() throws {
         let core = TelemetryViewTests.RecordingCore()

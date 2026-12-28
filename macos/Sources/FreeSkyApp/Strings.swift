@@ -89,6 +89,16 @@ public enum Strings {
         public static let stopSession = "Stop session"
     }
 
+    public enum Edit {
+        public static let title = "Edit"
+        public static let undo = "Undo"
+        public static let redo = "Redo"
+        public static let cut = "Cut"
+        public static let copy = "Copy"
+        public static let paste = "Paste"
+        public static let selectAll = "Select All"
+    }
+
     public enum Settings {
         public static let windowTitle = "FreeSky Settings"
         public static let lockedWhileWorking =
