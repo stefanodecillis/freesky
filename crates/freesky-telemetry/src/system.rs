@@ -125,9 +125,24 @@ mod linux {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::{mem::MaybeUninit, process::Command};
+    use std::{
+        mem::{MaybeUninit, offset_of},
+        process::Command,
+    };
 
     use super::*;
+
+    /// `RUSAGE_INFO_V6` and its struct, since macOS 13. `libc` knows them up to the fourth, with which it begins.
+    const VERSION: libc::c_int = 6;
+    #[repr(C)]
+    struct Usage {
+        v4: libc::rusage_info_v4,
+        _flags_and_fast_cores: [u64; 5],
+        /// Nanojoules. The `ri_billed_energy` before it is only what others have used for this process.
+        energy: u64,
+        _rest: [u64; 15],
+    }
+    const _: () = assert!(size_of::<Usage>() == 464 && offset_of!(Usage, energy) == 336);
 
     fn time(time: libc::timeval) -> Duration {
         Duration::new(time.tv_sec.max(0) as u64, time.tv_usec.max(0) as u32 * 1000)
@@ -143,11 +158,11 @@ mod macos {
                 }
                 used.assume_init()
             };
-            let mut info = MaybeUninit::<libc::rusage_info_v4>::zeroed();
-            // SAFETY: the flavour says which struct it is given room for. All of its fields may be zero.
+            let mut info = MaybeUninit::<Usage>::zeroed();
+            // SAFETY: the version says which struct it is given room for. All of its fields may be zero.
             let info = unsafe {
                 let id = libc::getpid();
-                if libc::proc_pid_rusage(id, libc::RUSAGE_INFO_V4, info.as_mut_ptr().cast()) != 0 {
+                if libc::proc_pid_rusage(id, VERSION, info.as_mut_ptr().cast()) != 0 {
                     return None;
                 }
                 info.assume_init()
@@ -155,9 +170,10 @@ mod macos {
             // The times in there are in another unit on Apple's processors, so they come from `getrusage`.
             Some(Own {
                 cpu: time(used.ru_utime) + time(used.ru_stime),
-                memory: info.ri_phys_footprint,
-                wakeups: info.ri_pkg_idle_wkups + info.ri_interrupt_wkups,
-                energy: (info.ri_billed_energy > 0).then(|| info.ri_billed_energy as f64 / 1e9),
+                memory: info.v4.ri_phys_footprint,
+                // `ri_pkg_idle_wkups` are those of them that woke the whole processor.
+                wakeups: info.v4.ri_interrupt_wkups,
+                energy: (info.energy > 0).then(|| info.energy as f64 / 1e9),
             })
         }
 
@@ -217,16 +233,41 @@ mod tests {
         assert_eq!((cpu, memory), (Duration::from_secs(4), 25 * rustix::param::page_size() as u64));
     }
 
+    fn work_for(time: Duration) {
+        let begun = std::time::Instant::now();
+        while begun.elapsed() < time {
+            std::hint::black_box((0..1000).sum::<u64>());
+        }
+    }
+
     #[test]
     fn this_very_process_is_seen_at_work() {
         let mut system = ThisComputer;
         let before = system.own().expect("the system says something");
         assert!(before.memory > 1 << 20, "{before:?}");
-        let begun = std::time::Instant::now();
-        while begun.elapsed() < Duration::from_millis(300) {
-            std::hint::black_box((0..1000).sum::<u64>());
-        }
+        work_for(Duration::from_millis(300));
         let used = system.own().unwrap().cpu - before.cpu;
         assert!(used >= Duration::from_millis(100) && used < Duration::from_secs(60), "{used:?}");
+    }
+
+    /// macOS has several counters with such names, and some of them never move.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn work_takes_energy_and_sleep_ends_with_a_wakeup() {
+        let mut system = ThisComputer;
+        let before = system.own().unwrap();
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let woken = system.own().unwrap().wakeups - before.wakeups;
+        assert!(woken >= 50, "{woken}");
+
+        let asked = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.hv_vmm_present"]).output();
+        if asked.unwrap().stdout.starts_with(b"1") {
+            return; // A virtual Mac need not know what it uses.
+        }
+        work_for(Duration::from_millis(300));
+        let joules = system.own().unwrap().energy.expect("it is counted") - before.energy.unwrap_or(0.0);
+        assert!((0.01..100.0).contains(&joules), "{joules}");
     }
 }

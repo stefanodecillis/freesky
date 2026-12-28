@@ -90,7 +90,7 @@ The address is then `http://localhost:4318`, and Grafana is at `http://localhost
   | Name | By | |
   |---|---|---|
   | `process.cpu.time`, `freesky.state.time` | `freesky.state` | divide the first by the second for the share of a processor |
-  | `freesky.wakeups`, `freesky.energy` | `freesky.state` | energy on macOS only |
+  | `freesky.wakeups`, `freesky.energy` | `freesky.state` | energy only on a Mac with a processor by Apple |
   | `process.memory.usage` | | |
   | `freesky.screen.time`, `freesky.microphone.time` | `freesky.state` | in which they were on |
   | `freesky.related.cpu.time`, `freesky.related.state.time`, `freesky.related.memory.usage` | `freesky.process`, `freesky.state` | [see below](#processes-that-work-for-freesky) |
