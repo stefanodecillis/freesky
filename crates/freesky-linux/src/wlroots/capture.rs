@@ -64,7 +64,7 @@ impl Capture {
             pool: Pool::default(),
         };
         for global in globals.contents().clone_list() {
-            if global.interface == WlOutput::interface().name {
+            if global.interface == WlOutput::interface().name && state.scene.shows(global.name) {
                 state.add(globals.registry(), &qh, global.name, global.version);
             }
         }

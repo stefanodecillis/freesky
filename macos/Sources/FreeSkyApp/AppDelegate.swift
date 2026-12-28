@@ -44,6 +44,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var settingsController: SettingsWindowController?
     private var firstRunController: FirstRunWindowController?
+    private var insideObserver: InsideObserver?
 
     private let layoutProvider = SystemKeyboardLayoutProvider()
     private var captureManager: ScreenCaptureManager?
@@ -65,19 +66,40 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let permissions = PermissionCoordinator(backend: SystemPermissionBackend())
         self.permissionCoordinator = permissions
 
-        let capture = ScreenCaptureManager(backend: SystemScreenCaptureBackend())
+        let overlayWindowRegistry = IgnoredWindowRegistry()
+        let targets = AgentTargetStore()
+        let frontmost = FrontmostTracker()
+        // Where the agent works: on the whole screen, as always, or inside one application, if macOS
+        // offers what that needs. On the whole screen everything below does what it did without it.
+        let place = AgentPlace()
+        let launcher = SystemAppLauncher(targets: targets)
+        let insideSystem = SystemInside(launcher: launcher, frontmost: frontmost)
+
+        let wholeScreen = SystemScreenCaptureBackend()
+        let capture = ScreenCaptureManager(backend: insideSystem.map { system in
+            PlaceCaptureBackend(whole: wholeScreen, window: SystemWindowCapture(), place: place) { system.bounds(of: $0) }
+        } ?? wholeScreen)
         self.captureManager = capture
         let envObserver = SystemCaptureEnvironmentObserver(manager: capture)
         envObserver.start()
         self.captureObserver = envObserver
 
-        let overlayWindowRegistry = IgnoredWindowRegistry()
-        let targets = AgentTargetStore()
-        let frontmost = FrontmostTracker()
         // The agent has a pointer and a keyboard of its own where macOS offers what that needs.
         // Else it shares the owner's, and then everything the owner does counts as taking over.
-        let ownInput = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
-            .map { AgentInputBackend(system: $0, targets: targets) }
+        let inputSystem = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: overlayWindowRegistry)
+        let ownInput = inputSystem.map { AgentInputBackend(system: $0, targets: targets) }
+        let excluded = ExcludedApps()
+        let inside = insideSystem.map { system in
+            InsideController(
+                system: system, place: place, targets: targets,
+                letGo: { inputSystem?.letGo(of: $0) },
+                // Its picture follows the window.
+                onChange: { Task { await capture.handleDisplaysChanged() } },
+                isExcluded: { excluded.contains($0) }
+            )
+        }
+        insideObserver = inside.map(InsideObserver.init)
+        insideObserver?.start()
         let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layoutProvider)
         self.hotKeyController = hotKeys
         let surroundings = SystemTakeoverSurroundings(
@@ -89,25 +111,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             @MainActor weak var overlay: OverlayWindowController?
         }
         let overlayBox = WeakOverlayBox()
+        let wholeHands: any InputPostingBackend = ownInput ?? SystemInputBackend()
         let input = InputController(
-            backend: ownInput ?? SystemInputBackend(),
+            backend: insideSystem.map { system in
+                PlaceInputBackend(whole: wholeHands, inside: InsideInputBackend(system: system, place: place), place: place)
+            } ?? wholeHands,
             layout: layoutProvider,
             onPress: { point in
+                // What it presses inside an application may lie under a window of the user's.
+                guard !place.isInside else { return }
                 Task { @MainActor in overlayBox.overlay?.showPress(at: point) }
             }
+        )
+        let controls = SystemAccessibilityBackend(
+            ignoredWindowRegistry: overlayWindowRegistry,
+            targets: targets,
+            frontmost: frontmost
         )
         let dispatcher = HostDispatcher(
             capture: capture,
             input: input,
-            accessibility: SystemAccessibilityBackend(
-                ignoredWindowRegistry: overlayWindowRegistry,
-                targets: targets,
-                frontmost: frontmost
-            ),
+            accessibility: insideSystem.map { system in
+                PlaceAccessibilityBackend(whole: controls, place: place, system: system) { await controls.element(at: $0, in: $1) }
+            } ?? controls,
             audio: SystemAudioBackend(),
             permissions: permissions,
             secrets: KeychainSecretStore(),
-            appLauncher: SystemAppLauncher(targets: targets)
+            appLauncher: launcher,
+            inside: inside,
+            place: place
         )
 
         let activeCore = makeCore(dispatcher: dispatcher)
@@ -220,6 +252,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         vm.onExcludedAppsChanged = { [weak capture] apps in
+            excluded.set(apps)
             Task { await capture?.updateExcludedApps(apps) }
         }
         vm.onOpenPermissionSettings = { [weak permissions] permission in
@@ -256,6 +289,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // between First Run and the floating panel so saved user settings take effect once.
         vm.onInitialConfigReceived = { [weak self, weak firstRun, weak vm, weak capture] initialConfig in
             self?.registerGlobalShortcuts(initialConfig.general)
+            excluded.set(initialConfig.privacy.excludedApps)
             Task { await capture?.updateExcludedApps(initialConfig.privacy.excludedApps) }
             if !initialConfig.general.onboarded {
                 firstRun?.show()
@@ -347,6 +381,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.isTyping
             _ = vm.word
             _ = vm.draftText
+            _ = vm.insideApp
+            _ = vm.insidePicture
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, !self.isShuttingDown else { return }

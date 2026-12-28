@@ -23,6 +23,9 @@ pub(crate) enum Step {
     Ask(String),
     Memory(Proposal),
     WriteDown,
+    /// In the application of this name.
+    WorkInside(String),
+    WholeScreen,
     Finish {
         summary: String,
         answer: Option<String>,
@@ -48,8 +51,16 @@ const RISKS: [(&str, Risk); 10] = [
 
 /// Its text outlasts the step, see [`crate::history::History`].
 pub(crate) const WRITE_DOWN: &str = "write_down";
+const WORK_INSIDE: &str = "work_inside";
+const WHOLE_SCREEN: &str = "whole_screen";
 
-pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool, long: bool) -> Vec<ToolSpec> {
+pub(crate) fn specs(
+    space: CoordinateSpace,
+    displays: usize,
+    remember: bool,
+    long: bool,
+    inside_apps: bool,
+) -> Vec<ToolSpec> {
     let unit = match space {
         CoordinateSpace::Pixels => "pixels of the screenshot",
         CoordinateSpace::Normalized1000 => "0 to 1000 across the screenshot",
@@ -274,6 +285,23 @@ pub(crate) fn specs(space: CoordinateSpace, displays: usize, remember: bool, lon
             Kind::Other,
         ));
     }
+    if inside_apps {
+        tools.push(tool(
+            WORK_INSIDE,
+            "Go inside one application and work in it in the background, while the user goes on with something else. From \
+             then on the screenshots show only that application, and your clicks and keys reach only it.",
+            &["app"],
+            fields(&[("app", json!({"type": "string", "description": "Its name as the user would call it"}))]),
+            Kind::Other,
+        ));
+        tools.push(tool(
+            WHOLE_SCREEN,
+            "Leave the application you work inside and have the whole screen again, with everything on it.",
+            &[],
+            fields(&[]),
+            Kind::Other,
+        ));
+    }
     tools
 }
 
@@ -346,6 +374,8 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "remember" => return args.text("note").map(|note| Step::Memory(Proposal::Keep(note))),
         "forget" => return args.number("number").map(|number| Step::Memory(Proposal::Forget(number as u64))),
         WRITE_DOWN => return args.text("text").map(|_| Step::WriteDown),
+        WORK_INSIDE => return args.text("app").map(Step::WorkInside),
+        WHOLE_SCREEN => return Ok(Step::WholeScreen),
         "finish" => {
             let something = |text: &String| {
                 let text = text.trim().trim_end_matches('.').to_lowercase();
@@ -434,6 +464,7 @@ pub(crate) struct PromptParts<'a> {
     pub memory: Option<&'a [MemoryEntry]>,
     pub overlays: bool,
     pub long: bool,
+    pub inside_apps: bool,
 }
 
 pub(crate) fn prompt(parts: &PromptParts) -> String {
@@ -502,6 +533,36 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
              them before you leave it, also those with nothing of interest: \"13 no, 14 no, 15 owes 230\". What is noted is \
              done, never go back to it. A short task needs none of this.\n",
         );
+    }
+    if parts.inside_apps {
+        text.push_str(
+            "\nWorking inside one application\n\
+             - The whole computer is yours to use, and you begin on the whole screen. With work_inside you can also go inside \
+             one application and work in its window in the background: you and the user are then not in each other's way, and \
+             they go on with their own work. It is your choice, for each task and at any time.\n\
+             - Choose it if most of the task happens in one application and nobody has to watch it: looking something up, \
+             filling in a form, changing a document, sending something. Also if the user asks for it (\"in the background\", \
+             \"while I go on\").\n\
+             - Stay on the whole screen if the user wants to see, hear or go on using what you open (\"open Spotify\", \"show \
+             me\"), if the task goes across several applications, the desktop, or the settings of the system, or if it takes \
+             only a step or two.\n\
+             - It is the user's own application with their own windows and accounts. Leave what they have open there as it is, \
+             and close only what you have opened.\n\
+             - If something has no effect there or a step is refused, do not try it a third time: call whole_screen and do \
+             it there, where everything works.\n",
+        );
+        text.push_str(if parts.desktop.starts_with("macOS") {
+            "- In a browser the tab that is open is the user's page. Before you go to any address or search, press mod+t, so that \
+             theirs stays as it is. Only if the task is about the page that is open, work in that tab.\n\
+             - Lists and menus: do not leave one open. Click the list, and type the beginning of the entry you want in the same \
+             reply, then press enter.\n\
+             - The panels for opening and saving a file do not react from inside. Do that step on the whole screen.\n"
+        } else {
+            "- It works in a browser that is already open, and you begin there in a new tab. You see the page, but not the bar \
+             with the address: that is written beside the screenshot. The shortcuts work as always: mod+l, then type an address \
+             or a search, then enter; mod+t for a new tab; alt+left to go back; mod+r to load again.\n\
+             - Lists: click one, and you are told its entries. Then type the one you want.\n"
+        });
     }
     text.push_str(
         "\nEnding\n\
@@ -626,6 +687,36 @@ mod tests {
         }
     }
 
+    /// With the setting off nothing is any different from what it was before there was one.
+    #[test]
+    fn working_inside_an_application_only_adds() {
+        for (desktop, long) in [("macOS 27", false), ("GNOME 48 (Wayland)", true)] {
+            let text = |inside_apps| {
+                prompt(&PromptParts {
+                    desktop,
+                    instructions: "",
+                    browser: None,
+                    memory: None,
+                    overlays: true,
+                    long,
+                    inside_apps,
+                })
+            };
+            let (without, with) = (text(false), text(true));
+            let (start, end) =
+                (with.find("\nWorking inside one application\n").unwrap(), with.find("\nEnding\n").unwrap());
+            assert_eq!(format!("{}{}", &with[..start], &with[end..]), without);
+            assert_eq!(with.contains("already open, and you begin there"), !desktop.starts_with("macOS"));
+            let tools = |inside_apps| specs(CoordinateSpace::Pixels, 1, true, long, inside_apps);
+            let (without, mut with) = (tools(false), tools(true));
+            assert_eq!([with.pop().unwrap().name, with.pop().unwrap().name], [WHOLE_SCREEN, WORK_INSIDE]);
+            assert_eq!(format!("{with:?}"), format!("{without:?}"));
+        }
+        assert_eq!(call(WORK_INSIDE, json!({"app": "Chromium"})), Ok(Step::WorkInside("Chromium".into())));
+        assert!(call(WORK_INSIDE, json!({})).is_err());
+        assert_eq!(call(WHOLE_SCREEN, json!({})), Ok(Step::WholeScreen));
+    }
+
     #[test]
     fn schemas_stay_within_what_every_provider_accepts() {
         fn check(schema: &Value) {
@@ -635,15 +726,15 @@ mod tests {
             object.get("items").into_iter().for_each(check);
             object.get("properties").into_iter().flat_map(|p| p.as_object().unwrap().values()).for_each(check);
         }
-        let tools = specs(CoordinateSpace::Pixels, 2, true, true);
-        assert_eq!(tools.len(), 18);
+        let tools = specs(CoordinateSpace::Pixels, 2, true, true, true);
+        assert_eq!(tools.len(), 20);
         for tool in &tools {
             check(&tool.parameters);
             let has_position = tool.parameters["properties"].get("x").is_some()
                 || tool.parameters["properties"].get("from_x").is_some();
             assert_eq!(tool.parameters["properties"].get("display").is_some(), has_position, "{}", tool.name);
         }
-        let few = specs(CoordinateSpace::Pixels, 1, false, false);
-        assert!(!few.iter().any(|t| t.name == "remember" || t.name == WRITE_DOWN));
+        let few = specs(CoordinateSpace::Pixels, 1, false, false, false);
+        assert!(!few.iter().any(|t| [WRITE_DOWN, WORK_INSIDE, WHOLE_SCREEN, "remember"].contains(&t.name.as_str())));
     }
 }

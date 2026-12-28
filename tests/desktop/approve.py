@@ -10,8 +10,8 @@ import time
 
 def kde():
     """Plasma has a permission store for programs its user trusts beforehand."""
-    if not icons:
-        kde_tray()
+    if not trays:
+        trays.append(kde_tray())
     for app in ("", "org.freesky.Probe"):
         subprocess.run(
             ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
@@ -106,6 +106,7 @@ TRAY = """<node><interface name="org.kde.StatusNotifierWatcher">
 <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
 </interface></node>"""
 icons = []
+trays = []
 
 
 def kde_tray():
@@ -181,6 +182,47 @@ def _controls(program):
         if app and program in (app.get_name() or ""):
             for child in range(app.get_child_count()):
                 yield from walk(app.get_child_at_index(child))
+
+
+def share(title):
+    """Chooses the window with this title in the desktop's question which one to share, in the background. Gives
+    a list that grows with every question."""
+    # Without this Plasma's question says nothing about itself.
+    subprocess.run(["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status", "IsEnabled",
+                    "b", "true"], check=False, stderr=subprocess.DEVNULL)
+    asked = []
+    threading.Thread(target=_choose, args=(title, asked), daemon=True).start()
+    return asked
+
+
+def _choose(title, asked):
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        time.sleep(0.2)
+        found = [node for role, name, states, node in _controls("portal-") if name == title and "showing" in states
+                 and role in ("list item", "button")]
+        if not found:
+            continue
+        asked.append(title)
+        if found[0].get_role_name() == "button":  # Plasma
+            found[0].get_action_iface().do_action(0)
+        else:
+            time.sleep(0.5)
+            hands = Mutter()
+            _tab_to(hands, lambda name, states: name == title)
+            hands.key(SPACE)
+            _tab_to(hands, lambda name, states: name == "Share")
+            hands.key(SPACE)
+            hands.stop()
+        time.sleep(1.5)
+
+
+def _tab_to(hands, is_it):
+    for _ in range(20):
+        if any(is_it(name, states) and "focused" in states for _, name, states, _ in _controls("portal-gnome")):
+            return
+        hands.key(TAB)
+        time.sleep(0.08)
 
 
 def gnome():

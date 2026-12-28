@@ -12,13 +12,13 @@ use std::{
 };
 
 use freesky_api::{
-    Action, Event, Point, Risk,
+    Action, EncodedImage, Event, Point, Risk,
     config::{Decision, ModelRef},
     model::{
         CoordinateSpace, ModelError, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Usage, VisionModel,
     },
     platform::{Element, WindowInfo},
-    protocol::{ActionOutcome, MemoryEntry, OverlayShape, Speaker},
+    protocol::{ActionOutcome, MemoryEntry, OverlayShape, Picture, Speaker},
 };
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -162,6 +162,8 @@ pub(crate) struct Run {
     pub not_kept: AtomicU32,
     /// Something was drawn on the screen, and is gone now.
     pub wiped: bool,
+    /// A new task, not a correction or an answer.
+    pub fresh: bool,
 }
 
 /// This run's claim on the desktop.
@@ -205,6 +207,8 @@ struct Acted {
     input_at: Option<Instant>,
     /// A step failed, so those planned after it no longer make sense.
     broken: bool,
+    /// The agent has gone into an application or has come back, and the model has seen nothing of it yet.
+    moved: bool,
     end: Option<End>,
 }
 
@@ -250,6 +254,13 @@ impl Run {
             ),
             Start::Followed => history.tell("[The user has clicked where you pointed. Go on from what the screen shows now.]"),
         }
+        // The run before may have been on its way when it was cancelled.
+        self.shared.has_arrived().await;
+        // Where the last task ended says nothing about where this one belongs.
+        if self.fresh && self.shared.inside().is_some() {
+            self.perception.rest().await;
+            self.shared.leave_app().await;
+        }
         let config = self.shared.config();
         let model = tokio::select! {
             biased;
@@ -292,7 +303,7 @@ impl Run {
             let screens = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return End::Cancelled,
-                screens = self.look(since, model.max_image_edge()) => match screens {
+                screens = self.look(&mut history, since, model.max_image_edge()) => match screens {
                     Ok(screens) => screens,
                     Err(end) => return end,
                 },
@@ -416,7 +427,12 @@ impl Run {
         if seen { Ok(()) } else { Err(ActionOutcome::Failed { message: message.into() }) }
     }
 
-    async fn look(&self, since: Option<(Instant, bool)>, max_edge: u32) -> Result<Vec<Screen>, End> {
+    async fn look(
+        &self,
+        history: &mut History,
+        since: Option<(Instant, bool)>,
+        max_edge: u32,
+    ) -> Result<Vec<Screen>, End> {
         self.watch();
         let mut told = false;
         loop {
@@ -435,6 +451,17 @@ impl Run {
                     }
                     self.perception.until_not_excluded().await;
                 }
+                // There is always the whole screen.
+                Err(NoScreen::Failed(error)) if let Some(app) = self.shared.inside() => {
+                    self.look_away();
+                    self.perception.rest().await;
+                    self.shared.leave_app().await;
+                    history.tell(format!(
+                        "[You can no longer work inside {}: {error}. You are back on the whole screen. Go on there.]",
+                        readable(&app)
+                    ));
+                    self.watch();
+                }
                 Err(NoScreen::Failed(error)) => {
                     let hint = "Check that FreeSky may record the screen, then open it again.";
                     let trouble = (format!("The screen cannot be seen: {error}."), Some(hint.into()));
@@ -452,7 +479,24 @@ impl Run {
             format!(" Active window: \"{}\" of \"{}\".", readable(&w.title), readable(safety::app(&w)))
         });
         let when = if after { "after your last reply" } else { "now" };
-        let mut parts = vec![Part::Text(format!("[The screen {when}.{window}]"))];
+        let inside = self.shared.inside();
+        let mut parts = Vec::new();
+        if let Some(app) = &inside {
+            let notes = timeout(Duration::from_millis(300), self.shared.platform.app_notes()).await.ok().flatten();
+            let notes = notes.map_or(String::new(), |notes| format!(" {notes}"));
+            let app = readable(app);
+            parts.push(Part::Text(format!("[Inside \"{app}\" {when}. You see only this application.{notes}]")));
+            if let Some(EncodedImage { width, height, data, .. }) = screens.first().map(|screen| screen.image.clone()) {
+                self.shared.events.emit(Event::InsidePicture { picture: Picture { width, height, jpeg: data } });
+            }
+        } else {
+            let busy = if self.shared.may_work_inside() && self.shared.user_is_busy() {
+                " The user is using the computer right now."
+            } else {
+                ""
+            };
+            parts.push(Part::Text(format!("[The screen {when}.{window}{busy}]")));
+        }
         for (n, screen) in screens.iter().enumerate() {
             if screens.len() > 1 {
                 let main = if screen.display.primary { ", the main one" } else { "" };
@@ -467,7 +511,14 @@ impl Run {
         let config = self.shared.config();
         let capabilities = self.shared.platform.capabilities();
         let space = model.coordinates.unwrap_or_else(|| vision.coordinate_space());
-        let mut tools = tools::specs(space, displays, config.memory.enabled, config.control.long_tasks);
+        let inside_apps = self.shared.may_work_inside();
+        let displays = if inside_apps {
+            let most = &self.shared.inside.most_displays;
+            most.fetch_max(displays, Ordering::Relaxed).max(displays)
+        } else {
+            displays
+        };
+        let mut tools = tools::specs(space, displays, config.memory.enabled, config.control.long_tasks, inside_apps);
         if !capabilities.overlays {
             tools.retain(|t| !["highlight", "arrow", "note", "clear_overlays"].contains(&t.name.as_str()));
         }
@@ -478,6 +529,7 @@ impl Run {
             memory: config.memory.enabled.then_some(known.memory.as_slice()),
             overlays: capabilities.overlays,
             long: config.control.long_tasks,
+            inside_apps,
         });
         Asked { space, system, tools }
     }
@@ -608,15 +660,24 @@ impl Run {
         halt: &CancellationToken,
         acted: &mut Acted,
     ) -> Result<String, String> {
+        let still_right = matches!(step, Step::WorkInside(_) | Step::WholeScreen | Step::Memory(_) | Step::WriteDown)
+            || matches!(step, Step::Act { action: Action::OpenApp { .. } | Action::Wait { .. }, .. });
+        if acted.moved && !still_right {
+            return Err("Not done: you are somewhere else now. Look at the new screenshot first.".into());
+        }
+        // Those of the place it has left are no longer there to be looked at.
+        let screens = if acted.moved { &[] } else { screens };
         let (action, why, declared) = match step {
             Step::Act { action, why, risk } => (action, why, risk),
+            Step::WorkInside(app) => return self.work_inside(app, acted).await,
+            Step::WholeScreen => return self.leave_app(acted).await,
             Step::Ask(question) => {
                 acted.end = Some(End::Asked(question));
                 return Ok("The user has been asked. Their answer comes next.".into());
             }
             Step::Memory(proposal) => return self.change_memory(proposal, halt).await,
             Step::WriteDown => return Ok("Written down.".into()),
-            Step::Finish { .. } if !acted.inputs.is_empty() => {
+            Step::Finish { .. } if !acted.inputs.is_empty() || acted.moved => {
                 return Err("Not yet: look at the screen after your last action first, then finish.".into());
             }
             // Once. After that it has either gone on or knows why it cannot.
@@ -665,6 +726,83 @@ impl Run {
         }
     }
 
+    async fn work_inside(&self, app: String, acted: &mut Acted) -> Result<String, String> {
+        if !self.shared.may_work_inside() {
+            return Err("That is not possible here. Use the whole screen.".into());
+        }
+        if let Some(reason) = safety::closed_to_us(&app, &self.shared.config().privacy.excluded_apps) {
+            acted.broken = true;
+            return Err(format!("Refused: {reason}"));
+        }
+        self.look_away();
+        let go = async {
+            self.perception.rest().await;
+            self.shared.work_inside(app.clone(), self.cancel.clone()).await
+        };
+        let done = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err("Cancelled by the user.".into()),
+            done = go => done,
+        };
+        self.has_changed_place(acted);
+        match done {
+            Ok(name) => Ok(format!("You are inside {} now.", readable(&name))),
+            Err(error) => {
+                acted.broken = true;
+                Err(format!("Failed: {error}. You are on the whole screen. Do it there, as you always can."))
+            }
+        }
+    }
+
+    async fn leave_app(&self, acted: &mut Acted) -> Result<String, String> {
+        if self.shared.inside().is_none() {
+            return Ok("You are there already.".into());
+        }
+        self.look_away();
+        let go = async {
+            self.perception.rest().await;
+            self.shared.leave_app().await;
+        };
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err("Cancelled by the user.".into()),
+            () = go => {}
+        }
+        self.has_changed_place(acted);
+        Ok("You have the whole screen now.".into())
+    }
+
+    fn has_changed_place(&self, acted: &mut Acted) {
+        self.shared.change_overlays(Vec::clear);
+        *self.moved.lock().unwrap() = None;
+        (acted.moved, acted.input_at) = (true, Some(Instant::now()));
+    }
+
+    /// Before its first step on the whole screen. While the user is using the computer, the agent leaves it
+    /// alone and hears about it, because it may still go into an application.
+    fn is_welcome(&self) -> Result<(), ActionOutcome> {
+        let (shared, touched) = (&self.shared, &self.shared.inside.touched);
+        let is_shared =
+            shared.may_work_inside() && shared.inside().is_none() && !shared.platform.capabilities().own_keyboard;
+        if !is_shared || touched.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if !shared.user_is_busy() {
+            touched.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
+        if !shared.inside.told_busy.swap(true, Ordering::SeqCst) {
+            let message = "The user is using the computer right now, so nothing was done. If the task can be done inside one \
+                           application, use work_inside. If it needs the whole screen, do this step again: FreeSky then \
+                           waits until they pause.";
+            return Err(ActionOutcome::Failed { message: message.into() });
+        }
+        if let Some(closure) = shared.gate.take_over() {
+            shared.tell(Msg::TakenOver { closure, may_resume: true });
+        }
+        Err(ActionOutcome::Cancelled)
+    }
+
     async fn carry_out(
         &self,
         action: Action,
@@ -693,6 +831,11 @@ impl Run {
             }
             _ => None,
         };
+        if self.shared.inside().is_some() && (shape.is_some() || matches!(action, Action::OpenApp { .. })) {
+            let message = "Not while you are inside one application. Call whole_screen first, or work_inside to go into \
+                           another application.";
+            return (ActionOutcome::Failed { message: message.into() }, String::new());
+        }
         if let Some(shape) = shape {
             if !self.shared.platform.capabilities().overlays {
                 let message = "Drawing on the screen is not possible on this desktop.".into();
@@ -705,6 +848,9 @@ impl Run {
         if !action.is_input() {
             self.look_away();
             return (self.perform(action, screens, acted).await, "Done.".into());
+        }
+        if let Err(outcome) = self.is_welcome() {
+            return (outcome, String::new());
         }
         // It pointed at something on a screen that is about to change.
         self.shared.change_overlays(Vec::clear);
@@ -833,6 +979,7 @@ impl Run {
         halt: &CancellationToken,
     ) -> Result<Seen, Verdict> {
         let (from, to) = points(action);
+        let on = self.shared.inside();
         let now = self.shared.situation(from, to).await;
         self.permitted(action, &now)?;
         let config = self.shared.config();
@@ -867,7 +1014,8 @@ impl Run {
         }
         let what = {
             let talk = self.talk.lock().unwrap();
-            question(action, risk, &now, talk.typed_there(app_id(&now), now.focused.as_ref()))
+            let typed = talk.typed_there(app_id(&now), now.focused.as_ref());
+            question(action, risk, &now, typed, on.is_some())
         };
         // Only something that can be told apart may be asked about just once.
         let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
@@ -909,6 +1057,9 @@ impl Run {
         // The screen went on living while the user was deciding, and our own window has to
         // give the keyboard back first.
         let answered = Instant::now();
+        if self.shared.inside() != on {
+            return Err(Verdict::Moved);
+        }
         loop {
             let after = self.shared.situation(from, to).await;
             if self.permitted(action, &after).is_ok() && same_place(action, &now, &after) {
@@ -1229,7 +1380,7 @@ fn label(element: &Element) -> Option<String> {
 }
 
 /// `typed`: what we have written into the field with the focus and not sent yet.
-fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>) -> String {
+fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>, inside: bool) -> String {
     let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", readable(safety::app(w))));
     let named = |e: &Option<Element>| e.as_ref().and_then(label);
     let target = named(&now.target);
@@ -1258,7 +1409,9 @@ fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>) -
         Action::Drag { .. } => format!("drag {}", target.as_deref().unwrap_or("something")),
         other => summary(other, None),
     };
-    format!("FreeSky wants to {what}{place}.")
+    // The user may not see what it is about.
+    let behind = if inside { ", in the background" } else { "" };
+    format!("FreeSky wants to {what}{place}{behind}.")
 }
 
 /// What a click does, where the control does not say it.

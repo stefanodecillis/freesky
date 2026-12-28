@@ -76,12 +76,12 @@ struct Human {
 /// What an agent could use to widen its own powers or see more than it should.
 fn guarded(config: &Config) -> impl PartialEq {
     // All of them by name, so that nobody adds one without deciding whether it belongs here.
-    let Config { general, control, voice: _, privacy, memory, safety, agent, live, transcriber, providers } =
+    let Config { general, control, voice: _, privacy, memory, safety, lab, agent, live, transcriber, providers } =
         config.clone();
     let models = (agent, live, transcriber, providers);
     let limits = (control.max_turns, control.long_tasks);
     let shortcuts = (general.shortcut, general.stop_shortcut, general.mute_shortcut);
-    let rules = (general.custom_instructions, limits, shortcuts);
+    let rules = (general.custom_instructions, limits, shortcuts, lab);
     (safety, privacy, memory, models, rules)
 }
 
@@ -115,6 +115,8 @@ struct Session {
     voice_turn: Arc<tokio::sync::Mutex<()>>,
     /// The agent waits for an answer.
     asked: bool,
+    /// What comes next is a new task, and that begins on the whole screen.
+    fresh: bool,
     /// Until then the computer has to stay on.
     awake_until: Option<Instant>,
     /// The session was closed, and has not been forgotten yet.
@@ -143,6 +145,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         voice: None,
         voice_turn: Arc::default(),
         asked: false,
+        fresh: true,
         awake_until: None,
         closed_at: None,
         drawn_until: None,
@@ -169,6 +172,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
     session.shared.gate.stop();
     session.go_idle();
     watcher.abort();
+    session.shared.forget_apps().await;
 }
 
 /// Closes the gate itself instead of leaving that to the session's queue.
@@ -192,9 +196,12 @@ async fn watch_human(shared: Arc<Shared>, human: Arc<Human>, mut activity: broad
         };
         let now = Instant::now();
         *human.last_seen.lock().unwrap() = now;
+        if now >= *human.ignore_until.lock().unwrap() {
+            *shared.user_seen.lock().unwrap() = Some(now);
+        }
         // With a pointer and a keyboard of its own, the agent and the user are not in each other's way.
         // Then only a button, a shortcut or a word stops it, not a click somewhere.
-        if may_resume && shared.platform.capabilities().own_keyboard {
+        if may_resume && shared.is_out_of_the_way() {
             continue;
         }
         // Before the first picture the desktop may be asking for permission, and the hand on
@@ -409,6 +416,8 @@ impl Session {
         self.shared.executor.forget_lines();
         self.pending = None;
         self.voice = None;
+        self.fresh = true;
+        self.shared.leave_app_soon(self.perception.clone());
         if self.state != SessionState::Idle {
             self.closed_at = Some(Instant::now());
         }
@@ -459,6 +468,7 @@ impl Session {
     fn forget(&mut self) {
         self.closed_at = None;
         (self.history, self.talk) = (Arc::default(), Arc::default());
+        self.shared.forget_apps_soon(self.perception.clone());
         self.shared.events.emit(Event::SessionForgotten);
     }
 
@@ -525,7 +535,12 @@ impl Session {
             told_unread: AtomicBool::new(false),
             not_kept: AtomicU32::new(0),
             wiped,
+            fresh: std::mem::take(&mut self.fresh),
         };
+        if run.fresh {
+            self.shared.inside.touched.store(false, Ordering::SeqCst);
+            self.shared.inside.told_busy.store(false, Ordering::SeqCst);
+        }
         self.run = Some(Active { id, cancel, confirmation: None });
         let shared = self.shared.clone();
         tokio::spawn(async move {
@@ -575,7 +590,7 @@ impl Session {
             return None;
         }
         // The setting is about taking over, which there is not if each has a pointer of their own.
-        let wait = if self.shared.platform.capabilities().own_keyboard {
+        let wait = if self.shared.platform.capabilities().own_keyboard || self.shared.inside().is_some() {
             AFTER_CLICK
         } else {
             let wait = self.shared.config().control.resume_after_secs.map(|secs| Duration::from_secs(secs.into()));
@@ -604,6 +619,8 @@ impl Session {
             // It records the refusal and ends by itself.
             self.run = None;
             self.shared.gate.close();
+            self.fresh = true;
+            self.shared.leave_app_soon(self.perception.clone());
             let text = "The user said no to a step, so the task has stopped.".into();
             self.tell_voice(Note::Result { text, aloud: false });
             self.set_state(SessionState::Listening);
@@ -672,6 +689,12 @@ impl Session {
         self.end_run();
         self.shared.gate.close();
         self.may_resume = false;
+        // Whoever answers or resumes goes on with the task, and where it was.
+        self.fresh = !self.asked && next == SessionState::Listening;
+        if self.fresh {
+            // The user gets their window back at once, not only with the next task.
+            self.shared.leave_app_soon(self.perception.clone());
+        }
         let stays = if self.asked { DRAWN_WHILE_ASKING } else { DRAWN };
         self.drawn_until = (!self.shared.overlays.lock().unwrap().is_empty()).then(|| Instant::now() + stays);
         self.set_state(next);
@@ -789,7 +812,12 @@ impl Session {
             return self.shared.events.problem((format!("These settings cannot be used. {reason}"), Some(hint.into())));
         }
         let old = self.shared.config();
-        if self.state == SessionState::Executing && guarded(&old) != guarded(&config) {
+        let refused = match self.state {
+            SessionState::Executing => guarded(&old) != guarded(&config),
+            SessionState::AwaitingConfirmation => old.lab != config.lab,
+            _ => false,
+        };
+        if refused {
             self.shared.events.emit(Event::ConfigChanged { config: Box::new((*old).clone()) });
             return self.refuse_while_working();
         }
@@ -807,6 +835,9 @@ impl Session {
             perception.exclude(config.privacy.excluded_apps.clone());
         }
         let speech = |c: &Config| (c.live.clone(), c.transcriber.clone(), c.voice.clone(), c.providers.clone());
+        if (old.lab.inside_apps && !config.lab.inside_apps) || self.shared.is_inside_excluded() {
+            self.shared.forget_apps_soon(self.perception.clone());
+        }
         if speech(&old) != speech(&config)
             && let Some(voice) = self.voice.take()
         {

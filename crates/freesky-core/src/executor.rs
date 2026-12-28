@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -26,6 +29,8 @@ const MAX_SCROLL: f64 = 50.0;
 const MAX_WAIT_MS: u32 = 30_000;
 /// A desktop that takes longer than this to accept one event is not responding.
 const INPUT_LIMIT: Duration = Duration::from_secs(2);
+/// Inside an application one event may stand for more, such as opening a page.
+const INSIDE_LIMIT: Duration = Duration::from_secs(8);
 const OPEN_LIMIT: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_millis(8);
 /// How often a wait looks whether it has been stopped.
@@ -36,6 +41,9 @@ pub(crate) struct Executor {
     gate: Arc<Gate>,
     events: Events,
     own_windows: RwLock<Vec<Rect>>,
+    /// The agent is inside an application. None of our windows is there, and its pointer is not the user's
+    /// business.
+    away: AtomicBool,
     /// Held for one whole action, so that a release can never land inside the next one.
     hands: tokio::sync::Mutex<Hands>,
     lines: Mutex<Lines>,
@@ -137,9 +145,32 @@ impl Executor {
             gate,
             events,
             own_windows: RwLock::default(),
+            away: AtomicBool::new(false),
             hands: tokio::sync::Mutex::default(),
-            lines: Mutex::default(),
+            lines: Default::default(),
         }
+    }
+
+    fn is_away(&self) -> bool {
+        self.away.load(Ordering::SeqCst)
+    }
+
+    /// Nothing is held any more once this returns.
+    pub async fn let_go(&self) {
+        let _hands = self.hands.lock().await;
+        self.platform.release_all().await;
+    }
+
+    /// The agent has gone into an application, or has come back.
+    pub async fn moved(&self, away: bool) {
+        let mut hands = self.hands.lock().await;
+        hands.pointer = None;
+        self.away.store(away, Ordering::SeqCst);
+    }
+
+    /// Where our windows are, as far as that matters where the agent is.
+    fn any_own_window(&self, is: impl Fn(&Rect) -> bool) -> bool {
+        !self.is_away() && self.own_windows.read().unwrap().iter().any(is)
     }
 
     pub fn set_own_windows(&self, rects: Vec<Rect>) {
@@ -147,7 +178,7 @@ impl Executor {
     }
 
     pub fn in_own_window(&self, at: Point) -> bool {
-        self.own_windows.read().unwrap().iter().any(|r| r.contains(at))
+        self.any_own_window(|r| r.contains(at))
     }
 
     pub fn encloses(&self, field: Rect) -> bool {
@@ -155,14 +186,14 @@ impl Executor {
         // The far corner of a window that is filled to its edge is just outside.
         let within =
             |r: &Rect| corners.iter().all(|c| c.x >= r.x && c.y >= r.y && c.x <= r.x + r.w && c.y <= r.y + r.h);
-        self.own_windows.read().unwrap().iter().any(within)
+        self.any_own_window(within)
     }
 
     /// Whether this is the outline of one of our windows, not merely something behind it.
     pub fn is_own_window(&self, bounds: Rect) -> bool {
         let near = |a: f64, b: f64| (a - b).abs() <= 4.0;
         let same = |r: &Rect| near(r.x, bounds.x) && near(r.y, bounds.y) && near(r.w, bounds.w) && near(r.h, bounds.h);
-        self.own_windows.read().unwrap().iter().any(same)
+        self.any_own_window(same)
     }
 
     /// The line of the shell that has the keyboard now. What is typed next belongs to it.
@@ -309,7 +340,9 @@ impl Executor {
             let at = if step == steps { to } else { eased(from, to, f64::from(step) / f64::from(steps)) };
             self.send(ticket, InputEvent::PointerMove { to: at }).await?;
             hands.pointer = Some(at);
-            self.events.emit(Event::AgentCursor { at });
+            if !self.is_away() {
+                self.events.emit(Event::AgentCursor { at });
+            }
             if step < steps {
                 sleep_until(begun + STEP * step).await;
             }
@@ -341,7 +374,8 @@ impl Executor {
     }
 
     async fn send(&self, ticket: Ticket, event: InputEvent) -> Result<(), Halt> {
-        self.through_gate(ticket, INPUT_LIMIT, || self.platform.input(event)).await
+        let limit = if self.is_away() { INSIDE_LIMIT } else { INPUT_LIMIT };
+        self.through_gate(ticket, limit, || self.platform.input(event)).await
     }
 
     async fn through_gate<'a>(

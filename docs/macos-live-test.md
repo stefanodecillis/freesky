@@ -107,7 +107,40 @@ With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 | Add your name and address on that page, then ask it to fill in a form | It enters them without asking |
 | Change an entry and click into another one; empty one and press Return | The first is changed, the second is gone |
 
-## 8. Quit and return
+## 8. Work inside apps
+
+In Settings, Lab, switch on *Work inside apps*. On a Mac that cannot do it the switch is disabled and says so.
+Keep a document of your own open over the other windows and go on typing in it through all of this.
+
+| Do | Expect |
+|---|---|
+| With Safari open behind your document, ask: *In Safari, in the background, look up the height of Mont Blanc and tell me* | The bar says "Working in Safari". Safari does not come forward, no window of it rises over yours, your pointer does not move, and no letter of yours is lost or goes elsewhere. It answers. |
+| Ask the same of an application that is not running | It starts behind your document. If it takes the front place, you have it back at once. |
+| Ask for something in an application whose only window is minimised | It opens a new window of it and leaves yours in the Dock, or says that it has to use the whole screen |
+| Move the window it works in while it works | Its next click is in the right place |
+| Click into the application it works in, and type there | It waits ("Waiting for Safari") and goes on two seconds after you have stopped, or when you are back in another application |
+| Ask it to choose from a pop-up list in a form there | The list does not open on your screen. The entry is chosen. |
+| Ask for something that needs a right click or the menu bar | It does that step on the whole screen, as without the switch |
+| In Settings, Safety, set Sending to *Ask*, and ask it to send something from an application behind your document | The card shows a picture of that window below the question |
+| In Settings, Privacy, exclude an application, and ask it to work in it | It refuses, and the application is not started |
+| Close the window it works in | It says that the window is gone, and goes on with the whole screen or stops |
+| Ask: *on my screen, open Calculator* | It uses the whole computer as always |
+
+Without your hands, in `macos/`, on a Mac that nobody is using. The tool does not start while somebody is at
+the Mac or while Chrome runs, and ends when somebody comes back. It puts a small application in front that
+stands in for you, with its key window over the target, typing five letters a second, and closes everything
+again:
+
+- `swift run FreeSkyDesktopProbe live /tmp/some-empty-folder` goes inside a native window, a WebKit view and
+  Chrome (with a profile of its own), without a model. For a click, 20 typed letters, a list chosen from by
+  typing and a click after the window was moved it says, three times each: arrived, milliseconds anything of
+  the target was above your window, menus opened, milliseconds you were without the keyboard, letters of yours
+  lost. It also says whether the pages go on drawing under your window and under a window of a third
+  application, and what a click answers after the window was closed. Every line has to say `ok`.
+- `swift run FreeSkyDesktopProbe task <folder with a config.toml> "<task>"` gives the real core that one task
+  while the stand-in types, and prints what happens as JSON lines. Never point it at FreeSky's own folder.
+
+## 9. Quit and return
 
 | Do | Expect |
 |---|---|

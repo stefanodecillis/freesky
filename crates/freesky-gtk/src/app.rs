@@ -61,6 +61,7 @@ fn quit(app: &libadwaita::Application, slot: &RefCell<Option<Rc<AppRuntime>>>) {
     // Drop the hold guard before quitting so GApplication exits cleanly.
     if let Some(rt) = slot.borrow_mut().take() {
         rt.backend.send(Command::Deactivate);
+        rt.backend.close();
     }
     app.quit();
 }
@@ -171,7 +172,8 @@ impl AppRuntime {
         let snapshot = self.state.borrow().clone();
         self.panel.render(&snapshot);
         self.indicator.render(&snapshot);
-        self.confirmation.render(snapshot.confirmation.as_ref(), snapshot.capturing_mic);
+        let place = snapshot.inside.picture.as_ref().filter(|_| snapshot.inside.app.is_some());
+        self.confirmation.render(snapshot.confirmation.as_ref(), snapshot.capturing_mic, place);
         let working = snapshot.session == SessionState::Executing;
         self.canvas.render(snapshot.visible_canvas(), self.panel.monitor(), working);
         self.tray.render(&snapshot);
@@ -232,6 +234,7 @@ pub fn run() -> glib::ExitCode {
 
     // Handle --help and --version locally before contacting any running instance.
     app.connect_handle_local_options(|_, _| {
+        // The agent would be talking to itself, and nobody would see it.
         let raw_args: Vec<String> = std::env::args().collect();
         match parse_args(&raw_args) {
             Ok(cmd) if cmd.action == CliAction::Help => {

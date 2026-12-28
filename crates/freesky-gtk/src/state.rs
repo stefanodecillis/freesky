@@ -9,7 +9,7 @@ use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Speaker},
+    protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
 };
 
 use crate::strings;
@@ -94,6 +94,8 @@ pub struct BarView {
     pub mode: BarMode,
     /// Stands in the text field while it is empty.
     pub hint: &'static str,
+    /// What the small bar says while the agent works.
+    pub status: String,
     pub caption: Option<Caption>,
 }
 
@@ -132,6 +134,16 @@ pub struct StateEffects {
     pub session_over: bool,
 }
 
+/// The application the agent works inside, behind what the user does.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Inside {
+    pub app: Option<String>,
+    /// Somebody is being asked whether it may.
+    pub waiting: bool,
+    /// What it saw there last.
+    pub picture: Option<Picture>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ViewState {
     pub session: SessionState,
@@ -157,6 +169,7 @@ pub struct ViewState {
     pub word: Option<Word>,
     pub overlays: Vec<OverlayItem>,
     pub agent_cursor: Option<Point>,
+    pub inside: Inside,
     pub confirmation: Option<PendingConfirmation>,
     pub capturing_screen: bool,
     pub capturing_mic: bool,
@@ -214,6 +227,7 @@ impl ViewState {
             word: None,
             overlays: Vec::new(),
             agent_cursor: None,
+            inside: Inside::default(),
             confirmation: None,
             capturing_screen: false,
             capturing_mic: false,
@@ -226,6 +240,7 @@ impl ViewState {
                 excludes_apps: false,
                 overlays: layer_shell_available,
                 own_keyboard: false,
+                inside_apps: false,
             },
             layer_shell_available,
             gnome_overlay_notice_pending: false,
@@ -296,6 +311,8 @@ impl ViewState {
                     }
                 }
             }
+            Event::Inside { app, waiting } => self.inside = Inside { app, waiting, picture: None },
+            Event::InsidePicture { picture } => self.inside.picture = Some(picture),
             // The pointer shows it.
             Event::ActionStarted { .. } | Event::ActionFinished { .. } => {}
             Event::Overlays { items } => {
@@ -412,7 +429,13 @@ impl ViewState {
             (Hearing::Nothing, BarMode::Idle) => strings::HINT_IDLE,
             (Hearing::Nothing, _) => strings::HINT_TALK,
         };
-        BarView { mode, hint, caption: self.caption(mode) }
+        // Otherwise nothing would show that it does anything.
+        let status = match &self.inside.app {
+            Some(app) if self.inside.waiting => strings::status_waiting(app),
+            Some(app) => strings::status_inside(app),
+            None => strings::STATUS_WORKING.into(),
+        };
+        BarView { mode, hint, status, caption: self.caption(mode) }
     }
 
     fn caption(&self, mode: BarMode) -> Option<Caption> {
@@ -633,6 +656,22 @@ mod tests {
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
         assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
         assert_eq!(s.bar().caption, None, "the question itself is enough");
+    }
+
+    #[test]
+    fn the_bar_says_where_it_works_out_of_sight() {
+        let mut s = ViewState::new(true, false);
+        s.apply_event(Event::State { state: SessionState::Executing }, 0);
+        assert_eq!(s.bar().status, "Working");
+        s.apply_event(Event::Inside { app: Some("Chromium".into()), waiting: true }, 0);
+        assert_eq!(s.bar().status, "Waiting for Chromium");
+        s.apply_event(Event::Inside { app: Some("Chromium".into()), waiting: false }, 0);
+        let picture = Picture { width: 1, height: 1, jpeg: Vec::new().into() };
+        s.apply_event(Event::InsidePicture { picture }, 0);
+        assert_eq!(s.bar().status, "Working in Chromium");
+        assert!(s.inside.picture.is_some());
+        s.apply_event(Event::Inside { app: None, waiting: false }, 0);
+        assert_eq!((s.bar().status, s.inside), ("Working".into(), Inside::default()));
     }
 
     #[test]

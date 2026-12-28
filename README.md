@@ -14,6 +14,8 @@ on your own machine.
 - **Go on working beside it.** On macOS it has a pointer and a keyboard of its own. Click and type
   where you like: it stops only when you press Stop or tell it to. On Linux it shares your mouse, so
   it lets go at once when you touch it, and continues when you stop.
+- **Or let it work behind your windows.** Experimental, and off until you switch it on in Settings, Lab: FreeSky
+  can then [work inside one app](#work-inside-apps) while you go on with something else, also on Linux.
 - **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
   small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
@@ -56,6 +58,30 @@ on your own machine.
 | Excluded applications | blanked | blanked | capture pauses | left out |
 
 X11 is not supported.
+
+## Work inside apps
+
+Settings, Lab has a switch for it. FreeSky goes on using your whole computer as before. But if a task happens in
+one app, it can also do it right there, in your own window with your own accounts, while your windows lie over it
+and you type and click in them. It decides when that fits, and goes back to the whole screen whenever something
+does not work from inside. "In the background" or "on my screen" decides it for it.
+
+![The page in the settings](docs/screenshots/sway_light_lab.png)
+
+- The bar says where it is, for example "Working in Safari". A question about a step there shows the window, which you
+  may not see.
+- It leaves your tabs and documents alone. In a browser on Linux it begins with a tab of its own.
+- **macOS**: any app, in a window of yours, as it finds it: in a browser that is the tab you have open there, until it
+  opens one. If you use that very app yourself, it waits. Menus, right clicks and windows
+  on another desktop are not for this: it uses the whole screen for those. It needs functions of macOS that Apple does
+  not document. Where they are missing, the switch is disabled.
+- **Linux**: a browser that is open, if it is Chrome, Chromium, Brave, Edge or another relative of theirs. Allow it
+  once at `chrome://inspect/#remote-debugging`. Each time FreeSky connects, the browser asks you, and only you can say
+  yes: whoever is let in there can see everything in that browser. The connection ends five minutes after you have
+  closed the bar. GNOME and KDE Plasma also ask once which window to share, because they stop drawing what is covered.
+- **Sway** has a second pointer and keyboard to give, so there it works in most other apps too. Put the line
+  `seat freesky fallback false` into its configuration, or apps that were open before FreeSky needed it do not notice them.
+  While FreeSky works in a window on Sway or Hyprland, that window is away from your workspace.
 
 ## Install
 

@@ -50,6 +50,12 @@ extension AppViewModel {
     /// What was said last is still being understood when somebody mutes right after it.
     public var showsMeter: Bool { capturingMicrophone || hearing == .understanding }
 
+    /// The one word of the small bar while a task runs. Where the agent works is the only thing it adds.
+    public var workingSign: String {
+        guard let insideApp else { return Strings.Bar.working }
+        return isWaitingToGoInside ? Strings.Lab.waiting(for: insideApp) : Strings.Lab.working(in: insideApp)
+    }
+
     public var bar: BarState {
         let mode: BarState.Mode = switch sessionState {
         case .idle: .idle

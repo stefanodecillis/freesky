@@ -31,6 +31,55 @@ impl Hyprland {
         Some(text.trim_start_matches('v').to_owned())
     }
 
+    pub fn command(&self, command: &str) -> Result<()> {
+        let answer = self.ask(command).context("Hyprland did not answer")?;
+        if answer.trim() == "ok" { Ok(()) } else { Err(failed(answer.trim())) }
+    }
+
+    /// Versions that are configured in Lua want the first, older ones the second. Each refuses the other's.
+    fn either(&self, new: &str, old: &str) -> Result<()> {
+        self.command(new).or_else(|_| self.command(old))
+    }
+
+    pub fn outputs(&self) -> Vec<String> {
+        let monitors = self.json("monitors").unwrap_or_default();
+        let names = monitors.as_array().into_iter().flatten().filter_map(|monitor| monitor["name"].as_str());
+        names.map(str::to_owned).collect()
+    }
+
+    pub fn place_output(&self, name: &str, (w, h): (i32, i32), (x, y): (i32, i32)) -> Result<()> {
+        self.either(
+            &format!("eval hl.monitor({{ output = '{name}', mode = '{w}x{h}@60', position = '{x}x{y}', scale = 1 }})"),
+            &format!("keyword monitor {name},{w}x{h}@60,{x}x{y},1"),
+        )
+    }
+
+    /// The number of the workspace a window is on, or the name of a special one.
+    pub fn workspace_of(&self, window: &str) -> Option<String> {
+        let clients = self.json("clients").ok()?;
+        let client = clients.as_array()?.iter().find(|client| client["address"] == window)?;
+        let id = client["workspace"]["id"].as_i64()?;
+        if id < 0 { client["workspace"]["name"].as_str().map(str::to_owned) } else { Some(id.to_string()) }
+    }
+
+    /// To the workspace that this display shows. Hyprland has no command that names the display.
+    pub fn move_to_output(&self, window: &str, output: &str) -> Result<()> {
+        let monitors = self.json("monitors").context("Hyprland did not answer")?;
+        let monitor = monitors.as_array().into_iter().flatten().find(|monitor| monitor["name"] == output);
+        let id = monitor.and_then(|monitor| monitor["activeWorkspace"]["id"].as_i64());
+        self.move_to_workspace(window, &id.ok_or_else(|| failed("the display has gone"))?.to_string())
+    }
+
+    /// Without following it there.
+    pub fn move_to_workspace(&self, window: &str, workspace: &str) -> Result<()> {
+        self.either(
+            &format!(
+                "dispatch hl.dsp.window.move({{ workspace = \"{workspace}\", follow = false, window = \"address:{window}\" }})"
+            ),
+            &format!("dispatch movetoworkspacesilent {workspace},address:{window}"),
+        )
+    }
+
     fn ask(&self, request: &str) -> io::Result<String> {
         let mut stream = UnixStream::connect(&self.path)?;
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;

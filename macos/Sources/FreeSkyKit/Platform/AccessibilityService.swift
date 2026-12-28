@@ -682,13 +682,18 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
 
     let waker = PageWaker()
 
-    init(keyboardPID: @escaping @Sendable () -> Int32?) {
+    /// Asked instead of the whole system what lies at a point: an application answers for its own
+    /// windows, whatever of another one lies over them.
+    private let hitApplication: (@Sendable () -> Int32?)?
+
+    init(keyboardPID: @escaping @Sendable () -> Int32?, hitApplication: (@Sendable () -> Int32?)? = nil) {
         self.keyboardPID = keyboardPID
+        self.hitApplication = hitApplication
     }
 
     func hitTest(at point: Point, timeout: TimeInterval) -> AXElementRef? {
         let start = ProcessInfo.processInfo.systemUptime
-        let systemWide = AXUIElementCreateSystemWide()
+        let systemWide = hitApplication.map { AXUIElementCreateApplication($0() ?? -1) } ?? AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
         var hit: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit)
@@ -1034,6 +1039,13 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
 
     public func elementAt(_ point: Point) async -> Element? {
         guard AXIsProcessTrusted() else { return nil }
+        return AccessibilityLookup.elementAt(point, reader: reader, budget: Self.fastLookupBudgetSeconds)
+    }
+
+    /// The control of one application at a point, whatever lies over its window there.
+    public func element(at point: Point, in pid: Int32) async -> Element? {
+        guard AXIsProcessTrusted() else { return nil }
+        let reader = SystemAXNodeReader(keyboardPID: { pid }, hitApplication: { pid })
         return AccessibilityLookup.elementAt(point, reader: reader, budget: Self.fastLookupBudgetSeconds)
     }
 

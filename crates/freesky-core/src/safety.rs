@@ -187,7 +187,7 @@ const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|dis
     deshabilitar|permitir|desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
 
 const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|\
-    defender|remote login|remote access|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
+    defender|remote login|remote access|remote debugging|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
     proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
 const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|\
@@ -302,18 +302,23 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
     Assessment { risk, unknown_target, unseen_command, plainly_saves }
 }
 
+/// Why the model may not have the application of this name, neither open nor from inside.
+pub(crate) fn closed_to_us(name: &str, excluded: &[String]) -> Option<String> {
+    let wanted: String = fold(name).split_whitespace().collect();
+    let names = |id: &String| {
+        let id = fold(id);
+        id == wanted || id.split('.').skip(1).any(|part| part == wanted)
+    };
+    if names(&APP_ID.to_string()) || wanted.starts_with("freesky") {
+        return Some("That is FreeSky itself. Only the user may use it.".into());
+    }
+    excluded.iter().any(names).then(|| format!("The user has excluded {name} from FreeSky."))
+}
+
 /// Whether the model may touch this at all, before any question of risk.
 pub(crate) fn off_limits(action: &Action, now: &Situation, excluded: &[String]) -> Option<String> {
     if let Action::OpenApp { name } = action {
-        let wanted: String = fold(name).split_whitespace().collect();
-        let names = |id: &String| {
-            let id = fold(id);
-            id == wanted || id.split('.').skip(1).any(|part| part == wanted)
-        };
-        if names(&APP_ID.to_string()) || wanted.starts_with("freesky") {
-            return Some("That is FreeSky itself. Only the user may use it.".into());
-        }
-        return excluded.iter().any(names).then(|| format!("The user has excluded {name} from FreeSky."));
+        return closed_to_us(name, excluded);
     }
     let points = match action {
         Action::Move { to: at } | Action::Click { at, .. } | Action::Scroll { at, .. } => vec![(*at, &now.under)],

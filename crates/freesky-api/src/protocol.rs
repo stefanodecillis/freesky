@@ -1,6 +1,8 @@
 //! Messages between a UI shell and the core. The GTK shell uses the Rust types,
 //! the Swift shell the same messages as JSON.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -92,6 +94,36 @@ pub enum Command {
     },
     /// Removes all of it.
     ResetMemory,
+}
+
+/// A JPEG, in base64 where it is written as text.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    #[serde(with = "in_base64")]
+    pub jpeg: Arc<[u8]>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}x{}, {} bytes)", self.width, self.height, self.jpeg.len())
+    }
+}
+
+mod in_base64 {
+    use std::sync::Arc;
+
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(data: &Arc<[u8]>, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&STANDARD.encode(data))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<[u8]>, D::Error> {
+        STANDARD.decode(String::deserialize(from)?).map(Into::into).map_err(D::Error::custom)
+    }
 }
 
 /// One thing that is known about the user or the computer.
@@ -300,6 +332,17 @@ pub enum Event {
     /// long task. Off until this says otherwise.
     StayAwake {
         on: bool,
+    },
+    /// The agent works inside this application, behind what the user does. `None`: on the whole screen.
+    Inside {
+        app: Option<String>,
+        /// It is not there yet: the application or the system may be asking the user.
+        waiting: bool,
+    },
+    /// The last picture the agent has taken inside an application, for questions about it: the user may
+    /// not see that window.
+    InsidePicture {
+        picture: Picture,
     },
     /// Everything that is kept, at the start and after each change.
     Memory {

@@ -109,6 +109,7 @@ pub struct PanelWindow {
     motion: Rc<Motion>,
     hovered: Cell<bool>,
     hint_text: Cell<&'static str>,
+    status: RefCell<String>,
     /// Whether the user is heard, and heard out. There while the microphone is on.
     meter: Rc<Meter>,
     /// Mutes and unmutes, whatever else is going on. Never filled like the main button: nobody has to
@@ -351,6 +352,7 @@ impl PanelWindow {
             motion,
             hovered: Cell::default(),
             hint_text: Cell::new(strings::HINT_IDLE),
+            status: RefCell::new(strings::STATUS_WORKING.into()),
             meter,
             mic,
             listening,
@@ -577,6 +579,7 @@ impl PanelWindow {
             set_class(&self.pill, class, mode == bar.mode);
         }
         self.hint_text.set(bar.hint);
+        self.status.replace(bar.status);
         self.motion.set_animation(state.config.general.working_animation);
         self.motion.show(bar.mode == BarMode::Working && self.open.get());
         // It stays down for the whole task, or it would jump with every question.
@@ -637,7 +640,8 @@ impl PanelWindow {
             && text.is_empty();
         set_class(&self.pill, "small", is_small);
         self.scroll.set_visible(!is_small);
-        let hint = if is_small { strings::STATUS_WORKING } else { self.hint_text.get() };
+        let status = self.status.borrow();
+        let hint = if is_small { &*status } else { self.hint_text.get() };
         if self.hint.text() != hint {
             self.hint.set_text(hint);
             // The same movement under two names: a name that stays starts nothing.

@@ -140,6 +140,27 @@ pub const NAV_PRIVACY: &str = "Privacy";
 pub const NAV_SAFETY: &str = "Safety";
 pub const NAV_SHORTCUTS: &str = "Shortcuts";
 pub const NAV_INSTRUCTIONS: &str = "Instructions";
+pub const NAV_LAB: &str = "Lab";
+
+// Lab
+pub const LAB_ABOUT: &str = "Things that are still being tried out. They may change or go away.";
+pub const LAB_INSIDE: &str = "Work inside apps";
+pub const LAB_INSIDE_SUB: &str = "FreeSky can do a task inside one app, behind your windows, while you go on working. It \
+    decides when that fits and can always use the whole computer.";
+pub const LAB_INSIDE_HOW: &str = "This works in your own browser if it is Chrome, Chromium or a relative of theirs. Open \
+    chrome://inspect/#remote-debugging there once and allow remote debugging. Each time FreeSky connects, the browser asks \
+    you. GNOME and KDE Plasma also ask you to share the browser's window. On Sway it works in most other apps too.";
+
+pub fn status_inside(app: &str) -> String {
+    format!("Working in {app}")
+}
+
+pub fn status_waiting(app: &str) -> String {
+    format!("Waiting for {app}")
+}
+
+/// What the picture beside a question shows, for those who cannot see it.
+pub const INSIDE_PICTURE: &str = "The window it is about";
 
 // Settings -> Appearance
 pub const ANIMATION: &str = "While it works";
@@ -487,6 +508,9 @@ mod tests {
             HINT_SPEECH,
             HINT_UNDERSTANDING,
             STATUS_WORKING,
+            LAB_ABOUT,
+            LAB_INSIDE_SUB,
+            LAB_INSIDE_HOW,
             BTN_STOP,
             BTN_RESUME,
             GNOME_OVERLAY_NOTICE,

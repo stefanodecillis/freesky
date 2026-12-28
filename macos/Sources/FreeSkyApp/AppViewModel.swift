@@ -17,6 +17,8 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case safety
     case privacy
     case instructions
+    /// What is still being tried out. Always the last one.
+    case lab
 
     public var id: String { rawValue }
 
@@ -30,6 +32,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .safety: Strings.Settings.Tabs.safety
         case .privacy: Strings.Settings.Tabs.privacy
         case .instructions: Strings.Settings.Tabs.instructions
+        case .lab: Strings.Settings.Tabs.lab
         }
     }
 }
@@ -184,6 +187,12 @@ public final class AppViewModel {
     public private(set) var connectStep: ConnectStep?
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
+    /// The application the agent works inside, behind what the user does. `nil`: on the whole screen.
+    public var insideApp: String?
+    /// It is not there yet: somebody is being asked.
+    public var isWaitingToGoInside = false
+    /// The last picture it has taken there, for a question about a step that the user cannot see.
+    public var insidePicture: FreeSkyKit.Picture?
     /// What FreeSky knows about the owner.
     public private(set) var memory: [MemoryEntry] = []
     /// Why the owner's last change to it was refused.
@@ -282,6 +291,7 @@ public final class AppViewModel {
 
     /// With a pointer of its own, nothing the owner does with theirs pauses it.
     public var pausesForTheOwner: Bool { capabilities?.ownKeyboard == false }
+    public var canWorkInsideApps: Bool { capabilities?.insideApps == true }
 
     public var isCapturingAnything: Bool {
         capturingScreen || capturingMicrophone
@@ -468,6 +478,14 @@ public final class AppViewModel {
         case .stayAwake(let on):
             onStayAwake?(on)
 
+        case .inside(let app, let waiting):
+            insideApp = app
+            isWaitingToGoInside = app != nil && waiting
+            if app == nil { insidePicture = nil }
+
+        case .insidePicture(let picture):
+            insidePicture = picture
+
         case .sessionForgotten:
             dismissDesktopText()
             dismissWord()
@@ -485,6 +503,7 @@ public final class AppViewModel {
     }
 
     // MARK: - User Intents
+
 
     public func togglePanel() {
         if isPanelVisible {

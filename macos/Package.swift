@@ -52,6 +52,14 @@ let package = Package(
             swiftSettings: coreSwiftSettings,
             linkerSettings: coreLinkerSettings
         ),
+        // Tries working inside an application on a real Mac. `build-app.sh` builds FreeSkyApp only.
+        .executableTarget(
+            name: "FreeSkyDesktopProbe",
+            dependencies: ["FreeSkyKit"],
+            path: "Sources/FreeSkyDesktopProbe",
+            swiftSettings: coreSwiftSettings,
+            linkerSettings: coreLinkerSettings
+        ),
         .testTarget(
             name: "FreeSkyKitTests",
             dependencies: ["FreeSkyKit", "CFreeSky"],

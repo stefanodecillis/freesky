@@ -281,6 +281,18 @@ impl App {
         let first = self.exec.split_whitespace().next()?.trim_matches('"');
         Some(first.rsplit('/').next().unwrap_or(first)).filter(|name| !LAUNCHERS.contains(name))
     }
+
+    /// Everything its programs and windows may be called.
+    pub fn names(&self) -> Vec<&str> {
+        let mut names = vec![&*self.id, short_id(&self.id)];
+        names.extend(self.program().into_iter().chain(self.wm_class.as_deref()));
+        names
+    }
+
+    #[cfg(test)]
+    pub fn named(id: &str, name: &str, exec: &str) -> Self {
+        Self { id: id.into(), name: name.into(), exec: exec.into(), ..Self::default() }
+    }
 }
 
 /// Whether a window belongs to an application the user named by id. X11 programs and

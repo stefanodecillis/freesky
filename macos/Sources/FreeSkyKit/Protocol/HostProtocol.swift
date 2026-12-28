@@ -13,6 +13,10 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case focusedElement
     case elements(limit: Int)
     case openApp(name: String)
+    /// Everything after the answer, a `WindowInfo`, is about one window of that application.
+    case workInside(app: String)
+    /// Back to the whole computer.
+    case leaveApp
     /// Answered with the name of the application that opens web pages, or null.
     case defaultBrowser
     case startInput(rate: UInt32)
@@ -33,6 +37,7 @@ extension HostRequest: Codable {
         case name
         case rate
         case value
+        case app
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +66,10 @@ extension HostRequest: Codable {
             self = .elements(limit: try container.decode(Int.self, forKey: .limit))
         case "open_app":
             self = .openApp(name: try container.decode(String.self, forKey: .name))
+        case "work_inside":
+            self = .workInside(app: try container.decode(String.self, forKey: .app))
+        case "leave_app":
+            self = .leaveApp
         case "default_browser":
             self = .defaultBrowser
         case "start_input":
@@ -119,6 +128,11 @@ extension HostRequest: Codable {
         case .openApp(let name):
             try container.encode("open_app", forKey: .type)
             try container.encode(name, forKey: .name)
+        case .workInside(let app):
+            try container.encode("work_inside", forKey: .type)
+            try container.encode(app, forKey: .app)
+        case .leaveApp:
+            try container.encode("leave_app", forKey: .type)
         case .defaultBrowser:
             try container.encode("default_browser", forKey: .type)
         case .startInput(let rate):

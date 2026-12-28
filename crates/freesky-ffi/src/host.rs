@@ -69,6 +69,11 @@ pub enum HostRequest<'a> {
     OpenApp {
         name: &'a str,
     },
+    /// See [`Platform::work_inside`]. Everything after the answer, a [`WindowInfo`], is about that window.
+    WorkInside {
+        app: &'a str,
+    },
+    LeaveApp,
     /// The name of the application that opens web pages, or null.
     DefaultBrowser,
     StartInput {
@@ -102,6 +107,8 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// the other. Whoever is not there right away has not refused.
 const SECRET_TIMEOUT: Duration = Duration::from_secs(3600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// The application may have to be started first.
+const INSIDE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Accessibility queries run before a click, and a hung application can stall them.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -266,6 +273,14 @@ impl Platform for HostPlatform {
         match self.call(|host| (host.input)(host.context, json(&event).as_ptr()))? {
             0 => Ok(()),
             1 => Err(PlatformError::PermissionDenied { permission: Permission::InputControl }),
+            3 => Err(failed(
+                "nothing was done: the user is using this application themselves now, or its window is gone. Wait a \
+                 moment and look again, or call whole_screen",
+            )),
+            4 => Err(failed(
+                "that cannot be done from inside: menus and right clicks would take the user's keyboard. Use a shortcut or \
+                 another control for it, or call whole_screen",
+            )),
             _ => Err(failed("macOS did not accept the input")),
         }
     }
@@ -300,6 +315,14 @@ impl Platform for HostPlatform {
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
         self.ask(HostRequest::OpenApp { name }, REQUEST_TIMEOUT).await
+    }
+
+    async fn work_inside(&self, app: &str) -> Result<WindowInfo, PlatformError> {
+        self.ask(HostRequest::WorkInside { app }, INSIDE_TIMEOUT).await
+    }
+
+    async fn leave_app(&self) {
+        let _ = self.ask::<()>(HostRequest::LeaveApp, REQUEST_TIMEOUT).await;
     }
 
     async fn default_browser(&self) -> Option<String> {

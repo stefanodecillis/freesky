@@ -491,7 +491,7 @@ def check_open(probe, target):
     window = until("the calculator", lambda: (w := probe("active")) and "alculator" in w["app_id"] and w, 15,
                    lambda: probe("active"))
     note(window)
-    assert probe.ask("open no such thing")["error"] == "no application called no such thing is installed"
+    assert probe.ask("open no such thing")["error"].startswith("no application called no such thing is installed")
     if DESKTOP != "gnome":
         probe("open org.gnome.TextEditor")
         until("the editor", lambda: (w := probe("active")) and "TextEditor" in w["app_id"], 15)

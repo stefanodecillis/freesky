@@ -1,20 +1,24 @@
 //! The real core, on the desktop this runs on.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    time::Duration,
+};
 
 use freesky_api::{
     Command, Config, Event,
-    platform::{APP_ID, PlatformError},
+    platform::{APP_ID, Platform, PlatformError},
     protocol::ConnectStep,
 };
 use freesky_app::CoreHandle;
-use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform, Shortcut, Shortcuts};
+use freesky_linux::{Keyring, LinuxAudio, LinuxComputer, Shortcut, Shortcuts};
 use futures_util::stream::{self, BoxStream};
 use gtk4::glib;
 use tokio::{
     runtime::Runtime,
     sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
     task::JoinHandle,
+    time::timeout,
 };
 
 use crate::{
@@ -33,7 +37,12 @@ struct Shared {
     link: Mutex<Link>,
     events: UnboundedSender<Event>,
     presses: UnboundedSender<Press>,
+    /// To give an application's window back in the end.
+    computer: OnceLock<Arc<LinuxComputer>>,
 }
+
+/// Nobody waits longer than this for FreeSky to end.
+const CLOSING: Duration = Duration::from_secs(3);
 
 pub struct CoreBackend {
     shared: Arc<Shared>,
@@ -51,6 +60,7 @@ impl CoreBackend {
             link: Mutex::new(Link::Connecting(Vec::new())),
             events: event_sender,
             presses: press_sender,
+            computer: OnceLock::new(),
         });
         runtime.spawn(shared.clone().run());
         Self { shared, events: Mutex::new(Some(events)), presses: Mutex::new(Some(presses)), runtime: Some(runtime) }
@@ -69,6 +79,12 @@ impl Drop for CoreBackend {
 }
 
 impl Backend for CoreBackend {
+    fn close(&self) {
+        if let (Some(runtime), Some(computer)) = (&self.runtime, self.shared.computer.get()) {
+            let _ = runtime.block_on(async { timeout(CLOSING, computer.leave_app()).await });
+        }
+    }
+
     fn send(&self, command: Command) {
         match &mut *self.shared.link() {
             Link::Ready(core) => core.send(command),
@@ -114,8 +130,8 @@ impl Shared {
     }
 
     async fn run(self: Arc<Self>) {
-        let platform = match LinuxPlatform::connect(APP_ID).await {
-            Ok(platform) => Arc::new(platform),
+        let platform = match LinuxComputer::connect(APP_ID).await {
+            Ok(platform) => self.computer.get_or_init(|| Arc::new(platform)).clone(),
             Err(error) => {
                 // Settings that say setup is done, so that the panel opens and shows why.
                 let mut config = Config::default();

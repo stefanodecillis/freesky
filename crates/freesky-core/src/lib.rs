@@ -22,7 +22,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -32,7 +32,7 @@ use freesky_api::{
     audio::AudioIo,
     config::{ModelRef, ModelSpeed, Provider},
     model::{LiveModel, ModelError, Transcriber, VisionModel},
-    platform::{Element, Platform, SecretStore},
+    platform::{Element, Platform, PlatformError, SecretStore, WindowInfo},
     protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape},
 };
 use tokio::{
@@ -40,9 +40,12 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+use tokio_util::sync::CancellationToken;
+
 use crate::{
     executor::Executor,
     gate::Gate,
+    perception::Perception,
     safety::{Line, Situation},
     session::Msg,
     store::{Store, Trouble},
@@ -123,6 +126,10 @@ impl CoreHandle {
 }
 
 const ASK_FOR_NAME: usize = 3;
+/// A hand that has moved within this time is still at it.
+const BUSY: Duration = Duration::from_millis(1500);
+/// Going into an application takes longer than this only if somebody is being asked.
+const SOON: Duration = Duration::from_millis(1500);
 
 struct Shared {
     platform: Arc<dyn Platform>,
@@ -146,6 +153,9 @@ struct Shared {
     memory_edits: AtomicU64,
     config: RwLock<Arc<Config>>,
     overlays: Mutex<Vec<OverlayItem>>,
+    inside: Inside,
+    /// When the user last used the mouse or the keyboard, as far as the desktop says.
+    user_seen: Mutex<Option<Instant>>,
     /// A task is under way, so whatever is said now is about that.
     working: AtomicBool,
     ids: AtomicU64,
@@ -153,7 +163,173 @@ struct Shared {
     inbox: mpsc::WeakUnboundedSender<Msg>,
 }
 
+/// Working inside one application, if the user has switched that on.
+#[derive(Default)]
+struct Inside {
+    /// The application the agent is in.
+    app: Mutex<Option<WindowInfo>>,
+    /// It has been in one, and the platform may still keep what the user has agreed to.
+    kept: AtomicBool,
+    /// Held while it moves, by whoever moves it.
+    moving: Arc<tokio::sync::Mutex<()>>,
+    /// It has done something on the whole screen since it came back there. Until then the two are not in
+    /// each other's way, and the agent can still go into an application.
+    touched: AtomicBool,
+    /// The model has heard that the user is using the computer.
+    told_busy: AtomicBool,
+    /// So that the tools do not change with the place, or the provider would have to read everything again.
+    most_displays: AtomicUsize,
+}
+
 impl Shared {
+    fn may_work_inside(&self) -> bool {
+        self.config().lab.inside_apps && self.platform.capabilities().inside_apps
+    }
+
+    /// The application the agent works in, unless it has the whole screen.
+    fn inside(&self) -> Option<String> {
+        self.inside.app.lock().unwrap().as_ref().map(|window| safety::app(window).to_string())
+    }
+
+    /// Whether the user has excluded the application the agent is in.
+    fn is_inside_excluded(&self) -> bool {
+        let excluded = &self.config().privacy.excluded_apps;
+        self.inside.app.lock().unwrap().as_ref().is_some_and(|window| safety::is_excluded(window, excluded))
+    }
+
+    /// Whether the user can use the mouse and the keyboard without getting in the agent's way.
+    fn is_out_of_the_way(&self) -> bool {
+        self.inside().is_some()
+            || self.platform.capabilities().own_keyboard
+            || (self.may_work_inside() && !self.inside.touched.load(Ordering::SeqCst))
+    }
+
+    fn user_is_busy(&self) -> bool {
+        self.user_seen.lock().unwrap().is_some_and(|at| at.elapsed() < BUSY)
+    }
+
+    /// Goes into an application, or stays where it is if that fails. Nothing may be recorded meanwhile. It
+    /// is brought to its end even if whoever has asked for it is gone by then.
+    async fn work_inside(self: &Arc<Self>, app: String, cancel: CancellationToken) -> Result<String, PlatformError> {
+        // Taken before anybody else can run, so that whoever comes next waits for the end of it.
+        let moving = self.inside.moving.clone().lock_owned().await;
+        let this = self.clone();
+        let work = tokio::spawn(async move {
+            let _moving = moving;
+            this.leave().await;
+            let failed = |message: String| PlatformError::Failed { message };
+            let waiting = async {
+                tokio::time::sleep(SOON).await;
+                this.events.emit(Event::Inside { app: Some(app.clone()), waiting: true });
+                std::future::pending::<()>().await;
+            };
+            let entered = tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(failed("it was cancelled".into())),
+                entered = this.platform.work_inside(&app) => entered,
+                () = waiting => unreachable!("it waits for ever"),
+            };
+            this.inside.kept.store(true, Ordering::SeqCst);
+            let entered = entered.and_then(|window| {
+                let name = safety::app(&window).to_string();
+                if safety::is_excluded(&window, &this.config().privacy.excluded_apps) {
+                    return Err(failed(format!("the user has excluded {name}, so you may not look at it")));
+                }
+                Ok(window)
+            });
+            match entered {
+                Ok(window) => {
+                    let name = safety::app(&window).to_string();
+                    this.executor.moved(true).await;
+                    *this.inside.app.lock().unwrap() = Some(window);
+                    this.events.emit(Event::Inside { app: Some(name.clone()), waiting: false });
+                    Ok(name)
+                }
+                Err(error) => {
+                    this.platform.leave_app().await;
+                    this.events.emit(Event::Inside { app: None, waiting: false });
+                    Err(error)
+                }
+            }
+        });
+        let crashed = |_| Err(PlatformError::Failed { message: "the desktop connection crashed".into() });
+        work.await.unwrap_or_else(crashed)
+    }
+
+    /// Back to the whole screen. Nothing may be recorded meanwhile.
+    async fn leave_app(self: &Arc<Self>) {
+        let moving = self.inside.moving.clone().lock_owned().await;
+        let this = self.clone();
+        let work = tokio::spawn(async move {
+            let _moving = moving;
+            this.leave().await;
+        });
+        let _ = work.await;
+    }
+
+    /// Whoever calls this is the one who moves the agent.
+    async fn leave(&self) {
+        if self.inside().is_none() {
+            return;
+        }
+        self.executor.let_go().await;
+        // First of all, so that nothing is taken for a step there any more.
+        self.executor.moved(false).await;
+        *self.inside.app.lock().unwrap() = None;
+        self.inside.touched.store(false, Ordering::SeqCst);
+        self.platform.leave_app().await;
+        self.events.emit(Event::Inside { app: None, waiting: false });
+    }
+
+    /// Waits until the agent is in one place or the other.
+    async fn has_arrived(&self) {
+        let _moving = self.inside.moving.lock().await;
+    }
+
+    /// Does not wait for it. But whoever moves next does, or begins a task.
+    fn leave_app_soon(self: &Arc<Self>, perception: Option<Arc<Perception>>) {
+        self.soon(perception, false);
+    }
+
+    /// The same, and what the user has agreed to is over.
+    fn forget_apps_soon(self: &Arc<Self>, perception: Option<Arc<Perception>>) {
+        self.soon(perception, true);
+    }
+
+    fn soon(self: &Arc<Self>, perception: Option<Arc<Perception>>, forget: bool) {
+        let (this, moving) = (self.clone(), self.inside.moving.clone());
+        let now = moving.clone().try_lock_owned();
+        tokio::spawn(async move {
+            let _moving = match now {
+                Ok(moving) => moving,
+                Err(_) => moving.lock_owned().await,
+            };
+            if this.inside().is_none() && !(forget && this.inside.kept.load(Ordering::SeqCst)) {
+                return;
+            }
+            if let Some(perception) = perception {
+                perception.rest().await;
+            }
+            if forget {
+                this.forget().await;
+            } else {
+                this.leave().await;
+            }
+        });
+    }
+
+    async fn forget_apps(&self) {
+        let _moving = self.inside.moving.lock().await;
+        self.forget().await;
+    }
+
+    async fn forget(&self) {
+        self.leave().await;
+        if self.inside.kept.swap(false, Ordering::SeqCst) {
+            self.platform.forget_apps().await;
+        }
+    }
+
     /// True once, when the time is over for which a transcriber stands in.
     fn voice_has_rested(&self) -> bool {
         self.voice_rests.lock().unwrap().take_if(|(_, until)| *until <= Instant::now()).is_some()
@@ -185,6 +361,8 @@ impl Shared {
             memory_edits: AtomicU64::new(0),
             config: RwLock::new(Arc::new(config)),
             overlays: Mutex::default(),
+            inside: Inside::default(),
+            user_seen: Mutex::default(),
             ids: AtomicU64::new(1),
             working: AtomicBool::new(false),
             inbox,

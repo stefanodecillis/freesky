@@ -37,6 +37,11 @@ public enum InputDispatchStatus: Int32, Equatable, Sendable {
     case ok = 0
     case notPermitted = 1
     case failed = 2
+    /// Refused inside an application: the user is using it themselves now, or its window is gone.
+    case notThere = 3
+    /// Refused inside an application: it would open something that takes the user's keyboard, or is
+    /// not in this window. The model is told to do it another way, or on the whole screen.
+    case notFromInside = 4
 }
 
 /// Abstracts the Rust core (or a scripted demo core) for the macOS shell.

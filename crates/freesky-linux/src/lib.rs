@@ -9,6 +9,7 @@ mod error;
 mod frames;
 mod guard;
 mod held;
+mod inside;
 mod keys;
 mod layout;
 mod news;
@@ -23,6 +24,7 @@ mod windows;
 mod wlroots;
 
 pub use audio::LinuxAudio;
+pub use inside::LinuxComputer;
 pub use platform::LinuxPlatform;
 pub use secrets::Keyring;
 pub use shortcuts::{Shortcut, Shortcuts};

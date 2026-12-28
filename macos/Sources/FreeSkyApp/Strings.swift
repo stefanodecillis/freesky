@@ -105,6 +105,7 @@ public enum Strings {
             public static let safety = "Safety"
             public static let privacy = "Privacy"
             public static let instructions = "Instructions"
+            public static let lab = "Lab"
         }
     }
 
@@ -257,6 +258,20 @@ public enum Strings {
             ("⌘D", "Microphone on or off"),
             ("⎋", "Take away an answer, then close the bar"),
         ]
+    }
+
+    public enum Lab {
+        public static let intro = "Things that are still being tried out. They may change or go away."
+        public static let insideApps = "Work inside apps"
+        public static let insideAppsDetail =
+            "FreeSky can do a task inside one app, behind your windows, while you go on working. "
+            + "It decides when that fits and can always use the whole computer."
+        public static let insideAppsUnavailable = "This version of macOS does not offer it."
+        /// On the bar while it works there. Short, because the bar is.
+        public static func working(in app: String) -> String { "Working in \(app)" }
+        public static func waiting(for app: String) -> String { "Waiting for \(app)" }
+        /// For whoever cannot see the picture in the question.
+        public static let picture = "The window it works in"
     }
 
     public enum Tasks {

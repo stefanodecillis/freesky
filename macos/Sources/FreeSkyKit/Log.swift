@@ -66,9 +66,10 @@ extension Event {
         case .configChanged: "config changed"
         case .sessionForgotten: "session forgotten"
         case .stayAwake(let on): "stay awake \(on)"
+        case .inside(let app, let waiting): app == nil ? "on the whole screen" : "inside an application\(waiting ? ", waiting" : "")"
         case .memory(let entries, let refused):
             "memory of \(entries.count) entries, \(entries.filter(\.learned).count) learned\(refused == nil ? "" : ", a change was refused")"
-        case .capabilities, .microphoneLevel, .agentCursor, .overlays: nil
+        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture: nil
         }
     }
 }

@@ -14,11 +14,18 @@ public protocol InputPostingBackend: Sendable {
     /// The agent is being stopped: a wait before a key ends, and that key is not sent. Called while
     /// another call may still be waiting. Holds until `cancelPress` or the next wait.
     func interruptWait()
+    /// The last event was refused inside an application because the user is using that application
+    /// themselves now, or its window is gone. The core tells the model so, instead of "not accepted".
+    var wasRefusedThere: Bool { get }
+    /// The last event failed because it cannot be done from inside an application at all.
+    var wasNotFromInside: Bool { get }
 }
 
 extension InputPostingBackend {
     public func cancelPress() {}
     public func interruptWait() {}
+    public var wasRefusedThere: Bool { false }
+    public var wasNotFromInside: Bool { false }
 }
 
 /// Posts atomic `InputEvent`s synchronously on the calling thread and tracks held buttons/keys
@@ -65,7 +72,7 @@ public final class InputController: @unchecked Sendable {
                 if ok {
                     lastPointerLocation = to
                 }
-                return ok ? .ok : .failed
+                return ok ? .ok : failure
 
             case .button(let button, let down, let at, let clickCount):
                 let modifiers = activeModifierFlagsLocked()
@@ -92,10 +99,10 @@ public final class InputController: @unchecked Sendable {
                         heldButtons.removeAll { $0 == button }
                     }
                 }
-                return ok ? .ok : .failed
+                return ok ? .ok : failure
 
             case .scroll(let dx, let dy):
-                return backend.postScroll(dx: dx, dy: dy) ? .ok : .failed
+                return backend.postScroll(dx: dx, dy: dy) ? .ok : failure
 
             case .key(let keyName, let down):
                 guard let resolved = layout.resolve(keyName: keyName) else {
@@ -124,13 +131,17 @@ public final class InputController: @unchecked Sendable {
                 if !ok && down {
                     heldKeys.removeAll { $0.name == normalized }
                 }
-                return ok ? .ok : .failed
+                return ok ? .ok : failure
 
             case .text(let grapheme):
                 guard !grapheme.isEmpty else { return .ok }
-                return backend.postUnicodeText(grapheme) ? .ok : .failed
+                return backend.postUnicodeText(grapheme) ? .ok : failure
             }
         }
+    }
+
+    private var failure: InputDispatchStatus {
+        backend.wasRefusedThere ? .notThere : backend.wasNotFromInside ? .notFromInside : .failed
     }
 
     /// Without the lock, which the call that waits is holding.

@@ -12,7 +12,7 @@ const COMMANDS: &str = "\
   capture [FPS [EXCLUDED_APP...]] | pause | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
-  watch | activity | open NAME | wait MS
+  watch | activity | open NAME | inside NAME | leave | notes | wait MS
   tone MS [RATE] | silence | listen SECONDS [RATE] | keyring | shortcuts OPEN STOP MUTE | pressed";
 
 #[cfg(target_os = "linux")]
@@ -41,7 +41,7 @@ mod linux {
         platform::{CaptureOptions, HumanActivity, InputEvent, Permission, Platform},
     };
     use freesky_api::{audio::AudioIo, platform::SecretStore};
-    use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform, Shortcuts};
+    use freesky_linux::{Keyring, LinuxAudio, LinuxComputer, Shortcuts};
     use serde_json::{Value, json};
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
@@ -60,7 +60,7 @@ mod linux {
             eprintln!("freesky-probe [do COMMAND... | serve]\nCommands:\n{}", super::COMMANDS);
             return ExitCode::from(64);
         }
-        let mut probe = match LinuxPlatform::connect(APP_ID).await {
+        let mut probe = match LinuxComputer::connect(APP_ID).await {
             Ok(platform) => Probe {
                 platform,
                 frames: Arc::default(),
@@ -89,6 +89,7 @@ mod linux {
             _ => ok = probe.answer("info").await,
         }
         probe.platform.release_all().await;
+        probe.platform.leave_app().await;
         probe.platform.stop_capture().await;
         if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
     }
@@ -101,7 +102,7 @@ mod linux {
     }
 
     struct Probe {
-        platform: LinuxPlatform,
+        platform: LinuxComputer,
         frames: Arc<Mutex<Frames>>,
         activity: Option<broadcast::Receiver<HumanActivity>>,
         audio: LinuxAudio,
@@ -134,6 +135,9 @@ mod linux {
             match command {
                 "info" => return self.info().await,
                 "displays" => return Ok(json!(platform.displays().await.map_err(text)?)),
+                "inside" => return Ok(json!(platform.work_inside(rest).await.map_err(text)?)),
+                "leave" => platform.leave_app().await,
+                "notes" => return Ok(json!(platform.app_notes().await)),
                 "active" => return Ok(json!(platform.active_window().await)),
                 "focused" => return Ok(json!(platform.focused_element().await)),
                 "elements" => return Ok(json!(platform.elements(number(0).unwrap_or(50.0) as usize).await)),

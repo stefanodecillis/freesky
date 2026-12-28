@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use freesky_api::{Rect, Risk};
+use freesky_api::{Rect, Risk, protocol::Picture};
 use gtk4::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
@@ -28,6 +28,11 @@ struct ActiveCard {
     opened_at: Instant,
 }
 
+/// `None` if it cannot be read.
+fn texture(picture: &Picture) -> Option<gdk::Texture> {
+    gdk::Texture::from_bytes(&glib::Bytes::from(&picture.jpeg[..])).ok()
+}
+
 pub struct ConfirmationCard {
     window: gtk4::Window,
     card: gtk4::Box,
@@ -36,6 +41,8 @@ pub struct ConfirmationCard {
     risk_label: gtk4::Label,
     message_label: gtk4::Label,
     explanation_label: gtk4::Label,
+    /// The window it wants to do it in, if it works behind the user's. They may not see it.
+    place: gtk4::Picture,
     voice_label: gtk4::Label,
     guard_label: gtk4::Label,
     deny_btn: gtk4::Button,
@@ -102,6 +109,13 @@ impl ConfirmationCard {
         explanation_label.set_xalign(0.0);
         explanation_label.set_wrap(true);
         card.append(&explanation_label);
+
+        let place = gtk4::Picture::new();
+        place.set_content_fit(gtk4::ContentFit::Contain);
+        place.set_size_request(-1, 200);
+        place.update_property(&[gtk4::accessible::Property::Label(strings::INSIDE_PICTURE)]);
+        place.set_visible(false);
+        card.append(&place);
 
         let voice_label = gtk4::Label::new(Some(strings::CONFIRM_BY_VOICE));
         voice_label.add_css_class("freesky-confirm-sub");
@@ -215,6 +229,7 @@ impl ConfirmationCard {
             risk_label,
             message_label,
             explanation_label,
+            place,
             voice_label,
             guard_label,
             deny_btn,
@@ -223,7 +238,8 @@ impl ConfirmationCard {
         })
     }
 
-    pub fn render(&self, confirmation: Option<&PendingConfirmation>, listening: bool) {
+    /// `place`: what the window looks like that the agent works in, if it is in one.
+    pub fn render(&self, confirmation: Option<&PendingConfirmation>, listening: bool, place: Option<&Picture>) {
         let Some(conf) = confirmation else {
             *self.active.borrow_mut() = None;
             if self.window.is_visible() {
@@ -250,6 +266,9 @@ impl ConfirmationCard {
             self.risk_icon.set_icon_name(Some("dialog-warning-symbolic"));
         }
 
+        let place = place.and_then(texture);
+        self.place.set_visible(place.is_some());
+        self.place.set_paintable(place.as_ref());
         self.risk_label.set_text(strings::risk_title(conf.risk));
         // The first line says what would happen, the others why that matters.
         let (what, details) = conf.message.split_once('\n').unwrap_or((&conf.message, ""));

@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
-base64 = "0.23"
+base64.workspace = true
 bytes = "1"
 freesky-api = { path = "../freesky-api" }
 futures-util.workspace = true

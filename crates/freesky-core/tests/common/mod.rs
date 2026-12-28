@@ -51,6 +51,8 @@ pub struct Desktop {
     pub stops: AtomicU32,
     /// When `Some`, `start_capture` returns this error instead of starting.
     pub fail_capture: Mutex<Option<PlatformError>>,
+    /// The same, but only inside an application.
+    pub fail_there: Mutex<Option<PlatformError>>,
     /// When set, `start_capture` never answers (simulating a hung desktop/dialog).
     pub hang_capture: AtomicBool,
     /// When set, `start_capture` returns a channel without sending an initial frame.
@@ -68,6 +70,19 @@ pub struct Desktop {
     pub rewrites: AtomicBool,
     /// How long each input takes, in microseconds.
     pub input_us: AtomicU64,
+    /// The application the agent is in, and what it has done there. `inputs` holds only what reached the
+    /// whole screen.
+    pub place: Mutex<Option<String>>,
+    /// Where it has gone, `None` for the whole screen.
+    pub ways: Mutex<Vec<Option<String>>>,
+    pub inputs_there: Mutex<Vec<InputEvent>>,
+    pub forgotten: AtomicU32,
+    /// Why it cannot go into an application.
+    pub no_way: Mutex<Option<PlatformError>>,
+    pub way_ms: AtomicU64,
+    pub notes: Mutex<Option<String>>,
+    /// It was asked to go elsewhere while it was still recording here.
+    pub torn: AtomicBool,
     pub browser: Mutex<Option<String>>,
 }
 
@@ -82,6 +97,7 @@ impl Desktop {
                 excludes_apps: true,
                 overlays: true,
                 own_keyboard: false,
+                inside_apps: false,
             }),
             displays: Mutex::new(vec![display(1, 0.0)]),
             started: AtomicU32::new(0),
@@ -102,6 +118,7 @@ impl Desktop {
             pauses: AtomicU32::new(0),
             stops: AtomicU32::new(0),
             fail_capture: Mutex::default(),
+            fail_there: Mutex::default(),
             hang_capture: AtomicBool::new(false),
             no_frames: AtomicBool::new(false),
             capture_started: Mutex::default(),
@@ -113,6 +130,14 @@ impl Desktop {
             reacts: AtomicBool::new(true),
             rewrites: AtomicBool::new(false),
             input_us: AtomicU64::new(0),
+            place: Mutex::default(),
+            ways: Mutex::default(),
+            inputs_there: Mutex::default(),
+            forgotten: AtomicU32::new(0),
+            no_way: Mutex::default(),
+            way_ms: AtomicU64::new(0),
+            notes: Mutex::default(),
+            torn: AtomicBool::new(false),
             browser: Mutex::default(),
         })
     }
@@ -121,7 +146,7 @@ impl Desktop {
     pub fn deliver(&self) {
         let shade = self.seq.load(SeqCst);
         let written = self.rewrites.load(SeqCst);
-        for display in self.displays.lock().unwrap().iter() {
+        for display in self.displays_here() {
             if let Some(frames) = &*self.frames.lock().unwrap() {
                 let _ = frames.try_send(frame(display.id, shade, written));
             }
@@ -153,6 +178,23 @@ impl Desktop {
         }
         self.capturing.store(false, SeqCst);
         *self.frames.lock().unwrap() = None;
+    }
+
+    pub fn place(&self) -> Option<String> {
+        self.place.lock().unwrap().clone()
+    }
+
+    fn displays_here(&self) -> Vec<DisplayInfo> {
+        match self.place() {
+            None => self.displays.lock().unwrap().clone(),
+            Some(_) => vec![display(9, 0.0)],
+        }
+    }
+
+    fn go(&self, to: Option<String>) {
+        self.torn.fetch_or(self.capturing.load(SeqCst) || !self.held.lock().unwrap().is_empty(), SeqCst);
+        *self.place.lock().unwrap() = to.clone();
+        self.ways.lock().unwrap().push(to);
     }
 
     pub fn inputs(&self) -> Vec<InputEvent> {
@@ -231,7 +273,7 @@ impl Platform for Desktop {
         Ok(PermissionStatus::Granted)
     }
     async fn displays(&self) -> Result<Vec<DisplayInfo>, PlatformError> {
-        Ok(self.displays.lock().unwrap().clone())
+        Ok(self.displays_here())
     }
     async fn start_capture(&self, options: CaptureOptions) -> Result<mpsc::Receiver<Frame>, PlatformError> {
         if self.hang_capture.load(SeqCst) {
@@ -239,6 +281,9 @@ impl Platform for Desktop {
         }
         tokio::time::sleep(Duration::from_millis(self.dialog_ms.load(SeqCst))).await;
         if let Some(error) = self.fail_capture.lock().unwrap().clone() {
+            return Err(error);
+        }
+        if let Some(error) = self.fail_there.lock().unwrap().clone().filter(|_| self.place().is_some()) {
             return Err(error);
         }
         let (sender, receiver) = mpsc::channel(8);
@@ -285,7 +330,10 @@ impl Platform for Desktop {
         {
             *self.focused.lock().unwrap() = Some(next);
         }
-        self.inputs.lock().unwrap().push(event);
+        match self.place() {
+            None => self.inputs.lock().unwrap().push(event),
+            Some(_) => self.inputs_there.lock().unwrap().push(event),
+        }
         if self.reacts.load(SeqCst) {
             self.paint();
         }
@@ -320,6 +368,25 @@ impl Platform for Desktop {
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
         self.opened.lock().unwrap().push(name.into());
         Ok(())
+    }
+    async fn work_inside(&self, app: &str) -> Result<WindowInfo, PlatformError> {
+        tokio::time::sleep(Duration::from_millis(self.way_ms.load(SeqCst))).await;
+        if let Some(error) = self.no_way.lock().unwrap().clone() {
+            return Err(error);
+        }
+        self.go(Some(app.into()));
+        Ok(WindowInfo { app_id: format!("org.{app}"), app_name: app.into(), ..WindowInfo::default() })
+    }
+    async fn leave_app(&self) {
+        if self.place().is_some() {
+            self.go(None);
+        }
+    }
+    async fn app_notes(&self) -> Option<String> {
+        self.notes.lock().unwrap().clone()
+    }
+    async fn forget_apps(&self) {
+        self.forgotten.fetch_add(1, SeqCst);
     }
     async fn default_browser(&self) -> Option<String> {
         self.browser.lock().unwrap().clone()

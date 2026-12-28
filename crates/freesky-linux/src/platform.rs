@@ -141,6 +141,7 @@ impl LinuxPlatform {
             excludes_apps: windows.is_some(),
             overlays: wayland.offers("zwlr_layer_shell_v1"),
             own_keyboard: false,
+            inside_apps: false,
         };
         Ok(Self {
             wayland,

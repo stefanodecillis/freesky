@@ -27,6 +27,9 @@ public struct ConfirmationCardView: View {
     let isInteractive: Bool
     /// It hears a yes or no as well.
     let isListening: Bool
+    /// The window the agent works in as it last saw it, if the question is about a step inside an
+    /// application: something of the user's may lie over it.
+    let place: NSImage?
     let onDontAllow: () -> Void
     let onAllowOnce: () -> Void
 
@@ -34,12 +37,14 @@ public struct ConfirmationCardView: View {
         confirmation: PendingConfirmation,
         isInteractive: Bool,
         isListening: Bool,
+        place: NSImage? = nil,
         onDontAllow: @escaping () -> Void,
         onAllowOnce: @escaping () -> Void
     ) {
         self.confirmation = confirmation
         self.isInteractive = isInteractive
         self.isListening = isListening
+        self.place = place
         self.onDontAllow = onDontAllow
         self.onAllowOnce = onAllowOnce
     }
@@ -75,6 +80,17 @@ public struct ConfirmationCardView: View {
             }
             .font(.system(size: 12))
             .foregroundStyle(Color.white.opacity(0.78))
+            if let place {
+                let frame = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                Image(nsImage: place)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(frame)
+                    .overlay(frame.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                    .padding(.top, 2)
+                    .accessibilityLabel(Strings.Lab.picture)
+            }
             HStack(spacing: 8) {
                 Spacer()
                 button(Strings.Confirmation.allowOnce, isDefault: false, action: onAllowOnce)

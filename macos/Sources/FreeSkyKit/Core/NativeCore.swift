@@ -116,7 +116,8 @@ public enum HostRequestLane: Equatable, Sendable {
 
     public static func lane(for request: HostRequest) -> HostRequestLane {
         switch request {
-        case .startCapture, .stopCapture:
+        // Going inside an application and leaving it come between a stop and a start, and must stay there.
+        case .startCapture, .stopCapture, .workInside, .leaveApp:
             return .capture
         case .startInput, .stopInput, .stopPlayback:
             return .audio
@@ -523,6 +524,10 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
             return Int32(FREESKY_INPUT_NOT_PERMITTED)
         case .failed:
             return Int32(FREESKY_INPUT_FAILED)
+        case .notThere:
+            return Int32(FREESKY_INPUT_NOT_THERE)
+        case .notFromInside:
+            return Int32(FREESKY_INPUT_NOT_FROM_INSIDE)
         }
     }
 

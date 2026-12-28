@@ -29,6 +29,18 @@ struct FloatingPanelView: View {
         /// With the meter in it.
         static let smallListening = Measures(width: 160, height: 30, button: 20)
 
+        /// The small bar is as wide as its one word needs. Inside an application it says more than
+        /// "Working", but never more than the open bar has room for.
+        func with(sign: String) -> Measures {
+            guard sign != Strings.Bar.working else { return self }
+            let font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            let longer = (sign as NSString).size(withAttributes: [.font: font]).width
+                - (Strings.Bar.working as NSString).size(withAttributes: [.font: font]).width
+            return Measures(
+                width: min(FloatingPanelView.pillWidth, width + max(0, longer.rounded(.up))), height: height, button: button
+            )
+        }
+
         /// The round button has the same centre as the end of the pill.
         var inset: CGFloat { (height - button) / 2 }
     }
@@ -110,7 +122,7 @@ struct FloatingPanelView: View {
     private func pill(_ bar: BarState) -> some View {
         let isSmall = self.isSmall
         let showsMeter = viewModel.showsMeter
-        let measures = isSmall ? (showsMeter ? Measures.smallListening : .small) : .full
+        let measures = isSmall ? (showsMeter ? Measures.smallListening : .small).with(sign: viewModel.workingSign) : .full
         let shape = RoundedRectangle(cornerRadius: measures.height / 2, style: .continuous)
         let isKey = activeState == .key
         // With several lines of text the buttons stay in the lower corner.
@@ -165,10 +177,12 @@ struct FloatingPanelView: View {
 
     /// All that the bar says of a task. What the agent does can be seen.
     private func sign(height: CGFloat) -> some View {
-        Text(Strings.Bar.working)
+        Text(viewModel.workingSign)
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(Color.white)
-            .fixedSize()
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: viewModel.insideApp == nil, vertical: true)
             .frame(height: height)
             .overlay(PassingShade())
             .frame(maxWidth: .infinity, alignment: .leading)

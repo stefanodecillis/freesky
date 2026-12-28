@@ -358,6 +358,43 @@ extension Command: Codable {
     }
 }
 
+/// A JPEG, in base64 where it is written as text.
+public struct Picture: Codable, Equatable, Hashable, Sendable {
+    public var width: UInt32
+    public var height: UInt32
+    public var jpeg: Data
+
+    public init(width: UInt32, height: UInt32, jpeg: Data) {
+        self.width = width
+        self.height = height
+        self.jpeg = jpeg
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case width
+        case height
+        case jpeg
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        width = try container.decode(UInt32.self, forKey: .width)
+        height = try container.decode(UInt32.self, forKey: .height)
+        let text = try container.decode(String.self, forKey: .jpeg)
+        guard let data = Data(base64Encoded: text) else {
+            throw DecodingError.dataCorruptedError(forKey: .jpeg, in: container, debugDescription: "Not base64")
+        }
+        jpeg = data
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(width, forKey: .width)
+        try container.encode(height, forKey: .height)
+        try container.encode(jpeg.base64EncodedString(), forKey: .jpeg)
+    }
+}
+
 public enum Hearing: String, Codable, Equatable, Hashable, Sendable {
     /// Nobody speaks.
     case nothing
@@ -397,6 +434,11 @@ public enum Event: Equatable, Hashable, Sendable {
     case sessionForgotten
     /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
     case stayAwake(on: Bool)
+    /// The agent works inside this application, behind what the user does. `nil`: on the whole screen.
+    /// `waiting`: it is not there yet, somebody is being asked.
+    case inside(app: String?, waiting: Bool)
+    /// The last picture the agent has taken inside an application.
+    case insidePicture(picture: Picture)
     /// Everything that is kept, at the start and after each change.
     /// `refused`: why nothing has come of what the owner has just wanted to change.
     case memory(entries: [MemoryEntry], refused: String? = nil)
@@ -441,6 +483,9 @@ extension Event: Codable {
         case hint
         case step
         case models
+        case app
+        case waiting
+        case picture
         case entries
         case refused
     }
@@ -538,6 +583,13 @@ extension Event: Codable {
             self = .sessionForgotten
         case "stay_awake":
             self = .stayAwake(on: try container.decode(Bool.self, forKey: .on))
+        case "inside":
+            self = .inside(
+                app: try container.decodeIfPresent(String.self, forKey: .app),
+                waiting: try container.decodeIfPresent(Bool.self, forKey: .waiting) ?? false
+            )
+        case "inside_picture":
+            self = .insidePicture(picture: try container.decode(Picture.self, forKey: .picture))
         case "memory":
             self = .memory(
                 entries: try container.decode([MemoryEntry].self, forKey: .entries),
@@ -649,6 +701,13 @@ extension Event: Codable {
         case .stayAwake(let on):
             try container.encode("stay_awake", forKey: .type)
             try container.encode(on, forKey: .on)
+        case .inside(let app, let waiting):
+            try container.encode("inside", forKey: .type)
+            try container.encode(app, forKey: .app)
+            try container.encode(waiting, forKey: .waiting)
+        case .insidePicture(let picture):
+            try container.encode("inside_picture", forKey: .type)
+            try container.encode(picture, forKey: .picture)
         case .memory(let entries, let refused):
             try container.encode("memory", forKey: .type)
             try container.encode(entries, forKey: .entries)

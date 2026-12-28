@@ -172,6 +172,9 @@ pub struct Capabilities {
     /// pause it by using theirs.
     #[serde(default)]
     pub own_keyboard: bool,
+    /// The agent can also work inside one application, see [`Platform::work_inside`].
+    #[serde(default)]
+    pub inside_apps: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,6 +224,31 @@ pub trait Platform: Send + Sync {
     async fn elements(&self, limit: usize) -> Vec<Element>;
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError>;
+
+    /// From now on displays, capture, input, windows and controls are those of one window of this
+    /// application, wherever it is and whatever lies over it. There is one display, and it is that window.
+    /// Neither the user's pointer nor their keyboard nor the order of their windows is touched. What the
+    /// user does and what they have permitted is still about the whole computer, and so is
+    /// [`Platform::capabilities`]. The caller has stopped recording and let go of everything before.
+    ///
+    /// May take as long as the user needs to agree. If it fails, nothing has changed. The answer says
+    /// which application it has become.
+    async fn work_inside(&self, _app: &str) -> Result<WindowInfo, PlatformError> {
+        Err(PlatformError::Unsupported { what: "working inside one application".into() })
+    }
+
+    /// Back to the whole computer. Cannot fail, and is quick.
+    async fn leave_app(&self) {}
+
+    /// What the agent should know about where it works and cannot see in the picture. Only asked while it
+    /// is inside an application.
+    async fn app_notes(&self) -> Option<String> {
+        None
+    }
+
+    /// Gives up what was kept so that the user need not agree again. The agent has left before.
+    async fn forget_apps(&self) {}
+
     /// What the user has chosen to open web pages with, by a name that [`Platform::open_app`] knows.
     /// `None` if they have not chosen or the desktop does not say.
     async fn default_browser(&self) -> Option<String> {

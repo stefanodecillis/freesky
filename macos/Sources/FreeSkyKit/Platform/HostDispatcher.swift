@@ -10,6 +10,8 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
     private let permissions: PermissionCoordinator
     private let secrets: any SecretStorage
     private let appLauncher: any AppLaunching
+    private let inside: (any InsideControlling)?
+    private let place: AgentPlace?
 
     private let lock = NSLock()
     private var frameSink: (@Sendable (CapturedFrame) -> Void)?
@@ -22,7 +24,9 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
         audio: any AudioBackend,
         permissions: PermissionCoordinator,
         secrets: any SecretStorage,
-        appLauncher: any AppLaunching
+        appLauncher: any AppLaunching,
+        inside: (any InsideControlling)? = nil,
+        place: AgentPlace? = nil
     ) {
         self.capture = capture
         self.input = input
@@ -31,6 +35,8 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
         self.permissions = permissions
         self.secrets = secrets
         self.appLauncher = appLauncher
+        self.inside = inside
+        self.place = place
     }
 
     public func setStreamSinks(
@@ -55,7 +61,13 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
                 return .ok(status)
 
             case .displays:
+                let window = place?.inside?.windowID
                 let list = try await capture.displays()
+                // The points the core sends next are counted from where it is told the window is, and
+                // from nowhere else: the picture follows the window by itself, the core's points do not.
+                if let window, let shown = list.first, shown.id == AgentPlace.displayID {
+                    place?.show(shown.bounds, of: window)
+                }
                 return .ok(list)
 
             case .startCapture(let options):
@@ -91,6 +103,14 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
 
             case .openApp(let name):
                 try await appLauncher.openApp(named: name)
+                return .okNull
+
+            case .workInside(let app):
+                guard let inside else { throw PlatformError.unsupported(what: "working inside one application") }
+                return .ok(try await inside.workInside(app))
+
+            case .leaveApp:
+                await inside?.leave()
                 return .okNull
 
             case .defaultBrowser:

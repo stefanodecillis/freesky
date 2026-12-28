@@ -64,6 +64,7 @@ fn start(answer: fn(&str) -> Option<&'static str>, input_result: i32) -> (&'stat
         excludes_apps: true,
         overlays: true,
         own_keyboard: false,
+        inside_apps: false,
     };
     let platform = Arc::new(HostPlatform::new(host, capabilities));
     let _ = shell.platform.set(platform.clone());
@@ -118,6 +119,15 @@ async fn a_missing_permission_is_named() {
     let (_, platform) = start(|_| None, 1);
     let error = platform.input(InputEvent::PointerMove { to: Point::new(1.0, 1.0) }).await.unwrap_err();
     assert!(matches!(error, PlatformError::PermissionDenied { permission: Permission::InputControl }));
+}
+
+#[tokio::test]
+async fn an_application_the_user_has_taken_is_told_from_one_that_does_not_react() {
+    for (code, words) in [(2, "did not accept"), (3, "using this application themselves"), (4, "call whole_screen")] {
+        let (_, platform) = start(|_| None, code);
+        let error = platform.input(InputEvent::Text { grapheme: "a".into() }).await.unwrap_err();
+        assert!(error.to_string().contains(words), "{error}");
+    }
 }
 
 #[tokio::test]
@@ -192,4 +202,22 @@ async fn microphone_audio_stops_with_the_receiver() {
     drop(audio);
     platform.push_audio(&[4]);
     platform.push_audio(&[5]);
+}
+
+#[tokio::test]
+async fn the_shell_is_told_where_the_agent_goes() {
+    let (shell, platform) = start(
+        |request| match request {
+            r#"{"type":"work_inside","app":"Mail"}"# => {
+                Some(r#"{"ok":{"app_id":"com.apple.mail","app_name":"Mail","title":"Inbox","bounds":null}}"#)
+            }
+            r#"{"type":"work_inside","app":"None"}"# => Some(r#"{"error":{"kind":"failed","message":"no window"}}"#),
+            _ => Some(r#"{"ok":null}"#),
+        },
+        0,
+    );
+    assert_eq!(platform.work_inside("Mail").await.unwrap().app_id, "com.apple.mail");
+    assert_eq!(platform.work_inside("None").await.unwrap_err().to_string(), "no window");
+    platform.leave_app().await;
+    assert_eq!(shell.seen.lock().unwrap().last().unwrap(), r#"{"type":"leave_app"}"#);
 }

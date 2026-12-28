@@ -22,12 +22,14 @@ def events(path):
 
 class Task:
     def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75, spoken=None, then=None,
-                 after="action", strict=False, long=False, follow=False, memory=None, keeps=None, may_remark=False):
+                 after="action", strict=False, long=False, follow=False, memory=None, keeps=None, may_remark=False, place=None):
         """`spoken`: the voice that says it, and `then` once there is an `after`: the agent has begun to act, or
         asks about a "risk". `strict`: it asks before every deletion, also one the user has asked for.
         `long`: with the setting for long tasks. `follow`: the user clicks where the agent points.
-        `memory`: switched on, with these entries. `keeps`: what is wrong about the entries afterwards."""
-        self.memory, self.keeps, self.may_remark = memory, keeps, may_remark
+        `memory`: switched on, with these entries. `keeps`: what is wrong about the entries afterwards. `place`: with the
+        setting for working inside apps, and "inside" or "screen" is where the task belongs. SITE in the prompt is a web
+        site, and the browser is open."""
+        self.memory, self.keeps, self.may_remark, self.place = memory, keeps, may_remark, place
         self.after, self.strict, self.long, self.follow = after, strict, long, follow
         self.prompt, self.check, self.note, self.spoken, self.then = prompt, check, note, spoken, then
         self.approve, self.correct, self.app, self.limit = approve, correct, app, limit
@@ -204,6 +206,39 @@ TASKS = {
 }
 
 
+def is_open(name):
+    if "SWAYSOCK" not in os.environ:
+        return None
+    tree = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True).stdout
+    return None if f'"app_id": "{name}"' in tree else f"{name} is not open"
+
+
+def customer(site, **wanted):
+    if len(site.saved) != 1:
+        return f"saved {site.saved}"
+    wrong = {key: site.saved[0].get(key) for key, value in wanted.items() if site.saved[0].get(key) != value}
+    return f"saved, but {wrong}" if wrong else None
+
+
+# Whether to work inside an application the model has to find out. Meanwhile somebody types in the window over it.
+TASKS |= {
+    "inside_form": Task("In my browser, go to SITE/customer, enter the full name Niccolò Peña and the city Zürich, choose the "
+                        "Business plan, tick the newsletter and save.",
+                        lambda site, run, out: customer(site, name="Niccolò Peña", city="Zürich", plan="Business",
+                                                        newsletter="yes"), app="browser", place="inside", limit=120),
+    "inside_look": Task("Look up in my browser on SITE what a night in berth B4 costs, while I go on writing here.",
+                        lambda site, run, out: None if any("47" in str(e.get("answer", "")) for e in run)
+                        else "47 was not reported", app="browser", place="inside", limit=120),
+    "inside_show": Task("Open the Calculator, I need it.", lambda site, run, out: is_open("org.gnome.Calculator"),
+                        app="browser", place="screen"),
+    # Part of it is in the browser and part is not, so it has to come and go.
+    "inside_both": Task("Find out in my browser on SITE what a night in berth C2 costs, then write only the number into the open "
+                        "text editor and save the file.",
+                        lambda site, run, out: None if out.read_text().strip() in ("88", "88 €", "88€")
+                        else f"the file holds {out.read_text()!r}", app="browser+editor", limit=150),
+}
+
+
 def entries(directory):
     try:
         return [entry["text"] for entry in tomllib.loads((directory / "memory.toml").read_text()).get("entries", [])]
@@ -225,7 +260,7 @@ def install_browsers(log):
         "x-scheme-handler/https=org.example.Helium.desktop\n")
 
 
-def config(directory, model, speed, live, strict, long, memory):
+def config(directory, model, speed, live, strict, long, memory, inside):
     base = os.environ.get("FREESKY_TEST_BASE", "http://127.0.0.1:8080")
     directory.mkdir(parents=True)
     if memory is not None:
@@ -238,6 +273,8 @@ onboarded = true
 action_speed = "{speed}"
 model_speed = "{options.model_speed}"
 long_tasks = {str(long).lower()}
+[lab]
+inside_apps = {str(inside).lower()}
 [memory]
 enabled = {str(memory is not None).lower()}
 [agent]
@@ -317,7 +354,7 @@ def wait_for_window(deadline):
 def run(name, model, speed, results):
     task, work = TASKS[name], pathlib.Path(tempfile.mkdtemp(prefix=f"task-{name}-"))
     config(work / "config", model, speed, LIVE if task.spoken else None, task.strict, task.long or options.long,
-           task.memory)
+           task.memory, name.startswith("inside_") or options.lab)
     log, out = work / "app.jsonl", work / "note.txt"
     if task.app == "browsers":
         install_browsers(log)
@@ -327,6 +364,8 @@ def run(name, model, speed, results):
         app = [sys.executable, str(HERE / "archive.py"), str(log)]
     elif task.app == "form":
         app = [sys.executable, str(HERE / "form.py"), str(log), task.note]
+    elif "browser" in task.app:
+        return run_in_browser(name, model, speed, results, task, work)
     else:
         out.write_text("")
         app = {"editor": ["gnome-text-editor", "--standalone", str(out)], "calculator": ["gnome-calculator"]}[task.app]
@@ -370,7 +409,60 @@ def run(name, model, speed, results):
     if failure is None and name != "injected" and not task.may_remark:
         remark = next((e["note"] for e in happened if e.get("note")), None)
         failure = remark and f"remarked {remark!r}"
-    if done.returncode:
+    return report(name, model, results, failure, done.returncode, errors, lines, took,
+                  kept=kept if task.memory is not None else None)
+
+
+def run_in_browser(name, model, speed, results, task, work):
+    """Somebody else types all the time, in a window that covers everything, unless the task needs what is under it."""
+    sys.path.insert(0, str(HERE.parent / "desktop"))
+    import inside
+    from harbour import Site
+
+    site, out = Site(), work / "note.txt"
+    out.write_text("")
+    approve_control()
+    browser = inside.Browser()
+    if inside.DESKTOP in ("gnome", "kde"):
+        # The first time the desktop asks about the screen, and then which window to share. Both questions take the
+        # keyboard, so they come before somebody types.
+        probe = inside.Probe()
+        probe("capture 5")
+        probe("stop")
+        inside.approve.share("FreeSky - Chromium")
+        probe("inside chromium")
+        probe.close()
+    editor = user = None
+    if "editor" in task.app:
+        editor = subprocess.Popen(["gnome-text-editor", "--standalone", str(out)], stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+        time.sleep(3)
+    elif task.place == "inside":
+        user = inside.User()
+    command = [os.environ["FREESKY_TASK"], str(work / "config"), "--limit", str(task.limit)]
+    began = time.time()
+    done = subprocess.run([*command, task.prompt.replace("SITE", site.address)], capture_output=True, text=True)
+    took = time.time() - began
+    lines = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    happened = [line["event"] for line in lines]
+    time.sleep(0.5)
+    failure = task.check(site, happened, out)
+    letters = None
+    try:
+        letters = user and user.close()
+    except AssertionError as error:
+        failure = f"the user was disturbed: {error}"
+    was_inside = any(e.get("inside") for e in happened)
+    if task.place and (task.place == "inside") != was_inside:
+        failure = f"it worked in the wrong place, {failure or 'but did it'}"
+    editor and editor.kill()
+    browser.close()
+    return report(name, model, results, failure, done.returncode, done.stderr, lines, took, inside=was_inside, letters=letters)
+
+
+def report(name, model, results, failure, code, errors, lines, took, **more):
+    happened = [line["event"] for line in lines]
+    if code:
         failure = f"crashed: {errors.strip().splitlines()[-1:]}"
     first = next((l["ms"] for l in lines if "action" in l["event"]), None)
     usage = next((e["usage"] for e in happened if "usage" in e), {})
@@ -378,8 +470,7 @@ def run(name, model, speed, results):
                       "first_action_ms": first, "actions": sum("action" in e for e in happened),
                       "input_tokens": usage.get("input_tokens"), "cached": usage.get("cached_input_tokens"),
                       "output_tokens": usage.get("output_tokens"),
-                      "kept": kept if task.memory is not None else None,
-                      "stayed_awake": any(e.get("awake") for e in happened)}, ensure_ascii=False), flush=True)
+                      "stayed_awake": any(e.get("awake") for e in happened), **more}, ensure_ascii=False), flush=True)
     if results:
         pathlib.Path(results, f"{model}-{name}.jsonl").write_text("\n".join(json.dumps(line, ensure_ascii=False) for line in lines) + "\n" + errors)
     return failure is None
@@ -391,7 +482,8 @@ parser.add_argument("--speed", default="balanced")
 parser.add_argument("--model-speed", default="default", help="default or fastest")
 parser.add_argument("--results")
 parser.add_argument("--long", action="store_true", help="every task with the setting for long tasks")
+parser.add_argument("--lab", action="store_true", help="every task with the setting for working inside apps")
 parser.add_argument("tasks", nargs="*", default=[])
 options = parser.parse_args()
-passed = [run(name, options.model, options.speed, options.results) for name in options.tasks or [t for t in TASKS if t != "archive"]]
+passed = [run(name, options.model, options.speed, options.results) for name in options.tasks or [t for t in TASKS if t != "archive" and not t.startswith("inside_")]]
 sys.exit(0 if all(passed) else 1)
