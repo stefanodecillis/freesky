@@ -410,6 +410,7 @@ final class ScreenshotRenderTests: XCTestCase {
             control: Control(actionSpeed: .balanced, modelSpeed: .default, keepFocus: false, resumeAfterSecs: 3, maxTurns: 100),
             voice: Voice(listenOnOpen: false, repliesAloud: false, voice: "alloy"),
             privacy: Privacy(),
+            memory: Memory(enabled: true),
             safety: Safety(),
             agent: ModelRef(provider: "my-server", model: "claude-sonnet-5-6"),
             live: ModelRef(provider: "my-server", model: "gpt-realtime-2.1"),
@@ -427,6 +428,11 @@ final class ScreenshotRenderTests: XCTestCase {
         vm.apply(.models(provider: "chatgpt", models: [DemoCore.models[1]], error: nil))
         vm.apply(.models(provider: "ollama", models: [], error: "Ollama is not running on this computer."))
         vm.apply(.providerTested(provider: "my-server", model: "claude-sonnet-5-6", error: nil, latencyMs: 1420))
+        vm.apply(.memory(entries: [
+            MemoryEntry(id: 1, text: "Uses the Helium profile Work for everything about clients", learned: true),
+            MemoryEntry(id: 2, text: "Name for forms: Ada Lovelace, 12 St James's Square, London SW1Y 4JH, United Kingdom. Company: Analytical Engines"),
+            MemoryEntry(id: 3, text: "Wants dates written as 28/12/2026", learned: true),
+        ]))
         vm.apply(.permission(permission: .microphone, status: .granted))
         vm.apply(.permission(permission: .screenCapture, status: .granted))
         vm.apply(.permission(permission: .accessibility, status: .denied))

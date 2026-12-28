@@ -16,6 +16,10 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
     private var screenCapturing = false
     private var nextId: UInt64 = 1
     private var activeOverlays: [OverlayItem] = []
+    private var memory = [
+        MemoryEntry(id: 1, text: "Uses the browser profile Work for everything about clients", learned: true),
+        MemoryEntry(id: 2, text: "Name for forms: Ada Lovelace"),
+    ]
     private var pendingConfirmation: (id: UInt64, instruction: String)?
     private var ownWindows: [Rect] = []
     private var runningTask: Task<Void, Never>?
@@ -61,6 +65,7 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
     private func emitInitialSnapshot() {
         emit(.capabilities(capabilities: .currentMacOS()))
         emit(.configChanged(config: config))
+        emit(.memory(entries: memory))
         for permission in Permission.allCases {
             emit(.permission(permission: permission, status: permissions[permission] ?? .notDetermined))
         }
@@ -69,6 +74,14 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         }
         emit(.state(state: .idle))
         emit(.capturing(screen: false, microphone: false))
+    }
+
+    private func changeMemory(_ change: (inout [MemoryEntry]) -> Void) {
+        let now = lock.withLock {
+            change(&memory)
+            return memory
+        }
+        emit(.memory(entries: now))
     }
 
     private func emit(_ event: Event) {
@@ -142,8 +155,18 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         case .requestPermission(let permission):
             lock.withLock { permissions[permission] = .granted }
             emit(.permission(permission: permission, status: .granted))
+        case .saveMemory(let id, let text):
+            changeMemory { entries in
+                if let place = entries.firstIndex(where: { $0.id == id }) {
+                    entries[place] = MemoryEntry(id: entries[place].id, text: text)
+                } else {
+                    entries.append(MemoryEntry(id: (entries.map(\.id).max() ?? 0) + 1, text: text))
+                }
+            }
+        case .removeMemory(let id):
+            changeMemory { $0.removeAll { $0.id == id } }
         case .resetMemory:
-            emit(.memoryCleared)
+            changeMemory { $0 = [] }
         }
         return true
     }

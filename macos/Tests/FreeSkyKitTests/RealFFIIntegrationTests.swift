@@ -152,14 +152,15 @@ final class RealFFIIntegrationTests: XCTestCase {
         }
         XCTAssertTrue(host.lock.withLock { host.stoppedCapture })
 
-        // Verify the real Rust core handles reset_memory and emits memory_cleared.
-        XCTAssertTrue(core.send(.resetMemory))
+        // The real core keeps an entry and tells what it has kept.
+        let kept = Event.memory(entries: [MemoryEntry(id: 1, text: "Uses Helium")])
+        XCTAssertTrue(core.send(.saveMemory(id: nil, text: " Uses  Helium ")))
         let memDeadline = Date().addingTimeInterval(3.0)
         while Date() < memDeadline {
-            if bucket.contains({ $0 == .memoryCleared }) { break }
+            if bucket.contains({ $0 == kept }) { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(bucket.contains { $0 == .memoryCleared })
+        XCTAssertTrue(bucket.contains { $0 == kept })
 
         core.shutdown()
         await reader.value

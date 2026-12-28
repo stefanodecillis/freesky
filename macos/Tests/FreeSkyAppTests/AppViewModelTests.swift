@@ -682,29 +682,38 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(withBlankLines.details, ["Detail line"])
     }
 
-    func testMemoryClearedNoticeOnlyShownOnMemoryClearedEvent() {
+    func testMemoryShowsWhatTheCoreKeeps() {
         let core = RecordingCore()
         let vm = AppViewModel(core: core)
+        let learned = MemoryEntry(id: 1, text: "Uses Helium", learned: true)
+        vm.apply(.memory(entries: [learned]))
 
-        XCTAssertFalse(vm.memoryResetNoticeVisible)
-
-        // Requesting reset sends reset_memory without prematurely claiming success.
+        vm.saveMemory(id: nil, text: "  Name:\n Ada ")
+        vm.saveMemory(id: nil, text: " \n")
+        vm.saveMemory(id: 1, text: "Uses Firefox")
+        vm.removeMemory(id: 1)
         vm.resetMemory()
-        XCTAssertEqual(core.commands, [.resetMemory])
-        XCTAssertFalse(vm.memoryResetNoticeVisible)
+        XCTAssertEqual(core.commands, [
+            .saveMemory(id: nil, text: "Name: Ada"), .saveMemory(id: 1, text: "Uses Firefox"), .removeMemory(id: 1), .resetMemory,
+        ])
+        XCTAssertEqual(vm.memory, [learned], "nothing has changed before the core says so")
 
-        // A failure arrives as a problem; "Memory has been cleared." must stay hidden.
-        vm.apply(.problem(message: "The memory could not be deleted: permission denied.", hint: nil))
-        XCTAssertFalse(vm.memoryResetNoticeVisible)
-        XCTAssertNotNil(vm.problem)
+        // A refused change brings the same once more, and the rows have to take back what was written there.
+        let before = vm.memoryRevision
+        vm.apply(.memory(entries: [learned], refused: "The memory is full."))
+        XCTAssertNotEqual(vm.memoryRevision, before)
+        XCTAssertEqual(vm.memoryRefusal, "The memory is full.")
+        vm.apply(.memory(entries: []))
+        XCTAssertTrue(vm.memory.isEmpty)
+        XCTAssertNil(vm.memoryRefusal)
+    }
 
-        // Only the memory_cleared event shows the cleared notice.
-        vm.apply(.memoryCleared)
-        XCTAssertTrue(vm.memoryResetNoticeVisible)
-
-        // Starting another reset hides the old notice until confirmed again.
-        vm.resetMemory()
-        XCTAssertFalse(vm.memoryResetNoticeVisible)
+    func testAnEntryIsCutWhereTheCoreWouldRefuseIt() {
+        // Two scalars each, as macOS writes accents in file names.
+        let long = String(repeating: "e\u{301}", count: 200)
+        XCTAssertEqual(MemoryEntry.shortened(long).unicodeScalars.count, MemoryEntry.longest)
+        XCTAssertEqual(MemoryEntry.shortened("è"), "è")
+        XCTAssertEqual(MemoryEntry.trimmed(" Name:\n  Ada "), "Name: Ada")
     }
 
     func testDesktopTextGoesWithThePanelAndWithTheNextRequest() {
