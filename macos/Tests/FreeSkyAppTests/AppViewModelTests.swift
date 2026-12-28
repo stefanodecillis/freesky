@@ -892,6 +892,14 @@ final class AppViewModelTests: XCTestCase {
         }
     }
 
+    /// Half of the room would not be enough for the second column, but the first one needs much less.
+    func testALongColumnGetsTheRoomThatAShortOneLeaves() {
+        let table = DesktopText("| Plan | Projects |\n|---|---|\n| Free | Three projects a month |")
+        let (writing, size) = DesktopTextController.fitted(table, in: NSSize(width: 1440, height: 800))
+        XCTAssertEqual(writing.size, DesktopWriting.sizes[2])
+        XCTAssertLessThan(size.height - 2 * DesktopWriting.reach, 3 * writing.size, "Two rows of one line")
+    }
+
     func testAClickBesideAnAnswerIsForTheAnswer() {
         _ = NSApplication.shared
         var (closed, beside) = (0, 0)

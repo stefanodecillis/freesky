@@ -150,13 +150,11 @@ struct DesktopWriting: View {
         case .aside(let text):
             words(text, size: size * 0.62, weight: .regular).opacity(0.82)
         case .table(let rows):
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: size * 1.2, verticalSpacing: size * 0.4) {
+            TableLayout(columns: rows.first?.count ?? 0, columnSpacing: size * 1.2, rowSpacing: size * 0.4) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { number, row in
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            words(cell, size: size, weight: number == 0 ? .bold : .regular)
-                                .foregroundStyle(number == 0 ? BarStyle.lightViolet : Color.white)
-                        }
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                        words(cell, size: size, weight: number == 0 ? .bold : .regular)
+                            .foregroundStyle(number == 0 ? BarStyle.lightViolet : Color.white)
                     }
                 }
             }
@@ -181,6 +179,68 @@ struct DesktopWriting: View {
     static func styled(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+/// Short columns take what they need, and leave the rest to the long ones. `Grid` offers all of them the
+/// same, and breaks the lines of a long one beside empty room.
+private struct TableLayout: Layout {
+    let columns: Int
+    let columnSpacing: CGFloat
+    let rowSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let widths = widths(in: proposal.width, subviews)
+        let rows = rows(widths, subviews)
+        return CGSize(
+            width: widths.reduce(0, +) + columnSpacing * CGFloat(max(0, columns - 1)),
+            height: rows.map { $0.above + $0.below }.reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1))
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = widths(in: bounds.width, subviews)
+        var y = bounds.minY
+        for (number, row) in rows(widths, subviews).enumerated() {
+            var x = bounds.minX
+            for (column, width) in widths.enumerated() {
+                let (cell, room) = (subviews[number * columns + column], ProposedViewSize(width: width, height: nil))
+                let line = cell.dimensions(in: room)[VerticalAlignment.firstTextBaseline]
+                cell.place(at: CGPoint(x: x, y: y + row.above - line), anchor: .topLeading, proposal: room)
+                x += width + columnSpacing
+            }
+            y += row.above + row.below + rowSpacing
+        }
+    }
+
+    private func widths(in whole: CGFloat?, _ cells: Subviews) -> [CGFloat] {
+        guard columns > 0 else { return [] }
+        let wanted = (0..<columns).map { column in
+            stride(from: column, to: cells.count, by: columns).map { ceil(cells[$0].sizeThatFits(.unspecified).width) }.max() ?? 0
+        }
+        guard let whole else { return wanted }
+        var rest = max(0, whole - columnSpacing * CGFloat(columns - 1))
+        var widths = wanted
+        // The shortest first: what it does not need is for those after it.
+        for (done, column) in wanted.indices.sorted(by: { wanted[$0] < wanted[$1] }).enumerated() {
+            widths[column] = min(wanted[column], rest / CGFloat(columns - done))
+            rest -= widths[column]
+        }
+        return widths
+    }
+
+    /// How far each row reaches above and below the line on which its first words stand.
+    private func rows(_ widths: [CGFloat], _ cells: Subviews) -> [(above: CGFloat, below: CGFloat)] {
+        guard columns > 0 else { return [] }
+        return stride(from: 0, to: cells.count, by: columns).map { first in
+            let sizes = widths.enumerated().map { column, width in
+                cells[first + column].dimensions(in: ProposedViewSize(width: width, height: nil))
+            }
+            return (
+                sizes.map { $0[VerticalAlignment.firstTextBaseline] }.max() ?? 0,
+                sizes.map { $0.height - $0[VerticalAlignment.firstTextBaseline] }.max() ?? 0
+            )
+        }
     }
 }
 
