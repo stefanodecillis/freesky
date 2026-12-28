@@ -353,7 +353,7 @@ final class ScreenshotRenderTests: XCTestCase {
         if let sidebar {
             let list = try bitmap(sidebar.bounds.size)
             sidebar.cacheDisplay(in: sidebar.bounds, to: list)
-            if scheme == .dark { lightenText(of: list) }
+            if scheme == .dark { lightenText(of: list, except: sidebar.rect(ofRow: sidebar.selectedRow)) }
             list.draw(in: sidebar.convert(sidebar.bounds, to: view))
         }
         appearance.performAsCurrentDrawingAppearance {
@@ -377,10 +377,12 @@ final class ScreenshotRenderTests: XCTestCase {
         return picture
     }
 
-    /// Text on dark glass is drawn in black, and the window server makes it light.
-    private func lightenText(of picture: NSBitmapImageRep) {
+    /// Text on dark glass is drawn in black, and the window server makes it light. The chosen row is not of
+    /// glass, and black there is meant to be black.
+    private func lightenText(of picture: NSBitmapImageRep, except chosen: NSRect) {
         guard let data = picture.bitmapData else { return }
-        for y in 0..<picture.pixelsHigh {
+        let rows = Int(chosen.minY * 2)..<Int(chosen.maxY * 2)
+        for y in 0..<picture.pixelsHigh where !rows.contains(y) {
             for x in 0..<picture.pixelsWide {
                 let pixel = data + y * picture.bytesPerRow + x * 4
                 if pixel[3] > 0, pixel[0] == 0, pixel[1] == 0, pixel[2] == 0 {
