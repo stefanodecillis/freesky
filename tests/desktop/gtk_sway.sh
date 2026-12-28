@@ -357,6 +357,10 @@ capture_theme() {
   sleep 0.5
   grim "$SHOTS/sway_${mode}_privacy.png"
   python3 /src/tests/desktop/wl_click.py 112 437
+  $ATSPI wait-text --window "FreeSky Settings" --text "Where the time goes" --timeout 5
+  sleep 0.5
+  grim "$SHOTS/sway_${mode}_diagnostics.png"
+  python3 /src/tests/desktop/wl_click.py 112 475
   $ATSPI wait-text --window "FreeSky Settings" --text "Work inside apps" --timeout 5
   sleep 0.5
   grim "$SHOTS/sway_${mode}_lab.png"

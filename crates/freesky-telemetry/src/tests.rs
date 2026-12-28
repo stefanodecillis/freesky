@@ -379,3 +379,16 @@ async fn whoever_looks_sees_something_although_nothing_is_kept() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(bench.report().await.processes[0].now, Some(0.25));
 }
+
+#[tokio::test(start_paused = true)]
+async fn to_draw_the_page_is_no_reason_for_an_alarm() {
+    let bench = Bench::new(None, Environment::default(), config(UsageLevel::Off, true));
+    bench.load.set(0.1, 0.1);
+    for _ in 0..300 {
+        bench.report().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    assert_eq!(bench.report().await.incidents, []);
+    bench.pass(4).await;
+    assert_eq!(bench.report().await.incidents.len(), 1, "Without the page it is");
+}

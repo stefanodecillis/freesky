@@ -231,8 +231,11 @@ impl Worker {
 
     /// Whether anybody wants to know what FreeSky costs the computer.
     fn watches(&self) -> bool {
-        let is_looking = self.looked_at.is_some_and(|at| at.elapsed() < LOOKING);
-        self.exports || self.level == UsageLevel::Full || is_looking
+        self.exports || self.level == UsageLevel::Full || self.is_looked_at()
+    }
+
+    fn is_looked_at(&self) -> bool {
+        self.looked_at.is_some_and(|at| at.elapsed() < LOOKING)
     }
 
     async fn configure(&mut self, config: Box<Config>) {
@@ -396,7 +399,9 @@ impl Worker {
     }
 
     async fn judge(&mut self) {
-        if self.monitor.phase() != Phase::Idle {
+        // To draw the page with all this is something to do, too.
+        if self.monitor.phase() != Phase::Idle || self.is_looked_at() {
+            self.idle_before = self.monitor.spent().get(&Phase::Idle).cloned().unwrap_or_default();
             return;
         }
         let held = timeout(HELD_LIMIT, self.options.platform.held()).await.unwrap_or_default();

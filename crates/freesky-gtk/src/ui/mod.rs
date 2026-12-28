@@ -4,6 +4,7 @@ pub mod ai;
 pub mod canvas;
 pub mod confirmation;
 mod connect;
+pub mod diagnostics;
 pub mod indicator;
 mod keyboard;
 mod mark;

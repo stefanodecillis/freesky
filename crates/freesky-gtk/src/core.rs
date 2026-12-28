@@ -83,6 +83,10 @@ impl Backend for CoreBackend {
         if let (Some(runtime), Some(computer)) = (&self.runtime, self.shared.computer.get()) {
             let _ = runtime.block_on(async { timeout(CLOSING, computer.leave_app()).await });
         }
+        let core = if let Link::Ready(core) = &*self.shared.link() { Some(core.clone()) } else { None };
+        if let (Some(runtime), Some(core)) = (&self.runtime, core) {
+            runtime.block_on(core.close_telemetry());
+        }
     }
 
     fn send(&self, command: Command) {

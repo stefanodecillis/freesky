@@ -204,11 +204,11 @@ It is numbers and words from fixed lists, linked by a random number that Off del
 nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
 names every single field.
 
-The same kind of numbers is there for you, in more detail: in a file on your computer, and through OpenTelemetry at a
-receiver of your own, such as Grafana. They say where the time goes, and what FreeSky and the parts of the system that work
-for it cost in which state.
+The same kind of numbers is there for you, in more detail: Settings, Diagnostics shows where the time goes, what went
+wrong, and what FreeSky and the parts of the system that work for it cost your computer. They are also in a file, and go
+through OpenTelemetry to receivers of your own, such as Grafana, if you name them.
 
-![Usage data and your own measurements, in the settings](docs/screenshots/sway_light_privacy.png)
+![What FreeSky costs, and where its time goes](docs/screenshots/sway_light_diagnostics.png)
 
 ## What it cannot protect you from
 

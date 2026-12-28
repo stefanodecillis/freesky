@@ -6,9 +6,9 @@ while it was idle. There are two ways out, and they do not know each other:
 | | For whom | At first | Where |
 |---|---|---|---|
 | [Usage data](#usage-data) | FreeSky's makers | Minimal | PostHog, in the EU |
-| [Your own measurements](#your-own-measurements) | you | a file on this computer | that file, and your own OpenTelemetry receiver if you name one |
+| [Your own measurements](#your-own-measurements) | you | a file on this computer | that file, and your own OpenTelemetry receivers if you name them |
 
-Both are in the settings, under Privacy.
+The first is in the settings under Privacy, the second under Diagnostics.
 
 Neither contains what you say or type, answers, pictures, the names of apps, windows, files or people, your memory,
 your instructions, keys, addresses of servers, or error messages. This is not a filter that could miss something. The
@@ -23,8 +23,10 @@ the word in everything that leaves. It also fails if something is sent that this
 - **Minimal** says that FreeSky is used, and how tasks end.
 - **Full** adds how fast it is, what it costs the computer, and what goes wrong.
 
-Nothing is sent before you have finished the first setup, which shows the choice. A lower level also counts for what
-was measured before and has not been sent. If the settings are damaged, FreeSky treats your choice as Off.
+Nothing is sent before you have finished the first setup, which shows the choice. (Whoever had set FreeSky up before
+there was this choice begins with Minimal after the update.) You can choose less at any time, also while a task runs, and
+it also counts for what was measured before and has not been sent. If the settings are damaged, FreeSky treats your choice
+as Off.
 
 ### With every event
 
@@ -67,6 +69,15 @@ waits for your yes), so a name is for example `idle_cpu_percent`.
 
 ## Your own measurements
 
+### The page
+
+![Diagnostics, in the settings](screenshots/sway_light_diagnostics.png)
+
+Settings, Diagnostics shows what FreeSky and [the parts of the system that work for it](#processes-that-work-for-freesky) use
+now and used in the last hour, how long things take, and what went wrong since FreeSky was started. It asks every two
+seconds, and only while you look. In 100 % of a processor there is all of one, so more is possible. For the time before you
+opened the page there are numbers only if FreeSky keeps them in the file or sends them to a receiver.
+
 ### The file
 
 `measurements.jsonl` lies beside the settings (`~/.config/freesky` on Linux, `~/Library/Application Support/FreeSky` on
@@ -74,15 +85,17 @@ macOS). When something went wrong an hour ago, it is already written down. The f
 before is kept as `measurements.old.jsonl`. Each line is one request in the JSON of OpenTelemetry. *Keep on this
 computer* switches it off, and deletes both.
 
-### Your receiver
+### Your receivers
 
-Enter the address of anything that takes OpenTelemetry over HTTP with JSON, and press *Test*. To try it out on your own
-computer:
+Traces, metrics and logs each have an address, because not every receiver takes all three. Enter that of anything that
+takes OpenTelemetry over HTTP with JSON, and press *Test*, which sends an empty list. A change applies at once. To try it
+out on your own computer:
 
     docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm
 
-The address is then `http://localhost:4318`, and Grafana is at `http://localhost:3000`. FreeSky adds `/v1/traces`,
-`/v1/metrics` and `/v1/logs` itself.
+The addresses are then `http://localhost:4318/v1/traces`, `…/v1/metrics` and `…/v1/logs`, or for each only
+`http://localhost:4318`, to which FreeSky adds the rest. Grafana is at `http://localhost:3000`. If a receiver does not
+answer, FreeSky tries again after a minute, and the other two do not wait for it.
 
 - **Traces**: each task, with a span for every step (`look`, `model`) and every `action`.
 - **Metrics**, every minute. What counts up does so from the start of FreeSky.
@@ -122,7 +135,8 @@ While FreeSky is idle, it looks once a minute whether something is wrong, and sa
 - `held_while_idle`: the screen, the microphone or voice processing (which makes other apps quiet on macOS) is still on.
 
 An alarm says what FreeSky last did on the desktop and how long ago, because that is the first clue. You are not
-disturbed with it: it is in the file, at your receiver and, at Full, in the usage data.
+disturbed with it: it is on the page, in the file, at your receiver and, at Full, in the usage data. While you look at the
+page there is none, because to draw that costs something as well.
 
 ## Environment variables
 
@@ -133,7 +147,9 @@ They count more than the settings, which then show them and cannot be changed.
 | `DO_NOT_TRACK=1` | usage data is Off |
 | `FREESKY_TELEMETRY=off`, `minimal` or `full` | the level of usage data; anything else is Off |
 | `CI` | usage data is Off, unless the line above says otherwise |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | the address of your receiver |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `…_METRICS_ENDPOINT`, `…_LOGS_ENDPOINT` | where each signal goes |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | where those go for which the line above says nothing. `/v1/traces` and so on are added |
+| `OTEL_TRACES_EXPORTER=none`, `OTEL_METRICS_EXPORTER=none`, `OTEL_LOGS_EXPORTER=none` | this signal goes nowhere |
 | `OTEL_EXPORTER_OTLP_HEADERS` | for a receiver that wants to know who sends, such as `Authorization=Basic%20…`. The settings have no field for this, because they are not a safe place for a password |
 | `OTEL_RESOURCE_ATTRIBUTES` | goes only to your receiver and your file, to tell your computers apart |
 | `OTEL_SDK_DISABLED=true` | nothing goes to a receiver |
@@ -141,8 +157,8 @@ They count more than the settings, which then show them and cannot be changed.
 
 An app that is opened from the Finder or a menu does not see what you have set in a shell.
 
-Builds that are not meant for use send no usage data at all: debug builds on Linux, the tests, and the tools in this
-repository.
+Builds that are not meant for use send no usage data: debug builds on Linux, the tests, and the tools in this
+repository. Only `FREESKY_TELEMETRY` makes them do it.
 
 ## Adding something
 

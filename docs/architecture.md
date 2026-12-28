@@ -326,7 +326,9 @@ mark waits for the next request or its time.
   other. The name of a model is reduced to its line and version (`Model::of`), a server of the user's own to "own_server".
 - **Two ways out that do not know each other.** `usage.rs` is for FreeSky's makers. Every property names the level it
   needs, and an event is cut to the level when it is recorded and again when it is sent. `export.rs` is the user's: the
-  JSON of OpenTelemetry, to a file and to a receiver.
+  JSON of OpenTelemetry, to a file and to receivers. Each signal has a lane of its own, so none waits for another.
+- **The page in the settings is told, not asked.** While it is open (`WatchDiagnostics`), the core asks for a report every
+  two seconds and passes it on (`Event::Diagnostics`). `diagnostics.rs` keeps the last hour for it, in memory only.
 - **Who sends is decided by the application**, not by the crate: only one that says which version it is
   (`Options::version`) sends usage data. The tests and the tools do not.
 - **Resources are read when the state changes, and once a minute.** What was used since belongs to the state that has

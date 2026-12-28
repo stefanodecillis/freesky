@@ -18,7 +18,13 @@ use crate::{
     shortcuts::{hyprland_snippet, sway_snippet},
     state::ViewState,
     strings,
-    ui::{ai::AiGroups, memory::MemoryPage, motion::Motion, telemetry::TelemetryGroups},
+    ui::{
+        ai::AiGroups,
+        diagnostics::DiagnosticsPage,
+        memory::MemoryPage,
+        motion::Motion,
+        telemetry::{Change, UsageGroup},
+    },
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -64,7 +70,8 @@ pub struct SettingsWindow {
     // Privacy page
     excluded_group: libadwaita::PreferencesGroup,
     excluded_rows: RefCell<Vec<gtk4::Widget>>,
-    telemetry: Rc<TelemetryGroups>,
+    usage: UsageGroup,
+    diagnostics: Rc<DiagnosticsPage>,
 
     // Safety page
     safety_communicate: libadwaita::ComboRow,
@@ -132,8 +139,10 @@ impl SettingsWindow {
                 (callbacks.on_config_changed)(next);
             }
         };
-        let telemetry = TelemetryGroups::new(Rc::new(change_telemetry), callbacks.on_command.clone());
-        let (privacy_page, excluded_group) = build_privacy_page(&config, &callbacks, &telemetry);
+        let change_telemetry: Rc<Change> = Rc::new(change_telemetry);
+        let usage = UsageGroup::new(change_telemetry.clone());
+        let (privacy_page, excluded_group) = build_privacy_page(&config, &callbacks, &usage);
+        let diagnostics = DiagnosticsPage::new(change_telemetry, callbacks.on_command.clone());
         let (
             safety_page,
             safety_communicate,
@@ -166,6 +175,7 @@ impl SettingsWindow {
         stack.add_named(&safety_page, Some("safety"));
         stack.add_named(&shortcuts_page, Some("shortcuts"));
         stack.add_named(&instructions_page, Some("instructions"));
+        stack.add_named(diagnostics.widget(), Some("diagnostics"));
         stack.add_named(&lab_page, Some("lab"));
 
         // Left navigation sidebar
@@ -179,6 +189,7 @@ impl SettingsWindow {
             ("safety", strings::NAV_SAFETY, "security-high-symbolic"),
             ("shortcuts", strings::NAV_SHORTCUTS, "input-keyboard-symbolic"),
             ("instructions", strings::NAV_INSTRUCTIONS, "document-edit-symbolic"),
+            ("diagnostics", strings::NAV_DIAGNOSTICS, "power-profile-performance-symbolic"),
             ("lab", strings::NAV_LAB, "applications-science-symbolic"),
         ];
 
@@ -287,7 +298,8 @@ impl SettingsWindow {
             voice_name_row,
             excluded_group,
             excluded_rows: RefCell::new(Vec::new()),
-            telemetry,
+            usage,
+            diagnostics,
             safety_communicate,
             safety_agree,
             safety_delete,
@@ -320,7 +332,8 @@ impl SettingsWindow {
     pub fn render(&self, state: &ViewState) {
         self.ai.render(state);
         self.memory.render(state);
-        self.telemetry.render(state);
+        self.usage.render(state);
+        self.diagnostics.render(state);
 
         // Settings that come back unchanged mean that a change was refused, and the switch shows it still.
         let same = self.times_configured.replace(state.times_configured) == state.times_configured;
@@ -731,11 +744,11 @@ fn build_voice_page(
 fn build_privacy_page(
     config: &Rc<RefCell<Config>>,
     callbacks: &Rc<SettingsCallbacks>,
-    telemetry: &TelemetryGroups,
+    usage: &UsageGroup,
 ) -> (libadwaita::PreferencesPage, libadwaita::PreferencesGroup) {
     let page = libadwaita::PreferencesPage::new();
     // Above the applications, which are many: whoever looks for this should not have to search.
-    telemetry.groups().into_iter().for_each(|group| page.add(group));
+    page.add(&usage.group);
 
     let excluded_group = libadwaita::PreferencesGroup::builder()
         .title(strings::PRIVACY_EXCLUDED_GROUP)
