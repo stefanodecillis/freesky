@@ -164,7 +164,7 @@ impl Task {
             // The credential store may have asked the user, who said no or was not there.
             (Err((message, hint)), Some(stand_in)) => {
                 let until = format!("{} Until then,", hint.unwrap_or_default());
-                self.shared.events.problem((message, Some(stands_in(&until, stand_in))));
+                self.shared.events.problem((message, Some(self.stands_in(&until, stand_in))));
                 return self.transcribe(notes, None).await;
             }
             (Err(trouble), None) => return Err(trouble),
@@ -185,8 +185,13 @@ impl Task {
             Some(wait) => format!("It can be used again in {}. Until then,", in_words(wait)),
             None => format!("{} Until then,", hint.unwrap_or_default()),
         };
-        self.shared.events.problem((message, Some(stands_in(&until, stand_in))));
+        self.shared.events.problem((message, Some(self.stands_in(&until, stand_in))));
         self.transcribe(notes, Some(sounds)).await
+    }
+
+    fn stands_in(&self, until: &str, transcriber: &ModelRef) -> String {
+        let who = self.shared.called(&transcriber.provider);
+        format!("{until} {who} writes down what you say, and the answers appear on the screen.").trim_start().into()
     }
 
     fn hear(&self, heard: Heard) {
@@ -476,11 +481,6 @@ impl Task {
             () = understand => Ok(()),
         }
     }
-}
-
-fn stands_in(until: &str, transcriber: &ModelRef) -> String {
-    let who = &transcriber.provider;
-    format!("{until} {who} writes down what you say, and the answers appear on the screen.").trim_start().into()
 }
 
 /// Why a voice model no longer listens.

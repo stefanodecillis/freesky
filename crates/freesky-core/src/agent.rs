@@ -1329,7 +1329,14 @@ fn easy_to_read(answer: &str) -> String {
         |line: &str| ["- ", "* ", "• "].iter().find_map(|sign| line.trim_start().strip_prefix(sign)).map(String::from);
     let roomy = answer.lines().filter_map(item).any(|text| text.chars().count() > 60);
     let mut lines: Vec<String> = Vec::new();
+    let mut as_it_is = false;
     for line in answer.trim().lines() {
+        let fence = line.trim_start().starts_with("```");
+        as_it_is ^= fence;
+        if as_it_is || fence {
+            lines.push(line.trim_end().into());
+            continue;
+        }
         let text = item(line);
         if text.is_some() && roomy && lines.last().is_some_and(|last| !last.is_empty()) {
             lines.push(String::new());
@@ -1510,5 +1517,7 @@ mod tests {
         let long = "x".repeat(70);
         assert_eq!(easy_to_read(&format!("News:\n- {long}\n- Two")), format!("News:\n\n• {long}\n\n• Two"));
         assert_eq!(easy_to_read("It is 5 - 3 = 2"), "It is 5 - 3 = 2");
+        let code = "Run:\n```\n- a: 1\n  - b\n```";
+        assert_eq!(easy_to_read(&format!("{code}\n- One")), format!("{code}\n• One"), "Code stays as it is");
     }
 }
