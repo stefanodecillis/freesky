@@ -324,6 +324,20 @@ async fn an_excluded_application_stays_closed_to_it() {
     assert!(!rig.seen.iter().any(|e| matches!(e, Event::InsidePicture { .. })));
 }
 
+/// Not even asked for, where the name alone says it.
+#[tokio::test(start_paused = true)]
+async fn it_never_goes_inside_freesky_or_what_is_excluded_by_name() {
+    let mut config = lab();
+    config.privacy.excluded_apps = vec!["org.keepassxc.KeePassXC".into()];
+    for name in ["FreeSky", "KeePassXC"] {
+        let mut rig = Rig::with(config.clone(), [vec![inside(name)], vec![finish()]]);
+        rig.desktop.capabilities.lock().unwrap().inside_apps = true;
+        rig.begin("go");
+        rig.finished().await;
+        assert!(rig.told().contains("Refused") && ways(&rig).is_empty(), "{}", rig.told());
+    }
+}
+
 /// The question says that it is about something the user may not see.
 #[tokio::test(start_paused = true)]
 async fn sensitive_steps_are_asked_about_there_too() {

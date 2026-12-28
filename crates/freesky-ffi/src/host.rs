@@ -275,6 +275,10 @@ impl Platform for HostPlatform {
                 "nothing was done: the user is using this application themselves now, or its window is gone. Wait a \
                  moment and look again, or call whole_screen",
             )),
+            4 => Err(failed(
+                "that cannot be done from inside: menus and right clicks would take the user's keyboard. Use a shortcut or \
+                 another control for it, or call whole_screen",
+            )),
             _ => Err(failed("macOS did not accept the input")),
         }
     }

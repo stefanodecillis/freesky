@@ -319,20 +319,20 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
 
 /// What is still being tried out. Everything in here is off until the user switches it on.
 public struct Lab: Codable, Equatable, Hashable, Sendable {
-    /// The agent may do a task on a desktop of its own, beside the user.
-    public var ownDesktop: Bool
+    /// The agent may work inside one application, behind what the user does.
+    public var insideApps: Bool
 
-    public init(ownDesktop: Bool = false) {
-        self.ownDesktop = ownDesktop
+    public init(insideApps: Bool = false) {
+        self.insideApps = insideApps
     }
 
     private enum CodingKeys: String, CodingKey {
-        case ownDesktop = "own_desktop"
+        case insideApps = "inside_apps"
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        ownDesktop = try container.decodeIfPresent(Bool.self, forKey: .ownDesktop) ?? false
+        insideApps = try container.decodeIfPresent(Bool.self, forKey: .insideApps) ?? false
     }
 }
 

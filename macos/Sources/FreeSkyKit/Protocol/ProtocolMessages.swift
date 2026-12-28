@@ -164,8 +164,6 @@ public enum Command: Equatable, Hashable, Sendable {
     case touched(at: Point, scrolled: Bool)
     case requestPermission(permission: Permission)
     case resetMemory
-    /// Ends the agent's own desktop with everything that is open there.
-    case closeOwnDesktop
 }
 
 extension Command: Codable {
@@ -242,8 +240,6 @@ extension Command: Codable {
             self = .requestPermission(permission: try container.decode(Permission.self, forKey: .permission))
         case "reset_memory":
             self = .resetMemory
-        case "close_own_desktop":
-            self = .closeOwnDesktop
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -313,8 +309,6 @@ extension Command: Codable {
             try container.encode(permission, forKey: .permission)
         case .resetMemory:
             try container.encode("reset_memory", forKey: .type)
-        case .closeOwnDesktop:
-            try container.encode("close_own_desktop", forKey: .type)
         }
     }
 }
@@ -395,10 +389,11 @@ public enum Event: Equatable, Hashable, Sendable {
     case sessionForgotten
     /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
     case stayAwake(on: Bool)
-    /// About the agent's own desktop: whether it is there, and whether the agent is on it.
-    case ownDesktop(open: Bool, current: Bool)
-    /// The last picture the agent has taken of its own desktop.
-    case ownDesktopPicture(picture: Picture)
+    /// The agent works inside this application, behind what the user does. `nil`: on the whole screen.
+    /// `waiting`: it is not there yet, somebody is being asked.
+    case inside(app: String?, waiting: Bool)
+    /// The last picture the agent has taken inside an application.
+    case insidePicture(picture: Picture)
     case memoryCleared
     case problem(message: String, hint: String?)
 }
@@ -441,8 +436,8 @@ extension Event: Codable {
         case hint
         case step
         case models
-        case open
-        case current
+        case app
+        case waiting
         case picture
     }
 
@@ -539,13 +534,13 @@ extension Event: Codable {
             self = .sessionForgotten
         case "stay_awake":
             self = .stayAwake(on: try container.decode(Bool.self, forKey: .on))
-        case "own_desktop":
-            self = .ownDesktop(
-                open: try container.decode(Bool.self, forKey: .open),
-                current: try container.decode(Bool.self, forKey: .current)
+        case "inside":
+            self = .inside(
+                app: try container.decodeIfPresent(String.self, forKey: .app),
+                waiting: try container.decodeIfPresent(Bool.self, forKey: .waiting) ?? false
             )
-        case "own_desktop_picture":
-            self = .ownDesktopPicture(picture: try container.decode(Picture.self, forKey: .picture))
+        case "inside_picture":
+            self = .insidePicture(picture: try container.decode(Picture.self, forKey: .picture))
         case "memory_cleared":
             self = .memoryCleared
         case "problem":
@@ -654,12 +649,12 @@ extension Event: Codable {
         case .stayAwake(let on):
             try container.encode("stay_awake", forKey: .type)
             try container.encode(on, forKey: .on)
-        case .ownDesktop(let open, let current):
-            try container.encode("own_desktop", forKey: .type)
-            try container.encode(open, forKey: .open)
-            try container.encode(current, forKey: .current)
-        case .ownDesktopPicture(let picture):
-            try container.encode("own_desktop_picture", forKey: .type)
+        case .inside(let app, let waiting):
+            try container.encode("inside", forKey: .type)
+            try container.encode(app, forKey: .app)
+            try container.encode(waiting, forKey: .waiting)
+        case .insidePicture(let picture):
+            try container.encode("inside_picture", forKey: .type)
             try container.encode(picture, forKey: .picture)
         case .memoryCleared:
             try container.encode("memory_cleared", forKey: .type)

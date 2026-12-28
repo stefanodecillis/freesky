@@ -261,16 +261,16 @@ public enum Strings {
 
     public enum Lab {
         public static let intro = "Things that are still being tried out. They may change or go away."
-        public static let ownDesktop = "A desktop of its own"
-        public static let ownDesktopDetail =
-            "FreeSky can do a task on a second desktop that you do not see, while you go on with your own work. "
-            + "It decides when that fits. Everything else stays as it is."
-        public static let ownDesktopUnavailable = "This version of macOS does not offer it."
+        public static let insideApps = "Work inside apps"
+        public static let insideAppsDetail =
+            "FreeSky can do a task inside one app, behind your windows, while you go on working. "
+            + "It decides when that fits and can always use the whole computer."
+        public static let insideAppsUnavailable = "This version of macOS does not offer it."
         /// On the bar while it works there. Short, because the bar is.
-        public static let working = "On its own desktop"
-        public static let show = "Show Its Desktop"
-        public static let close = "Close Its Desktop"
-        public static let windowTitle = "FreeSky's desktop"
+        public static func working(in app: String) -> String { "Working in \(app)" }
+        public static func waiting(for app: String) -> String { "Waiting for \(app)" }
+        /// For whoever cannot see the picture in the question.
+        public static let picture = "The window it works in"
     }
 
     public enum Tasks {

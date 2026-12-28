@@ -27,8 +27,8 @@ public struct ConfirmationCardView: View {
     let isInteractive: Bool
     /// It hears a yes or no as well.
     let isListening: Bool
-    /// The agent's own desktop as it last saw it, if the question is about a step there: the user
-    /// cannot see the place otherwise.
+    /// The window the agent works in as it last saw it, if the question is about a step inside an
+    /// application: something of the user's may lie over it.
     let place: NSImage?
     let onDontAllow: () -> Void
     let onAllowOnce: () -> Void
@@ -89,7 +89,7 @@ public struct ConfirmationCardView: View {
                     .clipShape(frame)
                     .overlay(frame.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
                     .padding(.top, 2)
-                    .accessibilityLabel(Strings.Lab.windowTitle)
+                    .accessibilityLabel(Strings.Lab.picture)
             }
             HStack(spacing: 8) {
                 Spacer()

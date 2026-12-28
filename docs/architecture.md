@@ -194,6 +194,49 @@ screen stays within reach at any time.
 
 How it is done on Linux is in [linux.md](linux.md#inside-one-application).
 
+On macOS the agent works inside one application, in a window of the user's own, behind whatever they have in
+front (`lab.inside_apps`, the requests `work_inside` and `leave_app`). `AgentPlace` says where the agent is, on
+the whole screen or in which window, and capture, input and Accessibility all ask it. On the whole screen every
+one of them is the code it was.
+
+- **Going inside changes nothing of the user's** (`InsideController`). The application is found as `open_app`
+  finds it. If it runs, its key window is taken; no window is closed, moved, resized or raised. If it has none
+  on this desktop, or only minimised ones, its Command+N menu item is pressed through Accessibility, and where
+  that opens nothing the model is told so and sent to the whole screen. If it does not run it is started in
+  the background, and the front place goes back to who had it in the moment macOS says that it has taken it.
+  FreeSky itself, the processes in which macOS asks for a password or a permission, and the applications the
+  user has excluded are refused before anything is started.
+- **The core gets one display, and it is that window** (`PlaceCaptureBackend`, `SystemWindowCapture`): a stream
+  of the windows of that application alone, cut to the window, with its sheets, whatever lies over it. A
+  covered Chrome goes on drawing while its window is in such a stream. If the agent's own step gives the
+  application another key window, picture and clicks follow there; a window the user chooses there is theirs.
+- **Points are counted from the window's corner** (`AgentPlace.pictured`), as the core was last told where it
+  is. A window that was moved since is hit in the same place, and a picture of another window says nothing
+  about this one. The controls the core is told of are moved back to where its picture has them.
+- **Clicks go to the window by its number, keys to the process** (`InsideInputBackend`, `SystemInside`). The
+  application is told that it is active with that window, without the two records that would make the window
+  key in the window server: those are what lifts a window over the user's. Then a move, a press and release
+  far outside every window, which wakes a browser's page, and the click. The user's pointer is not used and
+  nothing comes forward. Keys are sent only while the window the agent works in is the one that takes the
+  application's keys, and not at all if the application does not say which one does.
+- **No menu is ever opened there.** An open menu has the keyboard of the whole Mac. A pop-up list that is
+  clicked is given the keyboard instead, the letters typed next choose from it, and the Enter after them is
+  kept back. A right click, a menu button and the menu bar fail, and the model does that step on the whole
+  screen. Menu commands go as shortcuts.
+- **The user comes first in their own application.** If they have this very application in front and have
+  touched mouse or keyboard within two seconds, nothing is sent and the core is answered that it is not there
+  (`FREESKY_INPUT_NOT_THERE`), as when the window is gone. An application that comes forward by itself gives
+  the front place back; one that the user brings forward stays (`userHasJustChosen`: a mouse press, or
+  Command held).
+
+What it cannot do: a window on another desktop or a minimised one, drags of files, anything in a menu. The two
+window server functions for it are not documented, so they are looked up by name: where they are missing, the
+switch is disabled and FreeSky is what it was.
+
+The rules are tested with a stand-in for macOS (`InsideAppTests`), each broken on purpose once, and tried on a
+real Mac through `HostDispatcher` with `swift run FreeSkyDesktopProbe`, see
+[macos-live-test.md](macos-live-test.md#7-work-inside-apps).
+
 ## Safety is ours, not the model's
 
 A model reports how risky it thinks an action is. The core forms its own opinion

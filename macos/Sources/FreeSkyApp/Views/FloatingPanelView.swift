@@ -29,13 +29,16 @@ struct FloatingPanelView: View {
         /// With the meter in it.
         static let smallListening = Measures(width: 160, height: 30, button: 20)
 
-        /// The small bar is as wide as its one word needs. Elsewhere it says more than "Working".
+        /// The small bar is as wide as its one word needs. Inside an application it says more than
+        /// "Working", but never more than the open bar has room for.
         func with(sign: String) -> Measures {
             guard sign != Strings.Bar.working else { return self }
             let font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
             let longer = (sign as NSString).size(withAttributes: [.font: font]).width
                 - (Strings.Bar.working as NSString).size(withAttributes: [.font: font]).width
-            return Measures(width: width + max(0, longer.rounded(.up)), height: height, button: button)
+            return Measures(
+                width: min(FloatingPanelView.pillWidth, width + max(0, longer.rounded(.up))), height: height, button: button
+            )
         }
 
         /// The round button has the same centre as the end of the pill.
@@ -177,7 +180,9 @@ struct FloatingPanelView: View {
         Text(viewModel.workingSign)
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(Color.white)
-            .fixedSize()
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .fixedSize(horizontal: viewModel.insideApp == nil, vertical: true)
             .frame(height: height)
             .overlay(PassingShade())
             .frame(maxWidth: .infinity, alignment: .leading)

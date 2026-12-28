@@ -37,7 +37,7 @@ public enum InputDispatchStatus: Int32, Equatable, Sendable {
     case ok = 0
     case notPermitted = 1
     case failed = 2
-    /// Refused on the agent's own desktop: what it meant is not there for it (any more).
+    /// Refused inside an application: the user is using it themselves now, or its window is gone.
     case notThere = 3
 }
 

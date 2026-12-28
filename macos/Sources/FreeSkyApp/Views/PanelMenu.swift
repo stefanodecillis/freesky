@@ -49,11 +49,6 @@ enum PanelMenu {
         } else if viewModel.sessionState == .humanControl {
             add(Strings.Panel.resume) { viewModel.resumeTask() }
         }
-        // Only while it is there: nobody has to know of a desktop that the agent does not have.
-        if viewModel.ownDesktopIsOpen {
-            add(Strings.Lab.show) { viewModel.onShowOwnDesktop?() }
-            add(Strings.Lab.close) { viewModel.closeOwnDesktop() }
-        }
         menu.addItem(.separator())
         add(viewModel.isPanelVisible ? Strings.MenuBar.hidePanel : Strings.MenuBar.showPanel) { viewModel.togglePanel() }
         if viewModel.lastAnswer != nil {

@@ -312,6 +312,6 @@ public final class FloatingPanelController {
     /// Where the pointer is.
     private func activeScreen() -> NSScreen? {
         let mouse = NSEvent.mouseLocation
-        return NSScreen.ofTheUser.first { $0.frame.contains(mouse) } ?? NSScreen.mainOfTheUser
+        return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
     }
 }

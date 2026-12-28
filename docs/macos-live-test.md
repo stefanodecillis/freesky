@@ -96,31 +96,36 @@ With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 | Ask something, then talk over the reply | It goes quiet at once and does not hear itself |
 | With Delete still set to *Ask*, ask it to delete a scratch file, and say "yes" when it asks | It asks aloud, and deletes the file without a click |
 
-## 7. A desktop of its own
+## 7. Work inside apps
 
-In Settings, Lab, switch on *A desktop of its own*. On a Mac that cannot do it the switch is disabled and
-says so. Keep a document of your own open and go on typing in it through all of this.
+In Settings, Lab, switch on *Work inside apps*. On a Mac that cannot do it the switch is disabled and says so.
+Keep a document of your own open over the other windows and go on typing in it through all of this.
 
 | Do | Expect |
 |---|---|
-| Ask: *On your own desktop, write three lines about the weather in TextEdit and save them as "weather" in Documents* | The bar says "On its own desktop". Nothing opens on your screens, your application stays in front, and no letter of yours is lost or goes elsewhere. The file is there in the end. |
-| Open the menu of the icon in the menu bar while it works | "Show Its Desktop" and "Close Its Desktop" are there, and only now. The first opens a window with its last picture, to look at only. Your menu bar is not in the picture. |
-| Push the pointer into the corner of your screens where they end, in every corner | It stays on your screens |
-| Ask for something in a browser you have open, behind your document | A new window of it opens and is gone from your screen at once. Your windows and tabs are as they were. |
-| Ask for something in the application you are typing in | It does not use it there. It says so, or does it on your desktop. |
-| Click in the Dock on an application that it has started there | Its window comes to your screen, stays in front, and is yours from then on |
-| In Settings, Safety, set Sending to *Ask*, and ask it to send something from its own desktop | The card shows a picture of that desktop below the question |
-| Choose "Close Its Desktop" while something unsaved is open there | What it had opened closes. The unsaved document comes to your screen with its question. Both menu items are gone. |
-| Open System Settings, Displays, while its desktop is open | A display "FreeSky" is listed, and gone once the desktop is closed. Your displays are arranged as before. |
-| Quit FreeSky while its desktop is open | It closes what it had opened there first, within a few seconds |
+| With Safari open behind your document, ask: *In Safari, in the background, look up the height of Mont Blanc and tell me* | The bar says "Working in Safari". Safari does not come forward, no window of it rises over yours, your pointer does not move, and no letter of yours is lost or goes elsewhere. It answers. |
+| Ask the same of an application that is not running | It starts behind your document. If it takes the front place, you have it back at once. |
+| Ask for something in an application whose only window is minimised | It opens a new window of it and leaves yours in the Dock, or says that it has to use the whole screen |
+| Move the window it works in while it works | Its next click is in the right place |
+| Click into the application it works in, and type there | It waits ("Waiting for Safari") and goes on two seconds after you have stopped, or when you are back in another application |
+| Ask it to choose from a pop-up list in a form there | The list does not open on your screen. The entry is chosen. |
+| Ask for something that needs a right click or the menu bar | It does that step on the whole screen, as without the switch |
+| In Settings, Safety, set Sending to *Ask*, and ask it to send something from an application behind your document | The card shows a picture of that window below the question |
+| In Settings, Privacy, exclude an application, and ask it to work in it | It refuses, and the application is not started |
+| Close the window it works in | It says that the window is gone, and goes on with the whole screen or stops |
+| Ask: *on my screen, open Calculator* | It uses the whole computer as always |
 
-Without your hands, in `macos/`, on a Mac that nobody is using. Each of these puts a small application in
-front that stands in for you, and closes everything again:
+Without your hands, in `macos/`, on a Mac that nobody is using. The tool does not start while somebody is at
+the Mac or while Chrome runs, and ends when somebody comes back. It puts a small application in front that
+stands in for you, with its key window over the target, typing five letters a second, and closes everything
+again:
 
-- `swift run FreeSkyDesktopProbe run /tmp/some-empty-folder 1` opens TextEdit, Safari and Chrome (with a
-  profile of its own) on the agent's desktop and uses them there, without a model.
-- `swift run FreeSkyDesktopProbe menu /tmp/some-empty-folder` opens a pop-up list there and types into the
-  stand-in meanwhile: nine of ten letters have to arrive.
+- `swift run FreeSkyDesktopProbe live /tmp/some-empty-folder` goes inside a native window, a WebKit view and
+  Chrome (with a profile of its own), without a model. For a click, 20 typed letters, a list chosen from by
+  typing and a click after the window was moved it says, three times each: arrived, milliseconds anything of
+  the target was above your window, menus opened, milliseconds you were without the keyboard, letters of yours
+  lost. It also says whether the pages go on drawing under your window and under a window of a third
+  application, and what a click answers after the window was closed. Every line has to say `ok`.
 - `swift run FreeSkyDesktopProbe task <folder with a config.toml> "<task>"` gives the real core that one task
   while the stand-in types, and prints what happens as JSON lines. Never point it at FreeSky's own folder.
 

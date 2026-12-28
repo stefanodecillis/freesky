@@ -14,8 +14,8 @@ public protocol InputPostingBackend: Sendable {
     /// The agent is being stopped: a wait before a key ends, and that key is not sent. Called while
     /// another call may still be waiting. Holds until `cancelPress` or the next wait.
     func interruptWait()
-    /// The last event was refused because what it meant is not on the agent's own desktop, or is the
-    /// user's there now. The core tells the model so, instead of "not accepted".
+    /// The last event was refused inside an application because the user is using that application
+    /// themselves now, or its window is gone. The core tells the model so, instead of "not accepted".
     var wasRefusedThere: Bool { get }
 }
 

@@ -36,9 +36,7 @@ let package = Package(
         .target(
             name: "CFreeSky",
             path: "Sources/CFreeSky",
-            publicHeadersPath: "include",
-            cSettings: [.unsafeFlags(["-fno-objc-arc"])],
-            linkerSettings: [.linkedFramework("Foundation")]
+            publicHeadersPath: "include"
         ),
         .target(
             name: "FreeSkyKit",
@@ -54,7 +52,7 @@ let package = Package(
             swiftSettings: coreSwiftSettings,
             linkerSettings: coreLinkerSettings
         ),
-        // Tries the agent's own desktop on a real Mac. `build-app.sh` builds FreeSkyApp only.
+        // Tries working inside an application on a real Mac. `build-app.sh` builds FreeSkyApp only.
         .executableTarget(
             name: "FreeSkyDesktopProbe",
             dependencies: ["FreeSkyKit"],

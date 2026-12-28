@@ -51,7 +51,10 @@ extension AppViewModel {
     public var showsMeter: Bool { capturingMicrophone || hearing == .understanding }
 
     /// The one word of the small bar while a task runs. Where the agent works is the only thing it adds.
-    public var workingSign: String { isOnOwnDesktop ? Strings.Lab.working : Strings.Bar.working }
+    public var workingSign: String {
+        guard let insideApp else { return Strings.Bar.working }
+        return isWaitingToGoInside ? Strings.Lab.waiting(for: insideApp) : Strings.Lab.working(in: insideApp)
+    }
 
     public var bar: BarState {
         let mode: BarState.Mode = switch sessionState {

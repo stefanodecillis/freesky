@@ -12,14 +12,14 @@ struct LabSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Toggle(isOn: viewModel.binding(\.lab.ownDesktop)) {
+                Toggle(isOn: viewModel.binding(\.lab.insideApps)) {
                     RowLabel(
-                        Strings.Lab.ownDesktop,
-                        viewModel.canHaveOwnDesktop ? Strings.Lab.ownDesktopDetail : Strings.Lab.ownDesktopUnavailable
+                        Strings.Lab.insideApps,
+                        viewModel.canWorkInsideApps ? Strings.Lab.insideAppsDetail : Strings.Lab.insideAppsUnavailable
                     )
                 }
-                // The model is told at the beginning of a task which desktops there are.
-                .disabled(!viewModel.canHaveOwnDesktop || viewModel.areProtectedSettingsLocked)
+                // The model is told at the beginning of a task what it can do.
+                .disabled(!viewModel.canWorkInsideApps || viewModel.areProtectedSettingsLocked)
             }
         }
     }

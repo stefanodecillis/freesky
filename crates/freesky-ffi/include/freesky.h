@@ -18,7 +18,9 @@ enum {
   FREESKY_INPUT_NOT_PERMITTED = 1,
   FREESKY_INPUT_FAILED = 2,
   // Inside an application: the user is using it themselves now, or its window is gone.
-  FREESKY_INPUT_NOT_THERE = 3
+  FREESKY_INPUT_NOT_THERE = 3,
+  // Inside an application: it would open something that takes the user's keyboard, or is not in this window.
+  FREESKY_INPUT_NOT_FROM_INSIDE = 4
 };
 // Argument of freesky_human_activity.
 enum { FREESKY_POINTER = 0, FREESKY_KEYBOARD = 1, FREESKY_EMERGENCY_STOP = 2 };

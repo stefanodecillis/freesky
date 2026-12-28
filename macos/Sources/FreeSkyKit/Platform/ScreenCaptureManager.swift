@@ -803,12 +803,6 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.width = max(1, Int((display.bounds.w * display.scale).rounded()))
         config.height = max(1, Int((display.bounds.h * display.scale).rounded()))
-        let whole = CGDisplayBounds(display.id)
-        let all = Rect(x: whole.origin.x, y: whole.origin.y, w: whole.size.width, h: whole.size.height)
-        // Of the agent's own display only a part is asked for, and the picture must be of just that.
-        if let part = CaptureGeometry.sourceRect(of: display.bounds, on: all) {
-            config.sourceRect = part
-        }
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, options.maxFps)))
         // The owner's pointer says nothing about where the agent is, if the agent has its own.
         config.showsCursor = WindowServer.shared == nil

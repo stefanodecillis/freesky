@@ -123,7 +123,7 @@ async fn a_missing_permission_is_named() {
 
 #[tokio::test]
 async fn an_application_the_user_has_taken_is_told_from_one_that_does_not_react() {
-    for (code, words) in [(2, "did not accept"), (3, "using this application themselves")] {
+    for (code, words) in [(2, "did not accept"), (3, "using this application themselves"), (4, "call whole_screen")] {
         let (_, platform) = start(|_| None, code);
         let error = platform.input(InputEvent::Text { grapheme: "a".into() }).await.unwrap_err();
         assert!(error.to_string().contains(words), "{error}");

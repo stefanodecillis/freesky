@@ -712,6 +712,10 @@ impl Run {
         if !self.shared.may_work_inside() {
             return Err("That is not possible here. Use the whole screen.".into());
         }
+        if let Some(reason) = safety::closed_to_us(&app, &self.shared.config().privacy.excluded_apps) {
+            acted.broken = true;
+            return Err(format!("Refused: {reason}"));
+        }
         self.look_away();
         let go = async {
             self.perception.rest().await;
