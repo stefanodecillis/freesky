@@ -54,6 +54,12 @@ impl Sway {
         workspace_of(&self.ask(GET_TREE, "").ok()?, window, None)
     }
 
+    /// Dialogs float, for Sway knows which window they belong to.
+    pub fn is_floating(&self, window: &str) -> bool {
+        let tree = self.ask(GET_TREE, "").unwrap_or_default();
+        find(&tree, window).is_some_and(|node| node["type"] == "floating_con")
+    }
+
     pub fn seats(&self) -> Vec<String> {
         let seats = self.ask(GET_SEATS, "").unwrap_or_default();
         let names = seats.as_array().into_iter().flatten().filter_map(|seat| seat["name"].as_str());
@@ -121,6 +127,14 @@ impl Windows for Sway {
             _ => Err(failed("Sway would not focus that window")),
         }
     }
+}
+
+fn find<'a>(node: &'a Value, window: &str) -> Option<&'a Value> {
+    if node["id"].as_u64().is_some_and(|id| window.parse() == Ok(id)) {
+        return Some(node);
+    }
+    let children = ["nodes", "floating_nodes"].into_iter().filter_map(|key| node[key].as_array()).flatten();
+    children.into_iter().find_map(|child| find(child, window))
 }
 
 fn workspace_of(node: &Value, window: &str, within: Option<&str>) -> Option<String> {

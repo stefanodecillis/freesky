@@ -29,6 +29,8 @@ const MAX_SCROLL: f64 = 50.0;
 const MAX_WAIT_MS: u32 = 30_000;
 /// A desktop that takes longer than this to accept one event is not responding.
 const INPUT_LIMIT: Duration = Duration::from_secs(2);
+/// Inside an application one event may stand for more, such as opening a page.
+const INSIDE_LIMIT: Duration = Duration::from_secs(8);
 const OPEN_LIMIT: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_millis(8);
 /// How often a wait looks whether it has been stopped.
@@ -372,7 +374,8 @@ impl Executor {
     }
 
     async fn send(&self, ticket: Ticket, event: InputEvent) -> Result<(), Halt> {
-        self.through_gate(ticket, INPUT_LIMIT, || self.platform.input(event)).await
+        let limit = if self.is_away() { INSIDE_LIMIT } else { INPUT_LIMIT };
+        self.through_gate(ticket, limit, || self.platform.input(event)).await
     }
 
     async fn through_gate<'a>(

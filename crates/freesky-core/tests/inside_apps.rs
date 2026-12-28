@@ -58,7 +58,7 @@ async fn it_is_offered_only_if_the_user_wants_it_and_the_desktop_can() {
         rig.begin("go");
         rig.finished().await;
         assert_eq!(offers(&rig), wanted && possible);
-        assert_eq!(ways(&rig).len(), usize::from(wanted && possible));
+        assert_eq!(ways(&rig).iter().flatten().count(), usize::from(wanted && possible));
         if !(wanted && possible) {
             assert!(rig.told().contains("[The screen now"), "{}", rig.told());
             assert!(rig.told().contains("Use the whole screen"));
@@ -210,6 +210,7 @@ async fn a_correction_stays_there_and_a_new_task_begins_outside() {
     rig.instruct("a longer one");
     rig.finished().await;
     assert_eq!((clicks_there(&rig), rig.desktop.clicks().len()), (2, 0));
+    rig.eventually("its window is the user's again", |r| r.desktop.place().is_none()).await;
     rig.instruct("now press this here");
     rig.finished().await;
     assert_eq!((clicks_there(&rig), rig.desktop.clicks().len()), (2, 1));
@@ -375,4 +376,52 @@ async fn the_agent_cannot_switch_the_setting() {
     rig.eventually("the model is asked", |r| r.requests() == 1).await;
     rig.core.send(Command::SetConfig { config: Box::new(config()) });
     assert!(rig.problem().await.contains("while the agent is working"));
+}
+
+/// Whatever ends the task, the user has their window back at once. Only a question is not an end.
+#[tokio::test(start_paused = true)]
+async fn it_does_not_stay_there_when_the_task_is_over() {
+    let ask = Say::Call("ask_user", json!({"question": "Which one?"}));
+    for (how, last, stays) in [
+        ("finished", finish(), false),
+        ("asks", ask, true),
+        ("denied", click(1, 1), false),
+        ("closed", Say::Hang, false),
+    ] {
+        let mut rig = rig([vec![inside("Mail")], vec![last], vec![finish()]]);
+        if how == "denied" {
+            rig.desktop.under_pointer("button", "Delete forever");
+        }
+        rig.begin("go");
+        rig.eventually("it is there", |r| r.desktop.place().is_some()).await;
+        match how {
+            "denied" => {
+                let (id, _) = rig.confirmation().await;
+                rig.core.send(Command::Answer { id, approve: false });
+            }
+            "closed" => rig.core.send(Command::Deactivate),
+            _ => {}
+        }
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(rig.desktop.place().is_some(), stays, "{how}");
+        assert_eq!(rig.desktop.forgotten.load(SeqCst), 0, "{how}: the user need not agree again");
+        assert!(!rig.desktop.torn.load(SeqCst), "{how}");
+    }
+}
+
+/// While a question is open the settings can be changed.
+#[tokio::test(start_paused = true)]
+async fn an_application_that_is_excluded_meanwhile_is_left() {
+    let mut rig = rig([vec![inside("Mail")], vec![click(1, 1)], vec![finish()]]);
+    rig.desktop.under_pointer("button", "Delete forever");
+    rig.begin("tidy up my mail");
+    let (id, _) = rig.confirmation().await;
+    let mut config = lab();
+    config.privacy.excluded_apps = vec!["org.Mail".into()];
+    rig.core.send(Command::SetConfig { config: Box::new(config) });
+    rig.eventually("it has left", |r| r.desktop.place().is_none()).await;
+    rig.core.send(Command::Answer { id, approve: true });
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!((clicks_there(&rig), rig.desktop.clicks().len()), (0, 0), "a yes was for a step in there");
+    assert_eq!(rig.desktop.forgotten.load(SeqCst), 1);
 }

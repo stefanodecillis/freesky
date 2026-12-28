@@ -1,7 +1,7 @@
 //! A window that the user shares, not to be looked at but to keep it awake: GNOME and Plasma stop drawing
 //! what is fully covered, except while it is being recorded.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use ashpd::{
     desktop::{
@@ -30,14 +30,34 @@ const TOKEN: &str = "portal-window";
 /// Enough for the window to be drawn in full, see `docs/linux.md`.
 const RATE: u32 = 60;
 
+/// How long the user has to choose. Without an answer it goes on as if they had said no.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 pub struct Share {
-    session: Arc<ashpd::desktop::Session<Screencast>>,
+    _session: Closing,
     reader: tokio::task::JoinHandle<()>,
+}
+
+/// The desktop goes on sharing until it is told, also if nobody has waited for the answer.
+struct Closing(Arc<ashpd::desktop::Session<Screencast>>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        let session = self.0.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { session.close().await });
+        }
+    }
 }
 
 impl Share {
     /// Asks the user which window, unless they have chosen one like it before.
     pub async fn ask(app_id: &str) -> Result<Self> {
+        let asking = tokio::time::timeout(PATIENCE, Self::choose(app_id)).await;
+        asking.unwrap_or_else(|_| Err(failed("nobody has chosen a window to share")))
+    }
+
+    async fn choose(app_id: &str) -> Result<Self> {
         let bus = zbus::Connection::session().await.context("could not reach the session bus")?;
         if let Ok(id) = app_id.parse() {
             let _ = ashpd::register_host_app_with_connection(bus.clone(), id).await;
@@ -45,6 +65,7 @@ impl Share {
         let refused = "the window was not shared";
         let screen = Screencast::with_connection(bus).await.context(refused)?;
         let session = Arc::new(screen.create_session(Default::default()).await.context(refused)?);
+        let ours = Closing(session.clone());
         let token = read_token(TOKEN);
         let sources = SelectSourcesOptions::default()
             .set_multiple(false)
@@ -79,7 +100,7 @@ impl Share {
             tokio::select! { () = closed => {}, () = pictures => {} }
             let _ = tokio::task::spawn_blocking(move || drop(reader)).await;
         });
-        Ok(Self { session, reader })
+        Ok(Self { _session: ours, reader })
     }
 
     pub fn has_ended(&self) -> bool {
@@ -90,10 +111,6 @@ impl Share {
 impl Drop for Share {
     fn drop(&mut self) {
         self.reader.abort();
-        let session = self.session.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move { session.close().await });
-        }
     }
 }
 

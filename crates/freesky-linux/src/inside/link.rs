@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    io::ErrorKind,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -45,7 +46,12 @@ impl Link {
         let address = format!("ws://127.0.0.1:{port}{path}");
         let connecting = tokio::time::timeout(CONSENT, tokio_tungstenite::connect_async(address)).await;
         let refused = "the user has not allowed it. The browser asks them \"Allow remote debugging?\"";
-        let (socket, _) = connecting.map_err(|_| failed(refused))?.map_err(|_| failed(refused))?;
+        let (socket, _) = connecting.map_err(|_| failed(refused))?.map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Io(error) if error.kind() == ErrorKind::ConnectionRefused => {
+                failed("the browser is not open any more")
+            }
+            _ => failed(refused),
+        })?;
         let (mut sink, mut stream) = socket.split();
         let (outgoing, mut queue) = mpsc::unbounded_channel::<Message>();
         let (news, receiver) = mpsc::unbounded_channel();

@@ -15,6 +15,8 @@ use crate::{
 /// So far from the others that no pointer finds its way there.
 const PLACE: (i32, i32) = (20_000, 0);
 const SIZE: (i32, i32) = (1280, 800);
+/// What Sway calls the workspace of windows that are put aside.
+const SCRATCHPAD: &str = "__i3_scratch";
 const PATIENCE: Duration = Duration::from_secs(2);
 
 pub enum Compositor {
@@ -58,23 +60,23 @@ impl Compositor {
             Self::Hyprland(hyprland) => hyprland.command("output create headless")?,
         }
         let until = Instant::now() + PATIENCE;
-        let name = loop {
+        loop {
             if let Some(name) = self.displays().into_iter().find(|name| !before.contains(name)) {
-                break name;
+                return Ok(name);
             }
             if Instant::now() > until {
                 return Err(failed("the compositor made no display"));
             }
             std::thread::sleep(Duration::from_millis(20));
-        };
+        }
+    }
+
+    fn place_display(&self, name: &str) -> Result<()> {
         let ((x, y), (w, h)) = (PLACE, SIZE);
         match self {
-            Self::Sway(sway) => {
-                sway.command(&format!("output {name} resolution {w}x{h} position {x} {y} scale 1"))?;
-            }
-            Self::Hyprland(hyprland) => hyprland.place_output(&name, SIZE, PLACE)?,
+            Self::Sway(sway) => sway.command(&format!("output {name} resolution {w}x{h} position {x} {y} scale 1")),
+            Self::Hyprland(hyprland) => hyprland.place_output(name, SIZE, PLACE),
         }
-        Ok(name)
     }
 
     fn remove_display(&self, name: &str) {
@@ -106,6 +108,9 @@ impl Compositor {
 
     fn move_to_workspace(&self, window: &str, workspace: &str) -> Result<()> {
         match self {
+            Self::Sway(sway) if workspace == SCRATCHPAD => {
+                sway.command(&format!("[con_id={window}] move container to scratchpad"))
+            }
             Self::Sway(sway) => sway.command(&format!("[con_id={window}] move container to workspace \"{workspace}\"")),
             Self::Hyprland(hyprland) => hyprland.move_to_workspace(window, workspace),
         }
@@ -122,13 +127,12 @@ pub struct Hideaway {
 }
 
 impl Hideaway {
-    /// Takes the window in that has this in its title.
-    pub fn take_in(compositor: Compositor, title: &str) -> Result<Self> {
+    /// Takes a window in, as soon as there is one like that.
+    pub fn take_in(compositor: Compositor, is_it: impl Fn(&Window) -> bool) -> Result<Self> {
         let mut hideaway = Self::new(compositor)?;
         let until = Instant::now() + PATIENCE;
         loop {
-            // A browser has its own name after that of the page.
-            if let Some(window) = hideaway.compositor.windows().iter().find(|window| window.title.starts_with(title)) {
+            if let Some(window) = hideaway.compositor.windows().iter().find(|window| is_it(window)) {
                 hideaway.add(&window.id)?;
                 return Ok(hideaway);
             }
@@ -142,7 +146,10 @@ impl Hideaway {
     pub fn new(compositor: Compositor) -> Result<Self> {
         let display = compositor.add_display()?;
         let guard = compositor.guard(&display);
-        Ok(Self { compositor, display, windows: Vec::new(), guard })
+        // From here on dropping it takes the display away again.
+        let hideaway = Self { compositor, display, windows: Vec::new(), guard };
+        hideaway.compositor.place_display(&hideaway.display)?;
+        Ok(hideaway)
     }
 
     pub fn add(&mut self, window: &str) -> Result<()> {

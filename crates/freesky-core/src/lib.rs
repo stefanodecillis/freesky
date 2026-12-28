@@ -31,7 +31,7 @@ use freesky_api::{
     audio::AudioIo,
     config::{ModelRef, ModelSpeed, Provider},
     model::{LiveModel, ModelError, Transcriber, VisionModel},
-    platform::{Element, Platform, PlatformError, SecretStore},
+    platform::{Element, Platform, PlatformError, SecretStore, WindowInfo},
     protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape},
 };
 use tokio::{
@@ -162,7 +162,7 @@ struct Shared {
 #[derive(Default)]
 struct Inside {
     /// The application the agent is in.
-    app: Mutex<Option<String>>,
+    app: Mutex<Option<WindowInfo>>,
     /// It has been in one, and the platform may still keep what the user has agreed to.
     kept: AtomicBool,
     /// Held while it moves, by whoever moves it.
@@ -183,7 +183,13 @@ impl Shared {
 
     /// The application the agent works in, unless it has the whole screen.
     fn inside(&self) -> Option<String> {
-        self.inside.app.lock().unwrap().clone()
+        self.inside.app.lock().unwrap().as_ref().map(|window| safety::app(window).to_string())
+    }
+
+    /// Whether the user has excluded the application the agent is in.
+    fn is_inside_excluded(&self) -> bool {
+        let excluded = &self.config().privacy.excluded_apps;
+        self.inside.app.lock().unwrap().as_ref().is_some_and(|window| safety::is_excluded(window, excluded))
     }
 
     /// Whether the user can use the mouse and the keyboard without getting in the agent's way.
@@ -224,12 +230,13 @@ impl Shared {
                 if safety::is_excluded(&window, &this.config().privacy.excluded_apps) {
                     return Err(failed(format!("the user has excluded {name}, so you may not look at it")));
                 }
-                Ok(name)
+                Ok(window)
             });
             match entered {
-                Ok(name) => {
+                Ok(window) => {
+                    let name = safety::app(&window).to_string();
                     this.executor.moved(true).await;
-                    *this.inside.app.lock().unwrap() = Some(name.clone());
+                    *this.inside.app.lock().unwrap() = Some(window);
                     this.events.emit(Event::Inside { app: Some(name.clone()), waiting: false });
                     Ok(name)
                 }
@@ -275,7 +282,16 @@ impl Shared {
     }
 
     /// Does not wait for it. But whoever moves next does, or begins a task.
+    fn leave_app_soon(self: &Arc<Self>, perception: Option<Arc<Perception>>) {
+        self.soon(perception, false);
+    }
+
+    /// The same, and what the user has agreed to is over.
     fn forget_apps_soon(self: &Arc<Self>, perception: Option<Arc<Perception>>) {
+        self.soon(perception, true);
+    }
+
+    fn soon(self: &Arc<Self>, perception: Option<Arc<Perception>>, forget: bool) {
         let (this, moving) = (self.clone(), self.inside.moving.clone());
         let now = moving.clone().try_lock_owned();
         tokio::spawn(async move {
@@ -283,13 +299,17 @@ impl Shared {
                 Ok(moving) => moving,
                 Err(_) => moving.lock_owned().await,
             };
-            if !this.inside.kept.load(Ordering::SeqCst) {
+            if this.inside().is_none() && !(forget && this.inside.kept.load(Ordering::SeqCst)) {
                 return;
             }
             if let Some(perception) = perception {
                 perception.rest().await;
             }
-            this.forget().await;
+            if forget {
+                this.forget().await;
+            } else {
+                this.leave().await;
+            }
         });
     }
 

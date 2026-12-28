@@ -41,7 +41,17 @@ PAGE = """<!doctype html><meta charset=utf-8><title>NAME</title><style>body{marg
 <a class=a style="left:400px;top:250px" href="other.html" target=_blank id=link>another page</a>
 <iframe class=a style="left:400px;top:290px;width:200px;height:80px;border:5px solid" srcdoc="<button
 style='position:absolute;left:10px;top:10px;width:120px;height:30px'>Inner</button>"></iframe>
-<script>let n=0,answer=null;b.onclick=()=>{n++;box.style.background=n%2?'#0000cc':'#cc0000'};
+<button class=a style="left:400px;top:390px;width:140px;height:40px"><span role=img aria-label=bin
+style="display:inline-block;width:100px;height:20px;background:#888"></span></button>
+<label class=a style="left:20px;top:420px" id=lab><span>Remember me</span> <input type=checkbox id=m></label>
+<div class=a id=shut style="left:20px;top:460px;width:240px;height:36px"></div>
+<button class=a style="left:400px;top:440px;width:140px;height:30px" onclick="window.open('other.html','x','width=300,height=300')">
+Pop up</button><div class=a style="left:0;top:2000px;height:1px;width:1px"></div>
+<script>const root=shut.attachShadow({mode:'closed'});
+root.innerHTML='<input type=password aria-label="Hidden secret" style="width:200px;height:28px">';
+// A page that lies about itself.
+Document.prototype.elementFromPoint=()=>document.getElementById('box');Element.prototype.closest=()=>null;
+let n=0,answer=null;b.onclick=()=>{n++;box.style.background=n%2?'#0000cc':'#cc0000'};
 // What the test cannot see from outside: the state, in the title.
 setInterval(()=>document.title='NAME '+JSON.stringify([n,t.value,p.value.length,c.checked,s.value,+r.value,
 Math.round(document.getElementById('long').scrollTop),getComputedStyle(menu.querySelector('.in')).display,answer]),50)</script>"""
@@ -239,6 +249,24 @@ def check_work(probe):
         assert until("scrolling", lambda: inside.state()[6] > 100, 3)
         probe("move 450 150")
         inside.has("hovering", 7, "block")
+        # What an icon, a label and a closed component belong to, whatever the page says about itself.
+        assert probe("at 440 410")["role"] == "button", probe("at 440 410")
+        assert probe("at 60 430")["role"] == "check_box", probe("at 60 430")
+        hidden = probe("at 60 476")
+        assert (hidden["role"], hidden["name"]) == ("password_field", "Hidden secret"), hidden
+        probe("click 60 476")
+        focus = probe("focused")
+        assert (focus["role"], focus["name"]) == ("password_field", "Hidden secret"), focus
+        # The same once the page itself is scrolled.
+        probe("scroll 700 300 0 1")
+        until("the page to scroll", lambda: (probe("at 90 40") or {}).get("name") != "Pay now", 2)
+        moved = until("the button elsewhere", lambda: next((y for y in range(0, 40, 4) if (probe(f"at 440 {410 - 100 + y - 20}")
+                                                            or {}).get("role") == "button"), None) is not None, 2)
+        assert moved
+        probe("press home")
+        probe("click 700 300")
+        probe("press home")
+        until("the top of the page", lambda: (probe("at 90 40") or {}).get("name") == "Pay now", 3)
         within = probe("at 460 320")
         assert (within["role"], within["name"]) == ("button", "Inner"), f"in a frame: {within}"
         note(f"the user typed {user.close()} letters, all is well")
@@ -258,7 +286,8 @@ def check_browser(probe):
         inside.go("file://" + browser.page)
         probe("click 470 220")
         until("the question", lambda: "Delete this?" in inside.notes(), 3)
-        assert probe("focused")["name"] == "OK: Delete this?"
+        focus = probe("focused")
+        assert (focus["role"], focus["name"]) == ("button", "Delete this?"), focus
         assert "waits" in probe.ask("click 90 40")["error"]
         inside.picture()  # There still is one.
         probe("press enter")
@@ -275,6 +304,23 @@ def check_browser(probe):
         probe("press mod w")
         until("the page before", lambda: not probe("active")["title"].startswith("Other"), 3)
         inside.has("the page before", 0, 0)
+        # What it opens in a window of its own comes as a tab, or it would lie on the user's screen.
+        count = windows()
+        probe("click 470 455")
+        until("the page it opened", lambda: probe("active")["title"].startswith("Other"), 5)
+        assert windows() == count, "a window opened on the user's screen"
+        probe("press mod w")
+        until("the page before", lambda: not probe("active")["title"].startswith("Other"), 3)
+        # In the address bar nothing reaches the page, whose field still has the focus.
+        probe("click 100 95")
+        probe("press mod l")
+        for keys in ("mod v", "mod enter"):
+            assert "address bar" in probe.ask(f"press {keys}")["error"], keys
+            probe("release")  # As the core does after a step that failed.
+        probe("press shift a")
+        assert 'It has "A"' in inside.notes(), inside.notes()
+        probe("press escape")
+        inside.has("nothing in the field", 1, "")
         inside.go("file://" + os.path.join(browser.profile, "other.html"))
         until("the other address", lambda: probe("active")["title"].startswith("Other"), 5)
         probe("press alt left")
@@ -292,6 +338,15 @@ def check_browser(probe):
     finally:
         probe("leave")
         browser.close()
+
+
+def windows():
+    if DESKTOP == "sway":
+        text = subprocess.run(["swaymsg", "-r", "-t", "get_tree"], capture_output=True, text=True).stdout
+        return text.count('"app_id": "chromium"')
+    if DESKTOP == "hyprland":
+        return subprocess.run(["hyprctl", "-j", "clients"], capture_output=True, text=True).stdout.count('"address"')
+    return None
 
 
 def probe_enter(probe, line):

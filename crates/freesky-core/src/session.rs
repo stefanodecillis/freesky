@@ -403,6 +403,7 @@ impl Session {
         self.pending = None;
         self.voice = None;
         self.fresh = true;
+        self.shared.leave_app_soon(self.perception.clone());
         if self.state != SessionState::Idle {
             self.closed_at = Some(Instant::now());
         }
@@ -602,6 +603,8 @@ impl Session {
             // It records the refusal and ends by itself.
             self.run = None;
             self.shared.gate.close();
+            self.fresh = true;
+            self.shared.leave_app_soon(self.perception.clone());
             let text = "The user said no to a step, so the task has stopped.".into();
             self.tell_voice(Note::Result { text, aloud: false });
             self.set_state(SessionState::Listening);
@@ -672,6 +675,10 @@ impl Session {
         self.may_resume = false;
         // Whoever answers or resumes goes on with the task, and where it was.
         self.fresh = !self.asked && next == SessionState::Listening;
+        if self.fresh {
+            // The user gets their window back at once, not only with the next task.
+            self.shared.leave_app_soon(self.perception.clone());
+        }
         let stays = if self.asked { DRAWN_WHILE_ASKING } else { DRAWN };
         self.drawn_until = (!self.shared.overlays.lock().unwrap().is_empty()).then(|| Instant::now() + stays);
         self.set_state(next);
@@ -811,7 +818,7 @@ impl Session {
             perception.exclude(config.privacy.excluded_apps.clone());
         }
         let speech = |c: &Config| (c.live.clone(), c.transcriber.clone(), c.voice.clone(), c.providers.clone());
-        if old.lab.inside_apps && !config.lab.inside_apps {
+        if (old.lab.inside_apps && !config.lab.inside_apps) || self.shared.is_inside_excluded() {
             self.shared.forget_apps_soon(self.perception.clone());
         }
         if speech(&old) != speech(&config)

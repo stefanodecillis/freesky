@@ -106,7 +106,7 @@ impl SecondSeat {
     }
 
     /// Its windows that are out of the user's sight, from the bottom to the top. A dialog it opens is taken
-    /// there as well.
+    /// there as well. Any other window may be one that the user has just opened for themselves.
     fn windows(&self) -> Vec<Window> {
         let Some(display) = self.output().map(|output| output.bounds) else { return Vec::new() };
         let mut hideaway = self.hideaway.lock().unwrap();
@@ -117,7 +117,10 @@ impl SecondSeat {
         let is_there = |window: &Window| display.contains(window.outer.center());
         let missing: Vec<_> = theirs(&hideaway).filter(|window| !is_there(window)).collect();
         for window in &missing {
-            let _ = hideaway.add(&window.id);
+            let Compositor::Sway(sway) = &hideaway.compositor else { continue };
+            if sway.is_floating(&window.id) {
+                let _ = hideaway.add(&window.id);
+            }
         }
         theirs(&hideaway).filter(is_there).collect()
     }

@@ -51,6 +51,8 @@ struct Inner {
     browser: WindowInfo,
     state: Mutex<State>,
     news: Notify,
+    /// Held while it goes from one tab to another, or leaves.
+    moving: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -64,8 +66,8 @@ struct State {
     scale: f64,
     /// Frames of other sites, which the browser keeps apart, and how to talk to them.
     frames: HashMap<String, String>,
-    /// Where our questions are answered, out of reach of the page's own scripts. By session.
-    worlds: HashMap<String, i64>,
+    /// Where our questions are answered, out of reach of the page's own scripts. By session and frame.
+    worlds: HashMap<(String, String), i64>,
     dialog: Option<Dialog>,
     /// What is in the address bar, while the agent is there.
     address: Option<String>,
@@ -83,6 +85,8 @@ struct State {
     /// Keys whose press was not for the page, so neither is their release.
     ours: HashSet<String>,
     gone: Option<String>,
+    /// The agent is elsewhere. Nothing may bring it back but [`Page::begin`].
+    is_away: bool,
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -103,29 +107,42 @@ struct Dialog {
     text: String,
 }
 
-/// Finds the innermost control at a place, or the one with the focus. Runs in a world of its own, so a page
-/// cannot answer in its stead.
-const FIND: &str = r#"(at) => {
-  const ACTS = 'a[href],button,input,select,textarea,summary,label,option,[role],[contenteditable],[tabindex]';
-  let e = at ? document.elementFromPoint(at.x, at.y) : document.activeElement;
-  let ox = 0, oy = 0;
+/// From what lies at a place to the control it belongs to. Like everything that is asked about a page this runs
+/// in a world of its own, so the page cannot answer in its stead.
+const CONTROL_OF: &str = r#"function () {
+  const ROLES = /^(button|link|checkbox|radio|switch|tab|option|menuitem|menuitemcheckbox|menuitemradio|textbox|searchbox|combobox|listbox|slider|spinbutton|treeitem)$/i;
+  const up = (n) => n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+  const start = this.nodeType === 1 ? this : up(this);
+  for (let e = start; e; e = up(e)) {
+    if (e.tagName === 'LABEL' && e.control) return e.control;
+    if (e.matches('a[href],area[href],button,input,select,textarea,summary,option,[contenteditable=""],[contenteditable="true"]')
+        || ROLES.test(e.getAttribute('role') || '') || (e.tabIndex >= 0 && e.hasAttribute('tabindex'))) return e;
+  }
+  return start;
+}"#;
+
+/// The control with the focus, also in a frame of the same site.
+const FOCUS: &str = r#"(() => {
+  let e = document.activeElement;
   for (let n = 0; e && n < 30; n++) {
-    const root = e.shadowRoot;
-    const within = root && (at ? root.elementFromPoint(at.x - ox, at.y - oy) : root.activeElement);
-    if (within && within !== e) { e = within; continue; }
+    if (e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; continue; }
     if (e.tagName !== 'IFRAME' && e.tagName !== 'FRAME') break;
     let inner = null;
     try { inner = e.contentDocument; } catch {}
-    if (!inner) return e;
-    const r = e.getBoundingClientRect();
-    ox += r.x + e.clientLeft; oy += r.y + e.clientTop;
-    const next = at ? inner.elementFromPoint(at.x - ox, at.y - oy) : inner.activeElement;
-    if (!next) break;
-    e = next;
+    if (!inner || !inner.activeElement) break;
+    e = inner.activeElement;
   }
-  if (!e || (!at && e === e.ownerDocument.body && !e.isContentEditable)) return null;
-  return at ? e.closest(ACTS) || e : e;
-}"#;
+  return !e || (e === e.ownerDocument.body && !e.isContentEditable) ? null : e;
+})()"#;
+
+/// A window of its own would open on the user's screen and take their keyboard. As a tab it stays here.
+const TABS_NOT_WINDOWS: &str = r#"(() => {
+  const open = window.open;
+  window.open = function (address, name, features) {
+    const alone = typeof features === 'string' && /no(opener|referrer)/.test(features);
+    return open.call(window, address, name, alone ? 'noopener' : undefined);
+  };
+})()"#;
 
 const DESCRIBE: &str = r#"function () {
   const r = this.getBoundingClientRect();
@@ -154,20 +171,22 @@ struct Found {
 }
 
 impl Page {
-    /// Opens a tab in the browser's window. A window of its own would take the user's keyboard.
-    pub async fn open(link: Arc<Link>, browser: WindowInfo, news: mpsc::UnboundedReceiver<News>) -> Result<Self> {
-        let state = State { scale: 1.0, ..State::default() };
-        let inner = Arc::new(Inner { link, browser, state: Mutex::new(state), news: Notify::new() });
+    /// Nothing is opened yet.
+    pub fn new(link: Arc<Link>, browser: WindowInfo, news: mpsc::UnboundedReceiver<News>) -> Self {
+        let state = Mutex::new(State { scale: 1.0, is_away: true, ..State::default() });
+        let (news_of, moving) = (Notify::new(), tokio::sync::Mutex::default());
+        let inner = Arc::new(Inner { link, browser, state, news: news_of, moving });
         tokio::spawn(follow(Arc::downgrade(&inner), news));
-        inner.link.call(None, "Target.setDiscoverTargets", json!({"discover": true})).await?;
-        let page = Self { inner };
-        page.begin().await?;
-        Ok(page)
+        Self { inner }
     }
 
-    /// A tab to begin in.
+    /// Opens a tab in the browser's window. A window of its own would take the user's keyboard.
     pub async fn begin(&self) -> Result<()> {
-        self.inner.state().gone = None;
+        self.inner.link.call(None, "Target.setDiscoverTargets", json!({"discover": true})).await?;
+        {
+            let mut state = self.inner.state();
+            (state.gone, state.is_away) = (None, false);
+        }
         self.inner.new_tab(WELCOME).await
     }
 
@@ -202,21 +221,31 @@ impl Inner {
 
     /// Makes this the tab that is seen and worked in.
     async fn go_to(&self, target: &str) -> Result<()> {
+        let _moving = self.moving.lock().await;
+        if self.state().is_away {
+            return Err(lost("you have left it"));
+        }
         let attached = json!({"targetId": target, "flatten": true});
         let attached = self.link.call(None, "Target.attachToTarget", attached).await?;
         let session = attached["sessionId"].as_str().unwrap_or_default().to_owned();
         let tab = Tab { target: target.into(), session };
-        let (before, is_watched) = {
+        let (before, is_watched, is_own) = {
             let mut state = self.state();
+            let is_own = state.own.contains(target);
             let before = std::mem::replace(&mut state.tab, tab.clone());
             (state.dialog, state.address, state.list) = (None, None, None);
             (state.wants_file, state.gone) = (false, None);
             state.last = None;
-            (before, state.sink.is_some())
+            (before, state.sink.is_some(), is_own)
         };
         self.link.call(None, "Target.activateTarget", json!({"targetId": target})).await?;
         let session = Some(&*tab.session);
         self.link.call(session, "Page.enable", json!({})).await?;
+        self.link.call(session, "DOM.enable", json!({})).await?;
+        if is_own {
+            let script = json!({"source": TABS_NOT_WINDOWS, "runImmediately": true});
+            self.link.call(session, "Page.addScriptToEvaluateOnNewDocument", script).await?;
+        }
         // Pages hold back what only a page in front may do, and this one is, for the agent.
         self.link.call(session, "Emulation.setFocusEmulationEnabled", json!({"enabled": true})).await?;
         // The system's own dialog would open on the user's screen.
@@ -266,16 +295,23 @@ impl Inner {
         }
     }
 
-    async fn world(&self, session: &str) -> Result<i64> {
-        if let Some(world) = self.state().worlds.get(session) {
+    /// `frame`: `None` for the outermost of this session.
+    async fn world(&self, session: &str, frame: Option<&str>) -> Result<i64> {
+        let key = (session.to_owned(), frame.unwrap_or_default().to_owned());
+        if let Some(world) = self.state().worlds.get(&key) {
             return Ok(*world);
         }
-        let tree = self.link.call(Some(session), "Page.getFrameTree", json!({})).await?;
-        let frame = &tree["frameTree"]["frame"]["id"];
+        let frame = match frame {
+            Some(frame) => json!(frame),
+            None => {
+                let tree = self.link.call(Some(session), "Page.getFrameTree", json!({})).await?;
+                tree["frameTree"]["frame"]["id"].clone()
+            }
+        };
         let made = json!({"frameId": frame, "worldName": "freesky"});
         let made = self.link.call(Some(session), "Page.createIsolatedWorld", made).await?;
         let world = made["executionContextId"].as_i64().ok_or_else(|| failed("the page does not answer"))?;
-        self.state().worlds.insert(session.into(), world);
+        self.state().worlds.insert(key, world);
         Ok(world)
     }
 
@@ -285,11 +321,11 @@ impl Inner {
         // A frame of another site may hold one of yet another.
         for _ in 0..4 {
             let object = match self.object(&session, at).await {
-                Some(object) => object,
-                None => {
+                Ok(object) => object,
+                Err(_) => {
                     // The page may have changed since the world was made.
-                    self.state().worlds.remove(&session);
-                    self.object(&session, at).await?
+                    self.state().worlds.retain(|(of, _), _| *of != session);
+                    self.object(&session, at).await.ok()?
                 }
             };
             let object = object?;
@@ -318,16 +354,51 @@ impl Inner {
         None
     }
 
-    /// `Some(None)` if there is nothing, `None` if nobody answers.
-    async fn object(&self, session: &str, at: Option<Point>) -> Option<Option<String>> {
-        let world = self.world(session).await.ok()?;
-        let at = at.map_or("null".into(), |at| format!("{{x:{},y:{}}}", at.x, at.y));
-        let question = json!({"expression": format!("({FIND})({at})"), "contextId": world});
-        let answer = self.link.call(Some(session), "Runtime.evaluate", question).await.ok()?;
-        if answer.get("exceptionDetails").is_some() {
-            return None;
+    async fn object(&self, session: &str, at: Option<Point>) -> Result<Option<String>> {
+        match at {
+            Some(at) => self.control_at(session, at).await,
+            None => self.focus(session).await,
         }
-        Some(answer["result"]["objectId"].as_str().map(str::to_owned))
+    }
+
+    /// The browser itself says what lies there, also behind walls that a script cannot look over.
+    async fn control_at(&self, session: &str, at: Point) -> Result<Option<String>> {
+        let shape = self.link.call(Some(session), "Page.getLayoutMetrics", json!({})).await?;
+        let scrolled = |key: &str| shape["cssLayoutViewport"][key].as_f64().unwrap_or_default();
+        let place =
+            json!({"x": (at.x + scrolled("pageX")).round() as i64, "y": (at.y + scrolled("pageY")).round() as i64});
+        let hit = self.link.call(Some(session), "DOM.getNodeForLocation", place).await?;
+        let world = self.world(session, hit["frameId"].as_str()).await?;
+        let node = json!({"backendNodeId": hit["backendNodeId"], "executionContextId": world});
+        let node = self.link.call(Some(session), "DOM.resolveNode", node).await?;
+        let question = json!({"objectId": node["object"]["objectId"], "functionDeclaration": CONTROL_OF});
+        let answer = self.link.call(Some(session), "Runtime.callFunctionOn", question).await?;
+        Ok(answer["result"]["objectId"].as_str().map(str::to_owned))
+    }
+
+    async fn focus(&self, session: &str) -> Result<Option<String>> {
+        let world = self.world(session, None).await?;
+        let question = json!({"expression": FOCUS, "contextId": world});
+        let answer = self.link.call(Some(session), "Runtime.evaluate", question).await?;
+        if answer.get("exceptionDetails").is_some() {
+            return Err(failed("the page does not answer"));
+        }
+        let Some(mut object) = answer["result"]["objectId"].as_str().map(str::to_owned) else { return Ok(None) };
+        // What a component keeps closed only the browser can look into.
+        for _ in 0..4 {
+            let node = json!({"objectId": object, "pierce": true});
+            let Ok(node) = self.link.call(Some(session), "DOM.describeNode", node).await else { break };
+            let roots = node["node"]["shadowRoots"].as_array().cloned().unwrap_or_default();
+            let Some(root) = roots.iter().find(|root| root["shadowRootType"] == "closed") else { break };
+            let root = json!({"backendNodeId": root["backendNodeId"], "executionContextId": world});
+            let Ok(root) = self.link.call(Some(session), "DOM.resolveNode", root).await else { break };
+            let question = json!({"objectId": root["object"]["objectId"],
+                "functionDeclaration": "function () { return this.activeElement; }"});
+            let Ok(answer) = self.link.call(Some(session), "Runtime.callFunctionOn", question).await else { break };
+            let Some(inner) = answer["result"]["objectId"].as_str() else { break };
+            object = inner.to_owned();
+        }
+        Ok(Some(object))
     }
 
     /// Sends an input event and waits until the page has dealt with it, or asks something because of it.
@@ -459,8 +530,19 @@ impl Inner {
                 _ => Err(self.asks()),
             };
         }
-        if let Some(address) = address.filter(|_| held == 0) {
+        let is_shortcut =
+            matches!((name, held), ("l" | "t" | "w" | "r", keys::CONTROL) | ("left" | "right", keys::ALT))
+                || (held == keys::CONTROL && name.len() == 1 && ("1"..="9").contains(&name))
+                || name == "f5";
+        // Whatever is not for the browser would go to the page, whose field still has the focus, although the agent
+        // means the address bar.
+        if let Some(address) = address.filter(|_| !is_shortcut) {
             match name {
+                _ if held & !keys::SHIFT != 0 => {
+                    return Err(failed(
+                        "you are in the address bar. Only typing, enter, escape and backspace work there",
+                    ));
+                }
                 "enter" => {
                     self.state().address = None;
                     let to = keys::destination(&address).ok_or_else(|| failed("nothing is in the address bar"))?;
@@ -471,6 +553,11 @@ impl Inner {
                     let mut state = self.state();
                     state.address.as_mut().map(String::pop);
                 }
+                _ if name.chars().count() == 1 => {
+                    let letter = if held == 0 { name.to_owned() } else { name.to_uppercase() };
+                    self.state().address.get_or_insert_default().push_str(&letter);
+                }
+                "space" => self.state().address.get_or_insert_default().push(' '),
                 _ => return Err(failed("you are in the address bar. Type an address or a search, then press enter")),
             }
             return Ok(true);
@@ -533,12 +620,14 @@ impl Inner {
         if !is_own {
             return Err(failed("this tab is the user's, so it stays open"));
         }
-        let next = self.state().tabs.iter().map(|tab| tab.target.clone()).filter(|other| *other != target).collect();
-        let next: Vec<String> = next;
-        let own = next.iter().find(|other| self.state().own.contains(*other)).cloned();
-        match own.or_else(|| next.first().cloned()) {
+        let next = {
+            let state = self.state();
+            let own = state.tabs.iter().find(|tab| tab.target != target && state.own.contains(&tab.target));
+            own.map(|tab| tab.target.clone())
+        };
+        match next {
             Some(next) => self.go_to(&next).await?,
-            // The window would close with it.
+            // The others are the user's, and the window might close with it.
             None => return self.navigate(WELCOME).await,
         }
         self.link.call(None, "Target.closeTarget", json!({"targetId": target})).await.map(drop)
@@ -585,12 +674,16 @@ impl Inner {
         }
     }
 
-    fn picture(&self, params: &Value) {
+    fn picture(&self, session: Option<&str>, params: &Value) {
         let Some(frame) = params["data"].as_str().and_then(|data| STANDARD.decode(data).ok()) else { return };
         let number = |key: &str| params["metadata"][key].as_f64().filter(|value| *value > 0.0);
         let (Some(w), Some(h)) = (number("deviceWidth"), number("deviceHeight")) else { return };
         let Some((data, width, height)) = decode(&frame) else { return };
         let mut state = self.state();
+        // It may have gone to another tab while this was read.
+        if session != Some(&*state.tab.session) || state.is_away {
+            return;
+        }
         state.size = (w, h);
         state.scale = f64::from(width) / w;
         state.seq += 1;
@@ -622,8 +715,8 @@ impl Inner {
                 let began = tokio::time::Instant::now();
                 tokio::spawn(async move {
                     let ack = json!({"sessionId": params["sessionId"]});
-                    let of = inner.clone();
-                    let _ = tokio::task::spawn_blocking(move || of.picture(&params)).await;
+                    let (of, from) = (inner.clone(), session.clone());
+                    let _ = tokio::task::spawn_blocking(move || of.picture(from.as_deref(), &params)).await;
                     // The next one only comes after this.
                     tokio::time::sleep_until(began + interval).await;
                     inner.link.tell(session.as_deref(), "Page.screencastFrameAck", ack);
@@ -639,7 +732,8 @@ impl Inner {
             "Page.fileChooserOpened" if ours => self.state().wants_file = true,
             "Page.frameNavigated" => {
                 let mut state = self.state();
-                state.worlds.remove(session.as_deref().unwrap_or_default());
+                let session = session.as_deref().unwrap_or_default();
+                state.worlds.retain(|(of, _), _| of != session);
                 if ours && params["frame"].get("parentId").is_none() {
                     (state.list, state.wants_file) = (None, false);
                 }
@@ -649,6 +743,7 @@ impl Inner {
                 if params["targetInfo"]["type"] == "iframe" {
                     let frame = params["targetInfo"]["targetId"].as_str().unwrap_or_default().to_owned();
                     self.watch_frames(&inner);
+                    self.link.tell(Some(&inner), "DOM.enable", json!({}));
                     self.state().frames.insert(frame, inner);
                 }
             }
@@ -656,7 +751,7 @@ impl Inner {
                 let gone = params["sessionId"].as_str().unwrap_or_default();
                 let mut state = self.state();
                 state.frames.retain(|_, session| session != gone);
-                state.worlds.remove(gone);
+                state.worlds.retain(|(of, _), _| of != gone);
             }
             "Target.targetCreated" | "Target.targetInfoChanged" => {
                 let info = &params["targetInfo"];
@@ -894,12 +989,11 @@ impl Room for Page {
                 Some(Element { role, name, bounds: None, focused: true, enabled: true })
             };
             if let Some(dialog) = &state.dialog {
-                // Enter would press it.
-                return if dialog.kind == "prompt" {
-                    named("text_field", &dialog.question)
-                } else {
-                    named("button", &format!("OK: {}", dialog.question))
-                };
+                // Enter says yes to the question, so that is what is judged. What is typed may be a secret.
+                let question = dialog.question.to_lowercase();
+                let wants_secret = ["password", "passcode", "pin"].iter().any(|word| question.contains(word));
+                let role = if dialog.kind == "prompt" && wants_secret { "password_field" } else { "button" };
+                return named(role, &dialog.question);
             }
             if state.address.is_some() {
                 return named("text_field", "Address and search bar");
@@ -915,7 +1009,13 @@ impl Room for Page {
 
     /// The user's tabs stay as they are, and so does what the agent has found.
     async fn leave(&self) {
+        if self.inner.state().is_away {
+            return;
+        }
         self.release_all().await;
+        self.inner.state().is_away = true;
+        // What was on its way to another tab arrives first, or finds that it is too late.
+        let _moving = self.inner.moving.lock().await;
         let (tab, is_empty) = {
             let mut state = self.inner.state();
             (state.sink, state.last, state.address, state.list) = (None, None, None, None);

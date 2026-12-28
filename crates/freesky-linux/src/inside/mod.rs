@@ -10,7 +10,10 @@ mod link;
 mod page;
 mod seat;
 
-use std::sync::{Arc, RwLock};
+use std::{
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use freesky_api::{
@@ -28,6 +31,7 @@ use crate::{
     error::{Context, Result, failed},
     platform::LinuxPlatform,
     portal::share::Share,
+    windows::Window,
 };
 
 /// One application, as if there were nothing else.
@@ -78,7 +82,7 @@ impl LinuxComputer {
         self.room.read().unwrap().clone()
     }
 
-    async fn enter_browser(&self, app: &App, door: Door) -> Result<Arc<Page>> {
+    async fn enter_browser(&self, app: &App, apps: &[App], door: Door) -> Result<Arc<Page>> {
         let mut browser = self.browser.lock().await;
         browser.take_if(|browser| browser.door != door || !browser.page.is_usable());
         match &*browser {
@@ -86,13 +90,20 @@ impl LinuxComputer {
             None => {
                 let (link, news) = Link::connect(door.port, &door.path).await?;
                 let window = WindowInfo { app_id: app.id.clone(), app_name: app.name.clone(), ..WindowInfo::default() };
-                let page = Arc::new(Page::open(Arc::new(link), window, news).await?);
-                *browser = Some(Browser { door, page, share: None });
+                // Kept before anything is opened, so that whatever happens it can be left again.
+                let page = Arc::new(Page::new(Arc::new(link), window, news));
+                let kept = browser.insert(Browser { door, page, share: None });
+                kept.page.begin().await?;
             }
         }
         let browser = browser.as_mut().expect("just put there");
         if let Some(hideaway) = hideaway::compositor() {
-            let hidden = tokio::task::spawn_blocking(move || Hideaway::take_in(hideaway, page::TITLE));
+            let (app, apps) = (app.clone(), apps.to_vec());
+            // The browser puts its own name after that of the page.
+            let is_it = move |window: &Window| {
+                window.title.starts_with(page::TITLE) && apps::same_app(&app.id, &window.app_id, &apps)
+            };
+            let hidden = tokio::task::spawn_blocking(move || Hideaway::take_in(hideaway, is_it));
             // Where that fails the window stays where it is, and is drawn as long as it can be seen.
             *self.hidden.lock().await = hidden.await.context("could not make a display")?.ok();
         } else if browser.share.as_ref().is_none_or(Share::has_ended) {
@@ -127,7 +138,7 @@ impl LinuxComputer {
                     app.name
                 ))
             })?;
-            return Ok((self.enter_browser(app, door).await?, window));
+            return Ok((self.enter_browser(app, &apps, door).await?, window));
         }
         if let Some(seat) = SecondSeat::enter(app, &apps).await? {
             return Ok((Arc::new(seat), window));
@@ -217,8 +228,9 @@ impl Platform for LinuxComputer {
     async fn element_at(&self, at: Point) -> Option<Element> {
         match self.room() {
             Some(room) => {
-                let look = room.element_at(at);
-                tokio::time::timeout(std::time::Duration::from_millis(48), look).await.ok()?
+                // A page answers later than a desktop, and the core waits this long. Without an answer nobody knows
+                // what a click would do.
+                tokio::time::timeout(Duration::from_millis(145), room.element_at(at)).await.ok()?
             }
             None => self.whole.element_at(at).await,
         }
@@ -249,7 +261,7 @@ impl Platform for LinuxComputer {
                 Ok(window)
             }
             Err(error) => {
-                self.bring_back().await;
+                self.leave_app().await;
                 Err(error)
             }
         }
@@ -261,6 +273,11 @@ impl Platform for LinuxComputer {
             room.leave().await;
             // Its window goes back when the last one lets go of it, which waits for the compositor.
             let _ = tokio::task::spawn_blocking(move || drop(room)).await;
+        }
+        // Also if it was on its way in and got no further.
+        let page = self.browser.lock().await.as_ref().map(|browser| browser.page.clone());
+        if let Some(page) = page {
+            page.leave().await;
         }
         self.bring_back().await;
     }

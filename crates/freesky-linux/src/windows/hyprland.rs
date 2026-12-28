@@ -54,11 +54,12 @@ impl Hyprland {
         )
     }
 
-    /// The number of the workspace a window is on.
+    /// The number of the workspace a window is on, or the name of a special one.
     pub fn workspace_of(&self, window: &str) -> Option<String> {
         let clients = self.json("clients").ok()?;
         let client = clients.as_array()?.iter().find(|client| client["address"] == window)?;
-        client["workspace"]["id"].as_i64().map(|id| id.to_string())
+        let id = client["workspace"]["id"].as_i64()?;
+        if id < 0 { client["workspace"]["name"].as_str().map(str::to_owned) } else { Some(id.to_string()) }
     }
 
     /// To the workspace that this display shows. Hyprland has no command that names the display.

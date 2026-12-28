@@ -185,7 +185,7 @@ const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|dis
     deshabilitar|permitir|desactiver|autoriser|deaktivieren|ausschalten|erlauben|desativar";
 
 const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|\
-    defender|remote login|remote access|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
+    defender|remote login|remote access|remote debugging|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
     proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
 const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|\
