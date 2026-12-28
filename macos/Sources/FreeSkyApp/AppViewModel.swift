@@ -220,6 +220,12 @@ public final class AppViewModel {
     public private(set) var receiversOverruled: [Signal: String] = [:]
     /// The last one of each signal.
     public private(set) var telemetryTests: [Signal: TelemetryTest] = [:]
+    /// The environment says how to get into the receivers.
+    public private(set) var isTokenOverruled = false
+    /// Why the access token the owner has entered last was not taken.
+    public private(set) var tokenRefusal: String?
+    /// Incremented each time one is kept or removed.
+    public private(set) var tokenRevision: UInt64 = 0
     /// Comes only while the page with it is open.
     public private(set) var diagnostics: Diagnostics?
     private var isWatchingDiagnostics = false
@@ -531,13 +537,21 @@ public final class AppViewModel {
             memoryRefusal = refused
             memoryRevision += 1
 
-        case .telemetryOverruled(let usage, let receivers):
-            (usageOverruled, receiversOverruled) = (usage, receivers)
+        case .telemetryOverruled(let usage, let receivers, let token):
+            (usageOverruled, receiversOverruled, isTokenOverruled) = (usage, receivers, token)
 
         case .telemetryTested(let signal, let endpoint, let error):
             // The owner may have tested another one since.
             if telemetryTests[signal] == .running(endpoint: endpoint) {
                 telemetryTests[signal] = .done(endpoint: endpoint, error: error)
+            }
+
+        case .telemetryToken(let error):
+            tokenRefusal = error
+            if error == nil {
+                // They were about another token.
+                telemetryTests = [:]
+                tokenRevision += 1
             }
 
         case .diagnostics(let report):
@@ -871,6 +885,16 @@ public final class AppViewModel {
     public func testTelemetry(_ signal: Signal, endpoint: String) {
         telemetryTests[signal] = .running(endpoint: endpoint)
         _ = core.send(.testTelemetry(signal: signal, endpoint: endpoint))
+    }
+
+    /// `nil` removes it.
+    public func setTelemetryToken(_ token: String?) {
+        guard !isTokenOverruled, !areProtectedSettingsLocked else { return }
+        _ = core.send(.setTelemetryToken(token: token))
+    }
+
+    public func dismissTokenRefusal() {
+        tokenRefusal = nil
     }
 
     /// Where a signal goes, whoever has decided it.

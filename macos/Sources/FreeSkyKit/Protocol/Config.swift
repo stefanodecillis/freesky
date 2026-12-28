@@ -365,17 +365,23 @@ public struct Telemetry: Codable, Equatable, Hashable, Sendable {
     public var keep: Bool
     /// For the owner: receivers for OpenTelemetry.
     public var receivers: Receivers
+    /// Whether an access token for them is in the Keychain. Only the core sets this.
+    public var hasToken: Bool
 
-    public init(usage: UsageLevel = .minimal, keep: Bool = true, receivers: Receivers = Receivers()) {
+    public init(
+        usage: UsageLevel = .minimal, keep: Bool = true, receivers: Receivers = Receivers(), hasToken: Bool = false
+    ) {
         self.usage = usage
         self.keep = keep
         self.receivers = receivers
+        self.hasToken = hasToken
     }
 
     private enum CodingKeys: String, CodingKey {
         case usage
         case keep
         case receivers
+        case hasToken = "has_token"
     }
 
     public init(from decoder: Decoder) throws {
@@ -384,6 +390,7 @@ public struct Telemetry: Codable, Equatable, Hashable, Sendable {
         usage = try container.decodeIfPresent(UsageLevel.self, forKey: .usage) ?? defaults.usage
         keep = try container.decodeIfPresent(Bool.self, forKey: .keep) ?? defaults.keep
         receivers = try container.decodeIfPresent(Receivers.self, forKey: .receivers) ?? defaults.receivers
+        hasToken = try container.decodeIfPresent(Bool.self, forKey: .hasToken) ?? defaults.hasToken
     }
 }
 

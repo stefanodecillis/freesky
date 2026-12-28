@@ -33,11 +33,17 @@ extension Command {
         case .removeMemory: "remove an entry of the memory"
         case .resetMemory: "reset_memory"
         case .testTelemetry(let signal, _): "test the receiver for \(signal.rawValue)"
+        case .setTelemetryToken(let token): "\(token == nil ? "forget" : "set") the access token of the receivers"
         case .watchDiagnostics(let on): "watch diagnostics \(on)"
         case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
         case .setOwnWindows, .dismissOverlay: nil
         }
     }
+}
+
+/// Some of them hold a key or a token, and a description soon ends up in a message about something else.
+extension Command: CustomStringConvertible {
+    public var description: String { logLine ?? "where the windows or drawings are" }
 }
 
 extension Event {
@@ -72,6 +78,7 @@ extension Event {
         case .memory(let entries, let refused):
             "memory of \(entries.count) entries, \(entries.filter(\.learned).count) learned\(refused == nil ? "" : ", a change was refused")"
         case .telemetryOverruled: "the environment decides about telemetry"
+        case .telemetryToken(let error): "the access token of the receivers was \(error == nil ? "taken" : "refused")"
         case .telemetryTested(let signal, _, let error): "receiver for \(signal.rawValue) \(error == nil ? "answers" : "does not answer")"
         case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture, .diagnostics: nil
         }
