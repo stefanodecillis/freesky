@@ -39,10 +39,12 @@ What is different there, and why:
 - **Browsers get a profile** in `$XDG_DATA_HOME/freesky/own-desktop`. With the user's own, a second browser
   only tells the first to open a window, and ends as if all were well. Other programs do that too, so
   `open_app` waits there until it sees a window, and otherwise says what has probably happened.
-- **It ends with FreeSky**, whatever happens. Sway and the bus are started by a thread that stays, and the
-  kernel ends them with it (`PR_SET_PDEATHSIG` is about the thread, not the process). Without their display the
+- **No access to what holds the user's keys**, such as the agents for SSH and GPG.
+- **It ends with FreeSky**, whatever happens. Sway and the bus each have a small shell in front of them that ends
+  them when a pipe from FreeSky closes. (The kernel's signal for the death of a parent would be simpler, but it is
+  not sent to a program with file capabilities, and Arch Linux gives Sway one.) Without their display the
   applications go as well. What was started from a terminal does not, so everything carries a mark in its
-  environment, and the next desktop takes away what is left.
+  environment, and FreeSky takes away what is left when it is started again.
 
     scripts/dev.sh tests/desktop/sway.sh tests/desktop/own.py
     scripts/dev.sh --image gnome tests/desktop/gnome.sh tests/desktop/beside.py \

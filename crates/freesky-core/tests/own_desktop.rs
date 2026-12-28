@@ -138,6 +138,8 @@ async fn on_the_users_desktop_it_waits_for_them() {
     busy(&rig);
     rig.state(SessionState::HumanControl).await;
     assert_eq!(rig.desktop.clicks(), [Point::new(5.0, 5.0)]);
+    let told = rig.models.requests.lock().unwrap().last().map(|request| format!("{:?}", request.turns)).unwrap();
+    assert_eq!(told.matches("so nothing was done").count(), 1, "once is enough");
 }
 
 #[tokio::test(start_paused = true)]
@@ -283,6 +285,9 @@ async fn if_its_desktop_ends_the_user_hears_of_it_and_can_go_on() {
     rig.eventually("a click there", |r| clicks_there(r) == 1).await;
     *rig.desktop.fail_capture.lock().unwrap() = Some(PlatformError::SessionLost { reason: "Sway has ended".into() });
     assert!(rig.problem().await.contains("own desktop has ended"));
+    // Nothing goes on offering to look at it.
+    assert!(rig.seen.contains(&Event::OwnDesktop { open: false, current: false }));
+    assert_eq!(rig.desktop.closed.load(SeqCst), 1);
     *rig.desktop.fail_capture.lock().unwrap() = None;
     rig.instruct("then do it here");
     rig.finished().await;
@@ -303,6 +308,40 @@ async fn sensitive_steps_are_asked_about_there_too() {
     rig.core.send(Command::Answer { id, approve: true });
     rig.finished().await;
     assert_eq!(clicks_there(&rig), 1);
+}
+
+/// A yes is for a step on that desktop. Without it, the step would land on the user's.
+#[tokio::test(start_paused = true)]
+async fn it_stays_while_a_question_about_it_is_open() {
+    let mut rig = rig([vec![go("own"), open("Mail")], vec![click(1, 1)], vec![finish()]]);
+    rig.desktop.under_pointer("button", "Delete forever");
+    rig.begin("tidy up my mail");
+    let (id, _) = rig.confirmation().await;
+    rig.core.send(Command::CloseOwnDesktop);
+    assert!(rig.problem().await.contains("while the agent is working"));
+    rig.core.send(Command::SetConfig { config: Box::new(config()) });
+    assert!(rig.problem().await.contains("while the agent is working"));
+    rig.core.send(Command::Answer { id, approve: true });
+    rig.finished().await;
+    assert_eq!((clicks_there(&rig), rig.desktop.clicks().len(), rig.desktop.closed.load(SeqCst)), (1, 0, 0));
+}
+
+/// It may take ten seconds until an application shows itself there.
+#[tokio::test(start_paused = true)]
+async fn nobody_waits_for_an_application_there_after_a_stop() {
+    let mut rig = rig([vec![go("own"), open("Slow")], vec![click(3, 3)], vec![finish()]]);
+    rig.desktop.open_ms.store(10_000, SeqCst);
+    rig.begin("go");
+    rig.eventually("the way there", |r| r.desktop.place() == Place::Own).await;
+    sleep(Duration::from_millis(500)).await;
+    rig.core.emergency_stop();
+    rig.state(SessionState::Idle).await;
+    let begun = tokio::time::Instant::now();
+    rig.begin("press this");
+    rig.eventually("a click", |r| !r.desktop.clicks().is_empty()).await;
+    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+    sleep(Duration::from_secs(20)).await;
+    assert!(rig.desktop.opened.lock().unwrap().is_empty(), "it was opened after the stop");
 }
 
 #[tokio::test(start_paused = true)]

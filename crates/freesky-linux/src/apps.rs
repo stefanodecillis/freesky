@@ -304,7 +304,9 @@ impl App {
     /// What it has to be started with to keep out of the user's way, if anything. `home` is where the agent's
     /// own profiles lie.
     pub fn apart(&self, home: &Path) -> Result<Vec<String>> {
-        let program = self.program().unwrap_or_default();
+        let command = arguments(self)?;
+        let program = program_in(&command).map(|place| command[place].rsplit('/').next().unwrap_or_default());
+        let program = program.unwrap_or_default();
         let folder = home.join(&self.id);
         let path = folder.to_string_lossy().into_owned();
         let words: &[&str] = if CHROMIUMS.contains(&program) {
@@ -326,6 +328,20 @@ impl App {
         }
         Ok(words.iter().map(|word| (*word).to_owned()).collect())
     }
+}
+
+/// Where the program itself stands in a command, behind what `env` is told.
+fn program_in(words: &[String]) -> Option<usize> {
+    if words.first()?.rsplit('/').next() != Some("env") {
+        return Some(0);
+    }
+    let mut value_follows = false;
+    let after = words[1..].iter().position(|word| {
+        let is_program = !value_follows && !word.starts_with('-') && !word.contains('=');
+        value_follows = ["-u", "-C", "-S"].contains(&word.as_str());
+        is_program
+    })?;
+    Some(after + 1)
 }
 
 /// The entry a window's app id refers to.
@@ -405,7 +421,9 @@ pub fn launch(
     activation_token: Option<&str>,
 ) -> Result<oneshot::Receiver<()>> {
     let mut words = arguments(app)?;
-    words.extend_from_slice(more);
+    // Right behind the program: after a "--" they would be taken for addresses.
+    let behind = program_in(&words).map_or(words.len(), |place| place + 1);
+    words.splice(behind..behind, more.iter().cloned());
     if app.terminal {
         let (terminal, flags) = TERMINALS
             .iter()
@@ -465,6 +483,26 @@ mod tests {
             entry("firefox-helper", "Name=Firefox\nNoDisplay=true\nExec=x"),
             entry("com.bitwarden.desktop", "Name=Bitwarden\nExec=x\nStartupWMClass=Bitwarden"),
         ]
+    }
+
+    #[test]
+    fn browsers_are_kept_apart_from_the_users_however_they_are_started() {
+        let home = std::env::temp_dir().join(format!("freesky-apart-{}", std::process::id()));
+        let apart = |exec: &str| entry("browser", &format!("Name=Browser\nExec={exec}")).apart(&home).unwrap();
+        for exec in
+            ["chromium %U", "/usr/bin/chromium -- %U", "env A=b -u C /usr/bin/brave %U", "\"/opt/My Apps/chrome\" %U"]
+        {
+            assert!(apart(exec)[0].starts_with("--user-data-dir="), "{exec}: {:?}", apart(exec));
+        }
+        for exec in ["firefox %u", "env MOZ_ENABLE_WAYLAND=1 /usr/lib/firefox/firefox %u"] {
+            assert_eq!(apart(exec)[..2], ["--new-instance", "--profile"], "{exec}");
+        }
+        assert!(home.join("browser/user.js").exists());
+        assert!(apart("gnome-text-editor %U").is_empty() && apart("env").is_empty());
+        fs::remove_dir_all(home).unwrap();
+        let place = |words: &[&str]| program_in(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>());
+        assert_eq!(place(&["env", "A=b", "-i", "firefox", "x=y"]), Some(3));
+        assert_eq!((place(&["firefox", "--", "x"]), place(&["env", "A=b"]), place(&[])), (Some(0), None, None));
     }
 
     #[test]

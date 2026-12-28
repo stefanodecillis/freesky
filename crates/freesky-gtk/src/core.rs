@@ -42,7 +42,7 @@ struct Shared {
 }
 
 /// Applications there are asked to close first, which takes a moment. Nobody waits for more than this.
-const CLOSING: Duration = Duration::from_secs(5);
+const CLOSING: Duration = Duration::from_secs(8);
 
 pub struct CoreBackend {
     shared: Arc<Shared>,

@@ -32,22 +32,31 @@ pub struct Own {
     pub directory: PathBuf,
 }
 
-/// What belongs to the user's desktop. A program that finds it opens there, or talks to what runs there.
+/// What belongs to the user's desktop. A program that finds it opens there, or talks to what runs there, such
+/// as the agent that holds their keys.
 const USERS: &[&str] = &[
     "AT_SPI_BUS_ADDRESS",
     "DESKTOP_STARTUP_ID",
     "DISPLAY",
     "GDK_BACKEND",
     "GNOME_DESKTOP_SESSION_ID",
+    "GNOME_KEYRING_CONTROL",
+    "GNOME_KEYRING_PID",
+    "GPG_AGENT_INFO",
+    "GTK_A11Y",
     "HYPRLAND_INSTANCE_SIGNATURE",
     "I3SOCK",
     "KDE_FULL_SESSION",
     "KDE_SESSION_VERSION",
+    "NIRI_SOCKET",
+    "NO_AT_BRIDGE",
     "PIPEWIRE_REMOTE",
     "PIPEWIRE_RUNTIME_DIR",
     "PULSE_RUNTIME_PATH",
     "PULSE_SERVER",
     "SESSION_MANAGER",
+    "SSH_AGENT_PID",
+    "SSH_AUTH_SOCK",
     "WAYLAND_SOCKET",
     "XAUTHORITY",
     "XDG_ACTIVATION_TOKEN",

@@ -84,6 +84,16 @@ def users_things():
     return found
 
 
+def sway():
+    """The one that belongs to the agent. The user may have one as well."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if open(f"/proc/{pid}/comm").read() == "sway\n" and MARK in open(f"/proc/{pid}/environ", "rb").read():
+                return int(pid)
+        except OSError:
+            pass
+
+
 def folders():
     return [name for name in os.listdir(RUNTIME) if name.startswith("freesky-desktop-")]
 
@@ -124,13 +134,17 @@ def check_apart():
     """its programs know nothing of the user's session"""
     out = tempfile.mktemp()
     install("Environment", f'sh -c "env > {out}; busctl --user list --no-legend > {out}.bus; sleep 9"', Terminal="true")
+    keys = {"SSH_AUTH_SOCK": "/keys", "GNOME_KEYRING_CONTROL": "/ring", "NIRI_SOCKET": "/niri", "GTK_A11Y": "none"}
+    os.environ.update(keys)
     probe = Probe("--own")
+    for name in keys:
+        del os.environ[name]
     probe("open Test Environment")
     time.sleep(1)
     known = dict(line.rstrip("\n").split("=", 1) for line in open(out) if "=" in line)
     for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
         assert "freesky-desktop-" in known[name], (name, known.get(name))
-    assert not {"DISPLAY", "AT_SPI_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE"} & known.keys()
+    assert not {"DISPLAY", "AT_SPI_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE", *keys} & known.keys(), known
     names = {line.split()[0] for line in open(f"{out}.bus")}
     assert "org.a11y.Bus" in names, names
     assert not {n for n in names if "secrets" in n or "portal" in n or "dconf" in n or "gvfs" in n}, names
@@ -152,13 +166,29 @@ def check_end():
         probe.process.send_signal(signal.SIGKILL)
         probe.process.wait()
         time.sleep(1.5)
-        # A program without a window does not notice. The next desktop takes it away.
+        # A program without a window does not notice. The next FreeSky takes it away.
         assert set(marked()) <= {"sleep"}, marked()
-        probe = Probe("--own")
+        probe = Probe()
         probe("info")
-        assert "sleep" not in marked() and len(folders()) == 1, (marked(), folders())
+        time.sleep(1.5)
+        assert not marked() and not folders(), (marked(), folders())
         probe.close()
-    assert not marked() and not folders()
+
+
+def check_again():
+    """if Sway crashes, there is a new one for the next task"""
+    probe = Probe("--own")
+    for _ in range(3):
+        probe("open Calculator")
+        os.kill(sway(), signal.SIGKILL)
+        # At once, while the first is still being put away.
+        probe("switch user")
+        probe("switch own")
+        assert there(probe) == [], there(probe)
+        probe("open Text Editor")
+        time.sleep(2.5)
+        assert there(probe) == ["org.gnome.TextEditor"] and len(folders()) == 1, (there(probe), folders())
+    return probe
 
 
 def check_users_session():
@@ -214,7 +244,7 @@ def check_browser():
 
 
 CHECKS = {"twice": check_twice, "handover": check_handover, "apart": check_apart, "users": check_users_session,
-          "end": check_end} | ({"browser": check_browser} if shutil.which("chromium") else {})
+          "end": check_end, "again": check_again} | ({"browser": check_browser} if shutil.which("chromium") else {})
 failures = 0
 for check in [CHECKS[name] for name in sys.argv[1:] or CHECKS]:
     try:

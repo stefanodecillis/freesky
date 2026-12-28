@@ -11,7 +11,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc as std_mpsc,
     },
     time::{Duration, Instant},
@@ -25,7 +25,7 @@ use freesky_api::{
         Platform, WindowInfo,
     },
 };
-use rustix::process::{Pid, Signal, kill_process, set_parent_process_death_signal};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::{
@@ -80,6 +80,8 @@ impl LinuxDesktops {
     /// See [`LinuxPlatform::connect`].
     pub async fn connect(app_id: &str) -> Result<Self> {
         let user = Arc::new(LinuxPlatform::connect(app_id).await?);
+        // Nobody waits for that. Usually there is nothing.
+        tokio::task::spawn_blocking(|| runtime().iter().for_each(|runtime| sweep(runtime)));
         let own_desktop = apps::on_path("sway") && apps::on_path("dbus-daemon");
         let here = RwLock::new(user.clone());
         Ok(Self { app_id: app_id.into(), user, own: tokio::sync::Mutex::default(), here, own_desktop })
@@ -105,11 +107,19 @@ impl LinuxDesktops {
     async fn create(&self) -> Result<Private> {
         let (keeper, own) = tokio::task::spawn_blocking(Keeper::start).await.context("could not start")??;
         let session = Session::Own(Arc::new(own));
-        // Before anything runs there that would have to know.
-        session.enable_accessibility().await?;
-        let sway = session.sway().and_then(Sway::at).ok_or_else(|| failed("Sway does not answer"))?;
-        let platform = Arc::new(LinuxPlatform::connect_to(session, &self.app_id).await?);
-        Ok(Private { platform, sway, keeper })
+        let connect = async {
+            // Before anything runs there that would have to know.
+            session.enable_accessibility().await?;
+            let sway = session.sway().and_then(Sway::at).ok_or_else(|| failed("Sway does not answer"))?;
+            Ok((Arc::new(LinuxPlatform::connect_to(session.clone(), &self.app_id).await?), sway))
+        };
+        match connect.await {
+            Ok((platform, sway)) => Ok(Private { platform, sway, keeper }),
+            Err(error) => {
+                put_away(keeper).await;
+                Err(error)
+            }
+        }
     }
 
     /// Starts an application on the agent's desktop and waits until it can be seen there.
@@ -148,6 +158,11 @@ impl LinuxDesktops {
             tokio::time::sleep(POLL).await;
         }
     }
+}
+
+/// Dropping one of these waits until its programs have ended.
+async fn put_away<T: Send + 'static>(what: T) {
+    let _ = tokio::task::spawn_blocking(move || drop(what)).await;
 }
 
 fn windows_of(platform: &LinuxPlatform) -> Vec<crate::windows::Window> {
@@ -240,7 +255,11 @@ impl Platform for LinuxDesktops {
             return Err(unsupported("a desktop of its own needs Sway, which is not installed"));
         }
         let mut own = self.own.lock().await;
-        if own.as_ref().is_none_or(|own| own.keeper.has_ended()) {
+        // The keeper looks only now and then.
+        if let Some(ended) = own.take_if(|own| own.keeper.has_ended() || own.sway.version().is_none()) {
+            put_away(ended).await;
+        }
+        if own.is_none() {
             *own = Some(self.create().await?);
         }
         self.go(&own.as_ref().expect("just made").platform);
@@ -257,7 +276,7 @@ impl Platform for LinuxDesktops {
         while Instant::now() < until && own.sway.list().is_some_and(|open| !open.is_empty()) {
             tokio::time::sleep(POLL).await;
         }
-        let _ = tokio::task::spawn_blocking(move || drop(own)).await;
+        put_away(own).await;
     }
 }
 
@@ -270,10 +289,11 @@ struct Keeper {
 
 impl Keeper {
     fn start() -> Result<(Self, Own)> {
-        let runtime =
-            std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or_else(|| failed("no runtime folder"))?;
-        sweep(&runtime);
-        let directory = runtime.join(format!("{DIRECTORY}{}", std::process::id()));
+        let runtime = runtime().ok_or_else(|| failed("no runtime folder"))?;
+        // The one before may still be on its way out, and takes everything along that has its name.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let directory = runtime.join(format!("{DIRECTORY}{}-{count}", std::process::id()));
         let own = Own {
             // Sway takes the first name that is free, and in this folder that is the first there is.
             wayland: directory.join("wayland-1"),
@@ -287,7 +307,6 @@ impl Keeper {
         let thread = std::thread::Builder::new().name("freesky-desktop".into()).spawn({
             let ended = ended.clone();
             move || {
-                // The programs are tied to the thread that has started them, so it is this one that stays.
                 let mut running = Vec::new();
                 let begun = begin(&directory, &mut running);
                 let is_running = begun.is_ok();
@@ -319,6 +338,10 @@ impl Drop for Keeper {
     }
 }
 
+fn runtime() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+}
+
 fn begin(directory: &Path, running: &mut Vec<Child>) -> Result<()> {
     let _ = fs::remove_dir_all(directory);
     fs::DirBuilder::new().mode(0o700).create(directory).context("could not make a folder")?;
@@ -338,7 +361,7 @@ fn begin(directory: &Path, running: &mut Vec<Child>) -> Result<()> {
     };
     let session = Session::Own(Arc::new(own));
     session.lead(&mut daemon);
-    running.push(tied(&mut daemon).context("could not start dbus-daemon")?);
+    running.push(tied(&daemon).context("could not start dbus-daemon")?);
 
     let mut sway = Command::new("sway");
     session.lead(&mut sway);
@@ -348,7 +371,7 @@ fn begin(directory: &Path, running: &mut Vec<Child>) -> Result<()> {
         .env("WLR_BACKENDS", "headless")
         .env("WLR_LIBINPUT_NO_DEVICES", "1")
         .env("WLR_RENDERER", "pixman");
-    running.push(tied(&mut sway).context("could not start Sway")?);
+    running.push(tied(&sway).context("could not start Sway")?);
 
     let until = Instant::now() + START_LIMIT;
     loop {
@@ -368,17 +391,24 @@ fn begin(directory: &Path, running: &mut Vec<Child>) -> Result<()> {
     }
 }
 
-/// Starts a program that is told to end as soon as this thread is gone, however that comes about.
-fn tied(command: &mut Command) -> std::io::Result<Child> {
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    // SAFETY: both are async-signal-safe and touch no memory of ours.
-    unsafe {
-        command.pre_exec(|| {
-            set_parent_process_death_signal(Some(Signal::TERM))?;
-            rustix::process::setsid().map(drop).map_err(Into::into)
-        })
-    };
-    command.spawn()
+/// Ends the program it is given as soon as its input ends, and ends with it.
+const GUARD: &str = r#"exec 3<&0; "$@" 3<&- & child=$!; { read _ <&3; kill $child; } & wait $child"#;
+
+/// Starts a program that ends with us, however that comes about: the kernel closes the pipe. It has a signal
+/// for the death of a parent too, but not for a program with file capabilities, and Arch Linux gives Sway one.
+fn tied(command: &Command) -> std::io::Result<Child> {
+    let mut guard = Command::new("sh");
+    guard.args(["-c", GUARD, "freesky-guard"]).arg(command.get_program()).args(command.get_args());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => guard.env(name, value),
+            None => guard.env_remove(name),
+        };
+    }
+    guard.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe and touches no memory of ours.
+    unsafe { guard.pre_exec(|| rustix::process::setsid().map(drop).map_err(Into::into)) };
+    guard.spawn()
 }
 
 /// A bus on which programs find each other, and nothing that keeps the user's settings, passwords or files:
@@ -405,12 +435,12 @@ fn bus_config(directory: &Path) -> Result<String> {
 fn finish(directory: &Path, mut running: Vec<Child>) {
     // The bus came first and goes last.
     while let Some(mut child) = running.pop() {
-        let pid = Pid::from_child(&child);
-        let _ = kill_process(pid, Signal::TERM);
+        let group = Pid::from_child(&child);
+        drop(child.stdin.take());
         let until = Instant::now() + Duration::from_secs(1);
         while matches!(child.try_wait(), Ok(None)) {
             if Instant::now() >= until {
-                let _ = child.kill();
+                let _ = kill_process_group(group, Signal::KILL);
                 let _ = child.wait();
                 break;
             }
@@ -450,7 +480,8 @@ fn end_marked(directory: &Path) {
 fn sweep(runtime: &Path) {
     for entry in fs::read_dir(runtime).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|name| name.strip_prefix(DIRECTORY)?.parse::<u32>().ok()) else {
+        let pid = |name: &str| name.strip_prefix(DIRECTORY)?.split('-').next()?.parse::<u32>().ok();
+        let Some(pid) = name.to_str().and_then(pid) else {
             continue;
         };
         if pid != std::process::id() && !Path::new(&format!("/proc/{pid}")).exists() {

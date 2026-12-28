@@ -13,7 +13,7 @@ const COMMANDS: &str = "\
   capture [FPS [EXCLUDED_APP...]] | pause | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
-  watch | activity | open NAME | wait MS | environment
+  watch | activity | open NAME | wait MS | environment | switch own|user
   tone MS [RATE] | silence | listen SECONDS [RATE] | keyring | shortcuts OPEN STOP MUTE | pressed";
 
 #[cfg(target_os = "linux")]
@@ -147,6 +147,10 @@ mod linux {
             match command {
                 "info" => return self.info().await,
                 "displays" => return Ok(json!(platform.displays().await.map_err(text)?)),
+                "switch" => {
+                    let to = if rest == "own" { Desktop::Own } else { Desktop::User };
+                    platform.switch_desktop(to).await.map_err(text)?;
+                }
                 "environment" => {
                     let mut command = std::process::Command::new("true");
                     platform.lead(&mut command);
