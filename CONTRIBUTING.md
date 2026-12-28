@@ -9,6 +9,9 @@
 
 `freesky-api`, `freesky-core` and `freesky-providers` also build with plain `cargo`.
 
+Pull requests are checked on Linux only. After a change in `macos/`, or in the crates it is built from,
+run the steps of the job `macos` in `.github/workflows/ci.yml` on a Mac.
+
 ## Rules
 
 - `cargo fmt`, and `cargo clippy --all-targets -- -D warnings` must be clean.

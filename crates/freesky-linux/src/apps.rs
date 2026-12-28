@@ -127,6 +127,46 @@ pub fn installed() -> Vec<App> {
     scan(&data_dirs(), &locales(&locale.unwrap_or_default()))
 }
 
+/// What the user has chosen to open web pages with, by its name.
+pub fn default_browser() -> Option<String> {
+    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let mut dirs = vec![env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"))];
+    let system = env::var("XDG_CONFIG_DIRS").ok().filter(|dirs| !dirs.is_empty());
+    dirs.extend(system.as_deref().unwrap_or("/etc/xdg").split(':').map(PathBuf::from));
+    dirs.extend(data_dirs().iter().map(|dir| dir.join("applications")));
+    let desktops = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    chosen_browser(&dirs, &desktops, &installed())
+}
+
+/// By the rules of the MIME Applications specification: the most special file first, and in it the
+/// first application that is installed. `desktops`: `ubuntu:gnome`.
+fn chosen_browser(dirs: &[PathBuf], desktops: &str, apps: &[App]) -> Option<String> {
+    let own =
+        desktops.split(':').filter(|desktop| !desktop.is_empty()).map(|desktop| format!("{desktop}-mimeapps.list"));
+    let names: Vec<String> = own.chain(["mimeapps.list".into()]).collect();
+    let files: Vec<String> = dirs
+        .iter()
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .collect();
+    ["x-scheme-handler/https", "x-scheme-handler/http"].iter().find_map(|kind| {
+        files.iter().find_map(|text| {
+            let mut ids = default_for(text, kind)?.split(';').filter_map(|id| id.trim().strip_suffix(".desktop"));
+            ids.find_map(|id| apps.iter().find(|app| app.id == id)).map(|app| app.name.clone())
+        })
+    })
+}
+
+fn default_for<'a>(text: &'a str, kind: &str) -> Option<&'a str> {
+    let mut inside = false;
+    text.lines().map(str::trim).find_map(|line| {
+        if line.starts_with('[') {
+            inside = line == "[Default Applications]";
+        }
+        line.split_once('=').filter(|(key, _)| inside && key.trim() == kind).map(|(_, value)| value)
+    })
+}
+
 fn scan(dirs: &[PathBuf], locales: &[String]) -> Vec<App> {
     let (mut seen, mut apps) = (HashSet::new(), Vec::new());
     for dir in dirs {
@@ -451,6 +491,33 @@ mod tests {
         assert!(!same_app("com.bitwarden.desktop", "org.telegram.desktop", &apps));
         assert!(!same_app("org.gnome.seahorse.Application", "org.gnome.Calculator", &apps));
         assert!(!same_app("firefox", "", &apps));
+    }
+
+    #[test]
+    fn the_browser_the_user_has_chosen_is_known() {
+        let root = env::temp_dir().join(format!("freesky-browser-{}", std::process::id()));
+        let dirs = [root.join("user"), root.join("system")];
+        let write = |dir: &Path, name: &str, text: &str| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join(name), text).unwrap();
+        };
+        let apps = [entry("firefox", "Name=Firefox\nExec=x"), entry("net.imput.helium", "Name=Helium\nExec=x")];
+        let chosen = |desktops: &str| chosen_browser(&dirs, desktops, &apps);
+        assert_eq!(chosen("sway"), None);
+        let https = "x-scheme-handler/https";
+        write(&dirs[1], "mimeapps.list", &format!("[Default Applications]\n{https}=firefox.desktop\n"));
+        assert_eq!(chosen("sway").as_deref(), Some("Firefox"));
+        // What else could open it is no choice, and neither is what has been removed since.
+        let user = format!(
+            "[Added Associations]\n{https}=firefox.desktop;\n\n[Default Applications]\ntext/html=firefox.desktop\n\
+             {https} = gone.desktop;net.imput.helium.desktop;\n"
+        );
+        write(&dirs[0], "mimeapps.list", &user);
+        assert_eq!(chosen("sway").as_deref(), Some("Helium"));
+        write(&dirs[0], "gnome-mimeapps.list", &format!("[Default Applications]\n{https}=firefox.desktop\n"));
+        assert_eq!(chosen("ubuntu:gnome").as_deref(), Some("Firefox"), "one desktop may have its own");
+        assert_eq!(chosen("kde").as_deref(), Some("Helium"));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

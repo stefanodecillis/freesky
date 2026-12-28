@@ -13,6 +13,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general
     case tasks
     case voice
+    case memory
     case safety
     case privacy
     case instructions
@@ -25,6 +26,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .general: Strings.Settings.Tabs.general
         case .tasks: Strings.Settings.Tabs.tasks
         case .voice: Strings.Settings.Tabs.voice
+        case .memory: Strings.Settings.Tabs.memory
         case .safety: Strings.Settings.Tabs.safety
         case .privacy: Strings.Settings.Tabs.privacy
         case .instructions: Strings.Settings.Tabs.instructions
@@ -182,7 +184,12 @@ public final class AppViewModel {
     public private(set) var connectStep: ConnectStep?
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
-    public var memoryResetNoticeVisible: Bool = false
+    /// What FreeSky knows about the owner.
+    public private(set) var memory: [MemoryEntry] = []
+    /// Why the owner's last change to it was refused.
+    public private(set) var memoryRefusal: String?
+    /// Incremented each time the core tells it, also when nothing has changed because a change was refused.
+    public private(set) var memoryRevision: UInt64 = 0
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -467,8 +474,10 @@ public final class AppViewModel {
             lastAnswer = nil
             messages = []
 
-        case .memoryCleared:
-            memoryResetNoticeVisible = true
+        case .memory(let entries, let refused):
+            memory = entries
+            memoryRefusal = refused
+            memoryRevision += 1
 
         case .problem(let message, let hint):
             problem = ProblemBanner(message: message, hint: hint)
@@ -776,8 +785,21 @@ public final class AppViewModel {
         providerTests[Self.testKey(provider: provider, model: model)]
     }
 
+    /// `id`: the entry that gets another text. Without one it is new.
+    public func saveMemory(id: UInt64?, text: String) {
+        let text = MemoryEntry.trimmed(text)
+        if !text.isEmpty { _ = core.send(.saveMemory(id: id, text: text)) }
+    }
+
+    public func removeMemory(id: UInt64) {
+        _ = core.send(.removeMemory(id: id))
+    }
+
+    public func dismissMemoryRefusal() {
+        memoryRefusal = nil
+    }
+
     public func resetMemory() {
-        memoryResetNoticeVisible = false
         _ = core.send(.resetMemory)
     }
 

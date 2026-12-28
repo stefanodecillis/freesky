@@ -163,7 +163,38 @@ public enum Command: Equatable, Hashable, Sendable {
     /// The owner has pressed or scrolled there while something is drawn on the screen.
     case touched(at: Point, scrolled: Bool)
     case requestPermission(permission: Permission)
+    /// Something for the agent to know in every task: a new entry, or another text for an old one.
+    case saveMemory(id: UInt64?, text: String)
+    case removeMemory(id: UInt64)
+    /// Removes all of it.
     case resetMemory
+}
+
+/// One thing that is known about the owner or the Mac.
+public struct MemoryEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
+    /// Characters, as in `crates/freesky-api/src/protocol.rs`.
+    public static let longest = 300
+
+    public let id: UInt64
+    public var text: String
+    /// The agent has written it down, not the owner.
+    public var learned: Bool
+
+    public init(id: UInt64, text: String, learned: Bool = false) {
+        self.id = id
+        self.text = text
+        self.learned = learned
+    }
+
+    /// As much of it as fits into one entry.
+    public static func shortened(_ text: String) -> String {
+        text.unicodeScalars.count <= longest ? text : String(String.UnicodeScalarView(text.unicodeScalars.prefix(longest)))
+    }
+
+    /// On one line, as the core keeps it.
+    public static func trimmed(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 }
 
 extension Command: Codable {
@@ -238,6 +269,13 @@ extension Command: Codable {
             )
         case "request_permission":
             self = .requestPermission(permission: try container.decode(Permission.self, forKey: .permission))
+        case "save_memory":
+            self = .saveMemory(
+                id: try container.decodeIfPresent(UInt64.self, forKey: .id),
+                text: try container.decode(String.self, forKey: .text)
+            )
+        case "remove_memory":
+            self = .removeMemory(id: try container.decode(UInt64.self, forKey: .id))
         case "reset_memory":
             self = .resetMemory
         default:
@@ -307,6 +345,13 @@ extension Command: Codable {
         case .requestPermission(let permission):
             try container.encode("request_permission", forKey: .type)
             try container.encode(permission, forKey: .permission)
+        case .saveMemory(let id, let text):
+            try container.encode("save_memory", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(text, forKey: .text)
+        case .removeMemory(let id):
+            try container.encode("remove_memory", forKey: .type)
+            try container.encode(id, forKey: .id)
         case .resetMemory:
             try container.encode("reset_memory", forKey: .type)
         }
@@ -352,7 +397,9 @@ public enum Event: Equatable, Hashable, Sendable {
     case sessionForgotten
     /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
     case stayAwake(on: Bool)
-    case memoryCleared
+    /// Everything that is kept, at the start and after each change.
+    /// `refused`: why nothing has come of what the owner has just wanted to change.
+    case memory(entries: [MemoryEntry], refused: String? = nil)
     case problem(message: String, hint: String?)
 }
 
@@ -394,6 +441,8 @@ extension Event: Codable {
         case hint
         case step
         case models
+        case entries
+        case refused
     }
 
     public init(from decoder: Decoder) throws {
@@ -489,8 +538,11 @@ extension Event: Codable {
             self = .sessionForgotten
         case "stay_awake":
             self = .stayAwake(on: try container.decode(Bool.self, forKey: .on))
-        case "memory_cleared":
-            self = .memoryCleared
+        case "memory":
+            self = .memory(
+                entries: try container.decode([MemoryEntry].self, forKey: .entries),
+                refused: try container.decodeIfPresent(String.self, forKey: .refused)
+            )
         case "problem":
             self = .problem(
                 message: try container.decode(String.self, forKey: .message),
@@ -597,8 +649,10 @@ extension Event: Codable {
         case .stayAwake(let on):
             try container.encode("stay_awake", forKey: .type)
             try container.encode(on, forKey: .on)
-        case .memoryCleared:
-            try container.encode("memory_cleared", forKey: .type)
+        case .memory(let entries, let refused):
+            try container.encode("memory", forKey: .type)
+            try container.encode(entries, forKey: .entries)
+            try container.encode(refused, forKey: .refused)
         case .problem(let message, let hint):
             try container.encode("problem", forKey: .type)
             try container.encode(message, forKey: .message)

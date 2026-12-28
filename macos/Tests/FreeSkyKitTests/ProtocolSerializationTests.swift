@@ -48,6 +48,9 @@ final class ProtocolSerializationTests: XCTestCase {
             .disconnect(provider: "anthropic"),
             .listModels(provider: "anthropic"),
             .requestPermission(permission: .screenCapture),
+            .saveMemory(id: nil, text: "Uses Helium"),
+            .saveMemory(id: 7, text: "Uses Helium"),
+            .removeMemory(id: 7),
             .resetMemory,
         ]
         for command in allCommands {
@@ -66,9 +69,14 @@ final class ProtocolSerializationTests: XCTestCase {
             try canonicalJSONString(#"{"type":"state","state":"human_control"}"#)
         )
 
-        let memoryCleared = try decodeJSON(Event.self, #"{"type":"memory_cleared"}"#)
-        XCTAssertEqual(memoryCleared, .memoryCleared)
-        XCTAssertEqual(FreeSkyJSON.encodeString(memoryCleared), #"{"type":"memory_cleared"}"#)
+        let json = #"{"type":"memory","entries":[{"id":3,"text":"Uses Helium","learned":true}],"refused":null}"#
+        let memory = try decodeJSON(Event.self, json)
+        XCTAssertEqual(memory, .memory(entries: [MemoryEntry(id: 3, text: "Uses Helium", learned: true)]))
+        XCTAssertEqual(try canonicalJSON(memory), try canonicalJSONString(json))
+        XCTAssertEqual(
+            try canonicalJSON(Command.saveMemory(id: nil, text: "Uses Helium")),
+            try canonicalJSONString(#"{"type":"save_memory","id":null,"text":"Uses Helium"}"#)
+        )
 
         // Omitted defaulted fields `button` and `modifiers` on Action::Click.
         let click = try decodeJSON(Action.self, #"{"type":"click","at":{"x":1,"y":2},"count":1}"#)
@@ -115,7 +123,8 @@ final class ProtocolSerializationTests: XCTestCase {
             .transcribed(speechMs: 3400, characters: 12, tookMs: 900),
             .sessionForgotten,
             .stayAwake(on: true),
-            .memoryCleared,
+            .memory(entries: [MemoryEntry(id: 1, text: "Name: Ada")]),
+            .memory(entries: [], refused: "The memory is full: 40 entries. Remove one first."),
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]
         for event in allEvents {
@@ -176,6 +185,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .focusedElement,
             .elements(limit: 50),
             .openApp(name: "Finder"),
+            .defaultBrowser,
             .startInput(rate: 24_000),
             .stopInput,
             .stopPlayback,
@@ -195,6 +205,10 @@ final class ProtocolSerializationTests: XCTestCase {
         let empty = try decodeJSON(Config.self, "{}")
         XCTAssertEqual(empty, Config())
         XCTAssertEqual(empty.general.shortcut, "ctrl+space")
+        // Nobody who has not chosen it gets it, not even with the setting of an earlier version.
+        XCTAssertFalse(empty.memory.enabled)
+        XCTAssertFalse(try decodeJSON(Config.self, #"{"privacy":{"remember":true}}"#).memory.enabled)
+        XCTAssertTrue(try decodeJSON(Config.self, #"{"memory":{"enabled":true}}"#).memory.enabled)
         XCTAssertEqual(empty.general.muteShortcut, "alt+shift+space")
         let mute = try decodeJSON(Config.self, #"{"general":{"mute_shortcut":"ctrl+alt+m"}}"#)
         XCTAssertEqual(mute.general.muteShortcut, "ctrl+alt+m")

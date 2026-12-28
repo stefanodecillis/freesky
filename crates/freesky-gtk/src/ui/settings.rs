@@ -18,7 +18,7 @@ use crate::{
     shortcuts::{hyprland_snippet, sway_snippet},
     state::ViewState,
     strings,
-    ui::{ai::AiGroups, motion::Motion},
+    ui::{ai::AiGroups, memory::MemoryPage, motion::Motion},
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -31,7 +31,6 @@ pub struct SettingsCallbacks {
     pub on_config_changed: Box<dyn Fn(Config)>,
     /// From the page about AI.
     pub on_command: Rc<dyn Fn(Command)>,
-    pub on_reset_memory: Box<dyn Fn()>,
     pub on_geometry_changed: Box<dyn Fn()>,
 }
 
@@ -44,6 +43,7 @@ pub struct SettingsWindow {
     callbacks: Rc<SettingsCallbacks>,
 
     ai: Rc<AiGroups>,
+    memory: Rc<MemoryPage>,
 
     // Appearance page
     animations: Vec<(WorkingAnimation, gtk4::ToggleButton)>,
@@ -64,9 +64,6 @@ pub struct SettingsWindow {
     // Privacy page
     excluded_group: libadwaita::PreferencesGroup,
     excluded_rows: RefCell<Vec<gtk4::Widget>>,
-    remember_row: libadwaita::SwitchRow,
-    memory_status_label: gtk4::Label,
-    times_forgotten: Cell<u32>,
 
     // Safety page
     safety_communicate: libadwaita::ComboRow,
@@ -124,8 +121,8 @@ impl SettingsWindow {
         ) = build_control_page(&config, &syncing, &callbacks);
         let (voice_page, listen_on_open_row, replies_aloud_row, voice_name_row) =
             build_voice_page(&config, &syncing, &callbacks);
-        let (privacy_page, excluded_group, remember_row, memory_status_label) =
-            build_privacy_page(&config, &syncing, &callbacks);
+        let memory = MemoryPage::new(callbacks.on_command.clone());
+        let (privacy_page, excluded_group) = build_privacy_page(&config, &callbacks);
         let (
             safety_page,
             safety_communicate,
@@ -152,6 +149,7 @@ impl SettingsWindow {
         stack.add_named(&appearance_page, Some("appearance"));
         stack.add_named(&control_page, Some("control"));
         stack.add_named(&voice_page, Some("voice"));
+        stack.add_named(memory.widget(), Some("memory"));
         stack.add_named(&privacy_page, Some("privacy"));
         stack.add_named(&safety_page, Some("safety"));
         stack.add_named(&shortcuts_page, Some("shortcuts"));
@@ -163,6 +161,7 @@ impl SettingsWindow {
             ("appearance", strings::NAV_APPEARANCE, "applications-graphics-symbolic"),
             ("control", strings::NAV_CONTROL, "preferences-system-symbolic"),
             ("voice", strings::NAV_VOICE, "audio-input-microphone-symbolic"),
+            ("memory", strings::NAV_MEMORY, "user-bookmarks-symbolic"),
             ("privacy", strings::NAV_PRIVACY, "security-medium-symbolic"),
             ("safety", strings::NAV_SAFETY, "security-high-symbolic"),
             ("shortcuts", strings::NAV_SHORTCUTS, "input-keyboard-symbolic"),
@@ -261,6 +260,7 @@ impl SettingsWindow {
             syncing,
             callbacks,
             ai,
+            memory,
             animations,
             action_speed_row,
             model_speed_row,
@@ -273,9 +273,6 @@ impl SettingsWindow {
             voice_name_row,
             excluded_group,
             excluded_rows: RefCell::new(Vec::new()),
-            remember_row,
-            memory_status_label,
-            times_forgotten: Cell::new(0),
             safety_communicate,
             safety_agree,
             safety_delete,
@@ -295,7 +292,7 @@ impl SettingsWindow {
     }
 
     pub fn present(&self) {
-        self.memory_status_label.set_visible(false);
+        self.memory.opened();
         self.window.present();
     }
 
@@ -306,9 +303,7 @@ impl SettingsWindow {
     /// Reconciles settings widgets with `ViewState` without triggering feedback loops.
     pub fn render(&self, state: &ViewState) {
         self.ai.render(state);
-        if self.times_forgotten.replace(state.times_forgotten) != state.times_forgotten {
-            self.memory_status_label.set_visible(true);
-        }
+        self.memory.render(state);
 
         // Settings that come back unchanged mean that a change was refused, and the switch shows it still.
         let same = self.times_configured.replace(state.times_configured) == state.times_configured;
@@ -359,7 +354,6 @@ impl SettingsWindow {
         };
         self.excluded_group.set_description(Some(excl_desc));
         self.rebuild_excluded_rows(&state.config.privacy.excluded_apps);
-        self.remember_row.set_active(state.config.privacy.remember);
 
         // Safety
         self.safety_communicate.set_selected(decision_index(state.config.safety.communicate));
@@ -714,9 +708,8 @@ fn build_voice_page(
 
 fn build_privacy_page(
     config: &Rc<RefCell<Config>>,
-    syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (libadwaita::PreferencesPage, libadwaita::PreferencesGroup, libadwaita::SwitchRow, gtk4::Label) {
+) -> (libadwaita::PreferencesPage, libadwaita::PreferencesGroup) {
     let page = libadwaita::PreferencesPage::new();
 
     let excluded_group = libadwaita::PreferencesGroup::builder()
@@ -750,55 +743,7 @@ fn build_privacy_page(
     add_entry.add_suffix(&add_btn);
     add_app_group.add(&add_entry);
     page.add(&add_app_group);
-
-    let memory_group = libadwaita::PreferencesGroup::builder().title(strings::PRIVACY_MEMORY_GROUP).build();
-    let remember_row = libadwaita::SwitchRow::builder()
-        .title(strings::PRIVACY_REMEMBER)
-        .subtitle(strings::PRIVACY_REMEMBER_SUB)
-        .build();
-    {
-        let cfg_ref = config.clone();
-        let sync = syncing.clone();
-        let cb = callbacks.clone();
-        remember_row.connect_active_notify(move |row| {
-            if *sync.borrow() {
-                return;
-            }
-            let mut next = cfg_ref.borrow().clone();
-            next.privacy.remember = row.is_active();
-            (cb.on_config_changed)(next);
-        });
-    }
-    memory_group.add(&remember_row);
-
-    let reset_row = libadwaita::ActionRow::builder()
-        .title(strings::PRIVACY_RESET_MEMORY)
-        .subtitle(strings::PRIVACY_RESET_MEMORY_SUB)
-        .build();
-    let memory_status_label = gtk4::Label::new(Some(strings::PRIVACY_MEMORY_CLEARED));
-    memory_status_label.add_css_class("dim-label");
-    memory_status_label.add_css_class("caption");
-    memory_status_label.set_xalign(0.0);
-    memory_status_label.set_margin_top(6);
-    memory_status_label.set_visible(false);
-
-    let reset_btn = gtk4::Button::with_label(strings::PRIVACY_RESET_MEMORY);
-    reset_btn.add_css_class("destructive-action");
-    reset_btn.set_valign(gtk4::Align::Center);
-    {
-        let cb = callbacks.clone();
-        let status = memory_status_label.clone();
-        reset_btn.connect_clicked(move |_| {
-            status.set_visible(false);
-            (cb.on_reset_memory)();
-        });
-    }
-    reset_row.add_suffix(&reset_btn);
-    memory_group.add(&reset_row);
-    memory_group.add(&memory_status_label);
-
-    page.add(&memory_group);
-    (page, excluded_group, remember_row, memory_status_label)
+    (page, excluded_group)
 }
 
 #[allow(clippy::type_complexity)]

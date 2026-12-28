@@ -68,6 +68,7 @@ pub struct Desktop {
     pub rewrites: AtomicBool,
     /// How long each input takes, in microseconds.
     pub input_us: AtomicU64,
+    pub browser: Mutex<Option<String>>,
 }
 
 impl Desktop {
@@ -112,6 +113,7 @@ impl Desktop {
             reacts: AtomicBool::new(true),
             rewrites: AtomicBool::new(false),
             input_us: AtomicU64::new(0),
+            browser: Mutex::default(),
         })
     }
 
@@ -319,6 +321,9 @@ impl Platform for Desktop {
         self.opened.lock().unwrap().push(name.into());
         Ok(())
     }
+    async fn default_browser(&self) -> Option<String> {
+        self.browser.lock().unwrap().clone()
+    }
 }
 
 #[derive(Default)]
@@ -415,6 +420,9 @@ pub struct Models {
     /// The questions whether the user has asked for a step, and the answer to all of them.
     pub checks: Mutex<Vec<ModelRequest>>,
     pub verdict: Mutex<&'static str>,
+    /// The questions whether something belongs into the memory, and the answers, one by one.
+    pub proposals: Mutex<Vec<ModelRequest>>,
+    pub rulings: Mutex<VecDeque<&'static str>>,
     pub keys: Mutex<Vec<Option<String>>>,
     pub cancelled: Arc<AtomicU32>,
     pub transcripts: Mutex<VecDeque<&'static str>>,
@@ -480,6 +488,9 @@ impl VisionModel for Handle {
         let script = if request.system.contains("GO or ASK") {
             self.0.checks.lock().unwrap().push(request);
             vec![Say::Pause(1000), Say::Text(*self.0.verdict.lock().unwrap())]
+        } else if request.system.contains("or DROP.") {
+            self.0.proposals.lock().unwrap().push(request);
+            vec![Say::Pause(1000), Say::Text(self.0.rulings.lock().unwrap().pop_front().unwrap_or("DROP"))]
         } else {
             self.0.requests.lock().unwrap().push(request);
             self.0.script.lock().unwrap().pop_front().unwrap_or_else(|| vec![finish()])

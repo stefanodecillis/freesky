@@ -348,6 +348,10 @@ capture_theme() {
   $ATSPI wait-text --window "FreeSky Settings" --text "Eye" --timeout 5
   sleep 2
   grim "$SHOTS/sway_${mode}_appearance.png"
+  python3 /src/tests/desktop/wl_click.py 112 247
+  $ATSPI wait-text --window "FreeSky Settings" --text "Learned by FreeSky" --timeout 5
+  sleep 0.5
+  grim "$SHOTS/sway_${mode}_memory.png"
   python3 /src/tests/desktop/wl_click.py 112 95
   $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for openai." --timeout 5
 

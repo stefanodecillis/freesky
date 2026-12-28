@@ -1,4 +1,4 @@
-//! What survives a restart: settings and the agent's notes. Keys are not here,
+//! What survives a restart: settings, and what is kept about the user. Keys are not here,
 //! they live in the system's credential store.
 
 use std::{
@@ -9,11 +9,17 @@ use std::{
     sync::Mutex,
 };
 
-use freesky_api::Config;
-use serde::{Deserialize, Serialize};
+use freesky_api::{Config, protocol::MemoryEntry};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-const MAX_NOTES: usize = 100;
-const MAX_NOTE_CHARS: usize = 300;
+use crate::consent::on_one_line;
+
+const SETTINGS: &str = "config.toml";
+const MEMORY: &str = "memory.toml";
+/// Where earlier versions kept notes that nobody could see.
+const OLD_NOTES: &str = "memory.md";
+/// So many of them are taken over. The others would leave no room for anything new.
+const MOST_OLD_NOTES: usize = 20;
 
 /// What is known about the user's accounts and is no secret.
 #[derive(Default, Serialize, Deserialize)]
@@ -28,46 +34,84 @@ pub(crate) struct Store {
     dir: PathBuf,
     /// Set when the settings on disk could not be read, so that they are not replaced unseen.
     unreadable: Option<String>,
-    notes: Mutex<()>,
+    memory: Mutex<Kept>,
+}
+
+/// As on disk.
+#[derive(Default)]
+struct Kept {
+    entries: Vec<MemoryEntry>,
+    /// Never used twice while we run: the agent and the windows may still mean the old one.
+    next_id: u64,
+    unreadable: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct MemoryFile {
+    #[serde(default)]
+    entries: Vec<MemoryEntry>,
 }
 
 /// What to tell the user, and what they can do.
 pub(crate) type Trouble = (String, Option<String>);
 
-impl Store {
-    pub fn open(dir: PathBuf) -> (Self, Config, Option<Trouble>) {
-        let path = dir.join("config.toml");
-        let mut store = Self { dir, unreadable: None, notes: Mutex::default() };
-        let text = match fs::read(&path) {
-            Ok(bytes) => String::from_utf8(bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == ErrorKind::NotFound => return (store, Config::default(), None),
-            Err(e) => {
-                store.unreadable = Some(e.to_string());
-                let trouble = format!("The settings in {} could not be read: {e}.", path.display());
-                let hint = "Defaults are used and nothing is saved until the file is readable and FreeSky restarts.";
-                return (store, Config::default(), Some((trouble, Some(hint.into()))));
-            }
-        };
-        // Only the position and kind of the error: the text around it may be private.
-        match text.and_then(|text| toml::from_str(&text).map_err(|e| e.message().to_string())) {
-            Ok(config) => (store, config, None),
-            Err(reason) => {
-                let trouble = match set_aside(&path) {
-                    Ok(kept) => (
-                        format!("The settings file was damaged ({reason}), so FreeSky started with defaults."),
-                        Some(format!("Your old settings are in {}.", kept.display())),
-                    ),
-                    Err(e) => {
-                        store.unreadable = Some(e.to_string());
-                        (
-                            format!("The settings file is damaged ({reason}) and could not be moved aside: {e}."),
-                            Some(format!("Repair or remove {} and restart FreeSky.", path.display())),
-                        )
-                    }
-                };
-                (store, Config::default(), Some(trouble))
-            }
+struct Loaded<T> {
+    /// `None` if there is no such file, or nothing to be made of it.
+    value: Option<T>,
+    trouble: Option<Trouble>,
+    /// Why it must not be replaced.
+    unreadable: Option<String>,
+}
+
+/// `what`: "The settings".
+fn load<T: DeserializeOwned>(path: &Path, what: &str) -> Loaded<T> {
+    let text = match fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Loaded { value: None, trouble: None, unreadable: None },
+        Err(e) => {
+            let trouble = format!("{what} in {} could not be read: {e}.", path.display());
+            let hint =
+                "FreeSky goes on without and saves nothing there until the file is readable and FreeSky restarts.";
+            return Loaded {
+                value: None,
+                trouble: Some((trouble, Some(hint.into()))),
+                unreadable: Some(e.to_string()),
+            };
         }
+    };
+    // Only the position and kind of the error: the text around it may be private.
+    let reason = match text.and_then(|text| toml::from_str(&text).map_err(|e| e.message().to_string())) {
+        Ok(value) => return Loaded { value: Some(value), trouble: None, unreadable: None },
+        Err(reason) => reason,
+    };
+    let (trouble, unreadable) = match set_aside(path) {
+        Ok(kept) => {
+            let hint = format!("The old file is now {}.", kept.display());
+            ((format!("{what} were damaged ({reason}), so FreeSky started without them."), Some(hint)), None)
+        }
+        Err(e) => {
+            let hint = format!("Repair or remove {} and restart FreeSky.", path.display());
+            let message = format!("{what} are damaged ({reason}) and could not be moved aside: {e}.");
+            ((message, Some(hint)), Some(e.to_string()))
+        }
+    };
+    Loaded { value: None, trouble: Some(trouble), unreadable }
+}
+
+impl Store {
+    pub fn open(dir: PathBuf) -> (Self, Config, Vec<Trouble>) {
+        let settings = load(&dir.join(SETTINGS), "The settings");
+        let memory = load::<MemoryFile>(&dir.join(MEMORY), "The entries of the memory");
+        let is_new = memory.value.is_none() && memory.trouble.is_none();
+        let entries = memory.value.unwrap_or_default().entries;
+        let next_id = entries.iter().map(|entry| entry.id).max().unwrap_or(0) + 1;
+        let kept = Kept { entries, next_id, unreadable: memory.unreadable };
+        let store = Self { dir, unreadable: settings.unreadable, memory: Mutex::new(kept) };
+        let mut troubles: Vec<Trouble> = settings.trouble.into_iter().chain(memory.trouble).collect();
+        if is_new && let Err(e) = store.take_over_old_notes() {
+            troubles.push((format!("The notes of an earlier version could not be taken over. {e}"), None));
+        }
+        (store, settings.value.unwrap_or_default(), troubles)
     }
 
     pub fn save(&self, config: &Config) -> Result<(), String> {
@@ -75,7 +119,7 @@ impl Store {
             return Err(format!("the existing settings could not be read ({reason}) and would be lost"));
         }
         let text = toml::to_string_pretty(config).map_err(|e| e.to_string())?;
-        self.write("config.toml", &text).map_err(|e| e.to_string())
+        self.write(SETTINGS, &text).map_err(|e| e.to_string())
     }
 
     pub fn accounts(&self) -> Accounts {
@@ -88,32 +132,95 @@ impl Store {
         self.write("accounts.toml", &text).map_err(|e| e.to_string())
     }
 
-    pub fn notes(&self) -> Vec<String> {
-        let text = fs::read_to_string(self.dir.join("memory.md")).unwrap_or_default();
-        text.lines().filter_map(|line| line.strip_prefix("- ")).map(String::from).collect()
+    pub fn memory(&self) -> Vec<MemoryEntry> {
+        self.memory.lock().unwrap().entries.clone()
     }
 
-    pub fn remember(&self, note: &str) -> Result<(), String> {
-        // One line each: a note must not be able to look like several.
-        let note: String = note.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_NOTE_CHARS).collect();
-        if note.is_empty() {
+    /// A new entry, or another text for an old one, which stays in its place.
+    pub fn save_memory(&self, id: Option<u64>, text: &str, learned: bool) -> Result<(), String> {
+        // One line without unseen characters: an entry must not look like several, or like another.
+        let text = on_one_line(text, usize::MAX);
+        if text.is_empty() {
             return Err("There is nothing to remember.".into());
         }
-        let _writing = self.notes.lock().unwrap();
-        let mut notes = self.notes();
-        notes.retain(|old| *old != note);
-        notes.push(note);
-        let from = notes.len().saturating_sub(MAX_NOTES);
-        let text: String = notes[from..].iter().map(|note| format!("- {note}\n")).collect();
-        self.write("memory.md", &text).map_err(|e| format!("The note could not be saved: {e}."))
+        if text.chars().count() > MemoryEntry::LONGEST {
+            return Err(format!("An entry of the memory can have {} characters at most.", MemoryEntry::LONGEST));
+        }
+        self.change_memory(|entries, next_id| {
+            let place = match id {
+                Some(id) => Some(entries.iter().position(|entry| entry.id == id).ok_or("This entry is gone.")?),
+                None => None,
+            };
+            if entries.iter().enumerate().any(|(n, entry)| Some(n) != place && entry.text == text) {
+                return Err("The memory holds that already.".into());
+            }
+            match place {
+                Some(place) => (entries[place].text, entries[place].learned) = (text, learned),
+                None if entries.len() >= MemoryEntry::MOST => {
+                    return Err(format!("The memory is full: {} entries. Remove one first.", MemoryEntry::MOST));
+                }
+                None => {
+                    entries.push(MemoryEntry { id: *next_id, text, learned });
+                    *next_id += 1;
+                }
+            }
+            Ok(())
+        })
     }
 
-    pub fn forget_notes(&self) -> Result<(), String> {
-        let _writing = self.notes.lock().unwrap();
-        match fs::remove_file(self.dir.join("memory.md")) {
-            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
+    pub fn remove_memory(&self, id: u64) -> Result<(), String> {
+        self.change_memory(|entries, _| {
+            entries.retain(|entry| entry.id != id);
+            Ok(())
+        })
+    }
+
+    pub fn clear_memory(&self) -> Result<(), String> {
+        self.change_memory(|entries, _| {
+            entries.clear();
+            Ok(())
+        })
+    }
+
+    fn change_memory(
+        &self,
+        change: impl FnOnce(&mut Vec<MemoryEntry>, &mut u64) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut kept = self.memory.lock().unwrap();
+        if let Some(reason) = &kept.unreadable {
+            return Err(format!("The memory could not be read ({reason}), and changing it would lose what it holds."));
         }
+        let (mut entries, mut next_id) = (kept.entries.clone(), kept.next_id);
+        change(&mut entries, &mut next_id)?;
+        let file = MemoryFile { entries };
+        let failed = |e: String| format!("The memory could not be saved: {e}.");
+        let text = toml::to_string_pretty(&file).map_err(|e| failed(e.to_string()))?;
+        self.write(MEMORY, &text).map_err(|e| failed(e.to_string()))?;
+        (kept.entries, kept.next_id) = (file.entries, next_id);
+        Ok(())
+    }
+
+    /// The user can see and remove them now, and none is used before they switch the memory on.
+    fn take_over_old_notes(&self) -> Result<(), String> {
+        let path = self.dir.join(OLD_NOTES);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{e}.")),
+        };
+        let mut notes: Vec<String> = Vec::new();
+        for note in text.lines().filter_map(|line| line.strip_prefix("- ")) {
+            let note = on_one_line(note, MemoryEntry::LONGEST);
+            notes.retain(|old| *old != note);
+            notes.extend(Some(note).filter(|note| !note.is_empty()));
+        }
+        notes.drain(..notes.len().saturating_sub(MOST_OLD_NOTES));
+        self.change_memory(|entries, next_id| {
+            entries.extend((*next_id..).zip(notes).map(|(id, text)| MemoryEntry { id, text, learned: true }));
+            *next_id += entries.len() as u64;
+            Ok(())
+        })?;
+        fs::remove_file(path).map_err(|e| format!("{e}."))
     }
 
     /// Readers see the old file or the new one, never half of it.
@@ -127,9 +234,11 @@ impl Store {
     }
 }
 
+/// `config.toml` becomes `config.damaged-1.toml`.
 fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let kept = (1..)
-        .map(|n| path.with_file_name(format!("config.damaged-{n}.toml")))
+        .map(|n| path.with_file_name(format!("{name}.damaged-{n}.toml")))
         .find(|path| !path.exists())
         .expect("some number is free");
     fs::rename(path, &kept)?;
@@ -163,7 +272,7 @@ mod tests {
     fn settings_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let (store, mut config, trouble) = Store::open(dir.path().join("new"));
-        assert!(trouble.is_none() && config == Config::default());
+        assert!(trouble.is_empty() && config == Config::default());
         config.control.max_turns = 7;
         store.save(&config).unwrap();
         assert_eq!(Store::open(dir.path().join("new")).1, config);
@@ -176,7 +285,7 @@ mod tests {
         for n in 1..=2 {
             fs::write(dir.path().join("config.toml"), format!("broken {n}")).unwrap();
             let (store, config, trouble) = Store::open(dir.path().into());
-            assert!(trouble.unwrap().1.unwrap().contains(&format!("config.damaged-{n}.toml")));
+            assert!(trouble[0].1.as_ref().unwrap().contains(&format!("config.damaged-{n}.toml")));
             store.save(&config).unwrap();
             assert_eq!(
                 fs::read_to_string(dir.path().join(format!("config.damaged-{n}.toml"))).unwrap(),
@@ -190,26 +299,102 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("config.toml")).unwrap();
         let (store, config, trouble) = Store::open(dir.path().into());
-        assert!(trouble.is_some());
+        assert!(!trouble.is_empty());
         assert!(store.save(&config).is_err());
         assert!(dir.path().join("config.toml").is_dir());
     }
 
+    fn texts(store: &Store) -> Vec<String> {
+        store.memory().into_iter().map(|entry| entry.text).collect()
+    }
+
     #[test]
-    fn notes_are_single_lines_bounded_and_deletable() {
+    fn entries_can_be_added_changed_and_removed() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().into()).0;
-        store.remember("uses\n- dark mode").unwrap();
-        store.remember("uses - dark mode").unwrap();
-        assert_eq!(store.notes(), ["uses - dark mode"]);
-        assert!(store.remember(" \n").is_err());
-        for n in 0..MAX_NOTES + 5 {
-            store.remember(&format!("{n} {}", "x".repeat(1000))).unwrap();
+        store.save_memory(None, "Uses\n- Chrome \u{202e}", true).unwrap();
+        store.save_memory(None, "Name: Ada", false).unwrap();
+        assert_eq!(texts(&store), ["Uses - Chrome", "Name: Ada"]);
+        let [first, second] = store.memory().try_into().unwrap();
+        assert!(first.learned && !second.learned);
+        // Whoever changes it has written it.
+        store.save_memory(Some(first.id), "Uses Helium", false).unwrap();
+        assert_eq!(store.memory()[0], MemoryEntry { id: first.id, text: "Uses Helium".into(), learned: false });
+        assert!(store.save_memory(None, "Name:  Ada", true).is_err() && store.save_memory(None, " \n", false).is_err());
+        assert!(store.save_memory(None, &"x".repeat(MemoryEntry::LONGEST + 1), false).is_err());
+        assert_eq!(Store::open(dir.path().into()).0.memory(), store.memory(), "it survives a restart");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.path().join(MEMORY)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "nobody else on this computer can read it");
         }
-        assert_eq!(store.notes().len(), MAX_NOTES);
-        assert!(store.notes().iter().all(|n| n.chars().count() <= MAX_NOTE_CHARS));
-        store.forget_notes().unwrap();
-        store.forget_notes().unwrap();
-        assert!(store.notes().is_empty());
+
+        store.remove_memory(second.id).unwrap();
+        store.save_memory(None, "Name: Eva", false).unwrap();
+        assert_ne!(store.memory()[1].id, second.id);
+        assert!(store.save_memory(Some(second.id), "Name: Ida", false).is_err(), "it means the one that is gone");
+        store.clear_memory().unwrap();
+        assert!(store.memory().is_empty() && Store::open(dir.path().into()).0.memory().is_empty());
+    }
+
+    #[test]
+    fn a_full_memory_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).0;
+        for n in 0..MemoryEntry::MOST {
+            store.save_memory(None, &format!("Entry {n}"), true).unwrap();
+        }
+        assert!(store.save_memory(None, "One more", false).unwrap_err().contains("full"));
+        let last = store.memory().last().unwrap().id;
+        store.save_memory(Some(last), "Another", false).unwrap();
+        assert_eq!((texts(&store).len(), texts(&store)[0].as_str()), (MemoryEntry::MOST, "Entry 0"));
+    }
+
+    #[test]
+    fn a_damaged_memory_is_kept_and_an_unreadable_one_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(MEMORY), "Name: Ada").unwrap();
+        let (store, _, trouble) = Store::open(dir.path().into());
+        assert!(trouble[0].1.as_ref().unwrap().contains("memory.damaged-1.toml"));
+        store.save_memory(None, "Name: Eva", false).unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("memory.damaged-1.toml")).unwrap(), "Name: Ada");
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(MEMORY)).unwrap();
+        let (store, _, trouble) = Store::open(dir.path().into());
+        assert_eq!(trouble.len(), 1);
+        assert!(store.save_memory(None, "Name: Eva", false).is_err() && store.memory().is_empty());
+    }
+
+    #[test]
+    fn notes_of_an_earlier_version_are_taken_over_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(OLD_NOTES);
+        let notes: String = (1..=100).map(|n| format!("- Note {n}\n")).collect();
+        fs::write(&old, notes).unwrap();
+        let store = Store::open(dir.path().into()).0;
+        assert_eq!(texts(&store).len(), MOST_OLD_NOTES, "there is room for more");
+        assert_eq!(texts(&store).last().unwrap(), "Note 100");
+        assert!(store.memory().iter().all(|entry| entry.learned) && !old.exists());
+        store.clear_memory().unwrap();
+        assert!(Store::open(dir.path().into()).0.memory().is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn notes_that_cannot_be_taken_over_stay_where_they_are() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(OLD_NOTES), "- Note\n").unwrap();
+        let may_write = |yes| fs::Permissions::from_mode(if yes { 0o700 } else { 0o500 });
+        fs::set_permissions(dir.path(), may_write(false)).unwrap();
+        let (store, _, trouble) = Store::open(dir.path().into());
+        fs::set_permissions(dir.path(), may_write(true)).unwrap();
+        // Whoever may do everything can write there all the same.
+        if store.memory().is_empty() {
+            assert!(trouble[0].0.contains("could not be taken over") && dir.path().join(OLD_NOTES).exists());
+        }
     }
 }

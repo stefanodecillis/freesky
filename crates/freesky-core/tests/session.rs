@@ -1046,27 +1046,6 @@ async fn a_field_behind_the_bar_can_be_typed_into() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn notes_reach_the_next_task_unless_memory_is_off() {
-    let remember = || vec![Say::Call("remember", json!({"note": "Prefers metric units"}))];
-    let mut rig = Rig::new([remember(), vec![finish()], remember(), vec![finish()]]);
-    rig.begin("go");
-    rig.finished().await;
-    let system = |rig: &Rig| rig.models.requests.lock().unwrap().last().unwrap().system.clone();
-    assert!(system(&rig).contains("Prefers metric units"));
-    let file = rig.dir.path().join("memory.md");
-    assert!(file.exists());
-    rig.core.send(Command::ResetMemory);
-    let mut off = config();
-    off.privacy.remember = false;
-    rig.core.send(Command::SetConfig { config: Box::new(off) });
-    rig.instruct("again");
-    rig.finished().await;
-    assert!(!file.exists() && !system(&rig).contains("metric"));
-    assert!(rig.seen.contains(&Event::MemoryCleared));
-    assert!(rig.told().contains("turned memory off"));
-}
-
-#[tokio::test(start_paused = true)]
 async fn settings_are_checked_saved_and_applied() {
     let mut rig = Rig::new([]);
     rig.core.send(Command::Activate);
@@ -1546,11 +1525,18 @@ async fn a_click_into_our_window_is_refused_wherever_it_is() {
 
 #[tokio::test(start_paused = true)]
 async fn the_shortcuts_and_the_memory_are_locked_while_the_agent_works() {
-    let mut rig = Rig::new([vec![Say::Call("remember", json!({"note": "Metric units"})), Say::Hang]]);
+    let mut rig = Rig::new([vec![Say::Hang]]);
+    let save = |text: &str| Command::SaveMemory { id: None, text: text.into() };
+    rig.core.send(save("Metric units"));
+    let kept = |e: &Event| match e {
+        Event::Memory { entries, .. } => Some(entries.iter().map(|entry| entry.text.clone()).collect::<Vec<_>>()),
+        _ => None,
+    };
+    rig.until("the entry", |e| kept(e).filter(|texts| texts == &["Metric units"])).await;
     rig.begin("go");
-    let file = rig.dir.path().join("memory.md");
-    rig.eventually("a note", |_| file.exists()).await;
-    let changes: [fn(&mut freesky_api::Config); 3] = [
+    rig.state(SessionState::Executing).await;
+    let changes: [fn(&mut freesky_api::Config); 4] = [
+        |c| c.memory.enabled = true,
         |c| c.general.stop_shortcut = "ctrl+alt+f12".into(),
         |c| c.general.shortcut = "ctrl+alt+f11".into(),
         |c| c.general.mute_shortcut = "ctrl+alt+f10".into(),
@@ -1561,12 +1547,14 @@ async fn the_shortcuts_and_the_memory_are_locked_while_the_agent_works() {
         rig.core.send(Command::SetConfig { config: Box::new(changed) });
         assert!(rig.problem().await.contains("while the agent is working"));
     }
-    rig.core.send(Command::ResetMemory);
-    assert!(rig.problem().await.contains("while the agent is working"));
-    assert!(file.exists() && !rig.seen.contains(&Event::MemoryCleared));
-    let shortcuts =
-        |e: &&Event| matches!(e, Event::ConfigChanged { config } if config.general != common::config().general);
-    assert_eq!(rig.seen.iter().find(shortcuts), None);
+    for change in [Command::ResetMemory, Command::RemoveMemory { id: 1 }, save("Another")] {
+        rig.core.send(change);
+        assert_eq!(rig.until("what is kept really", kept).await, ["Metric units"]);
+        let Some(Event::Memory { refused: Some(why), .. }) = rig.seen.last() else { panic!("{:?}", rig.seen.last()) };
+        assert!(why.contains("while the agent is working"));
+    }
+    let changed = |e: &&Event| matches!(e, Event::ConfigChanged { config } if **config != common::config());
+    assert_eq!(rig.seen.iter().find(changed), None);
 }
 
 #[tokio::test(start_paused = true)]

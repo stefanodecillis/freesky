@@ -6,7 +6,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -18,7 +18,7 @@ use freesky_api::{
         CoordinateSpace, ModelError, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Usage, VisionModel,
     },
     platform::{Element, WindowInfo},
-    protocol::{ActionOutcome, OverlayShape, Speaker},
+    protocol::{ActionOutcome, MemoryEntry, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -34,6 +34,7 @@ use crate::{
     executor::{self, OWN_WINDOW},
     gate::{Closure, Ticket},
     history::History,
+    memory::{self, Change, Proposal},
     perception::{self, NoScreen, Perception, Screen, Watch},
     safety::{self, Situation},
     session::Msg,
@@ -69,6 +70,8 @@ const GRANT_LIFETIME: Duration = Duration::from_secs(60);
 
 pub(crate) enum Start {
     Instruct(String),
+    /// By the voice model, in its own words.
+    Relayed(String),
     /// Nobody has decided whether it was meant for the agent, or whether it was speech at all.
     Heard(String, When),
     Resume,
@@ -155,6 +158,8 @@ pub(crate) struct Run {
     pub sent_on: AtomicBool,
     /// The model ended with mere text, and was told that nobody reads it.
     pub told_unread: AtomicBool,
+    /// How often something it wanted to change about the memory was refused.
+    pub not_kept: AtomicU32,
     /// Something was drawn on the screen, and is gone now.
     pub wiped: bool,
 }
@@ -164,6 +169,15 @@ pub(crate) struct Run {
 pub(crate) enum Access {
     Open(Ticket),
     Closed(Closure),
+}
+
+/// What the model is told at the beginning. It stays the same for the whole run, also when the agent keeps
+/// something: the provider has the beginning of a request ready only while it is the same as before.
+struct Known {
+    browser: Option<String>,
+    memory: Vec<MemoryEntry>,
+    /// As of this change by the user. What they take away while they are asked about a step is gone at once.
+    edits: u64,
 }
 
 struct Asked {
@@ -198,7 +212,8 @@ impl Run {
     pub async fn run(self, start: Start) {
         let end = self.work(start).await;
         match &end {
-            End::Finished { summary: text, .. } | End::Asked(text) => self.talk.lock().unwrap().freesky(text),
+            End::Finished { summary, .. } => self.talk.lock().unwrap().reported(summary),
+            End::Asked(question) => self.talk.lock().unwrap().asked(question),
             End::Failed { .. } | End::Cancelled => {}
         }
         self.report(Report::End(end));
@@ -216,11 +231,14 @@ impl Run {
             history.tell("[What you had drawn on the screen is gone.]");
         }
         match start {
-            Start::Instruct(text) | Start::Heard(text, _) => {
+            Start::Instruct(ref text) | Start::Relayed(ref text) | Start::Heard(ref text, _) => {
                 (history.steps, history.usage) = (0, Usage::default());
                 // Without it, a model takes the news of today for those of yesterday.
                 let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M");
-                self.talk.lock().unwrap().user(&text);
+                {
+                    let mut talk = self.talk.lock().unwrap();
+                    if matches!(start, Start::Relayed(_)) { talk.relayed(text) } else { talk.user(text) }
+                }
                 if let Some(hint) = hint {
                     history.tell(hint);
                 }
@@ -242,6 +260,7 @@ impl Run {
             },
         };
         let mut model = model;
+        let mut known = Known { browser: self.shared.find_browser().await, memory: vec![], edits: u64::MAX };
         let renews = config.providers.iter().any(|p| p.id == config.agent.provider && p.account.is_some());
         let mut key_is_from = Instant::now();
         let mut before: Option<(Vec<Screen>, Vec<Action>)> = None;
@@ -291,7 +310,11 @@ impl Run {
                     inputs.iter().map(|a| summary(a, None)).collect::<Vec<_>>().join(", ")
                 )));
             }
-            let asked = self.asked(&config.agent, model.as_ref(), screens.len());
+            let edits = self.shared.memory_edits.load(Ordering::Relaxed);
+            if known.edits != edits {
+                (known.memory, known.edits) = (self.shared.store.memory(), edits);
+            }
+            let asked = self.asked(&config.agent, model.as_ref(), screens.len(), &known);
             let request = ModelRequest {
                 system: asked.system.clone(),
                 tools: asked.tools.clone(),
@@ -440,19 +463,19 @@ impl Run {
         parts
     }
 
-    fn asked(&self, model: &ModelRef, vision: &dyn VisionModel, displays: usize) -> Asked {
+    fn asked(&self, model: &ModelRef, vision: &dyn VisionModel, displays: usize, known: &Known) -> Asked {
         let config = self.shared.config();
         let capabilities = self.shared.platform.capabilities();
         let space = model.coordinates.unwrap_or_else(|| vision.coordinate_space());
-        let mut tools = tools::specs(space, displays, config.privacy.remember, config.control.long_tasks);
+        let mut tools = tools::specs(space, displays, config.memory.enabled, config.control.long_tasks);
         if !capabilities.overlays {
             tools.retain(|t| !["highlight", "arrow", "note", "clear_overlays"].contains(&t.name.as_str()));
         }
-        let notes = if config.privacy.remember { self.shared.store.notes() } else { vec![] };
         let system = tools::prompt(&PromptParts {
             desktop: &capabilities.desktop,
+            browser: known.browser.as_deref(),
             instructions: &config.general.custom_instructions,
-            notes: &notes,
+            memory: config.memory.enabled.then_some(known.memory.as_slice()),
             overlays: capabilities.overlays,
             long: config.control.long_tasks,
         });
@@ -591,12 +614,7 @@ impl Run {
                 acted.end = Some(End::Asked(question));
                 return Ok("The user has been asked. Their answer comes next.".into());
             }
-            Step::Remember(note) => {
-                if !self.shared.config().privacy.remember {
-                    return Err("The user has turned memory off.".into());
-                }
-                return self.shared.store.remember(&note).map(|()| "Remembered.".into());
-            }
+            Step::Memory(proposal) => return self.change_memory(proposal, halt).await,
             Step::WriteDown => return Ok("Written down.".into()),
             Step::Finish { .. } if !acted.inputs.is_empty() => {
                 return Err("Not yet: look at the screen after your last action first, then finish.".into());
@@ -885,9 +903,7 @@ impl Run {
         if !spared {
             self.confirm(message.clone(), risk, halt).await?;
             // "Are you sure?" comes next, and that is the same step.
-            let mut talk = self.talk.lock().unwrap();
-            talk.freesky(&message);
-            talk.user("Yes.");
+            self.talk.lock().unwrap().approved(&message);
         }
         self.watch();
         // The screen went on living while the user was deciding, and our own window has to
@@ -917,11 +933,23 @@ impl Run {
     ) -> Result<bool, Verdict> {
         let window = now.window.as_ref().map_or("", |w| &w.title);
         let question = self.talk.lock().unwrap().question(what, risk, window, why);
+        let answer = self.ask_aside(consent::RULES, question, halt).await?;
+        Ok(answer.is_some_and(|answer| consent::says_go(&answer)))
+    }
+
+    /// Puts a question to the same model, which it answers without having seen the screen. `None` if no
+    /// answer comes.
+    async fn ask_aside(
+        &self,
+        rules: &str,
+        question: String,
+        halt: &CancellationToken,
+    ) -> Result<Option<String>, Verdict> {
         let mut usage = Usage::default();
         let config = self.shared.config();
         let answer = async {
-            let Ok(model) = self.shared.vision_model(&config.agent).await else { return false };
-            consent::is_asked_for(model.as_ref(), question, halt.child_token(), &mut usage).await
+            let model = self.shared.vision_model(&config.agent).await.ok()?;
+            consent::answer(model.as_ref(), rules, question, halt.child_token(), &mut usage).await
         };
         let answer = tokio::select! {
             biased;
@@ -930,6 +958,45 @@ impl Run {
         };
         add(&mut self.checked.lock().unwrap(), usage);
         answer
+    }
+
+    /// The agent has read the screen, so it only proposes a change, see [`memory`].
+    async fn change_memory(&self, proposal: Proposal, halt: &CancellationToken) -> Result<String, String> {
+        const REFUSED: &str = "Nothing was changed. Do not try again. If the user has asked for it in so many words, say in \
+                               the note that you could not do it, and that they can do it in the settings, under Memory. \
+                               Otherwise do not mention it.";
+        let store = &self.shared.store;
+        let refuse = |why: &str| {
+            self.not_kept.fetch_add(1, Ordering::Relaxed);
+            Err(why.to_string())
+        };
+        if !self.shared.config().memory.enabled || self.not_kept.load(Ordering::Relaxed) >= memory::MOST_REFUSALS {
+            return refuse(REFUSED);
+        }
+        let entries = store.memory();
+        if matches!(&proposal, Proposal::Keep(note) if entries.iter().any(|entry| entry.text == *note)) {
+            return Ok("It is kept already.".into());
+        }
+        let question = memory::question(&proposal, &self.talk.lock().unwrap(), &entries);
+        let (rules, question) = match question {
+            Ok(question) => question,
+            Err(why) => return refuse(why),
+        };
+        // Nobody needs a picture for the answer.
+        self.look_away();
+        let Ok(answer) = self.ask_aside(rules, question, halt).await else {
+            return Err("Nothing was changed: interrupted.".into());
+        };
+        let changed = match answer.and_then(|answer| memory::decided(proposal, &answer, &entries)) {
+            Some(Change::Save(id, note)) => store.save_memory(id, &note, true),
+            Some(Change::Remove(id)) => store.remove_memory(id),
+            None => return refuse(REFUSED),
+        };
+        if let Err(why) = changed {
+            return refuse(&format!("{why} {REFUSED}"));
+        }
+        self.shared.announce_memory(None);
+        Ok("Done. It counts from the next task on.".into())
     }
 
     fn note_typing(&self, piece: &Action, place: &Situation) {

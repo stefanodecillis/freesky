@@ -29,6 +29,8 @@ extension Command {
         case .disconnect(let provider): "disconnect \(provider)"
         case .listModels(let provider): "list models of \(provider)"
         case .requestPermission(let permission): "request permission \(permission.rawValue)"
+        case .saveMemory(let id, let text): "\(id == nil ? "add" : "change") an entry of the memory, \(text.count) characters"
+        case .removeMemory: "remove an entry of the memory"
         case .resetMemory: "reset_memory"
         case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
         case .setOwnWindows, .dismissOverlay: nil
@@ -64,7 +66,8 @@ extension Event {
         case .configChanged: "config changed"
         case .sessionForgotten: "session forgotten"
         case .stayAwake(let on): "stay awake \(on)"
-        case .memoryCleared: "memory cleared"
+        case .memory(let entries, let refused):
+            "memory of \(entries.count) entries, \(entries.filter(\.learned).count) learned\(refused == nil ? "" : ", a change was refused")"
         case .capabilities, .microphoneLevel, .agentCursor, .overlays: nil
         }
     }

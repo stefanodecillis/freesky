@@ -69,6 +69,8 @@ pub enum HostRequest<'a> {
     OpenApp {
         name: &'a str,
     },
+    /// The name of the application that opens web pages, or null.
+    DefaultBrowser,
     StartInput {
         rate: u32,
     },
@@ -298,6 +300,10 @@ impl Platform for HostPlatform {
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
         self.ask(HostRequest::OpenApp { name }, REQUEST_TIMEOUT).await
+    }
+
+    async fn default_browser(&self) -> Option<String> {
+        self.ask(HostRequest::DefaultBrowser, REQUEST_TIMEOUT).await.ok().flatten()
     }
 }
 
