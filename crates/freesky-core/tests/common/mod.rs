@@ -435,7 +435,7 @@ impl AudioIo for Audio {
 }
 
 #[derive(Default)]
-pub struct Secrets(pub Mutex<HashMap<String, String>>);
+pub struct Secrets(pub Mutex<HashMap<String, String>>, pub AtomicBool);
 
 #[async_trait]
 impl SecretStore for Secrets {
@@ -443,6 +443,9 @@ impl SecretStore for Secrets {
         Ok(self.0.lock().unwrap().get(name).cloned())
     }
     async fn set(&self, name: &str, value: &str) -> Result<(), PlatformError> {
+        if self.1.load(SeqCst) {
+            return Err(PlatformError::Failed { message: "it is locked".into() });
+        }
         self.0.lock().unwrap().insert(name.into(), value.into());
         Ok(())
     }

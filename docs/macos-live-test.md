@@ -149,6 +149,8 @@ again:
 | Open Settings, Diagnostics, and leave it open during a task | The numbers move every two seconds, FreeSky's and those of the window server. The task and its parts appear once it has ended. |
 | There, enter `http://localhost:4318` for the traces while nothing runs there, and press *Test* | "Nothing can be reached at this address." |
 | Run `docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm`, and test all three | "Connected". A minute later the numbers are in Grafana. |
+| Copy an address somewhere, and press Command+V in that field, then in the bar. Try Command+A and Command+Z | It works as in every app. There is still no Dock icon |
+| With a receiver that wants an access token, press *Test*, enter the token below, and test again | "The receiver wants an access token", then "Connected". `config.toml` does not contain it |
 | Choose *Off* | The file `usage-id` in that folder is gone |
 | Ask it to drag a file, close the bar and the settings, and look at Diagnostics after three minutes | "Nothing since FreeSky was started": neither a loop after the drag, nor voice processing that is still on |
 

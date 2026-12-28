@@ -226,13 +226,29 @@ async fn the_token_for_the_receivers_is_kept_with_the_keys() {
     rig.begin("open the file");
     rig.eventually("a request", |r| r.requests() == 1).await;
     rig.core.send(set(Some("another")));
-    assert!(rig.problem().await.contains("while the agent is working"));
+    let refused = "This cannot be changed while the agent is working. Press Stop, then change it.";
+    rig.until("a refusal in the right place", says(Some(refused))).await;
     rig.core.send(Command::Stop);
     rig.state(SessionState::Idle).await;
 
     rig.core.send(set(None));
     rig.until("it is gone", says(None)).await;
     assert!(kept(&rig).is_empty() && file(&rig).contains("has_token = false"));
+    assert_eq!(*notebook.tokens.lock().unwrap(), [Some("zanzibar".into()), None]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_token_that_cannot_be_stored_is_in_use_and_can_be_taken_back() {
+    let (mut rig, notebook) = start(config(), []);
+    rig.secrets.1.store(true, SeqCst);
+    rig.core.send(Command::SetTelemetryToken { token: Some("zanzibar".into()) });
+    let said = |e: &Event| if let Event::TelemetryToken { error } = e { Some(error.clone()) } else { None };
+    let error = rig.until("an answer", said).await.unwrap();
+    assert!(error.contains("it is locked") && error.contains("until FreeSky is closed"), "{error}");
+    let known = |e: &Event| matches!(e, Event::ConfigChanged { config } if config.telemetry.has_token);
+    assert!(rig.seen.iter().any(known), "Otherwise there would be nothing to remove");
+    rig.core.send(Command::SetTelemetryToken { token: None });
+    assert_eq!(rig.until("an answer", said).await, None);
     assert_eq!(*notebook.tokens.lock().unwrap(), [Some("zanzibar".into()), None]);
 }
 

@@ -70,9 +70,10 @@ pub(crate) enum Msg {
     Voice(u64, Heard),
     /// Unless that attempt was cancelled in the meantime.
     Connected(Connected, CancellationToken),
-    /// The credential store has it now, or no longer.
+    /// There is one now, or no longer. With an error if the credential store did not do its part.
     TelemetryToken {
         is_there: bool,
+        error: Option<String>,
     },
 }
 
@@ -301,12 +302,12 @@ impl Session {
                 }
             }
             Msg::Run(id, report) if self.run.as_ref().is_some_and(|run| run.id == id) => self.report(report),
-            Msg::TelemetryToken { is_there } => {
+            Msg::TelemetryToken { is_there, error } => {
                 let mut config = (*self.shared.config()).clone();
                 if std::mem::replace(&mut config.telemetry.has_token, is_there) != is_there {
                     self.set_config(config).await;
                 }
-                self.shared.events.emit(Event::TelemetryToken { error: None });
+                self.shared.events.emit(Event::TelemetryToken { error });
             }
             Msg::Connected(_, over) if over.is_cancelled() => {}
             Msg::Connected(connected, _) => self.connected(connected).await,
@@ -387,7 +388,11 @@ impl Session {
             Command::SaveMemory { id, text } => self.change_memory(|store| store.save_memory(id, &text, false)),
             Command::RemoveMemory { id } => self.change_memory(|store| store.remove_memory(id)),
             Command::ResetMemory => self.change_memory(Store::clear_memory),
-            Command::SetTelemetryToken { .. } if self.state == SessionState::Executing => self.refuse_while_working(),
+            // The field waits for this answer, and for no other.
+            Command::SetTelemetryToken { .. } if self.state == SessionState::Executing => {
+                let error = Some(format!("{WHILE_WORKING} {STOP_FIRST}"));
+                self.shared.events.emit(Event::TelemetryToken { error });
+            }
             Command::SetTelemetryToken { token } => self.set_telemetry_token(token),
             Command::WatchDiagnostics { on } => self.watch_diagnostics(on),
             Command::TestTelemetry { signal, endpoint } => {
@@ -471,7 +476,7 @@ impl Session {
         tokio::spawn(async move {
             let trouble = match shared.secrets.get(TELEMETRY_TOKEN).await {
                 Ok(Some(token)) => return drop(shared.events.0.telemetry.authorize(Some(&token))),
-                Ok(None) => return shared.tell(Msg::TelemetryToken { is_there: false }),
+                Ok(None) => return shared.tell(Msg::TelemetryToken { is_there: false, error: None }),
                 Err(error) => format!("The access token for your measurements could not be read: {error}."),
             };
             let hint = "Unlock the system's credential store, and enter it again in the settings, under Diagnostics.";
@@ -490,13 +495,16 @@ impl Session {
                 Some(token) => shared.secrets.set(TELEMETRY_TOKEN, token).await,
                 None => shared.secrets.delete(TELEMETRY_TOKEN).await,
             };
-            match stored {
-                Ok(()) => shared.tell(Msg::TelemetryToken { is_there: token.is_some() }),
-                Err(error) => {
-                    let error = format!("It could not be stored: {error}. It counts until FreeSky is closed.");
-                    shared.events.emit(Event::TelemetryToken { error: Some(error) });
+            // One that could not be stored is in use all the same, so the user has to be able to take it back. The
+            // next start finds out that it is not there.
+            let (is_there, error) = match (stored, &token) {
+                (Ok(()), _) => (token.is_some(), None),
+                (Err(error), Some(_)) => {
+                    (true, Some(format!("It could not be stored: {error}. It counts until FreeSky is closed.")))
                 }
-            }
+                (Err(error), None) => (true, Some(format!("It could not be removed: {error}."))),
+            };
+            shared.tell(Msg::TelemetryToken { is_there, error });
         });
     }
 
