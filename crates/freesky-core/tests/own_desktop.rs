@@ -231,6 +231,34 @@ async fn a_stop_counts_wherever_it_is() {
     }
 }
 
+/// It takes a moment to get there, and the user does not wait for that.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_says_on_the_way_counts_where_it_arrives() {
+    for (wait, stops) in [(10, false), (500, false), (990, false), (10, true), (500, true), (990, true)] {
+        let mut rig = rig([vec![Say::Pause(100), go("own"), open("Editor")], vec![click(1, 1)], vec![finish()]]);
+        rig.desktop.switch_ms.store(1000, SeqCst);
+        rig.begin("go");
+        rig.eventually("a request", |r| r.requests() == 1).await;
+        sleep(Duration::from_millis(100 + wait)).await;
+        if stops {
+            // That is the end of it. What comes now is a new task.
+            rig.core.emergency_stop();
+            rig.state(SessionState::Idle).await;
+            rig.begin("press the button there");
+        } else {
+            rig.instruct("a longer one");
+        }
+        rig.finished().await;
+        sleep(Duration::from_secs(3)).await;
+        assert!(!rig.desktop.torn.load(SeqCst), "it left while something was recorded, {wait} {stops}");
+        let (there, here) = (clicks_there(&rig), rig.desktop.clicks().len());
+        assert_eq!((there, here), if stops { (0, 1) } else { (1, 0) }, "{wait} {stops}");
+        let told = rig.told();
+        let shown = if stops { "The user's desktop after" } else { "Your own desktop after" };
+        assert!(told.contains(shown), "{wait} {stops}: {told}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn if_there_is_no_way_there_it_goes_on_here() {
     let mut rig = rig([vec![go("own"), open("Editor")], vec![click(5, 5)], vec![finish()]]);

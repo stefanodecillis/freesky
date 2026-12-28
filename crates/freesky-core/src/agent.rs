@@ -238,6 +238,8 @@ impl Run {
             ),
             Start::Followed => history.tell("[The user has clicked where you pointed. Go on from what the screen shows now.]"),
         }
+        // The run before may have been on its way when it was cancelled.
+        self.shared.has_arrived().await;
         // Where the last task ended says nothing about where this one belongs.
         if self.fresh && self.shared.desktop() == Desktop::Own {
             self.perception.rest().await;
