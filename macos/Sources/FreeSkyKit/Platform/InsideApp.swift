@@ -402,12 +402,18 @@ public actor InsideController: InsideControlling {
     func follow() {
         guard var inside = place.inside else { return }
         var changed = false
-        if system.frontmostPID != inside.pid, let key = system.keyWindow(of: inside.pid), key != inside.windowID,
-           system.windows(of: inside.pid).contains(where: { $0.id == key && $0.isUsable }) {
-            inside.windowID = key
-            place.inside = inside
-            targets.set(AgentTarget(pid: inside.pid, windowID: key))
-            changed = true
+        if system.frontmostPID != inside.pid {
+            let windows = system.windows(of: inside.pid).filter(\.isUsable)
+            let key = system.keyWindow(of: inside.pid)
+            // The window that takes its keys now. An application in the background may name none: then,
+            // if the window the agent worked in is gone, the one that has come in its place.
+            let next = windows.first { $0.id == key } ?? (system.bounds(of: inside.windowID) == nil ? windows.first : nil)
+            if let next, next.id != inside.windowID {
+                inside.windowID = next.id
+                place.inside = inside
+                targets.set(AgentTarget(pid: inside.pid, windowID: next.id))
+                changed = true
+            }
         }
         let bounds = system.bounds(of: inside.windowID)
         if bounds != lastBounds {

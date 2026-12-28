@@ -222,9 +222,13 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
         // nobody knows where it would arrive.
         var key = system.keyWindow(of: inside.pid)
         if key == nil {
+            // An application that was started in the background has none until it is told that it is active.
+            prepare(inside, window: inside.windowID)
             system.wait(Self.keyWindowRetry)
             key = system.keyWindow(of: inside.pid)
         }
+        // Still none: if this is its only window, there is nowhere else for the keys to arrive.
+        if key == nil, system.windows(of: inside.pid).map(\.id) == [inside.windowID] { key = inside.windowID }
         guard let key else { return nil }
         guard key == inside.windowID else {
             // A window of the user's in the same application has its keyboard now.
@@ -255,7 +259,11 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
                 guard settle() else { return false }
             }
             guard let inside = receiver() else { return false }
-            if !isModifier, modifiers.contains(.maskCommand) { settledAt = system.now + Self.settleTime }
+            if !isModifier, modifiers.contains(.maskCommand) {
+                settledAt = system.now + Self.settleTime
+                // An earlier stop was about an earlier wait.
+                refusalLock.withLock { interrupted = false }
+            }
             keyReceivers.insert(keyCode)
             return system.key(keyCode: keyCode, down: true, isModifier: isModifier, modifiers: modifiers.rawValue, pid: inside.pid)
         }
@@ -278,16 +286,27 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
         refusalLock.withLock { interrupted = true }
     }
 
-    /// False if the agent was stopped meanwhile.
+    /// False if the agent was stopped while this waited. A stop that came when nothing waited is about
+    /// nothing here: the core interrupts whenever the user does something, and the user is to go on
+    /// working while the agent is inside.
     private func settle() -> Bool {
         var left = min(settledAt - system.now, Self.settleTime)
         while left > 0 {
-            if refusalLock.withLock({ interrupted }) { return false }
+            if stopped() { return false }
             let slice = min(left, 0.02)
             system.wait(slice)
             left -= slice
+            if left <= 0, stopped() { return false }
         }
-        return !refusalLock.withLock { interrupted }
+        return true
+    }
+
+    /// A stop ends the wait it met, and only that one.
+    private func stopped() -> Bool {
+        guard refusalLock.withLock({ interrupted }) else { return false }
+        refusalLock.withLock { interrupted = false }
+        settledAt = 0
+        return true
     }
 }
 

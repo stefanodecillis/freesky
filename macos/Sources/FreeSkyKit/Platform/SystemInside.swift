@@ -155,8 +155,23 @@ public final class SystemInside: InsideSystem, @unchecked Sendable {
 
     public func keyWindow(of pid: Int32) -> UInt32? {
         let app = Self.application(pid, timeout: 0.1)
-        return (Self.element(app, kAXFocusedWindowAttribute) ?? Self.element(app, kAXMainWindowAttribute)).flatMap(id(of:))
+        guard var window = Self.element(app, kAXFocusedWindowAttribute) ?? Self.element(app, kAXMainWindowAttribute) else {
+            return nil
+        }
+        // A sheet has the keys of the window it hangs from, and is part of that window: where to save,
+        // whether to replace. The window is the one that is asked about.
+        for _ in 0..<3 {
+            guard Self.sheetRoles.contains(Self.copy(window, kAXRoleAttribute) as? String ?? ""),
+                  let parent = Self.element(window, kAXParentAttribute),
+                  Self.copy(parent, kAXRoleAttribute) as? String != kAXApplicationRole as String else {
+                break
+            }
+            window = parent
+        }
+        return id(of: window)
     }
+
+    private static let sheetRoles: Set<String> = ["AXSheet", "AXDrawer"]
 
     public func openNewWindow(in pid: Int32) -> Bool {
         let app = Self.application(pid, timeout: 1)

@@ -24,7 +24,7 @@ import FreeSkyKit
 import WebKit
 
 let arguments = CommandLine.arguments
-guard arguments.count >= 3, ["live", "task", "user", "host"].contains(arguments[1]) else {
+guard arguments.count >= 3, ["live", "task", "keys", "user", "host"].contains(arguments[1]) else {
     print("""
     usage: FreeSkyDesktopProbe live <directory>
            FreeSkyDesktopProbe task <config directory> [--alone] [--limit <seconds>] <task>
@@ -880,6 +880,32 @@ final class Probe: @unchecked Sendable {
         await send(quietly: .leaveApp)
     }
 
+    /// Goes inside one application and sends it Command+N, to see what it says about its windows.
+    func keys(_ name: String) async {
+        guard NSWorkspace.shared.runningApplications.allSatisfy({ $0.localizedName != name }) else { return print("\(name) is running. Not started.") }
+        guard await begin() else { return await end() }
+        var pid: Int32 = 0
+        do {
+            let info = try await ask(.workInside(app: name), WindowInfo.self)
+            pid = place.inside?.pid ?? 0
+            print("inside: \(info?.title ?? "-"), window \(place.inside?.windowID ?? 0), key \(system.keyWindow(of: pid).map(String.init) ?? "none"), windows \(system.windows(of: pid).map(\.id))")
+            _ = await look()
+            // As a model does that finds the panel in which a document is chosen.
+            if let button = await element("button", named: "New Document")?.bounds {
+                let status = await click(button.center)
+                await pause(3)
+                let seen = await look()
+                print("clicked New Document: \(status). Now window \(place.inside?.windowID ?? 0), key \(system.keyWindow(of: pid).map(String.init) ?? "none"), windows \(system.windows(of: pid).map(\.id)), display \(seen.map { "\($0.bounds)" } ?? "-")")
+            }
+            let pressed = [input(.key(key: "mod", down: true)), input(.key(key: "n", down: true)), input(.key(key: "n", down: false)), input(.key(key: "mod", down: false))]
+            await pause(1.5)
+            print("mod+n sent: \(pressed). Now window \(place.inside?.windowID ?? 0), key \(system.keyWindow(of: pid).map(String.init) ?? "none"), windows \(system.windows(of: pid).map(\.id)), user front and key \(userIsInFront)")
+        } catch {
+            print("failed: \(error)")
+        }
+        await end(apps: pid == 0 ? [] : [pid])
+    }
+
     // MARK: A task for the real agent
 
     func say(_ began: Double, _ event: [String: Any]) {
@@ -925,6 +951,7 @@ final class Probe: @unchecked Sendable {
         }
         var steps = 0, inside = "", finished = false, worked = false, answer = ""
         var sampled: Int32 = 0, above = 0, places: [String] = []
+        var first: (id: UInt32, bounds: Rect?)?
         let watchdog = Task {
             try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
             guard !Task.isCancelled else { return }
@@ -963,6 +990,7 @@ final class Probe: @unchecked Sendable {
                 places.append(app ?? "whole screen")
                 // Was anything of that application above the user's window while the agent was in it?
                 if sampled != 0 { above += sampler.stop().ms; sampled = 0 }
+                if first == nil, let window = place.inside?.windowID { first = (window, system.bounds(of: window)) }
                 if app != nil, !alone, let pid = place.inside?.pid {
                     sampled = pid
                     sampler.start(target: pid, cover: userState.window)
@@ -987,7 +1015,10 @@ final class Probe: @unchecked Sendable {
         let seconds = Notes.now() - began
         if sampled != 0 { above += sampler.stop().ms }
         if !alone { tell("type off") }
-        await pause(0.4)
+        // The core leaves the application by itself when the task is over.
+        await pause(1.5)
+        let left = !place.isInside
+        let stayed = first.map { "\($0.bounds.map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.w))x\(Int($0.h))" } ?? "-") -> \(system.bounds(of: $0.id).map { "\(Int($0.x)),\(Int($0.y)) \(Int($0.w))x\(Int($0.h))" } ?? "gone")" } ?? ""
         let now = userState
         // What the test's own windows are called in the end, and who is in front.
         let started = Self.testApps.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
@@ -999,7 +1030,7 @@ final class Probe: @unchecked Sendable {
         await pause(0.5)
         say(began, ["summary": [
             "inside": inside, "places": places, "finished": finished, "seconds": Int(seconds), "steps": steps, "answer": answer,
-            "above_the_user_ms_while_inside": above, "titles": titles, "front_at_the_end": front,
+            "above_the_user_ms_while_inside": above, "left_by_itself": left, "first_window_before_and_after": stayed, "titles": titles, "front_at_the_end": front,
             "letters_sent": now.sent - typed.sent, "letters_arrived": now.arrived - typed.arrived,
             "letters_held_back": now.held - typed.held, "user_without_keyboard_ms": lost(since: line),
         ] as [String: Any]])
@@ -1041,7 +1072,9 @@ default:
     let text = rest.joined(separator: " ")
     let probe = MainActor.assumeIsolated { Probe(withPage: mode != "task") }
     Task.detached {
-        if mode == "task" { await probe.task(text, alone: alone, aside: aside, limit: limit) } else { await probe.live() }
+        if mode == "task" { await probe.task(text, alone: alone, aside: aside, limit: limit) }
+        else if mode == "keys" { await probe.keys(text) }
+        else { await probe.live() }
         exit(0)
     }
     // Whatever happens, it does not stay.

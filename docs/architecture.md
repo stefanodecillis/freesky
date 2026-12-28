@@ -229,7 +229,10 @@ one of them is the code it was.
   the front place back; one that the user brings forward stays (`userHasJustChosen`: a mouse press, or
   Command held).
 
-What it cannot do: a window on another desktop or a minimised one, drags of files, anything in a menu. Nobody
+What it cannot do: a window on another desktop or a minimised one, drags of files, anything in a menu, and
+the panels in which a file is opened or saved: macOS draws those in a process of its own, and what is sent to
+the application does not arrive in them, without any error. The model notices that nothing has changed and
+saves on the whole screen. Nobody
 has to agree first on macOS, so it never waits for that, and there are no notes in words (`app_notes`,
 `forget_apps` are not asked of the host): the picture and the controls are all it has. It does not open a tab
 of its own in a browser either: it finds the window as the user left it. The two

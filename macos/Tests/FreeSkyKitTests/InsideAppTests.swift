@@ -410,6 +410,17 @@ final class InsideAppTests: XCTestCase {
         await rig.controller.follow()
         XCTAssertEqual(rig.place.inside?.windowID, 5)
         XCTAssertEqual(rig.changes.count, 2)
+        // Back behind the user's windows, the agent's step closes that window and another comes in its
+        // place, and an application in the background names no key window: it goes on in the new one.
+        mac.front = Self.usersApp
+        mac.keys[Self.browser] = nil
+        mac.all[Self.browser] = [AppWindow(id: 1, bounds: Self.home, isMinimised: true), AppWindow(id: 8, bounds: Self.home)]
+        await rig.controller.follow()
+        XCTAssertEqual(rig.place.inside?.windowID, 8)
+        // While its window is there and no other is named, it stays where it is.
+        mac.all[Self.browser]?.append(AppWindow(id: 9, bounds: Self.home))
+        await rig.controller.follow()
+        XCTAssertEqual(rig.place.inside?.windowID, 8)
     }
 
     // MARK: Its hands
@@ -551,10 +562,34 @@ final class InsideAppTests: XCTestCase {
         XCTAssertTrue(mac.sent.isEmpty)
     }
 
+    func testTheUserAtWorkDoesNotStopItsKeys() async throws {
+        let rig = Rig()
+        try await rig.inside()
+        // The core interrupts whatever waits whenever the user does something. Nothing waits here.
+        rig.hands.interruptWait()
+        XCTAssertTrue(rig.hands.postUnicodeText("a"))
+        XCTAssertTrue(rig.hands.postKey(keyCode: 45, down: true, isModifier: false, modifiers: .maskCommand))
+        XCTAssertTrue(rig.hands.postKey(keyCode: 45, down: false, isModifier: false, modifiers: .maskCommand))
+        // What follows a shortcut waits for what it opens, and a stop during that wait ends it.
+        rig.hands.interruptWait()
+        XCTAssertFalse(rig.hands.postUnicodeText("b"))
+        // The next shortcut begins anew.
+        XCTAssertTrue(rig.hands.postKey(keyCode: 45, down: true, isModifier: false, modifiers: .maskCommand))
+        XCTAssertTrue(rig.hands.postUnicodeText("c"))
+        XCTAssertEqual(rig.mac.sent.filter { $0.hasPrefix("text") }, ["text a \(Self.browser)", "text c \(Self.browser)"])
+    }
+
     func testWithoutAnAnswerWhichWindowTakesTheKeysNoneAreSent() async throws {
         let rig = Rig()
         try await rig.inside()
+        // An application that was started in the background says so until it is told that it is active.
+        // With one window there is nowhere else for the keys to arrive.
         rig.mac.keys[Self.browser] = nil
+        XCTAssertTrue(rig.hands.postUnicodeText("a"))
+        XCTAssertEqual(rig.mac.events, ["prepare \(Self.browser) 1", "text a \(Self.browser)"])
+        rig.mac.events = []
+        // With two, nobody knows which of them takes them.
+        rig.mac.all[Self.browser]?.append(AppWindow(id: 2, bounds: Rect(x: 50, y: 50, w: 600, h: 400)))
         XCTAssertFalse(rig.hands.postUnicodeText("a"))
         XCTAssertFalse(rig.hands.postKey(keyCode: 0, down: true, isModifier: false, modifiers: []))
         XCTAssertTrue(rig.mac.sent.isEmpty, "\(rig.mac.sent)")
