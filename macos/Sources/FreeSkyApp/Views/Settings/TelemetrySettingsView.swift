@@ -8,18 +8,19 @@ struct UsageLevelPicker: View {
     var body: some View {
         let overruled = viewModel.usageOverruled
         let level = overruled ?? viewModel.config.telemetry.usage
+        let levels = overruled.map { [$0] } ?? viewModel.usageLevelsToChoose
         Picker(selection: Binding(
             get: { level },
             set: { new in viewModel.updateConfig { $0.telemetry.usage = new } }
         )) {
-            ForEach(UsageLevel.allCases, id: \.self) { Text(Strings.Telemetry.name($0)).tag($0) }
+            ForEach(levels, id: \.self) { Text(Strings.Telemetry.name($0)).tag($0) }
         } label: {
             RowLabel(
                 Strings.Telemetry.usage,
                 overruled == nil ? Strings.Telemetry.detail(level) : Strings.Telemetry.setByEnvironment
             )
         }
-        .disabled(overruled != nil)
+        .disabled(levels.count < 2)
     }
 }
 

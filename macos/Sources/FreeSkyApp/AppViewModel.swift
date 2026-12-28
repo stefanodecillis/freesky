@@ -899,6 +899,12 @@ public final class AppViewModel {
             || Signal.allCases.contains { !receiver(of: $0).isEmpty }
     }
 
+    /// How much FreeSky's makers may get. The core takes a lower level also while a task runs.
+    public var usageLevelsToChoose: [UsageLevel] {
+        guard areProtectedSettingsLocked else { return UsageLevel.allCases }
+        return Array(UsageLevel.allCases.prefix { $0 != config.telemetry.usage }) + [config.telemetry.usage]
+    }
+
     /// The core measures for the page only while somebody can see it, because that costs something as well.
     private func watchDiagnostics() {
         let watches = areSettingsOpen && selectedSettingsSection == .diagnostics

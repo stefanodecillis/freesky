@@ -74,6 +74,18 @@ final class TelemetryViewTests: XCTestCase {
         XCTAssertEqual(vm.receiverState(of: .metrics, address: ""), .setByEnvironment(isOff: true))
     }
 
+    /// Whoever wants to send less need not stop a task for it. The core refuses a higher level.
+    func testWhileATaskRunsThereAreOnlyLowerLevelsToChoose() {
+        let vm = AppViewModel(core: RecordingCore())
+        for (level, lower) in [(UsageLevel.off, [UsageLevel.off]), (.minimal, [.off, .minimal]), (.full, [.off, .minimal, .full])] {
+            vm.config.telemetry.usage = level
+            vm.apply(.state(state: .idle))
+            XCTAssertEqual(vm.usageLevelsToChoose, [.off, .minimal, .full])
+            vm.apply(.state(state: .executing))
+            XCTAssertEqual(vm.usageLevelsToChoose, lower)
+        }
+    }
+
     func testABuildIsNamedByItsDay() {
         XCTAssertEqual(AppVersion.name(short: "0.1.0", build: "1798389987"), "0.1.0+20261227")
         XCTAssertEqual(AppVersion.name(short: "0.1.0", build: "1"), "0.1.0")
