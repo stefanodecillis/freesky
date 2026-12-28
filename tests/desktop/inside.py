@@ -366,6 +366,46 @@ def check_refusal(probe):
         browser.close()
 
 
+def check_question(probe):
+    """Sway only: the browser asks its user first, and nobody else can say yes"""
+    if DESKTOP != "sway":
+        return note("not on this desktop")
+    browser, hands = Browser(asks=True), Probe()
+    hands("capture 5")
+
+    def enter():
+        answers = []
+        thread = threading.Thread(target=lambda: answers.append(probe.ask("inside chromium")), daemon=True)
+        thread.start()
+        time.sleep(2.5)
+        assert not answers, f"it went in without a yes: {answers}"
+        return thread, answers
+
+    # The browser does not describe this box. These are its places in a window of 1280x800.
+    places = {"Cancel": "697 333", "Allow": "791 333"}
+
+    def answer(name, thread):
+        hands(f"click {places[name]}")
+        thread.join(8)
+        assert not thread.is_alive(), f"{name} was not heard"
+
+    try:
+        thread, answers = enter()
+        answer("Cancel", thread)
+        assert answers and "has not allowed it" in answers[0]["error"], answers
+        thread, answers = enter()
+        answer("Allow", thread)
+        assert answers and answers[0]["ok"], answers
+        probe("leave")
+        # It is remembered for as long as FreeSky keeps the connection.
+        begun = time.monotonic()
+        probe("inside chromium")
+        assert time.monotonic() - begun < 2.5
+    finally:
+        hands.close()
+        browser.close()
+
+
 def install(name, command):
     folder = os.path.join(os.environ["HOME"], ".local/share/applications")
     os.makedirs(folder, exist_ok=True)
@@ -462,8 +502,6 @@ def note(text):
 def main():
     chosen = sys.argv[1:] or list(CHECKS)
     failed = 0
-    subprocess.run(["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status", "IsEnabled",
-                    "b", "true"], **QUIET)
     asked = approve.share("FreeSky - Chromium") if DESKTOP in ("gnome", "kde") else []
     for name in chosen:
         probe = Probe()

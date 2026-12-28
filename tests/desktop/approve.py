@@ -187,6 +187,9 @@ def _controls(program):
 def share(title):
     """Chooses the window with this title in the desktop's question which one to share, in the background. Gives
     a list that grows with every question."""
+    # Without this Plasma's question says nothing about itself.
+    subprocess.run(["busctl", "--user", "set-property", "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status", "IsEnabled",
+                    "b", "true"], check=False, stderr=subprocess.DEVNULL)
     asked = []
     threading.Thread(target=_choose, args=(title, asked), daemon=True).start()
     return asked
