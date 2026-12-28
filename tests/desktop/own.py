@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What is special about the agent's own desktop: what opens there, and what is left of it.
 
-    scripts/dev.sh tests/desktop/sway.sh tests/desktop/own.py
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/own.py [CHECK...]
     scripts/dev.sh --image browser tests/desktop/sway.sh tests/desktop/own.py       with a browser as well
 """
 import json
@@ -9,6 +9,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -71,6 +72,18 @@ def marked():
     return sorted(found)
 
 
+def users_things():
+    """What programs of the user's session have put where they find each other."""
+    found = {}
+    for folder, _, names in os.walk(RUNTIME):
+        if "/freesky-desktop-" in folder:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            found[path] = os.lstat(path).st_ino
+    return found
+
+
 def folders():
     return [name for name in os.listdir(RUNTIME) if name.startswith("freesky-desktop-")]
 
@@ -115,7 +128,7 @@ def check_apart():
     probe("open Test Environment")
     time.sleep(1)
     known = dict(line.rstrip("\n").split("=", 1) for line in open(out) if "=" in line)
-    for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS"):
+    for name in ("WAYLAND_DISPLAY", "SWAYSOCK", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
         assert "freesky-desktop-" in known[name], (name, known.get(name))
     assert not {"DISPLAY", "AT_SPI_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE"} & known.keys()
     names = {line.split()[0] for line in open(f"{out}.bus")}
@@ -148,6 +161,31 @@ def check_end():
     assert not marked() and not folders()
 
 
+def check_users_session():
+    """nothing in the user's session is any different afterwards"""
+    names = "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi; " \
+            "d = Atspi.get_desktop(0); print([d.get_child_at_index(i).get_name() for i in range(d.get_child_count())])"
+    window = subprocess.Popen(["gnome-calculator"], stderr=subprocess.DEVNULL)
+    time.sleep(3)
+
+    def seen():
+        return subprocess.run(["python3", "-c", names], capture_output=True, text=True).stdout
+
+    assert "gnome-calculator" in seen()
+    before = users_things()
+    probe = Probe("--own")
+    probe("capture 5")
+    for name in ("Text Editor", "Calculator"):
+        probe(f"open {name}")
+    assert len(probe("elements")) > 5
+    during = users_things()
+    probe.close()
+    after = users_things()
+    assert before == during == after, (before.items() ^ during.items(), before.items() ^ after.items())
+    assert "gnome-calculator" in seen(), "nobody can read the user's windows any more"
+    window.kill()
+
+
 def check_browser():
     """a browser that is open at the user's opens there with a profile of its own"""
     page = tempfile.mktemp(suffix=".html")
@@ -173,8 +211,10 @@ def check_browser():
     return probe
 
 
+CHECKS = {"twice": check_twice, "handover": check_handover, "apart": check_apart, "users": check_users_session,
+          "end": check_end} | ({"browser": check_browser} if shutil.which("chromium") else {})
 failures = 0
-for check in [check_twice, check_handover, check_apart, check_end] + [check_browser] * bool(shutil.which("chromium")):
+for check in [CHECKS[name] for name in sys.argv[1:] or CHECKS]:
     try:
         if probe := check():
             probe.close()

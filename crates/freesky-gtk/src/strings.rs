@@ -30,6 +30,7 @@ Options:
   -h, --help     Show this help text
   -V, --version  Show the version
 ";
+pub const CLI_ON_OWN_DESKTOP: &str = "FreeSky cannot be started on the agent's own desktop.";
 pub const CLI_NOT_RUNNING: &str = "FreeSky is not running.";
 pub const CLI_BAR_CLOSED: &str = "The bar is closed, so FreeSky does not listen. Run \"freesky toggle\" to open it.";
 pub const CLI_ASK_MISSING_TEXT: &str = "Provide an instruction after ask, for example: freesky ask \"Open Files\"";
@@ -41,6 +42,7 @@ pub const HINT_TALK: &str = "Talk or type";
 pub const HINT_SPEECH: &str = "Listening";
 pub const HINT_UNDERSTANDING: &str = "One moment";
 pub const STATUS_WORKING: &str = "Working";
+pub const STATUS_WORKING_APART: &str = "On its own desktop";
 
 pub const BTN_STOP: &str = "Stop";
 pub const BTN_RESUME: &str = "Resume";
@@ -75,6 +77,8 @@ pub const MENU_SHOW: &str = "Show FreeSky";
 pub const MENU_HIDE: &str = "Hide FreeSky";
 pub const MENU_STOP: &str = "Stop session";
 pub const MENU_LAST_ANSWER: &str = "Show last answer";
+pub const MENU_SHOW_APART: &str = "Show its desktop";
+pub const MENU_CLOSE_APART: &str = "Close its desktop";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
 pub const MENU_QUIT: &str = "Quit";
@@ -139,6 +143,20 @@ pub const NAV_PRIVACY: &str = "Privacy";
 pub const NAV_SAFETY: &str = "Safety";
 pub const NAV_SHORTCUTS: &str = "Shortcuts";
 pub const NAV_INSTRUCTIONS: &str = "Instructions";
+pub const NAV_LAB: &str = "Lab";
+
+// Lab
+pub const LAB_ABOUT: &str = "Things that are still being tried out. They may change or go away.";
+pub const LAB_OWN_DESKTOP: &str = "A desktop of its own";
+pub const LAB_OWN_DESKTOP_SUB: &str = "FreeSky can do a task on a second desktop that you do not see, while you go on with \
+    your own work. It decides when that fits. Everything else stays as it is. Its browser there has a profile of its \
+    own, so it is not signed in anywhere.";
+pub const LAB_OWN_DESKTOP_MISSING: &str = "This needs Sway, also on GNOME and KDE Plasma. Install the package \"sway\", \
+    then start FreeSky again. Your own desktop stays as it is.";
+
+// The agent's own desktop
+pub const APART_TITLE: &str = "FreeSky's desktop";
+pub const APART_ABOUT: &str = "What FreeSky saw there last. You can only look.";
 
 // Settings -> Appearance
 pub const ANIMATION: &str = "While it works";
@@ -470,6 +488,11 @@ mod tests {
             HINT_SPEECH,
             HINT_UNDERSTANDING,
             STATUS_WORKING,
+            STATUS_WORKING_APART,
+            LAB_ABOUT,
+            LAB_OWN_DESKTOP_SUB,
+            LAB_OWN_DESKTOP_MISSING,
+            APART_ABOUT,
             BTN_STOP,
             BTN_RESUME,
             GNOME_OVERLAY_NOTICE,

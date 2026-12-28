@@ -11,6 +11,11 @@ use crate::error::{Context, Result, failed};
 /// Tells a program that it runs on the agent's own desktop. FreeSky itself refuses to start there.
 pub const MARK: &str = "FREESKY_OWN_DESKTOP";
 
+/// Whether this program was started on the agent's own desktop.
+pub fn is_on_own_desktop() -> bool {
+    std::env::var_os(MARK).is_some()
+}
+
 #[derive(Clone)]
 pub enum Session {
     Users,
@@ -38,6 +43,10 @@ const USERS: &[&str] = &[
     "I3SOCK",
     "KDE_FULL_SESSION",
     "KDE_SESSION_VERSION",
+    "PIPEWIRE_REMOTE",
+    "PIPEWIRE_RUNTIME_DIR",
+    "PULSE_RUNTIME_PATH",
+    "PULSE_SERVER",
     "SESSION_MANAGER",
     "WAYLAND_SOCKET",
     "XAUTHORITY",
@@ -103,6 +112,9 @@ impl Session {
             command.env_remove(name);
         }
         command
+            // Programs keep their sockets there under fixed names. The accessibility bus, for one, would take the
+            // place of the user's. And whoever looks there for sound or a running program finds nothing.
+            .env("XDG_RUNTIME_DIR", &own.directory)
             .env("WAYLAND_DISPLAY", &own.wayland)
             .env("SWAYSOCK", &own.sway)
             .env("DBUS_SESSION_BUS_ADDRESS", &own.bus)
@@ -115,9 +127,6 @@ impl Session {
             // Two programs that write the same settings would be in each other's way.
             .env("GSETTINGS_BACKEND", "memory")
             .env("GTK_USE_PORTAL", "0")
-            // The user hears nothing of it, and it hears nothing of them.
-            .env("PULSE_SERVER", format!("unix:{}", own.directory.join("no-sound").display()))
-            .env("PIPEWIRE_RUNTIME_DIR", &own.directory)
             .env(MARK, own.directory.file_name().unwrap_or_default());
     }
 }

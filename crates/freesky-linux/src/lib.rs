@@ -28,4 +28,5 @@ pub use audio::LinuxAudio;
 pub use own::LinuxDesktops;
 pub use platform::LinuxPlatform;
 pub use secrets::Keyring;
+pub use session::is_on_own_desktop;
 pub use shortcuts::{Shortcut, Shortcuts};

@@ -345,7 +345,6 @@ fn begin(directory: &Path, running: &mut Vec<Child>) -> Result<()> {
     // It checks for Nvidia's driver even if it draws without any.
     sway.arg("--unsupported-gpu").arg("--config").arg(&config);
     sway.env_remove("WAYLAND_DISPLAY")
-        .env("XDG_RUNTIME_DIR", directory)
         .env("WLR_BACKENDS", "headless")
         .env("WLR_LIBINPUT_NO_DEVICES", "1")
         .env("WLR_RENDERER", "pixman");

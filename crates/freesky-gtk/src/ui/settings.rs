@@ -88,6 +88,7 @@ pub struct SettingsWindow {
 
     // Custom instructions page
     instructions_view: gtk4::TextView,
+    own_desktop_row: libadwaita::SwitchRow,
 }
 
 impl SettingsWindow {
@@ -147,6 +148,7 @@ impl SettingsWindow {
             hyprland_code_label,
         ) = build_shortcuts_page(&config, &syncing, &callbacks);
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
+        let (lab_page, own_desktop_row) = build_lab_page(&config, &syncing, &callbacks);
 
         stack.add_named(&ai_page, Some("ai"));
         stack.add_named(&appearance_page, Some("appearance"));
@@ -156,6 +158,7 @@ impl SettingsWindow {
         stack.add_named(&safety_page, Some("safety"));
         stack.add_named(&shortcuts_page, Some("shortcuts"));
         stack.add_named(&instructions_page, Some("instructions"));
+        stack.add_named(&lab_page, Some("lab"));
 
         // Left navigation sidebar
         let nav_items: &[(&str, &str, &str)] = &[
@@ -167,6 +170,7 @@ impl SettingsWindow {
             ("safety", strings::NAV_SAFETY, "security-high-symbolic"),
             ("shortcuts", strings::NAV_SHORTCUTS, "input-keyboard-symbolic"),
             ("instructions", strings::NAV_INSTRUCTIONS, "document-edit-symbolic"),
+            ("lab", strings::NAV_LAB, "applications-science-symbolic"),
         ];
 
         let sidebar_list = gtk4::ListBox::new();
@@ -291,6 +295,7 @@ impl SettingsWindow {
             sway_code_label,
             hyprland_code_label,
             instructions_view,
+            own_desktop_row,
         })
     }
 
@@ -384,6 +389,13 @@ impl SettingsWindow {
         self.launch_at_login_row.set_active(state.config.general.launch_at_login);
         self.sway_code_label.set_text(&sway_snippet(&state.config.general));
         self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general));
+
+        // Lab. What is on can always be switched off.
+        let (possible, on) = (state.capabilities.own_desktop, state.config.lab.own_desktop);
+        self.own_desktop_row.set_active(on);
+        self.own_desktop_row.set_sensitive(possible || on);
+        let about = if possible { strings::LAB_OWN_DESKTOP_SUB } else { strings::LAB_OWN_DESKTOP_MISSING };
+        self.own_desktop_row.set_subtitle(about);
 
         // Custom instructions
         let buf = self.instructions_view.buffer();
@@ -1006,6 +1018,30 @@ fn build_snippet_card(title: &str) -> (gtk4::Box, gtk4::Label) {
     outer.append(&header);
     outer.append(&code_lbl);
     (outer, code_lbl)
+}
+
+fn build_lab_page(
+    config: &Rc<RefCell<Config>>,
+    syncing: &Rc<RefCell<bool>>,
+    callbacks: &Rc<SettingsCallbacks>,
+) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow) {
+    let page = libadwaita::PreferencesPage::new();
+    let group = libadwaita::PreferencesGroup::builder().description(strings::LAB_ABOUT).build();
+    let row = libadwaita::SwitchRow::builder().title(strings::LAB_OWN_DESKTOP).build();
+    row.connect_active_notify({
+        let (config, syncing, callbacks) = (config.clone(), syncing.clone(), callbacks.clone());
+        move |row| {
+            if *syncing.borrow() {
+                return;
+            }
+            let mut next = config.borrow().clone();
+            next.lab.own_desktop = row.is_active();
+            (callbacks.on_config_changed)(next);
+        }
+    });
+    group.add(&row);
+    page.add(&group);
+    (page, row)
 }
 
 fn build_instructions_page(
