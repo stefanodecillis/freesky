@@ -318,7 +318,17 @@ impl Executor {
                 }
                 Ok(())
             }
-            Action::OpenApp { name } => self.through_gate(ticket, OPEN_LIMIT, || self.platform.open_app(name)).await,
+            Action::OpenApp { name } => {
+                let open = self.through_gate(ticket, OPEN_LIMIT, || self.platform.open_app(name));
+                if !self.is_away() {
+                    return open.await;
+                }
+                // There it lasts until the application can be seen, and nobody waits for that after a stop.
+                tokio::select! {
+                    done = open => done,
+                    () = self.closed(ticket) => Err(Halt::GateClosed),
+                }
+            }
             Action::Wait { ms } => self.pause(ticket, Duration::from_millis((*ms).into())).await,
             Action::Highlight { .. } | Action::Arrow { .. } | Action::Annotate { .. } | Action::ClearOverlays => Ok(()),
         }
@@ -407,6 +417,12 @@ impl Executor {
             sleep(SLICE.min(end - Instant::now())).await;
         }
         Ok(())
+    }
+
+    async fn closed(&self, ticket: Ticket) {
+        while self.gate.admits(ticket) {
+            sleep(SLICE).await;
+        }
     }
 
     fn remember_typed(&self, action: &Action) {

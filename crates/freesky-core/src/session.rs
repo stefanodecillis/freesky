@@ -340,7 +340,7 @@ impl Session {
                     self.shared.events.problem((format!("The memory could not be deleted: {error}."), None));
                 }
             },
-            Command::CloseOwnDesktop if self.state == SessionState::Executing => self.refuse_while_working(),
+            Command::CloseOwnDesktop if self.is_at_work() => self.refuse_while_working(),
             Command::CloseOwnDesktop => self.close_own_desktop(),
         }
     }
@@ -460,8 +460,12 @@ impl Session {
     }
 
     fn close_own_desktop(&self) {
-        let shared = self.shared.clone();
-        tokio::spawn(async move { shared.close_own_desktop().await });
+        self.shared.close_own_desktop_soon(self.perception.clone());
+    }
+
+    /// Also while it waits for a yes, which is about a step where it is.
+    fn is_at_work(&self) -> bool {
+        matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation)
     }
 
     fn instruct(&mut self, text: String) {
@@ -526,9 +530,11 @@ impl Session {
             told_unread: AtomicBool::new(false),
             wiped,
             fresh: std::mem::take(&mut self.fresh),
-            told_busy: AtomicBool::new(false),
         };
-        self.shared.own_desktop.touched.store(false, Ordering::SeqCst);
+        if run.fresh {
+            self.shared.own_desktop.touched.store(false, Ordering::SeqCst);
+            self.shared.own_desktop.told_busy.store(false, Ordering::SeqCst);
+        }
         self.run = Some(Active { id, cancel, confirmation: None });
         let shared = self.shared.clone();
         tokio::spawn(async move {
@@ -793,7 +799,12 @@ impl Session {
             return self.shared.events.problem((format!("These settings cannot be used. {reason}"), Some(hint.into())));
         }
         let old = self.shared.config();
-        if self.state == SessionState::Executing && guarded(&old) != guarded(&config) {
+        let refused = match self.state {
+            SessionState::Executing => guarded(&old) != guarded(&config),
+            SessionState::AwaitingConfirmation => old.lab != config.lab,
+            _ => false,
+        };
+        if refused {
             self.shared.events.emit(Event::ConfigChanged { config: Box::new((*old).clone()) });
             return self.refuse_while_working();
         }

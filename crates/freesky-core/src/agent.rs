@@ -159,8 +159,6 @@ pub(crate) struct Run {
     pub wiped: bool,
     /// A new task, not a correction or an answer.
     pub fresh: bool,
-    /// The model has heard that the user is using their desktop.
-    pub told_busy: AtomicBool,
 }
 
 /// This run's claim on the desktop.
@@ -238,6 +236,8 @@ impl Run {
             ),
             Start::Followed => history.tell("[The user has clicked where you pointed. Go on from what the screen shows now.]"),
         }
+        // The run before may have been on its way when it was cancelled.
+        self.shared.has_arrived().await;
         // Where the last task ended says nothing about where this one belongs.
         if self.fresh && self.shared.desktop() == Desktop::Own {
             self.perception.rest().await;
@@ -429,6 +429,9 @@ impl Run {
                 Err(NoScreen::Failed(error)) if self.shared.desktop() == Desktop::Own => {
                     let hint = "Ask again. What was open there is gone.";
                     let trouble = (format!("FreeSky's own desktop has ended: {error}."), Some(hint.into()));
+                    self.look_away();
+                    self.perception.rest().await;
+                    self.shared.close_own_desktop().await;
                     return Err(End::Failed { trouble, resumable: false });
                 }
                 Err(NoScreen::Failed(error)) => {
@@ -742,7 +745,7 @@ impl Run {
             touched.store(true, Ordering::SeqCst);
             return Ok(());
         }
-        if !self.told_busy.swap(true, Ordering::Relaxed) {
+        if !shared.own_desktop.told_busy.swap(true, Ordering::SeqCst) {
             let message = "The user is using their desktop right now, so nothing was done. If the task can be done on your \
                            own desktop, go there with switch_desktop. If it needs theirs, do this step again: FreeSky then \
                            waits until they pause.";
@@ -925,6 +928,7 @@ impl Run {
         halt: &CancellationToken,
     ) -> Result<Seen, Verdict> {
         let (from, to) = points(action);
+        let on = self.shared.desktop();
         let now = self.shared.situation(from, to).await;
         self.permitted(action, &now)?;
         let config = self.shared.config();
@@ -960,7 +964,7 @@ impl Run {
         let what = {
             let talk = self.talk.lock().unwrap();
             let typed = talk.typed_there(app_id(&now), now.focused.as_ref());
-            question(action, risk, &now, typed, self.shared.desktop())
+            question(action, risk, &now, typed, on)
         };
         // Only something that can be told apart may be asked about just once.
         let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
@@ -1004,6 +1008,9 @@ impl Run {
         // The screen went on living while the user was deciding, and our own window has to
         // give the keyboard back first.
         let answered = Instant::now();
+        if self.shared.desktop() != on {
+            return Err(Verdict::Moved);
+        }
         loop {
             let after = self.shared.situation(from, to).await;
             if self.permitted(action, &after).is_ok() && same_place(action, &now, &after) {

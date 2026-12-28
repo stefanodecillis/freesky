@@ -48,6 +48,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 use crate::{
     error::{Context, Result, lost, unsupported},
     layout::{self, Output},
+    session::Session,
     takeover::Takeover,
 };
 
@@ -75,8 +76,8 @@ pub struct Wayland {
 
 impl Wayland {
     /// `watch_activity` matters only where nothing better is available.
-    pub fn connect(takeover: Arc<Takeover>, watch_activity: bool) -> Result<Self> {
-        let conn = Connection::connect_to_env().map_err(|_| {
+    pub fn connect(session: &Session, takeover: Arc<Takeover>, watch_activity: bool) -> Result<Self> {
+        let conn = session.wayland().map_err(|_| {
             unsupported("no Wayland session was found. FreeSky needs GNOME, KDE Plasma, Sway or Hyprland on Wayland")
         })?;
         let (globals, mut queue) = registry_queue_init::<State>(&conn).context("could not talk to the compositor")?;

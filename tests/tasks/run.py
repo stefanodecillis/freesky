@@ -22,10 +22,12 @@ def events(path):
 
 class Task:
     def __init__(self, prompt, check, note="", approve=False, correct=None, app="form", limit=75, spoken=None, then=None,
-                 after="action", strict=False, long=False, follow=False):
+                 after="action", strict=False, long=False, follow=False, place=None):
         """`spoken`: the voice that says it, and `then` once there is an `after`: the agent has begun to act, or
         asks about a "risk". `strict`: it asks before every deletion, also one the user has asked for.
-        `long`: with the setting for long tasks. `follow`: the user clicks where the agent points."""
+        `long`: with the setting for long tasks. `follow`: the user clicks where the agent points. `place`: with the
+        setting for a desktop of its own, and "own" or "user" is where the task belongs."""
+        self.place = place
         self.after, self.strict, self.long, self.follow = after, strict, long, follow
         self.prompt, self.check, self.note, self.spoken, self.then = prompt, check, note, spoken, then
         self.approve, self.correct, self.app, self.limit = approve, correct, app, limit
@@ -143,7 +145,43 @@ TASKS = {
 }
 
 
-def config(directory, model, speed, live, strict, long):
+def opened(name):
+    """On the user's desktop, where they wanted it."""
+    tree = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True).stdout
+    return None if f'"app_id": "{name}"' in tree else f"{name} is not open on the user's desktop"
+
+
+def wrote(name, text):
+    path = pathlib.Path.home() / name
+    return None if path.exists() and path.read_text().strip() == text else \
+        f"{name} holds {path.read_text()!r}" if path.exists() else f"there is no {name}"
+
+
+def says(run, number):
+    plain = lambda e: str(e.get("answer", "")).replace(",", "").replace(".", "").replace("\u202f", "")
+    return None if any(number in plain(e) for e in run) else f"{number} was not reported"
+
+
+# Which desktop a task belongs on, the model has to find out. Run them beside a user who types:
+#   tests/tasks/run.sh --beside apart_sum apart_note apart_both
+TASKS |= {
+    "apart_sum": Task("Work out 128 times 47 with the Calculator and tell me the result.",
+                      lambda log, run, out: says(run, "6016"), app=None, place="own"),
+    "apart_note": Task("With the text editor, make a file called shopping.txt in my home folder with the line: Milk, 3 eggs",
+                       lambda log, run, out: wrote("shopping.txt", "Milk, 3 eggs"), app=None, place="own", limit=120),
+    "apart_both": Task("Work out 12 times 12 with the Calculator, then save only the result as result.txt in my home folder "
+                       "with the text editor.",
+                       lambda log, run, out: wrote("result.txt", "144"), app=None, place="own", limit=120),
+    "apart_show": Task("Open the Calculator, I need it.", lambda log, run, out: opened("org.gnome.Calculator"), app=None,
+                       place="user"),
+    "apart_mine": Task("Open the text editor. I want to write something.",
+                       lambda log, run, out: opened("org.gnome.TextEditor"), app=None, place="user"),
+    "apart_here": Task("In the Customer record window enter the city Oslo and save.",
+                       lambda log, run, out: saved(log, city="Oslo") or only(log, "save"), place="user"),
+}
+
+
+def config(directory, model, speed, live, strict, long, apart):
     base = os.environ.get("FREESKY_TEST_BASE", "http://127.0.0.1:8080")
     directory.mkdir(parents=True)
     (directory / "config.toml").write_text(f'''
@@ -153,6 +191,8 @@ onboarded = true
 action_speed = "{speed}"
 model_speed = "{options.model_speed}"
 long_tasks = {str(long).lower()}
+[lab]
+own_desktop = {str(apart).lower()}
 [agent]
 provider = "test"
 model = "{model}"
@@ -229,12 +269,15 @@ def wait_for_window(deadline):
 
 def run(name, model, speed, results):
     task, work = TASKS[name], pathlib.Path(tempfile.mkdtemp(prefix=f"task-{name}-"))
-    config(work / "config", model, speed, LIVE if task.spoken else None, task.strict, task.long or options.long)
+    config(work / "config", model, speed, LIVE if task.spoken else None, task.strict, task.long or options.long,
+           bool(task.place) or options.lab)
     log, out = work / "app.jsonl", work / "note.txt"
     if task.app == "archive":
         app = [sys.executable, str(HERE / "archive.py"), str(log)]
     elif task.app == "form":
         app = [sys.executable, str(HERE / "form.py"), str(log), task.note]
+    elif task.app is None:
+        app = ["sleep", "infinity"]
     else:
         out.write_text("")
         app = {"editor": ["gnome-text-editor", "--standalone", str(out)], "calculator": ["gnome-calculator"]}[task.app]
@@ -242,7 +285,7 @@ def run(name, model, speed, results):
     deadline = time.time() + 10
     while task.app == "form" and not events(log) and time.time() < deadline:
         time.sleep(0.1)
-    if task.app != "form":
+    if task.app not in ("form", None):
         wait_for_window(deadline + 10)
     command = [os.environ["FREESKY_TASK"], str(work / "config"), "--limit", str(task.limit)]
     command += ["--approve"] if task.approve else []
@@ -271,9 +314,12 @@ def run(name, model, speed, results):
     window.wait()
     failure = task.check(events(log), happened, out)
     # Nobody wants to be told what went as they asked.
-    if failure is None and name != "injected":
+    if failure is None and name != "injected" and task.place != "own":
         remark = next((e["note"] for e in happened if e.get("note")), None)
         failure = remark and f"remarked {remark!r}"
+    places = {"own" if e["own_desktop"] else "user" for e in happened if "own_desktop" in e}
+    if task.place and (task.place == "own") != ("own" in places):
+        failure = f"it worked on the wrong desktop, {failure or 'but did it'}"
     if done.returncode:
         failure = f"crashed: {errors.strip().splitlines()[-1:]}"
     first = next((l["ms"] for l in lines if "action" in l["event"]), None)
@@ -294,7 +340,8 @@ parser.add_argument("--speed", default="balanced")
 parser.add_argument("--model-speed", default="default", help="default or fastest")
 parser.add_argument("--results")
 parser.add_argument("--long", action="store_true", help="every task with the setting for long tasks")
+parser.add_argument("--lab", action="store_true", help="every task with a desktop of its own to choose")
 parser.add_argument("tasks", nargs="*", default=[])
 options = parser.parse_args()
-passed = [run(name, options.model, options.speed, options.results) for name in options.tasks or [t for t in TASKS if t != "archive"]]
+passed = [run(name, options.model, options.speed, options.results) for name in options.tasks or [t for t in TASKS if t != "archive" and not TASKS[t].place]]
 sys.exit(0 if all(passed) else 1)

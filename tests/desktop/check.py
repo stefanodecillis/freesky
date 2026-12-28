@@ -25,7 +25,9 @@ import approve
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE = os.environ.get("FREESKY_PROBE", os.path.join(HERE, "../../target/debug/examples/freesky-probe"))
-DESKTOP = os.environ["XDG_CURRENT_DESKTOP"].lower()
+# On a desktop of the agent's own, which the probe starts beside the one this runs in.
+OWN = bool(os.environ.get("FREESKY_TEST_OWN"))
+DESKTOP = "sway" if OWN else os.environ["XDG_CURRENT_DESKTOP"].lower()
 TMP = tempfile.mkdtemp(prefix="freesky-check-")
 load = []
 TEXT = "Perché 100€? 你好 🙂"
@@ -58,7 +60,8 @@ class Probe:
     """One FreeSky connection. A second one is, to the first, somebody else."""
 
     def __init__(self):
-        self.process = subprocess.Popen([PROBE, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen([PROBE, *["--own"] * OWN, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        text=True)
 
     def ask(self, line):
         self.process.stdin.write(line + "\n")
@@ -491,7 +494,7 @@ def check_open(probe, target):
     window = until("the calculator", lambda: (w := probe("active")) and "alculator" in w["app_id"] and w, 15,
                    lambda: probe("active"))
     note(window)
-    assert probe.ask("open no such thing")["error"] == "no application called no such thing is installed"
+    assert probe.ask("open no such thing")["error"].startswith("no application called no such thing is installed")
     if DESKTOP != "gnome":
         probe("open org.gnome.TextEditor")
         until("the editor", lambda: (w := probe("active")) and "TextEditor" in w["app_id"], 15)
@@ -876,6 +879,9 @@ def main():
     install()
     probe = Probe()
     print(probe("info")["capabilities"], flush=True)
+    if OWN:
+        for name, value in probe("environment").items():
+            os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
     if not {"audio"} >= set(sys.argv[1:]):
         agree()
         probe("capture 30")

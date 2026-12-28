@@ -3,6 +3,7 @@
 //!   freesky-probe                    what this desktop allows
 //!   freesky-probe do COMMAND...      run commands, one per argument
 //!   freesky-probe serve              run commands from standard input, one per line
+//!   freesky-probe --own ...          the same on a desktop of the agent's own, which it starts
 //!
 //! Every command answers with one line of JSON. Pixels are only ever written to a file
 //! that was asked for with `frame`.
@@ -12,7 +13,7 @@ const COMMANDS: &str = "\
   capture [FPS [EXCLUDED_APP...]] | pause | stop | rate SECONDS | frame FILE.ppm [DISPLAY]
   move X Y | click X Y [left|right|middle [COUNT]] | drag X Y X Y | scroll X Y DX DY
   down X Y | up X Y | press KEY... | hold KEY | let KEY | type TEXT | release
-  watch | activity | open NAME | wait MS
+  watch | activity | open NAME | wait MS | environment | switch own|user
   tone MS [RATE] | silence | listen SECONDS [RATE] | keyring | shortcuts OPEN STOP MUTE | pressed";
 
 #[cfg(target_os = "linux")]
@@ -38,10 +39,10 @@ mod linux {
 
     use freesky_api::{
         Frame, MouseButton, PixelFormat, Point,
-        platform::{CaptureOptions, HumanActivity, InputEvent, Permission, Platform},
+        platform::{CaptureOptions, Desktop, HumanActivity, InputEvent, Permission, Platform, PlatformError},
     };
     use freesky_api::{audio::AudioIo, platform::SecretStore};
-    use freesky_linux::{Keyring, LinuxAudio, LinuxPlatform, Shortcuts};
+    use freesky_linux::{Keyring, LinuxAudio, LinuxDesktops, Shortcuts};
     use serde_json::{Value, json};
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
@@ -54,13 +55,24 @@ mod linux {
     type Answer = Result<Value, String>;
 
     pub async fn main() -> ExitCode {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let mut args: Vec<String> = std::env::args().skip(1).collect();
+        let own = args.first().is_some_and(|arg| arg == "--own");
+        if own {
+            args.remove(0);
+        }
         let mode = args.first().map_or("info", String::as_str);
         if !matches!(mode, "info" | "do" | "serve") {
-            eprintln!("freesky-probe [do COMMAND... | serve]\nCommands:\n{}", super::COMMANDS);
+            eprintln!("freesky-probe [--own] [do COMMAND... | serve]\nCommands:\n{}", super::COMMANDS);
             return ExitCode::from(64);
         }
-        let mut probe = match LinuxPlatform::connect(APP_ID).await {
+        let connected = async {
+            let desktops = LinuxDesktops::connect(APP_ID).await?;
+            if own {
+                desktops.switch_desktop(Desktop::Own).await?;
+            }
+            Ok::<_, PlatformError>(desktops)
+        };
+        let mut probe = match connected.await {
             Ok(platform) => Probe {
                 platform,
                 frames: Arc::default(),
@@ -90,6 +102,7 @@ mod linux {
         }
         probe.platform.release_all().await;
         probe.platform.stop_capture().await;
+        probe.platform.close_own_desktop().await;
         if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
     }
 
@@ -101,7 +114,7 @@ mod linux {
     }
 
     struct Probe {
-        platform: LinuxPlatform,
+        platform: LinuxDesktops,
         frames: Arc<Mutex<Frames>>,
         activity: Option<broadcast::Receiver<HumanActivity>>,
         audio: LinuxAudio,
@@ -134,6 +147,17 @@ mod linux {
             match command {
                 "info" => return self.info().await,
                 "displays" => return Ok(json!(platform.displays().await.map_err(text)?)),
+                "switch" => {
+                    let to = if rest == "own" { Desktop::Own } else { Desktop::User };
+                    platform.switch_desktop(to).await.map_err(text)?;
+                }
+                "environment" => {
+                    let mut command = std::process::Command::new("true");
+                    platform.lead(&mut command);
+                    let text = |text: &std::ffi::OsStr| text.to_string_lossy().into_owned();
+                    let changes = command.get_envs().map(|(name, value)| (text(name), value.map(text)));
+                    return Ok(json!(changes.collect::<HashMap<_, _>>()));
+                }
                 "active" => return Ok(json!(platform.active_window().await)),
                 "focused" => return Ok(json!(platform.focused_element().await)),
                 "elements" => return Ok(json!(platform.elements(number(0).unwrap_or(50.0) as usize).await)),

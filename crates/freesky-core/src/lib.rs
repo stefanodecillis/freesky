@@ -42,6 +42,7 @@ use tokio::{
 use crate::{
     executor::Executor,
     gate::Gate,
+    perception::Perception,
     safety::{Line, Situation},
     session::Msg,
     store::{Store, Trouble},
@@ -161,10 +162,12 @@ struct OwnDesktop {
     /// The agent is on it.
     current: AtomicBool,
     /// Held while it moves, by whoever moves it.
-    moving: tokio::sync::Mutex<()>,
+    moving: Arc<tokio::sync::Mutex<()>>,
     /// It has done something on the user's desktop since it came there. Until then the two are not in
     /// each other's way, and the agent can still go to its own.
     touched: AtomicBool,
+    /// The model has heard that the user is using their desktop.
+    told_busy: AtomicBool,
     /// So that the tools do not change with the desktop, or the provider would have to read everything again.
     most_displays: AtomicUsize,
 }
@@ -192,14 +195,22 @@ impl Shared {
     /// Goes there, or stays where it is if that fails. Nothing may be recorded meanwhile. It is brought to
     /// its end even if whoever has asked for it is gone by then.
     async fn switch_desktop(self: &Arc<Self>, to: Desktop) -> Result<(), PlatformError> {
+        // Taken before anybody else can run, so that whoever comes next waits for the end of it.
+        let moving = self.own_desktop.moving.clone().lock_owned().await;
+        if self.desktop() == to {
+            return Ok(());
+        }
         let this = self.clone();
         let work = tokio::spawn(async move {
-            let _moving = this.own_desktop.moving.lock().await;
-            if this.desktop() == to {
-                return Ok(());
-            }
+            let _moving = moving;
             this.executor.let_go().await;
-            this.platform.switch_desktop(to).await?;
+            if let Err(error) = this.platform.switch_desktop(to).await {
+                if to == Desktop::Own {
+                    // Whatever has come about by then is of no use to anybody.
+                    this.end_own_desktop().await;
+                }
+                return Err(error);
+            }
             let own = to == Desktop::Own;
             this.executor.moved(own).await;
             this.own_desktop.current.store(own, Ordering::SeqCst);
@@ -212,16 +223,47 @@ impl Shared {
         work.await.unwrap_or_else(crashed)
     }
 
-    async fn close_own_desktop(self: &Arc<Self>) {
+    /// Waits until the agent is on one desktop or the other.
+    async fn has_arrived(&self) {
         let _moving = self.own_desktop.moving.lock().await;
-        if !self.own_desktop.open.swap(false, Ordering::SeqCst) {
-            return;
+    }
+
+    /// Does not wait for it. But whoever moves next does, or begins a task.
+    fn close_own_desktop_soon(self: &Arc<Self>, perception: Option<Arc<Perception>>) {
+        let (this, moving) = (self.clone(), self.own_desktop.moving.clone());
+        let now = moving.clone().try_lock_owned();
+        tokio::spawn(async move {
+            let _moving = match now {
+                Ok(moving) => moving,
+                Err(_) => moving.lock_owned().await,
+            };
+            if !this.own_desktop.open.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(perception) = perception {
+                perception.rest().await;
+            }
+            this.end_own_desktop().await;
+        });
+    }
+
+    async fn close_own_desktop(&self) {
+        let _moving = self.own_desktop.moving.lock().await;
+        if self.own_desktop.open.load(Ordering::SeqCst) {
+            self.end_own_desktop().await;
         }
+    }
+
+    /// Whoever calls this is the one who moves the agent.
+    async fn end_own_desktop(&self) {
         self.executor.let_go().await;
-        self.platform.close_own_desktop().await;
+        // First of all, so that nothing is taken for a step there any more.
         self.executor.moved(false).await;
         self.own_desktop.current.store(false, Ordering::SeqCst);
-        self.announce_own_desktop();
+        self.platform.close_own_desktop().await;
+        if self.own_desktop.open.swap(false, Ordering::SeqCst) {
+            self.announce_own_desktop();
+        }
     }
 
     fn announce_own_desktop(&self) {

@@ -94,6 +94,8 @@ pub struct BarView {
     pub mode: BarMode,
     /// Stands in the text field while it is empty.
     pub hint: &'static str,
+    /// What the small bar says while the agent works.
+    pub status: &'static str,
     pub caption: Option<Caption>,
 }
 
@@ -425,7 +427,9 @@ impl ViewState {
             (Hearing::Nothing, BarMode::Idle) => strings::HINT_IDLE,
             (Hearing::Nothing, _) => strings::HINT_TALK,
         };
-        BarView { mode, hint, caption: self.caption(mode) }
+        // Otherwise nothing would show that it does anything.
+        let status = if self.own_desktop.current { strings::STATUS_WORKING_APART } else { strings::STATUS_WORKING };
+        BarView { mode, hint, status, caption: self.caption(mode) }
     }
 
     fn caption(&self, mode: BarMode) -> Option<Caption> {
@@ -646,6 +650,22 @@ mod tests {
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
         assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
         assert_eq!(s.bar().caption, None, "the question itself is enough");
+    }
+
+    #[test]
+    fn the_bar_says_when_it_works_out_of_sight() {
+        let mut s = ViewState::new(true, false);
+        s.apply_event(Event::State { state: SessionState::Executing }, 0);
+        assert_eq!(s.bar().status, "Working");
+        s.apply_event(Event::OwnDesktop { open: true, current: true }, 0);
+        let picture = Picture { width: 1, height: 1, jpeg: Vec::new().into() };
+        s.apply_event(Event::OwnDesktopPicture { picture }, 0);
+        assert_eq!(s.bar().status, "On its own desktop");
+        s.apply_event(Event::OwnDesktop { open: true, current: false }, 0);
+        assert_eq!(s.bar().status, "Working");
+        assert!(s.own_desktop.open && s.own_desktop.picture.is_some(), "one can still look at it");
+        s.apply_event(Event::OwnDesktop { open: false, current: false }, 0);
+        assert_eq!(s.own_desktop, OwnDesktop::default());
     }
 
     #[test]

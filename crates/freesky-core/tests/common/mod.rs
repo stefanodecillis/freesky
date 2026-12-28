@@ -79,6 +79,8 @@ pub struct Desktop {
     /// Why there is no other desktop.
     pub no_way: Mutex<Option<PlatformError>>,
     pub switch_ms: AtomicU64,
+    /// How long an application takes to show a window.
+    pub open_ms: AtomicU64,
     /// It was asked to go elsewhere while it was still recording here.
     pub torn: AtomicBool,
 }
@@ -132,6 +134,7 @@ impl Desktop {
             closed: AtomicU32::new(0),
             no_way: Mutex::default(),
             switch_ms: AtomicU64::new(0),
+            open_ms: AtomicU64::new(0),
             torn: AtomicBool::new(false),
         })
     }
@@ -351,6 +354,7 @@ impl Platform for Desktop {
         vec![]
     }
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
+        tokio::time::sleep(Duration::from_millis(self.open_ms.load(SeqCst))).await;
         self.opened.lock().unwrap().push(name.into());
         Ok(())
     }

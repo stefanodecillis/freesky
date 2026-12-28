@@ -32,6 +32,8 @@ pub enum Press {
 /// Minimal contract the GTK shell needs from the core.
 pub trait Backend: Send + Sync {
     fn send(&self, command: Command);
+    /// FreeSky is about to end. Returns once nothing is left that would outlive it.
+    fn close(&self) {}
     fn events(&self) -> EventStream;
     /// Presses of the global shortcuts that are for the panel. Stopping does not wait for it.
     fn presses(&self) -> BoxStream<'static, Press> {
@@ -63,7 +65,7 @@ fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
         excludes_apps: desktop_env.eq_ignore_ascii_case("sway") || desktop_env.eq_ignore_ascii_case("hyprland"),
         overlays: layer_shell_supported,
         own_keyboard: false,
-        own_desktop: false,
+        own_desktop: true,
     }
 }
 

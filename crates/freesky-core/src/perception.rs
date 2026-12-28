@@ -184,7 +184,8 @@ struct Inner {
     unknown_in_front: AtomicU32,
     restart: Notify,
     watchers: watch::Sender<Watchers>,
-    /// From when somebody begins to watch until the desktop has stopped recording.
+    /// From when somebody begins to watch until the desktop has stopped recording, for this one or for the one
+    /// before it.
     recording: watch::Sender<bool>,
 }
 
@@ -233,13 +234,15 @@ impl Perception {
             unknown_in_front: AtomicU32::new(0),
             restart: Notify::new(),
             watchers: watch::Sender::default(),
-            recording: watch::Sender::default(),
+            // As far as anybody knows: the one before may not have stopped yet.
+            recording: watch::Sender::new(true),
         });
         let cancel = CancellationToken::new();
         let task = inner.clone();
         let stop = cancel.clone();
         tokio::spawn(async move {
             let _turn = turn.lock().await;
+            task.recording.send_replace(false);
             tokio::select! {
                 biased;
                 () = stop.cancelled() => {}
