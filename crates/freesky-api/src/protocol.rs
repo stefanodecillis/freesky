@@ -85,8 +85,6 @@ pub enum Command {
         permission: Permission,
     },
     ResetMemory,
-    /// Ends the agent's own desktop with everything that is open there.
-    CloseOwnDesktop,
 }
 
 /// A JPEG, in base64 where it is written as text.
@@ -309,15 +307,15 @@ pub enum Event {
     StayAwake {
         on: bool,
     },
-    /// About the agent's own desktop, which the user does not see.
-    OwnDesktop {
-        /// It is there, and what was opened on it may still be.
-        open: bool,
-        /// The agent is there, not on the user's.
-        current: bool,
+    /// The agent works inside this application, behind what the user does. `None`: on the whole screen.
+    Inside {
+        app: Option<String>,
+        /// It is not there yet: the application or the system may be asking the user.
+        waiting: bool,
     },
-    /// The last picture the agent has taken of its own desktop, for a user who wants to look.
-    OwnDesktopPicture {
+    /// The last picture the agent has taken inside an application, for questions about it: the user may
+    /// not see that window.
+    InsidePicture {
         picture: Picture,
     },
     /// The notes really are gone, after [`Command::ResetMemory`].

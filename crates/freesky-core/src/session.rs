@@ -13,7 +13,7 @@ use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{ModelRef, Provider},
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
-    platform::{Desktop, HumanActivity, Permission},
+    platform::{HumanActivity, Permission},
     protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
 };
 use futures_util::StreamExt;
@@ -111,7 +111,7 @@ struct Session {
     voice_turn: Arc<tokio::sync::Mutex<()>>,
     /// The agent waits for an answer.
     asked: bool,
-    /// What comes next is a new task, and that begins on the user's desktop.
+    /// What comes next is a new task, and that begins on the whole screen.
     fresh: bool,
     /// Until then the computer has to stay on.
     awake_until: Option<Instant>,
@@ -168,7 +168,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
     session.shared.gate.stop();
     session.go_idle();
     watcher.abort();
-    session.shared.close_own_desktop().await;
+    session.shared.forget_apps().await;
 }
 
 /// Closes the gate itself instead of leaving that to the session's queue.
@@ -340,8 +340,6 @@ impl Session {
                     self.shared.events.problem((format!("The memory could not be deleted: {error}."), None));
                 }
             },
-            Command::CloseOwnDesktop if self.is_at_work() => self.refuse_while_working(),
-            Command::CloseOwnDesktop => self.close_own_desktop(),
         }
     }
 
@@ -455,17 +453,8 @@ impl Session {
     fn forget(&mut self) {
         self.closed_at = None;
         (self.history, self.talk) = (Arc::default(), Arc::default());
-        self.close_own_desktop();
+        self.shared.forget_apps_soon(self.perception.clone());
         self.shared.events.emit(Event::SessionForgotten);
-    }
-
-    fn close_own_desktop(&self) {
-        self.shared.close_own_desktop_soon(self.perception.clone());
-    }
-
-    /// Also while it waits for a yes, which is about a step where it is.
-    fn is_at_work(&self) -> bool {
-        matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation)
     }
 
     fn instruct(&mut self, text: String) {
@@ -532,8 +521,8 @@ impl Session {
             fresh: std::mem::take(&mut self.fresh),
         };
         if run.fresh {
-            self.shared.own_desktop.touched.store(false, Ordering::SeqCst);
-            self.shared.own_desktop.told_busy.store(false, Ordering::SeqCst);
+            self.shared.inside.touched.store(false, Ordering::SeqCst);
+            self.shared.inside.told_busy.store(false, Ordering::SeqCst);
         }
         self.run = Some(Active { id, cancel, confirmation: None });
         let shared = self.shared.clone();
@@ -584,7 +573,7 @@ impl Session {
             return None;
         }
         // The setting is about taking over, which there is not if each has a pointer of their own.
-        let wait = if self.shared.platform.capabilities().own_keyboard || self.shared.desktop() == Desktop::Own {
+        let wait = if self.shared.platform.capabilities().own_keyboard || self.shared.inside().is_some() {
             AFTER_CLICK
         } else {
             let wait = self.shared.config().control.resume_after_secs.map(|secs| Duration::from_secs(secs.into()));
@@ -822,8 +811,8 @@ impl Session {
             perception.exclude(config.privacy.excluded_apps.clone());
         }
         let speech = |c: &Config| (c.live.clone(), c.transcriber.clone(), c.voice.clone(), c.providers.clone());
-        if old.lab.own_desktop && !config.lab.own_desktop {
-            self.close_own_desktop();
+        if old.lab.inside_apps && !config.lab.inside_apps {
+            self.shared.forget_apps_soon(self.perception.clone());
         }
         if speech(&old) != speech(&config)
             && let Some(voice) = self.voice.take()

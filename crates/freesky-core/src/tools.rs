@@ -3,7 +3,6 @@
 use freesky_api::{
     Action, MouseButton, Point, Rect, Risk,
     model::{CoordinateSpace, ToolCall, ToolSpec},
-    platform::Desktop,
 };
 use serde_json::{Map, Value, json};
 
@@ -19,7 +18,9 @@ pub(crate) enum Step {
     Ask(String),
     Remember(String),
     WriteDown,
-    Switch(Desktop),
+    /// In the application of this name.
+    WorkInside(String),
+    WholeScreen,
     Finish {
         summary: String,
         answer: Option<String>,
@@ -45,14 +46,15 @@ const RISKS: [(&str, Risk); 10] = [
 
 /// Its text outlasts the step, see [`crate::history::History`].
 pub(crate) const WRITE_DOWN: &str = "write_down";
-const SWITCH: &str = "switch_desktop";
+const WORK_INSIDE: &str = "work_inside";
+const WHOLE_SCREEN: &str = "whole_screen";
 
 pub(crate) fn specs(
     space: CoordinateSpace,
     displays: usize,
     remember: bool,
     long: bool,
-    own_desktop: bool,
+    inside_apps: bool,
 ) -> Vec<ToolSpec> {
     let unit = match space {
         CoordinateSpace::Pixels => "pixels of the screenshot",
@@ -261,13 +263,20 @@ pub(crate) fn specs(
             Kind::Other,
         ));
     }
-    if own_desktop {
+    if inside_apps {
         tools.push(tool(
-            SWITCH,
-            "Go to your own desktop, which the user does not see, or back to theirs. You get a screenshot of it next. In the \
-             same reply only open_app may still follow.",
-            &["to"],
-            fields(&[("to", json!({"type": "string", "enum": ["own", "user"], "description": "Whose desktop"}))]),
+            WORK_INSIDE,
+            "Go inside one application and work in it in the background, while the user goes on with something else. From \
+             then on the screenshots show only that application, and your clicks and keys reach only it.",
+            &["app"],
+            fields(&[("app", json!({"type": "string", "description": "Its name as the user would call it"}))]),
+            Kind::Other,
+        ));
+        tools.push(tool(
+            WHOLE_SCREEN,
+            "Leave the application you work inside and have the whole screen again, with everything on it.",
+            &[],
+            fields(&[]),
             Kind::Other,
         ));
     }
@@ -342,13 +351,8 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "ask_user" => return args.text("question").map(Step::Ask),
         "remember" => return args.text("note").map(Step::Remember),
         WRITE_DOWN => return args.text("text").map(|_| Step::WriteDown),
-        SWITCH => {
-            return match args.text("to")?.as_str() {
-                "own" => Ok(Step::Switch(Desktop::Own)),
-                "user" => Ok(Step::Switch(Desktop::User)),
-                other => Err(format!("There is no desktop {other:?}, only \"own\" and \"user\".")),
-            };
-        }
+        WORK_INSIDE => return args.text("app").map(Step::WorkInside),
+        WHOLE_SCREEN => return Ok(Step::WholeScreen),
         "finish" => {
             let something = |text: &String| {
                 let text = text.trim().trim_end_matches('.').to_lowercase();
@@ -435,7 +439,7 @@ pub(crate) struct PromptParts<'a> {
     pub notes: &'a [String],
     pub overlays: bool,
     pub long: bool,
-    pub own_desktop: bool,
+    pub inside_apps: bool,
 }
 
 pub(crate) fn prompt(parts: &PromptParts) -> String {
@@ -497,32 +501,33 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
              done, never go back to it. A short task needs none of this.\n",
         );
     }
-    if parts.own_desktop {
+    if parts.inside_apps {
         text.push_str(
-            "\nTwo desktops\n\
-             - You begin on the user's desktop. You also have one of your own, which they do not see. On that one you and the \
-             user are never in each other's way, so they can go on with their own work. Each screenshot says which of the two \
-             it shows.\n\
-             - Use your own if the task can be done from scratch, in applications you open yourself, and only the result \
-             counts: an answer, a file, a form filled in, something sent. Go there first, before you open anything, with \
-             switch_desktop and open_app in one reply.\n\
-             - Stay on the user's if they want to see, hear or go on using what you open (\"open Spotify\", \"show me\"), or if \
-             it is about a window that is open there, about what is on their screen, or about an account that only they are \
-             signed in to. If in doubt, stay.\n",
+            "\nWorking inside one application\n\
+             - The whole computer is yours to use, and you begin on the whole screen. With work_inside you can also go inside \
+             one application and work in its window in the background: you and the user are then not in each other's way, and \
+             they go on with their own work. It is your choice, for each task and at any time.\n\
+             - Choose it if most of the task happens in one application and nobody has to watch it: looking something up, \
+             filling in a form, changing a document, sending something. Also if the user asks for it (\"in the background\", \
+             \"while I go on\").\n\
+             - Stay on the whole screen if the user wants to see, hear or go on using what you open (\"open Spotify\", \"show \
+             me\"), if the task goes across several applications, the desktop, or the settings of the system, or if it takes \
+             only a step or two.\n\
+             - It is the user's own application with their own windows and accounts. Leave what they have open there as it is, \
+             and close only what you have opened.\n\
+             - If something has no effect there or a step is refused, do not try it a third time: call whole_screen and do \
+             it there, where everything works.\n",
         );
         text.push_str(if parts.desktop.starts_with("macOS") {
-            "- An application the user is working in right now cannot be opened on yours. If one does not open there, use it on \
-             theirs.\n\
-             - While a menu or a pop-up list is open on yours, the user cannot type. So open it and choose from it in one \
-             reply: click it, type the beginning of the entry, press enter. Never leave one open to look at it.\n"
+            "- In a browser begin with a new tab (mod+t), unless the task is about a page that is open.\n\
+             - Lists and menus: do not leave one open. Click the list, and type the beginning of the entry you want in the same \
+             reply, then press enter.\n"
         } else {
-            "- Yours starts empty: nothing that is open on theirs is there, and the browser on it is not signed in anywhere. If \
-             an application does not open there, use it on theirs.\n"
+            "- It works in a browser that is already open, and you begin there in a new tab. You see the page, but not the bar \
+             with the address: that is written beside the screenshot. The shortcuts work as always: mod+l, then type an address \
+             or a search, then enter; mod+t for a new tab; alt+left to go back; mod+r to load again.\n\
+             - Lists: click one, and you are told its entries. Then type the one you want.\n"
         });
-        text.push_str(
-            "- What you leave open on yours is closed later, so save what has to last. If the result is a file, or something \
-             else they cannot see, say in the note of finish where it is.\n",
-        );
     }
     text.push_str(
         "\nEnding\n\
@@ -628,22 +633,24 @@ mod tests {
 
     /// With the setting off nothing is any different from what it was before there was one.
     #[test]
-    fn a_second_desktop_only_adds() {
+    fn working_inside_an_application_only_adds() {
         for (desktop, long) in [("macOS 27", false), ("GNOME 48 (Wayland)", true)] {
-            let text = |own_desktop| {
-                prompt(&PromptParts { desktop, instructions: "", notes: &[], overlays: true, long, own_desktop })
+            let text = |inside_apps| {
+                prompt(&PromptParts { desktop, instructions: "", notes: &[], overlays: true, long, inside_apps })
             };
             let (without, with) = (text(false), text(true));
-            let (start, end) = (with.find("\nTwo desktops\n").unwrap(), with.find("\nEnding\n").unwrap());
+            let (start, end) =
+                (with.find("\nWorking inside one application\n").unwrap(), with.find("\nEnding\n").unwrap());
             assert_eq!(format!("{}{}", &with[..start], &with[end..]), without);
-            assert_eq!(with.contains("not signed in anywhere"), !desktop.starts_with("macOS"));
-            let tools = |own_desktop| specs(CoordinateSpace::Pixels, 1, true, long, own_desktop);
+            assert_eq!(with.contains("already open, and you begin there"), !desktop.starts_with("macOS"));
+            let tools = |inside_apps| specs(CoordinateSpace::Pixels, 1, true, long, inside_apps);
             let (without, mut with) = (tools(false), tools(true));
-            assert_eq!(with.pop().unwrap().name, SWITCH);
+            assert_eq!([with.pop().unwrap().name, with.pop().unwrap().name], [WHOLE_SCREEN, WORK_INSIDE]);
             assert_eq!(format!("{with:?}"), format!("{without:?}"));
         }
-        assert_eq!(call(SWITCH, json!({"to": "own"})), Ok(Step::Switch(Desktop::Own)));
-        assert!(call(SWITCH, json!({"to": "elsewhere"})).unwrap_err().contains("only"));
+        assert_eq!(call(WORK_INSIDE, json!({"app": "Chromium"})), Ok(Step::WorkInside("Chromium".into())));
+        assert!(call(WORK_INSIDE, json!({})).is_err());
+        assert_eq!(call(WHOLE_SCREEN, json!({})), Ok(Step::WholeScreen));
     }
 
     #[test]
@@ -656,7 +663,7 @@ mod tests {
             object.get("properties").into_iter().flat_map(|p| p.as_object().unwrap().values()).for_each(check);
         }
         let tools = specs(CoordinateSpace::Pixels, 2, true, true, true);
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 19);
         for tool in &tools {
             check(&tool.parameters);
             let has_position = tool.parameters["properties"].get("x").is_some()
@@ -664,6 +671,6 @@ mod tests {
             assert_eq!(tool.parameters["properties"].get("display").is_some(), has_position, "{}", tool.name);
         }
         let few = specs(CoordinateSpace::Pixels, 1, false, false, false);
-        assert!(!few.iter().any(|t| [WRITE_DOWN, SWITCH, "remember"].contains(&t.name.as_str())));
+        assert!(!few.iter().any(|t| [WRITE_DOWN, WORK_INSIDE, WHOLE_SCREEN, "remember"].contains(&t.name.as_str())));
     }
 }

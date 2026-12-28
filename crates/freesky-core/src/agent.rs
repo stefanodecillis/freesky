@@ -17,7 +17,7 @@ use freesky_api::{
     model::{
         CoordinateSpace, ModelError, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Usage, VisionModel,
     },
-    platform::{Desktop, Element, WindowInfo},
+    platform::{Element, WindowInfo},
     protocol::{ActionOutcome, OverlayShape, Picture, Speaker},
 };
 use futures_util::StreamExt;
@@ -193,7 +193,7 @@ struct Acted {
     input_at: Option<Instant>,
     /// A step failed, so those planned after it no longer make sense.
     broken: bool,
-    /// The agent has gone to another desktop, of which the model has seen nothing yet.
+    /// The agent has gone into an application or has come back, and the model has seen nothing of it yet.
     moved: bool,
     end: Option<End>,
 }
@@ -239,12 +239,9 @@ impl Run {
         // The run before may have been on its way when it was cancelled.
         self.shared.has_arrived().await;
         // Where the last task ended says nothing about where this one belongs.
-        if self.fresh && self.shared.desktop() == Desktop::Own {
+        if self.fresh && self.shared.inside().is_some() {
             self.perception.rest().await;
-            if let Err(error) = self.shared.switch_desktop(Desktop::User).await {
-                let trouble = (format!("FreeSky cannot get back to your desktop: {error}."), None);
-                return End::Failed { trouble, resumable: false };
-            }
+            self.shared.leave_app().await;
         }
         let config = self.shared.config();
         let model = tokio::select! {
@@ -287,7 +284,7 @@ impl Run {
             let screens = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return End::Cancelled,
-                screens = self.look(since, model.max_image_edge()) => match screens {
+                screens = self.look(&mut history, since, model.max_image_edge()) => match screens {
                     Ok(screens) => screens,
                     Err(end) => return end,
                 },
@@ -407,7 +404,12 @@ impl Run {
         if seen { Ok(()) } else { Err(ActionOutcome::Failed { message: message.into() }) }
     }
 
-    async fn look(&self, since: Option<(Instant, bool)>, max_edge: u32) -> Result<Vec<Screen>, End> {
+    async fn look(
+        &self,
+        history: &mut History,
+        since: Option<(Instant, bool)>,
+        max_edge: u32,
+    ) -> Result<Vec<Screen>, End> {
         self.watch();
         let mut told = false;
         loop {
@@ -426,13 +428,16 @@ impl Run {
                     }
                     self.perception.until_not_excluded().await;
                 }
-                Err(NoScreen::Failed(error)) if self.shared.desktop() == Desktop::Own => {
-                    let hint = "Ask again. What was open there is gone.";
-                    let trouble = (format!("FreeSky's own desktop has ended: {error}."), Some(hint.into()));
+                // There is always the whole screen.
+                Err(NoScreen::Failed(error)) if let Some(app) = self.shared.inside() => {
                     self.look_away();
                     self.perception.rest().await;
-                    self.shared.close_own_desktop().await;
-                    return Err(End::Failed { trouble, resumable: false });
+                    self.shared.leave_app().await;
+                    history.tell(format!(
+                        "[You can no longer work inside {}: {error}. You are back on the whole screen. Go on there.]",
+                        readable(&app)
+                    ));
+                    self.watch();
                 }
                 Err(NoScreen::Failed(error)) => {
                     let hint = "Check that FreeSky may record the screen, then open it again.";
@@ -451,17 +456,23 @@ impl Run {
             format!(" Active window: \"{}\" of \"{}\".", readable(&w.title), readable(safety::app(&w)))
         });
         let when = if after { "after your last reply" } else { "now" };
-        let (which, busy) = match self.shared.desktop() {
-            Desktop::Own => ("Your own desktop", ""),
-            Desktop::User if !self.shared.may_have_own_desktop() => ("The screen", ""),
-            Desktop::User if self.shared.user_is_busy() => ("The user's desktop", " The user is using it right now."),
-            Desktop::User => ("The user's desktop", ""),
-        };
-        let mut parts = vec![Part::Text(format!("[{which} {when}.{window}{busy}]"))];
-        if let (Desktop::Own, Some(EncodedImage { width, height, data, .. })) =
-            (self.shared.desktop(), screens.first().map(|screen| screen.image.clone()))
-        {
-            self.shared.events.emit(Event::OwnDesktopPicture { picture: Picture { width, height, jpeg: data } });
+        let inside = self.shared.inside();
+        let mut parts = Vec::new();
+        if let Some(app) = &inside {
+            let notes = timeout(Duration::from_millis(300), self.shared.platform.app_notes()).await.ok().flatten();
+            let notes = notes.map_or(String::new(), |notes| format!(" {notes}"));
+            let app = readable(app);
+            parts.push(Part::Text(format!("[Inside \"{app}\" {when}. You see only this application.{notes}]")));
+            if let Some(EncodedImage { width, height, data, .. }) = screens.first().map(|screen| screen.image.clone()) {
+                self.shared.events.emit(Event::InsidePicture { picture: Picture { width, height, jpeg: data } });
+            }
+        } else {
+            let busy = if self.shared.may_work_inside() && self.shared.user_is_busy() {
+                " The user is using the computer right now."
+            } else {
+                ""
+            };
+            parts.push(Part::Text(format!("[The screen {when}.{window}{busy}]")));
         }
         for (n, screen) in screens.iter().enumerate() {
             if screens.len() > 1 {
@@ -477,14 +488,14 @@ impl Run {
         let config = self.shared.config();
         let capabilities = self.shared.platform.capabilities();
         let space = model.coordinates.unwrap_or_else(|| vision.coordinate_space());
-        let own_desktop = self.shared.may_have_own_desktop();
-        let displays = if own_desktop {
-            let most = &self.shared.own_desktop.most_displays;
+        let inside_apps = self.shared.may_work_inside();
+        let displays = if inside_apps {
+            let most = &self.shared.inside.most_displays;
             most.fetch_max(displays, Ordering::Relaxed).max(displays)
         } else {
             displays
         };
-        let mut tools = tools::specs(space, displays, config.privacy.remember, config.control.long_tasks, own_desktop);
+        let mut tools = tools::specs(space, displays, config.privacy.remember, config.control.long_tasks, inside_apps);
         if !capabilities.overlays {
             tools.retain(|t| !["highlight", "arrow", "note", "clear_overlays"].contains(&t.name.as_str()));
         }
@@ -495,7 +506,7 @@ impl Run {
             notes: &notes,
             overlays: capabilities.overlays,
             long: config.control.long_tasks,
-            own_desktop,
+            inside_apps,
         });
         Asked { space, system, tools }
     }
@@ -626,16 +637,17 @@ impl Run {
         halt: &CancellationToken,
         acted: &mut Acted,
     ) -> Result<String, String> {
-        let still_right = matches!(step, Step::Switch(_) | Step::Remember(_) | Step::WriteDown)
+        let still_right = matches!(step, Step::WorkInside(_) | Step::WholeScreen | Step::Remember(_) | Step::WriteDown)
             || matches!(step, Step::Act { action: Action::OpenApp { .. } | Action::Wait { .. }, .. });
         if acted.moved && !still_right {
-            return Err("Not done: you are on another desktop now. Look at the new screenshot first.".into());
+            return Err("Not done: you are somewhere else now. Look at the new screenshot first.".into());
         }
-        // Those of the desktop it has left are no longer there to be looked at.
+        // Those of the place it has left are no longer there to be looked at.
         let screens = if acted.moved { &[] } else { screens };
         let (action, why, declared) = match step {
             Step::Act { action, why, risk } => (action, why, risk),
-            Step::Switch(to) => return self.switch(to, acted).await,
+            Step::WorkInside(app) => return self.work_inside(app, acted).await,
+            Step::WholeScreen => return self.leave_app(acted).await,
             Step::Ask(question) => {
                 acted.end = Some(End::Asked(question));
                 return Ok("The user has been asked. Their answer comes next.".into());
@@ -696,48 +708,60 @@ impl Run {
         }
     }
 
-    async fn switch(&self, to: Desktop, acted: &mut Acted) -> Result<String, String> {
-        if !self.shared.may_have_own_desktop() {
-            return Err("There is only the user's desktop.".into());
-        }
-        if self.shared.desktop() == to {
-            return Ok("You are there already.".into());
+    async fn work_inside(&self, app: String, acted: &mut Acted) -> Result<String, String> {
+        if !self.shared.may_work_inside() {
+            return Err("That is not possible here. Use the whole screen.".into());
         }
         self.look_away();
         let go = async {
             self.perception.rest().await;
-            self.shared.switch_desktop(to).await
+            self.shared.work_inside(app.clone(), self.cancel.clone()).await
         };
         let done = tokio::select! {
             biased;
             () = self.cancel.cancelled() => return Err("Cancelled by the user.".into()),
             done = go => done,
         };
-        if let Err(error) = done {
-            acted.broken = true;
-            let stay = match to {
-                Desktop::Own => "You are still on the user's desktop. Do the task there.",
-                Desktop::User => "You are still on your own desktop.",
-            };
-            return Err(format!("Failed: {error}. {stay}"));
+        self.has_changed_place(acted);
+        match done {
+            Ok(name) => Ok(format!("You are inside {} now.", readable(&name))),
+            Err(error) => {
+                acted.broken = true;
+                Err(format!("Failed: {error}. You are on the whole screen. Do it there, as you always can."))
+            }
         }
+    }
+
+    async fn leave_app(&self, acted: &mut Acted) -> Result<String, String> {
+        if self.shared.inside().is_none() {
+            return Ok("You are there already.".into());
+        }
+        self.look_away();
+        let go = async {
+            self.perception.rest().await;
+            self.shared.leave_app().await;
+        };
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Err("Cancelled by the user.".into()),
+            () = go => {}
+        }
+        self.has_changed_place(acted);
+        Ok("You have the whole screen now.".into())
+    }
+
+    fn has_changed_place(&self, acted: &mut Acted) {
         self.shared.change_overlays(Vec::clear);
         *self.moved.lock().unwrap() = None;
         (acted.moved, acted.input_at) = (true, Some(Instant::now()));
-        Ok(match to {
-            Desktop::Own => "You are on your own desktop now.",
-            Desktop::User => "You are on the user's desktop now.",
-        }
-        .into())
     }
 
-    /// Before its first step on the user's desktop. While they are using it, the agent leaves it alone
-    /// and hears about it, because it may still go to its own.
+    /// Before its first step on the whole screen. While the user is using the computer, the agent leaves it
+    /// alone and hears about it, because it may still go into an application.
     fn is_welcome(&self) -> Result<(), ActionOutcome> {
-        let (shared, touched) = (&self.shared, &self.shared.own_desktop.touched);
-        let is_shared = shared.may_have_own_desktop()
-            && shared.desktop() == Desktop::User
-            && !shared.platform.capabilities().own_keyboard;
+        let (shared, touched) = (&self.shared, &self.shared.inside.touched);
+        let is_shared =
+            shared.may_work_inside() && shared.inside().is_none() && !shared.platform.capabilities().own_keyboard;
         if !is_shared || touched.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -745,9 +769,9 @@ impl Run {
             touched.store(true, Ordering::SeqCst);
             return Ok(());
         }
-        if !shared.own_desktop.told_busy.swap(true, Ordering::SeqCst) {
-            let message = "The user is using their desktop right now, so nothing was done. If the task can be done on your \
-                           own desktop, go there with switch_desktop. If it needs theirs, do this step again: FreeSky then \
+        if !shared.inside.told_busy.swap(true, Ordering::SeqCst) {
+            let message = "The user is using the computer right now, so nothing was done. If the task can be done inside one \
+                           application, use work_inside. If it needs the whole screen, do this step again: FreeSky then \
                            waits until they pause.";
             return Err(ActionOutcome::Failed { message: message.into() });
         }
@@ -785,6 +809,11 @@ impl Run {
             }
             _ => None,
         };
+        if self.shared.inside().is_some() && (shape.is_some() || matches!(action, Action::OpenApp { .. })) {
+            let message = "Not while you are inside one application. Call whole_screen first, or work_inside to go into \
+                           another application.";
+            return (ActionOutcome::Failed { message: message.into() }, String::new());
+        }
         if let Some(shape) = shape {
             if !self.shared.platform.capabilities().overlays {
                 let message = "Drawing on the screen is not possible on this desktop.".into();
@@ -928,7 +957,7 @@ impl Run {
         halt: &CancellationToken,
     ) -> Result<Seen, Verdict> {
         let (from, to) = points(action);
-        let on = self.shared.desktop();
+        let on = self.shared.inside();
         let now = self.shared.situation(from, to).await;
         self.permitted(action, &now)?;
         let config = self.shared.config();
@@ -964,7 +993,7 @@ impl Run {
         let what = {
             let talk = self.talk.lock().unwrap();
             let typed = talk.typed_there(app_id(&now), now.focused.as_ref());
-            question(action, risk, &now, typed, on)
+            question(action, risk, &now, typed, on.is_some())
         };
         // Only something that can be told apart may be asked about just once.
         let typing = matches!(action, Action::Type { .. } | Action::Keypress { .. });
@@ -1008,7 +1037,7 @@ impl Run {
         // The screen went on living while the user was deciding, and our own window has to
         // give the keyboard back first.
         let answered = Instant::now();
-        if self.shared.desktop() != on {
+        if self.shared.inside() != on {
             return Err(Verdict::Moved);
         }
         loop {
@@ -1280,7 +1309,7 @@ fn label(element: &Element) -> Option<String> {
 }
 
 /// `typed`: what we have written into the field with the focus and not sent yet.
-fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>, on: Desktop) -> String {
+fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>, inside: bool) -> String {
     let place = now.window.as_ref().map_or(String::new(), |w| format!(" in {}", readable(safety::app(w))));
     let named = |e: &Option<Element>| e.as_ref().and_then(label);
     let target = named(&now.target);
@@ -1309,9 +1338,9 @@ fn question(action: &Action, risk: Risk, now: &Situation, typed: Option<&str>, o
         Action::Drag { .. } => format!("drag {}", target.as_deref().unwrap_or("something")),
         other => summary(other, None),
     };
-    // The user cannot see what it is about.
-    let on = if on == Desktop::Own { ", on its own desktop" } else { "" };
-    format!("FreeSky wants to {what}{place}{on}.")
+    // The user may not see what it is about.
+    let behind = if inside { ", in the background" } else { "" };
+    format!("FreeSky wants to {what}{place}{behind}.")
 }
 
 /// What a click does, where the control does not say it.

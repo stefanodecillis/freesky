@@ -17,7 +17,7 @@ enum {
   FREESKY_INPUT_OK = 0,
   FREESKY_INPUT_NOT_PERMITTED = 1,
   FREESKY_INPUT_FAILED = 2,
-  // On the agent's own desktop: the user has that application now, or its window is elsewhere.
+  // Inside an application: the user is using it themselves now, or its window is gone.
   FREESKY_INPUT_NOT_THERE = 3
 };
 // Argument of freesky_human_activity.

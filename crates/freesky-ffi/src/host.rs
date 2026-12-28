@@ -5,7 +5,7 @@ use std::{
     ffi::{CString, c_char, c_void},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -16,8 +16,8 @@ use freesky_api::{
     audio::AudioIo,
     geometry::DisplayId,
     platform::{
-        Capabilities, CaptureOptions, Desktop, Element, HumanActivity, InputEvent, Permission, PermissionStatus,
-        Platform, PlatformError, SecretStore, WindowInfo,
+        Capabilities, CaptureOptions, Element, HumanActivity, InputEvent, Permission, PermissionStatus, Platform,
+        PlatformError, SecretStore, WindowInfo,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -69,11 +69,11 @@ pub enum HostRequest<'a> {
     OpenApp {
         name: &'a str,
     },
-    /// See [`Platform::switch_desktop`]. Everything after the answer is about that desktop.
-    SwitchDesktop {
-        to: Desktop,
+    /// See [`Platform::work_inside`]. Everything after the answer, a [`WindowInfo`], is about that window.
+    WorkInside {
+        app: &'a str,
     },
-    CloseOwnDesktop,
+    LeaveApp,
     StartInput {
         rate: u32,
     },
@@ -105,10 +105,8 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// the other. Whoever is not there right away has not refused.
 const SECRET_TIMEOUT: Duration = Duration::from_secs(3600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-/// On a desktop of its own an application is moved there once it has a window.
-const OPEN_THERE_TIMEOUT: Duration = Duration::from_secs(14);
-/// A display has to appear first.
-const SWITCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// The application may have to be started first.
+const INSIDE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Accessibility queries run before a click, and a hung application can stall them.
 const LOOKUP_TIMEOUT: Duration = Duration::from_millis(50);
 
@@ -123,8 +121,6 @@ pub struct HostPlatform {
     /// Present only while capturing. Each session has its own, so nothing can cross over.
     frames: Mutex<Option<Arc<LatestFrames>>>,
     microphone: Mutex<Option<mpsc::Sender<Vec<i16>>>>,
-    /// The agent is on its own desktop.
-    is_away: AtomicBool,
 }
 
 /// Holds only the newest frame of each display, so a slow reader skips old ones.
@@ -165,7 +161,6 @@ impl HostPlatform {
             activity: broadcast::channel(64).0,
             frames: Mutex::default(),
             microphone: Mutex::default(),
-            is_away: AtomicBool::new(false),
         }
     }
 
@@ -277,8 +272,8 @@ impl Platform for HostPlatform {
             0 => Ok(()),
             1 => Err(PlatformError::PermissionDenied { permission: Permission::InputControl }),
             3 => Err(failed(
-                "nothing was done there: the user has this application in front now, or its window is no longer on \
-                 your own desktop. Open it again with open_app, or use another one",
+                "nothing was done: the user is using this application themselves now, or its window is gone. Wait a \
+                 moment and look again, or call whole_screen",
             )),
             _ => Err(failed("macOS did not accept the input")),
         }
@@ -313,19 +308,15 @@ impl Platform for HostPlatform {
     }
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
-        let limit = if self.is_away.load(Ordering::SeqCst) { OPEN_THERE_TIMEOUT } else { REQUEST_TIMEOUT };
-        self.ask(HostRequest::OpenApp { name }, limit).await
+        self.ask(HostRequest::OpenApp { name }, REQUEST_TIMEOUT).await
     }
 
-    async fn switch_desktop(&self, to: Desktop) -> Result<(), PlatformError> {
-        self.ask::<()>(HostRequest::SwitchDesktop { to }, SWITCH_TIMEOUT).await?;
-        self.is_away.store(to == Desktop::Own, Ordering::SeqCst);
-        Ok(())
+    async fn work_inside(&self, app: &str) -> Result<WindowInfo, PlatformError> {
+        self.ask(HostRequest::WorkInside { app }, INSIDE_TIMEOUT).await
     }
 
-    async fn close_own_desktop(&self) {
-        let _ = self.ask::<()>(HostRequest::CloseOwnDesktop, SWITCH_TIMEOUT).await;
-        self.is_away.store(false, Ordering::SeqCst);
+    async fn leave_app(&self) {
+        let _ = self.ask::<()>(HostRequest::LeaveApp, REQUEST_TIMEOUT).await;
     }
 }
 

@@ -39,13 +39,12 @@ pub(crate) struct Executor {
     gate: Arc<Gate>,
     events: Events,
     own_windows: RwLock<Vec<Rect>>,
-    /// The agent is on its own desktop. None of our windows is there, and its pointer is not the user's
+    /// The agent is inside an application. None of our windows is there, and its pointer is not the user's
     /// business.
     away: AtomicBool,
     /// Held for one whole action, so that a release can never land inside the next one.
     hands: tokio::sync::Mutex<Hands>,
-    /// On the user's desktop, and on the agent's own.
-    lines: [Mutex<Lines>; 2],
+    lines: Mutex<Lines>,
 }
 
 /// What is on the line of each shell since its last Enter, so that a command split over
@@ -154,17 +153,13 @@ impl Executor {
         self.away.load(Ordering::SeqCst)
     }
 
-    fn lines(&self) -> &Mutex<Lines> {
-        &self.lines[usize::from(self.is_away())]
-    }
-
     /// Nothing is held any more once this returns.
     pub async fn let_go(&self) {
         let _hands = self.hands.lock().await;
         self.platform.release_all().await;
     }
 
-    /// The agent has gone to its own desktop, or has come back.
+    /// The agent has gone into an application, or has come back.
     pub async fn moved(&self, away: bool) {
         let mut hands = self.hands.lock().await;
         hands.pointer = None;
@@ -201,18 +196,18 @@ impl Executor {
 
     /// The line of the shell that has the keyboard now. What is typed next belongs to it.
     pub fn line(&self, shell: Option<String>) -> Line {
-        let mut lines = self.lines().lock().unwrap();
+        let mut lines = self.lines.lock().unwrap();
         lines.current = shell;
         lines.current.as_ref().and_then(|shell| lines.known.get(shell)).cloned().unwrap_or_default()
     }
 
     /// Something other than the keyboard has put text there.
     pub fn line_is_unseen(&self, shell: String) {
-        self.lines().lock().unwrap().known.entry(shell).or_default().unseen = true;
+        self.lines.lock().unwrap().known.entry(shell).or_default().unseen = true;
     }
 
     pub fn forget_lines(&self) {
-        self.lines.iter().for_each(|lines| *lines.lock().unwrap() = Lines::default());
+        *self.lines.lock().unwrap() = Lines::default();
     }
 
     /// Lets go of everything, after any event still being delivered.
@@ -318,17 +313,7 @@ impl Executor {
                 }
                 Ok(())
             }
-            Action::OpenApp { name } => {
-                let open = self.through_gate(ticket, OPEN_LIMIT, || self.platform.open_app(name));
-                if !self.is_away() {
-                    return open.await;
-                }
-                // There it lasts until the application can be seen, and nobody waits for that after a stop.
-                tokio::select! {
-                    done = open => done,
-                    () = self.closed(ticket) => Err(Halt::GateClosed),
-                }
-            }
+            Action::OpenApp { name } => self.through_gate(ticket, OPEN_LIMIT, || self.platform.open_app(name)).await,
             Action::Wait { ms } => self.pause(ticket, Duration::from_millis((*ms).into())).await,
             Action::Highlight { .. } | Action::Arrow { .. } | Action::Annotate { .. } | Action::ClearOverlays => Ok(()),
         }
@@ -419,14 +404,8 @@ impl Executor {
         Ok(())
     }
 
-    async fn closed(&self, ticket: Ticket) {
-        while self.gate.admits(ticket) {
-            sleep(SLICE).await;
-        }
-    }
-
     fn remember_typed(&self, action: &Action) {
-        let mut lines = self.lines().lock().unwrap();
+        let mut lines = self.lines.lock().unwrap();
         let Some(shell) = lines.current.clone() else { return };
         let line = lines.known.entry(shell).or_default();
         match action {

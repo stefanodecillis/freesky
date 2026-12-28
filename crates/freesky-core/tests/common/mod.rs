@@ -24,8 +24,6 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
-pub use freesky_api::platform::Desktop as Place;
-
 pub struct Desktop {
     pub capabilities: Mutex<Capabilities>,
     pub displays: Mutex<Vec<DisplayInfo>>,
@@ -53,6 +51,8 @@ pub struct Desktop {
     pub stops: AtomicU32,
     /// When `Some`, `start_capture` returns this error instead of starting.
     pub fail_capture: Mutex<Option<PlatformError>>,
+    /// The same, but only inside an application.
+    pub fail_there: Mutex<Option<PlatformError>>,
     /// When set, `start_capture` never answers (simulating a hung desktop/dialog).
     pub hang_capture: AtomicBool,
     /// When set, `start_capture` returns a channel without sending an initial frame.
@@ -70,17 +70,17 @@ pub struct Desktop {
     pub rewrites: AtomicBool,
     /// How long each input takes, in microseconds.
     pub input_us: AtomicU64,
-    /// Where the agent is, and what it has done on its own desktop. `inputs` holds only what reached the
-    /// user's.
-    pub place: Mutex<Place>,
-    pub switches: Mutex<Vec<Place>>,
+    /// The application the agent is in, and what it has done there. `inputs` holds only what reached the
+    /// whole screen.
+    pub place: Mutex<Option<String>>,
+    /// Where it has gone, `None` for the whole screen.
+    pub ways: Mutex<Vec<Option<String>>>,
     pub inputs_there: Mutex<Vec<InputEvent>>,
-    pub closed: AtomicU32,
-    /// Why there is no other desktop.
+    pub forgotten: AtomicU32,
+    /// Why it cannot go into an application.
     pub no_way: Mutex<Option<PlatformError>>,
-    pub switch_ms: AtomicU64,
-    /// How long an application takes to show a window.
-    pub open_ms: AtomicU64,
+    pub way_ms: AtomicU64,
+    pub notes: Mutex<Option<String>>,
     /// It was asked to go elsewhere while it was still recording here.
     pub torn: AtomicBool,
 }
@@ -96,7 +96,7 @@ impl Desktop {
                 excludes_apps: true,
                 overlays: true,
                 own_keyboard: false,
-                own_desktop: false,
+                inside_apps: false,
             }),
             displays: Mutex::new(vec![display(1, 0.0)]),
             started: AtomicU32::new(0),
@@ -117,6 +117,7 @@ impl Desktop {
             pauses: AtomicU32::new(0),
             stops: AtomicU32::new(0),
             fail_capture: Mutex::default(),
+            fail_there: Mutex::default(),
             hang_capture: AtomicBool::new(false),
             no_frames: AtomicBool::new(false),
             capture_started: Mutex::default(),
@@ -129,12 +130,12 @@ impl Desktop {
             rewrites: AtomicBool::new(false),
             input_us: AtomicU64::new(0),
             place: Mutex::default(),
-            switches: Mutex::default(),
+            ways: Mutex::default(),
             inputs_there: Mutex::default(),
-            closed: AtomicU32::new(0),
+            forgotten: AtomicU32::new(0),
             no_way: Mutex::default(),
-            switch_ms: AtomicU64::new(0),
-            open_ms: AtomicU64::new(0),
+            way_ms: AtomicU64::new(0),
+            notes: Mutex::default(),
             torn: AtomicBool::new(false),
         })
     }
@@ -177,15 +178,21 @@ impl Desktop {
         *self.frames.lock().unwrap() = None;
     }
 
-    pub fn place(&self) -> Place {
-        *self.place.lock().unwrap()
+    pub fn place(&self) -> Option<String> {
+        self.place.lock().unwrap().clone()
     }
 
     fn displays_here(&self) -> Vec<DisplayInfo> {
         match self.place() {
-            Place::User => self.displays.lock().unwrap().clone(),
-            Place::Own => vec![display(9, 0.0)],
+            None => self.displays.lock().unwrap().clone(),
+            Some(_) => vec![display(9, 0.0)],
         }
+    }
+
+    fn go(&self, to: Option<String>) {
+        self.torn.fetch_or(self.capturing.load(SeqCst) || !self.held.lock().unwrap().is_empty(), SeqCst);
+        *self.place.lock().unwrap() = to.clone();
+        self.ways.lock().unwrap().push(to);
     }
 
     pub fn inputs(&self) -> Vec<InputEvent> {
@@ -274,6 +281,9 @@ impl Platform for Desktop {
         if let Some(error) = self.fail_capture.lock().unwrap().clone() {
             return Err(error);
         }
+        if let Some(error) = self.fail_there.lock().unwrap().clone().filter(|_| self.place().is_some()) {
+            return Err(error);
+        }
         let (sender, receiver) = mpsc::channel(8);
         self.captures.lock().unwrap().push(options);
         *self.frames.lock().unwrap() = Some(sender);
@@ -319,8 +329,8 @@ impl Platform for Desktop {
             *self.focused.lock().unwrap() = Some(next);
         }
         match self.place() {
-            Place::User => self.inputs.lock().unwrap().push(event),
-            Place::Own => self.inputs_there.lock().unwrap().push(event),
+            None => self.inputs.lock().unwrap().push(event),
+            Some(_) => self.inputs_there.lock().unwrap().push(event),
         }
         if self.reacts.load(SeqCst) {
             self.paint();
@@ -354,23 +364,27 @@ impl Platform for Desktop {
         vec![]
     }
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
-        tokio::time::sleep(Duration::from_millis(self.open_ms.load(SeqCst))).await;
         self.opened.lock().unwrap().push(name.into());
         Ok(())
     }
-    async fn switch_desktop(&self, to: Place) -> Result<(), PlatformError> {
-        self.torn.fetch_or(self.capturing.load(SeqCst) || !self.held.lock().unwrap().is_empty(), SeqCst);
-        tokio::time::sleep(Duration::from_millis(self.switch_ms.load(SeqCst))).await;
+    async fn work_inside(&self, app: &str) -> Result<WindowInfo, PlatformError> {
+        tokio::time::sleep(Duration::from_millis(self.way_ms.load(SeqCst))).await;
         if let Some(error) = self.no_way.lock().unwrap().clone() {
             return Err(error);
         }
-        *self.place.lock().unwrap() = to;
-        self.switches.lock().unwrap().push(to);
-        Ok(())
+        self.go(Some(app.into()));
+        Ok(WindowInfo { app_id: format!("org.{app}"), app_name: app.into(), ..WindowInfo::default() })
     }
-    async fn close_own_desktop(&self) {
-        *self.place.lock().unwrap() = Place::User;
-        self.closed.fetch_add(1, SeqCst);
+    async fn leave_app(&self) {
+        if self.place().is_some() {
+            self.go(None);
+        }
+    }
+    async fn app_notes(&self) -> Option<String> {
+        self.notes.lock().unwrap().clone()
+    }
+    async fn forget_apps(&self) {
+        self.forgotten.fetch_add(1, SeqCst);
     }
 }
 

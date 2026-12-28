@@ -230,8 +230,9 @@ impl Safety {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lab {
-    /// The agent may do a task on a desktop of its own, beside the user, see [`crate::platform::Desktop`].
-    pub own_desktop: bool,
+    /// The agent may work inside one application, behind what the user does, see
+    /// [`crate::platform::Platform::work_inside`].
+    pub inside_apps: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
