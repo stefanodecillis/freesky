@@ -13,6 +13,9 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case focusedElement
     case elements(limit: Int)
     case openApp(name: String)
+    /// Everything after the answer is about that desktop.
+    case switchDesktop(to: Desktop)
+    case closeOwnDesktop
     case startInput(rate: UInt32)
     case stopInput
     case stopPlayback
@@ -31,6 +34,7 @@ extension HostRequest: Codable {
         case name
         case rate
         case value
+        case to
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,6 +63,10 @@ extension HostRequest: Codable {
             self = .elements(limit: try container.decode(Int.self, forKey: .limit))
         case "open_app":
             self = .openApp(name: try container.decode(String.self, forKey: .name))
+        case "switch_desktop":
+            self = .switchDesktop(to: try container.decode(Desktop.self, forKey: .to))
+        case "close_own_desktop":
+            self = .closeOwnDesktop
         case "start_input":
             self = .startInput(rate: try container.decode(UInt32.self, forKey: .rate))
         case "stop_input":
@@ -115,6 +123,11 @@ extension HostRequest: Codable {
         case .openApp(let name):
             try container.encode("open_app", forKey: .type)
             try container.encode(name, forKey: .name)
+        case .switchDesktop(let to):
+            try container.encode("switch_desktop", forKey: .type)
+            try container.encode(to, forKey: .to)
+        case .closeOwnDesktop:
+            try container.encode("close_own_desktop", forKey: .type)
         case .startInput(let rate):
             try container.encode("start_input", forKey: .type)
             try container.encode(rate, forKey: .rate)

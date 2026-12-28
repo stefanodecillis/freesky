@@ -317,6 +317,25 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// What is still being tried out. Everything in here is off until the user switches it on.
+public struct Lab: Codable, Equatable, Hashable, Sendable {
+    /// The agent may do a task on a desktop of its own, beside the user.
+    public var ownDesktop: Bool
+
+    public init(ownDesktop: Bool = false) {
+        self.ownDesktop = ownDesktop
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ownDesktop = "own_desktop"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ownDesktop = try container.decodeIfPresent(Bool.self, forKey: .ownDesktop) ?? false
+    }
+}
+
 public struct ModelRef: Codable, Equatable, Hashable, Sendable {
     public var provider: String
     public var model: String
@@ -411,6 +430,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
     public var voice: Voice
     public var privacy: Privacy
     public var safety: Safety
+    public var lab: Lab
     public var agent: ModelRef
     public var live: ModelRef?
     public var transcriber: ModelRef?
@@ -422,6 +442,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         voice: Voice = Voice(),
         privacy: Privacy = Privacy(),
         safety: Safety = Safety(),
+        lab: Lab = Lab(),
         agent: ModelRef = ModelRef(),
         live: ModelRef? = nil,
         transcriber: ModelRef? = nil,
@@ -432,6 +453,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         self.voice = voice
         self.privacy = privacy
         self.safety = safety
+        self.lab = lab
         self.agent = agent
         self.live = live
         self.transcriber = transcriber
@@ -444,6 +466,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         case voice
         case privacy
         case safety
+        case lab
         case agent
         case live
         case transcriber
@@ -457,6 +480,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         voice = try container.decodeIfPresent(Voice.self, forKey: .voice) ?? Voice()
         privacy = try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? Privacy()
         safety = try container.decodeIfPresent(Safety.self, forKey: .safety) ?? Safety()
+        lab = try container.decodeIfPresent(Lab.self, forKey: .lab) ?? Lab()
         agent = try container.decodeIfPresent(ModelRef.self, forKey: .agent) ?? ModelRef()
         live = try container.decodeIfPresent(ModelRef.self, forKey: .live)
         transcriber = try container.decodeIfPresent(ModelRef.self, forKey: .transcriber)
@@ -470,6 +494,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         try container.encode(voice, forKey: .voice)
         try container.encode(privacy, forKey: .privacy)
         try container.encode(safety, forKey: .safety)
+        try container.encode(lab, forKey: .lab)
         try container.encode(agent, forKey: .agent)
         try container.encode(live, forKey: .live)
         try container.encode(transcriber, forKey: .transcriber)

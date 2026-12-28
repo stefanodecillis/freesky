@@ -104,6 +104,7 @@ public enum Strings {
             public static let safety = "Safety"
             public static let privacy = "Privacy"
             public static let instructions = "Instructions"
+            public static let lab = "Lab"
         }
     }
 
@@ -256,6 +257,20 @@ public enum Strings {
             ("⌘D", "Microphone on or off"),
             ("⎋", "Take away an answer, then close the bar"),
         ]
+    }
+
+    public enum Lab {
+        public static let intro = "Things that are still being tried out. They may change or go away."
+        public static let ownDesktop = "A desktop of its own"
+        public static let ownDesktopDetail =
+            "FreeSky can do a task on a second desktop that you do not see, while you go on with your own work. "
+            + "It decides when that fits. Everything else stays as it is."
+        public static let ownDesktopUnavailable = "This version of macOS does not offer it."
+        /// On the bar while it works there. Short, because the bar is.
+        public static let working = "On its own desktop"
+        public static let show = "Show Its Desktop"
+        public static let close = "Close Its Desktop"
+        public static let windowTitle = "FreeSky's desktop"
     }
 
     public enum Tasks {

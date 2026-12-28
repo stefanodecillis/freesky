@@ -144,6 +144,9 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             emit(.permission(permission: permission, status: .granted))
         case .resetMemory:
             emit(.memoryCleared)
+        case .closeOwnDesktop:
+            // The demo has none, and says so.
+            emit(.ownDesktop(open: false, current: false))
         }
         return true
     }

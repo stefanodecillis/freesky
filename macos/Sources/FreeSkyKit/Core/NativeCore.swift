@@ -116,7 +116,8 @@ public enum HostRequestLane: Equatable, Sendable {
 
     public static func lane(for request: HostRequest) -> HostRequestLane {
         switch request {
-        case .startCapture, .stopCapture:
+        // A switch comes between a stop and a start, and must stay between them.
+        case .startCapture, .stopCapture, .switchDesktop, .closeOwnDesktop:
             return .capture
         case .startInput, .stopInput, .stopPlayback:
             return .audio

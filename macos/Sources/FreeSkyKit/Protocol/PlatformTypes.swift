@@ -277,6 +277,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
     public var overlays: Bool
     /// The agent's keys reach the application it works in, whatever the owner types to.
     public var ownKeyboard: Bool
+    /// The agent can also work on a desktop that the user does not see.
+    public var ownDesktop: Bool
 
     public init(
         desktop: String,
@@ -285,7 +287,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         hidesOwnWindows: Bool,
         excludesApps: Bool,
         overlays: Bool,
-        ownKeyboard: Bool = false
+        ownKeyboard: Bool = false,
+        ownDesktop: Bool = false
     ) {
         self.desktop = desktop
         self.detectsTakeover = detectsTakeover
@@ -294,6 +297,20 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         self.excludesApps = excludesApps
         self.overlays = overlays
         self.ownKeyboard = ownKeyboard
+        self.ownDesktop = ownDesktop
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        desktop = try container.decode(String.self, forKey: .desktop)
+        detectsTakeover = try container.decode(Bool.self, forKey: .detectsTakeover)
+        globalEscape = try container.decode(Bool.self, forKey: .globalEscape)
+        hidesOwnWindows = try container.decode(Bool.self, forKey: .hidesOwnWindows)
+        excludesApps = try container.decode(Bool.self, forKey: .excludesApps)
+        overlays = try container.decode(Bool.self, forKey: .overlays)
+        // Both came later, and an older core does not send them.
+        ownKeyboard = try container.decodeIfPresent(Bool.self, forKey: .ownKeyboard) ?? false
+        ownDesktop = try container.decodeIfPresent(Bool.self, forKey: .ownDesktop) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -304,6 +321,7 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         case excludesApps = "excludes_apps"
         case overlays
         case ownKeyboard = "own_keyboard"
+        case ownDesktop = "own_desktop"
     }
 
     public static func currentMacOS() -> Capabilities {
@@ -316,9 +334,19 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
             hidesOwnWindows: true,
             excludesApps: true,
             overlays: true,
-            ownKeyboard: WindowServer.shared != nil
+            ownKeyboard: WindowServer.shared != nil,
+            // Without a pointer of its own the agent would have to borrow the user's to get there.
+            ownDesktop: WindowServer.shared != nil && AgentDisplay.isAvailable
         )
     }
+}
+
+/// Where the agent works.
+public enum Desktop: String, Codable, Equatable, Hashable, Sendable {
+    /// The one the user sees and uses.
+    case user
+    /// One that only the agent uses.
+    case own
 }
 
 public struct CaptureOptions: Codable, Equatable, Hashable, Sendable {

@@ -1,0 +1,411 @@
+import Foundation
+
+/// An ordinary window of some application, as the window server lists it.
+public struct DesktopWindow: Equatable, Hashable, Sendable {
+    public let id: UInt32
+    public let pid: Int32
+    public let bounds: Rect
+
+    public init(id: UInt32, pid: Int32, bounds: Rect) {
+        self.id = id
+        self.pid = pid
+        self.bounds = bounds
+    }
+}
+
+public struct FoundApp: Equatable, Sendable {
+    public let name: String
+    public let bundleID: String
+    public let url: URL
+    /// `nil` if it does not run.
+    public let pid: Int32?
+
+    public init(name: String, bundleID: String, url: URL, pid: Int32?) {
+        self.name = name
+        self.bundleID = bundleID
+        self.url = url
+        self.pid = pid
+    }
+}
+
+/// Everything the agent's own desktop needs from macOS. The rules are in `OwnDesktopController`, and
+/// are tested with a stand-in for this.
+public protocol OwnDesktopSystem: Sendable {
+    /// `nil` if macOS refuses.
+    func createDisplay() -> DisplayId?
+    func removeDisplay()
+    /// `nil` as long as, or as soon as, macOS does not count it among the displays.
+    func bounds(of display: DisplayId) -> Rect?
+    func realDisplays(besides display: DisplayId) -> [Rect]
+    /// For this login only, never written to the settings.
+    func place(_ display: DisplayId, at origin: Point)
+    /// 0 while it has none (yet).
+    func menuBarHeight(of display: DisplayId) -> Double
+    /// The user's main display.
+    var mainDisplay: Rect { get }
+
+    func find(_ name: String) async throws -> FoundApp
+    var frontmostPID: Int32? { get }
+    func isRunning(_ pid: Int32) -> Bool
+    /// Without bringing it forward, as far as the application lets that be.
+    func launch(_ app: FoundApp) async throws -> Int32
+    func activate(_ pid: Int32)
+    func askToQuit(_ pid: Int32)
+
+    func windows(of pid: Int32) -> [DesktopWindow]
+    /// The ordinary windows of all applications whose middle lies in this area.
+    func windows(on area: Rect) -> [DesktopWindow]
+    /// Presses the menu item that has Command+N. False if there is none to press.
+    func openNewWindow(in pid: Int32) -> Bool
+    /// Position first, then the size if it does not fit. False if the window is not there afterwards.
+    func move(_ window: DesktopWindow, to origin: Point, within area: Rect) -> Bool
+    func raise(_ window: DesktopWindow)
+    func askToClose(_ window: DesktopWindow)
+
+    var pointer: Point { get }
+    func movePointer(to point: Point)
+
+    var now: TimeInterval { get }
+    func pause(_ seconds: TimeInterval) async
+}
+
+/// What the host asks of the agent's own desktop.
+public protocol OwnDesktopControlling: Sendable {
+    func switchDesktop(to desktop: Desktop) async throws
+    func close() async
+    func openApp(named name: String) async throws
+}
+
+/// Where the user's pointer goes if it has found its way onto the agent's display.
+public enum PointerGuard {
+    /// `nil` while the pointer is where it belongs. Else the nearest place on a real display.
+    public static func home(for pointer: Point, own: Rect, real: [Rect]) -> Point? {
+        guard own.contains(pointer) else { return nil }
+        let places = real.map { display in
+            // The far edges of a display are no longer on it.
+            Point(
+                x: min(max(pointer.x, display.x + 1), display.x + display.w - 2),
+                y: min(max(pointer.y, display.y + 1), display.y + display.h - 2)
+            )
+        }
+        return places.min { $0.distance(to: pointer) < $1.distance(to: pointer) }
+    }
+}
+
+/// Applications that come forward because the agent has opened them. The front place goes back to
+/// whoever had it, in the moment macOS says so, so this cannot wait for anybody.
+final class FrontKeeper: @unchecked Sendable {
+    private let lock = NSLock()
+    private var expected: [String: (until: TimeInterval, back: Int32?)] = [:]
+
+    func expect(_ bundleID: String, until: TimeInterval, giveBackTo pid: Int32?) {
+        lock.withLock { expected[bundleID] = (until, pid) }
+    }
+
+    func forget(_ bundleID: String) {
+        lock.withLock { expected[bundleID] = nil }
+    }
+
+    /// `nil` if nobody has asked for this application: then it was the user.
+    func claim(_ bundleID: String, now: TimeInterval) -> Int32?? {
+        lock.withLock {
+            guard let entry = expected[bundleID] else { return nil }
+            guard now <= entry.until else {
+                expected[bundleID] = nil
+                return nil
+            }
+            return .some(entry.back)
+        }
+    }
+}
+
+/// The agent's own desktop: a display that the user does not see, with the applications the agent has
+/// opened on it. The user's desktop is never changed for it: no window of theirs is moved, the front
+/// place stays with their application, and what was opened for the agent is closed again in the end.
+public actor OwnDesktopController: OwnDesktopControlling {
+    /// How long a display may take to appear. It took half a second in every measurement.
+    static let displayWait: TimeInterval = 3
+    static let menuBarWait: TimeInterval = 1.5
+    /// The core waits 14 s for an application (`OPEN_THERE_TIMEOUT` in `crates/freesky-ffi/src/host.rs`).
+    static let launchWait: TimeInterval = 10
+    static let newWindowWait: TimeInterval = 5
+    /// Further windows of an application that has just started, such as a second one it restores.
+    static let moreWindowsWait: TimeInterval = 0.6
+    /// An application that was launched may come forward once more a little later.
+    static let frontWait: TimeInterval = 20
+    /// The core waits 10 s for the end (`SWITCH_TIMEOUT`).
+    static let closeWait: TimeInterval = 3
+    static let poll: TimeInterval = 0.05
+    static let pointerPoll: TimeInterval = 0.05
+
+    private let system: any OwnDesktopSystem
+    private let state: AgentDesktopState
+    private let targets: AgentTargetStore
+    private let letGo: @Sendable (AgentTarget) -> Void
+    private let keeper = FrontKeeper()
+
+    /// Applications that FreeSky has started for the agent. They are asked to quit in the end.
+    private var launched: Set<Int32> = []
+    /// Windows that it had running applications open. They are asked to close in the end.
+    private var opened: [DesktopWindow] = []
+    /// Where the agent was working on each desktop when it left.
+    private var left: [Desktop: AgentTarget] = [:]
+    private var pointerWatch: Task<Void, Never>?
+
+    /// `letGo` ends what the agent's keyboard began in an application, see `AgentInputSystem.letGo`.
+    public init(
+        system: any OwnDesktopSystem,
+        state: AgentDesktopState,
+        targets: AgentTargetStore,
+        letGo: @escaping @Sendable (AgentTarget) -> Void = { _ in }
+    ) {
+        self.system = system
+        self.state = state
+        self.targets = targets
+        self.letGo = letGo
+    }
+
+    // MARK: Going there and back
+
+    public func switchDesktop(to desktop: Desktop) async throws {
+        if desktop == .own {
+            // Also if the agent is thought to be there already: its display may have gone.
+            try await ensureDisplay()
+        }
+        guard state.current != desktop else { return }
+        if let old = targets.clear() {
+            left[state.current] = old
+            letGo(old)
+        }
+        state.current = desktop
+        if let target = left.removeValue(forKey: desktop), system.isRunning(target.pid) {
+            targets.set(target)
+        }
+    }
+
+    private func ensureDisplay() async throws {
+        if let own = state.own, system.bounds(of: own.displayID) != nil { return }
+        forgetDisplay()
+        let failure = PlatformError.failed(
+            message: "macOS did not make a display for your own desktop. Do the task on the user's desktop."
+        )
+        guard let id = system.createDisplay() else { throw failure }
+        guard await waited(Self.displayWait, for: { self.system.bounds(of: id) != nil }) else {
+            system.removeDisplay()
+            throw failure
+        }
+        system.place(id, at: AgentDisplayPlacement.origin(real: system.realDisplays(besides: id)))
+        // Its menu bar comes a moment after the display, and without it the user's menu bar items
+        // would be in the agent's picture.
+        _ = await waited(Self.menuBarWait) { self.system.menuBarHeight(of: id) > 0 }
+        guard let bounds = system.bounds(of: id) else {
+            system.removeDisplay()
+            throw failure
+        }
+        state.own = AgentDesktopState.Own(displayID: id, bounds: bounds, menuBar: system.menuBarHeight(of: id))
+        watchPointer()
+    }
+
+    /// The displays were rearranged, or the Mac has woken up. The agent's display goes back to its
+    /// corner, and if macOS has taken it away, the agent learns that with its next question.
+    public func displaysChanged() {
+        guard let own = state.own else { return }
+        guard system.bounds(of: own.displayID) != nil else { return forgetDisplay() }
+        let wanted = AgentDisplayPlacement.origin(real: system.realDisplays(besides: own.displayID))
+        if system.bounds(of: own.displayID).map({ Point(x: $0.x, y: $0.y) }) != wanted {
+            system.place(own.displayID, at: wanted)
+        }
+        guard let bounds = system.bounds(of: own.displayID) else { return forgetDisplay() }
+        let menuBar = system.menuBarHeight(of: own.displayID)
+        // Its menu bar may be on its way again. Better the old height than none.
+        let now = AgentDesktopState.Own(
+            displayID: own.displayID, bounds: bounds, menuBar: menuBar > 0 ? menuBar : own.work.y - own.bounds.y
+        )
+        if now != own { state.own = now }
+    }
+
+    private func forgetDisplay() {
+        guard state.own != nil else { return }
+        state.own = nil
+        pointerWatch?.cancel()
+        pointerWatch = nil
+        system.removeDisplay()
+    }
+
+    // MARK: Applications
+
+    public func openApp(named name: String) async throws {
+        guard let own = state.place, system.bounds(of: own.displayID) != nil else {
+            throw PlatformError.sessionLost(reason: "your own desktop is no longer there")
+        }
+        let app = try await system.find(name)
+        guard let pid = app.pid else {
+            return try await launch(app, on: own)
+        }
+        if let there = system.windows(of: pid).first(where: { own.holds($0.bounds) }) {
+            system.raise(there)
+            targets.set(AgentTarget(pid: pid, windowID: there.id))
+            return
+        }
+        let elsewhere = "Use it on the user's desktop with switch_desktop, or use another application."
+        guard system.frontmostPID != pid else {
+            throw PlatformError.failed(
+                message: "\(app.name) is in front on the user's desktop, where they are using it, and cannot be "
+                    + "on yours at the same time. \(elsewhere)"
+            )
+        }
+        // Only a window that was not there before is the agent's. Every other one is the user's.
+        let before = Set(system.windows(of: pid).map(\.id))
+        keeper.expect(app.bundleID, until: system.now + Self.newWindowWait, giveBackTo: system.frontmostPID)
+        defer { keeper.forget(app.bundleID) }
+        var new: DesktopWindow?
+        if system.openNewWindow(in: pid) {
+            _ = await waited(Self.newWindowWait) {
+                new = self.system.windows(of: pid).first { !before.contains($0.id) }
+                return new != nil
+            }
+        }
+        guard let new, let moved = move(new, on: own) else {
+            throw PlatformError.failed(
+                message: "\(app.name) is running on the user's desktop and opened no new window for you. \(elsewhere)"
+            )
+        }
+        opened.append(moved)
+        targets.set(AgentTarget(pid: pid, windowID: moved.id))
+    }
+
+    private func launch(_ app: FoundApp, on own: AgentDesktopState.Own) async throws {
+        keeper.expect(app.bundleID, until: system.now + Self.frontWait, giveBackTo: system.frontmostPID)
+        let began = system.now
+        let pid = try await system.launch(app)
+        launched.insert(pid)
+        var first: DesktopWindow?
+        var quietSince: TimeInterval?
+        // Everything it shows in its first moments was opened for the agent, also what it restores.
+        _ = await waited(Self.launchWait) {
+            let waiting = self.system.windows(of: pid).filter { !own.holds($0.bounds) }
+            for window in waiting {
+                if let moved = self.move(window, on: own), first == nil { first = moved }
+            }
+            guard first != nil else { return false }
+            if !waiting.isEmpty { quietSince = nil }
+            let since = quietSince ?? self.system.now
+            quietSince = since
+            return self.system.now - since >= Self.moreWindowsWait
+        }
+        guard let first else {
+            let seconds = Int((system.now - began).rounded())
+            throw PlatformError.failed(
+                message: "\(app.name) has opened no window on your desktop within \(seconds) seconds. Use it on the "
+                    + "user's desktop with switch_desktop, or use another application."
+            )
+        }
+        targets.set(AgentTarget(pid: pid, windowID: first.id))
+    }
+
+    /// Puts a window on the agent's display, a little further down and right for each one that is there.
+    private func move(_ window: DesktopWindow, on own: AgentDesktopState.Own) -> DesktopWindow? {
+        let step = Double(system.windows(on: own.bounds).count % 8) * 28
+        let origin = Point(x: own.work.x + 40 + step, y: own.work.y + 24 + step)
+        guard system.move(window, to: origin, within: own.work) else { return nil }
+        return system.windows(of: window.pid).first { $0.id == window.id } ?? window
+    }
+
+    /// macOS says that an application has come forward. Called from the main thread, and must not wait.
+    public nonisolated func activated(pid: Int32, bundleID: String) {
+        if let back = keeper.claim(bundleID, now: system.now) {
+            // The agent has opened it. The front place belongs to whoever had it.
+            if let back, back != pid, system.isRunning(back) { system.activate(back) }
+            return
+        }
+        Task { await broughtForward(pid) }
+    }
+
+    /// The user has asked for an application whose windows are all with the agent, by the Dock or with
+    /// Command+Tab. They would see nothing come, so its windows go to them and are theirs from now on.
+    func broughtForward(_ pid: Int32) {
+        guard let own = state.own else { return }
+        let windows = system.windows(of: pid)
+        guard !windows.isEmpty, windows.allSatisfy({ own.holds($0.bounds) }) else { return }
+        bringToUser(windows)
+        launched.remove(pid)
+        opened.removeAll { $0.pid == pid }
+        left[.own] = left[.own].flatMap { $0.pid == pid ? nil : $0 }
+        if state.isAway, let target = targets.current, target.pid == pid {
+            targets.clear()
+            letGo(target)
+        }
+    }
+
+    private func bringToUser(_ windows: [DesktopWindow]) {
+        let main = system.mainDisplay
+        for (index, window) in windows.enumerated() {
+            let step = Double(index % 8) * 28
+            _ = system.move(window, to: Point(x: main.x + 80 + step, y: main.y + 80 + step), within: main)
+        }
+    }
+
+    // MARK: The end
+
+    public func close() async {
+        let wasAway = state.isAway
+        if wasAway, let target = targets.clear() { letGo(target) }
+        left[.own] = nil
+        state.current = .user
+        if wasAway, let target = left.removeValue(forKey: .user), system.isRunning(target.pid) {
+            targets.set(target)
+        }
+        guard let own = state.own else { return }
+        // Asked, never forced: what has something unsaved answers with a question, and that goes to the user.
+        for window in opened where system.windows(of: window.pid).contains(where: { $0.id == window.id }) {
+            system.askToClose(window)
+        }
+        for pid in launched where system.isRunning(pid) {
+            system.askToQuit(pid)
+        }
+        let (asked, apps) = (opened, launched)
+        opened = []
+        launched = []
+        _ = await waited(Self.closeWait) {
+            let windowsLeft = asked.contains { window in
+                self.system.windows(of: window.pid).contains { $0.id == window.id }
+            }
+            return !windowsLeft && !apps.contains(where: self.system.isRunning)
+        }
+        if system.bounds(of: own.displayID) != nil {
+            bringToUser(system.windows(on: own.bounds))
+        }
+        forgetDisplay()
+    }
+
+    // MARK: The user's pointer
+
+    private func watchPointer() {
+        pointerWatch?.cancel()
+        pointerWatch = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                await self.keepPointerOut()
+                await self.system.pause(Self.pointerPoll)
+            }
+        }
+    }
+
+    /// Nothing leads onto the agent's display, but macOS may still let the pointer through at the
+    /// corner. A pointer that got there would be lost to the user: they do not see it.
+    func keepPointerOut() {
+        guard let own = state.own else { return }
+        let real = system.realDisplays(besides: own.displayID)
+        if let home = PointerGuard.home(for: system.pointer, own: own.bounds, real: real) {
+            system.movePointer(to: home)
+        }
+    }
+
+    private func waited(_ limit: TimeInterval, for done: () -> Bool) async -> Bool {
+        let end = system.now + limit
+        while !done() {
+            guard system.now < end else { return false }
+            await system.pause(Self.poll)
+        }
+        return true
+    }
+}

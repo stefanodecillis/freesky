@@ -10,6 +10,8 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
     private let permissions: PermissionCoordinator
     private let secrets: any SecretStorage
     private let appLauncher: any AppLaunching
+    private let desktop: AgentDesktopState
+    private let ownDesktop: (any OwnDesktopControlling)?
 
     private let lock = NSLock()
     private var frameSink: (@Sendable (CapturedFrame) -> Void)?
@@ -22,7 +24,9 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
         audio: any AudioBackend,
         permissions: PermissionCoordinator,
         secrets: any SecretStorage,
-        appLauncher: any AppLaunching
+        appLauncher: any AppLaunching,
+        desktop: AgentDesktopState = AgentDesktopState(),
+        ownDesktop: (any OwnDesktopControlling)? = nil
     ) {
         self.capture = capture
         self.input = input
@@ -31,6 +35,8 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
         self.permissions = permissions
         self.secrets = secrets
         self.appLauncher = appLauncher
+        self.desktop = desktop
+        self.ownDesktop = ownDesktop
     }
 
     public func setStreamSinks(
@@ -90,7 +96,24 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
                 return .ok(list)
 
             case .openApp(let name):
-                try await appLauncher.openApp(named: name)
+                // On its own desktop an application is opened so that the user's does not change.
+                if desktop.isAway, let ownDesktop {
+                    try await ownDesktop.openApp(named: name)
+                } else {
+                    try await appLauncher.openApp(named: name)
+                }
+                return .okNull
+
+            case .switchDesktop(let to):
+                guard let ownDesktop else {
+                    guard to == .user else { throw PlatformError.unsupported(what: "a desktop of its own") }
+                    return .okNull
+                }
+                try await ownDesktop.switchDesktop(to: to)
+                return .okNull
+
+            case .closeOwnDesktop:
+                await ownDesktop?.close()
                 return .okNull
 
             case .startInput(let rate):

@@ -36,7 +36,9 @@ let package = Package(
         .target(
             name: "CFreeSky",
             path: "Sources/CFreeSky",
-            publicHeadersPath: "include"
+            publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-fno-objc-arc"])],
+            linkerSettings: [.linkedFramework("Foundation")]
         ),
         .target(
             name: "FreeSkyKit",

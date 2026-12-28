@@ -16,6 +16,8 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case safety
     case privacy
     case instructions
+    /// What is still being tried out. Always the last one.
+    case lab
 
     public var id: String { rawValue }
 
@@ -28,6 +30,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .safety: Strings.Settings.Tabs.safety
         case .privacy: Strings.Settings.Tabs.privacy
         case .instructions: Strings.Settings.Tabs.instructions
+        case .lab: Strings.Settings.Tabs.lab
         }
     }
 }
@@ -183,6 +186,12 @@ public final class AppViewModel {
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     public var memoryResetNoticeVisible: Bool = false
+    /// The agent has a desktop of its own just now, with whatever it has opened there.
+    public var ownDesktopIsOpen = false
+    /// The agent is working on it, not on the user's.
+    public var isOnOwnDesktop = false
+    /// The last picture it has taken there, for a user who wants to look.
+    public var ownDesktopPicture: Picture?
     public private(set) var loginItemStatus: LoginItemStatus = .off
     public private(set) var loginItemFailed: Bool = false
 
@@ -275,6 +284,7 @@ public final class AppViewModel {
 
     /// With a pointer of its own, nothing the owner does with theirs pauses it.
     public var pausesForTheOwner: Bool { capabilities?.ownKeyboard == false }
+    public var canHaveOwnDesktop: Bool { capabilities?.ownDesktop == true }
 
     public var isCapturingAnything: Bool {
         capturingScreen || capturingMicrophone
@@ -460,6 +470,14 @@ public final class AppViewModel {
 
         case .stayAwake(let on):
             onStayAwake?(on)
+
+        case .ownDesktop(let open, let current):
+            ownDesktopIsOpen = open
+            isOnOwnDesktop = current
+            if !open { ownDesktopPicture = nil }
+
+        case .ownDesktopPicture(let picture):
+            ownDesktopPicture = picture
 
         case .sessionForgotten:
             dismissDesktopText()

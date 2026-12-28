@@ -164,6 +164,8 @@ public enum Command: Equatable, Hashable, Sendable {
     case touched(at: Point, scrolled: Bool)
     case requestPermission(permission: Permission)
     case resetMemory
+    /// Ends the agent's own desktop with everything that is open there.
+    case closeOwnDesktop
 }
 
 extension Command: Codable {
@@ -240,6 +242,8 @@ extension Command: Codable {
             self = .requestPermission(permission: try container.decode(Permission.self, forKey: .permission))
         case "reset_memory":
             self = .resetMemory
+        case "close_own_desktop":
+            self = .closeOwnDesktop
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -309,7 +313,46 @@ extension Command: Codable {
             try container.encode(permission, forKey: .permission)
         case .resetMemory:
             try container.encode("reset_memory", forKey: .type)
+        case .closeOwnDesktop:
+            try container.encode("close_own_desktop", forKey: .type)
         }
+    }
+}
+
+/// A JPEG, in base64 where it is written as text.
+public struct Picture: Codable, Equatable, Hashable, Sendable {
+    public var width: UInt32
+    public var height: UInt32
+    public var jpeg: Data
+
+    public init(width: UInt32, height: UInt32, jpeg: Data) {
+        self.width = width
+        self.height = height
+        self.jpeg = jpeg
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case width
+        case height
+        case jpeg
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        width = try container.decode(UInt32.self, forKey: .width)
+        height = try container.decode(UInt32.self, forKey: .height)
+        let text = try container.decode(String.self, forKey: .jpeg)
+        guard let data = Data(base64Encoded: text) else {
+            throw DecodingError.dataCorruptedError(forKey: .jpeg, in: container, debugDescription: "Not base64")
+        }
+        jpeg = data
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(width, forKey: .width)
+        try container.encode(height, forKey: .height)
+        try container.encode(jpeg.base64EncodedString(), forKey: .jpeg)
     }
 }
 
@@ -352,6 +395,10 @@ public enum Event: Equatable, Hashable, Sendable {
     case sessionForgotten
     /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
     case stayAwake(on: Bool)
+    /// About the agent's own desktop: whether it is there, and whether the agent is on it.
+    case ownDesktop(open: Bool, current: Bool)
+    /// The last picture the agent has taken of its own desktop.
+    case ownDesktopPicture(picture: Picture)
     case memoryCleared
     case problem(message: String, hint: String?)
 }
@@ -394,6 +441,9 @@ extension Event: Codable {
         case hint
         case step
         case models
+        case open
+        case current
+        case picture
     }
 
     public init(from decoder: Decoder) throws {
@@ -489,6 +539,13 @@ extension Event: Codable {
             self = .sessionForgotten
         case "stay_awake":
             self = .stayAwake(on: try container.decode(Bool.self, forKey: .on))
+        case "own_desktop":
+            self = .ownDesktop(
+                open: try container.decode(Bool.self, forKey: .open),
+                current: try container.decode(Bool.self, forKey: .current)
+            )
+        case "own_desktop_picture":
+            self = .ownDesktopPicture(picture: try container.decode(Picture.self, forKey: .picture))
         case "memory_cleared":
             self = .memoryCleared
         case "problem":
@@ -597,6 +654,13 @@ extension Event: Codable {
         case .stayAwake(let on):
             try container.encode("stay_awake", forKey: .type)
             try container.encode(on, forKey: .on)
+        case .ownDesktop(let open, let current):
+            try container.encode("own_desktop", forKey: .type)
+            try container.encode(open, forKey: .open)
+            try container.encode(current, forKey: .current)
+        case .ownDesktopPicture(let picture):
+            try container.encode("own_desktop_picture", forKey: .type)
+            try container.encode(picture, forKey: .picture)
         case .memoryCleared:
             try container.encode("memory_cleared", forKey: .type)
         case .problem(let message, let hint):
