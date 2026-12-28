@@ -14,12 +14,7 @@ public struct SettingsView: View {
         NavigationSplitView {
             List(SettingsSection.allCases, selection: section) { section in
                 Label {
-                    // Where the system would write in white on an accent colour as light as orange.
-                    if section == viewModel.selectedSettingsSection, Color.onAccent == .black {
-                        Text(section.title).foregroundStyle(Color.black)
-                    } else {
-                        Text(section.title)
-                    }
+                    SectionTitle(title: section.title)
                 } icon: {
                     IconTile(look: section.look, size: 24)
                 }
@@ -53,6 +48,21 @@ public struct SettingsView: View {
         case .instructions: InstructionsSettingsView(viewModel: viewModel)
         case .diagnostics: DiagnosticsSettingsView(viewModel: viewModel)
         case .lab: LabSettingsView(viewModel: viewModel)
+        }
+    }
+}
+
+/// Black where the system would write in white on an accent colour as light as orange.
+private struct SectionTitle: View {
+    let title: String
+    /// Only while the chosen row has the accent colour. It turns grey when something else gets the keyboard.
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        if prominence == .increased, Color.onAccent == .black {
+            Text(title).foregroundStyle(Color.black)
+        } else {
+            Text(title)
         }
     }
 }
