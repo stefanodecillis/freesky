@@ -217,7 +217,9 @@ def cmd_widget_extents(args) -> int:
             if args.name == name:
                 comp = node.get_component_iface()
                 if comp is not None:
-                    ext = comp.get_extents(Atspi.CoordType.SCREEN)
+                    # Wayland tells nobody where a window is, so on the screen everything is at 0, 0.
+                    kind = Atspi.CoordType.WINDOW if args.in_window else Atspi.CoordType.SCREEN
+                    ext = comp.get_extents(kind)
                     print(json.dumps({"x": ext.x, "y": ext.y, "w": ext.width, "h": ext.height}))
                     return 0
     print(f"widget '{args.name}' extents not found", file=sys.stderr)
@@ -266,6 +268,7 @@ def main() -> int:
     p.set_defaults(func=cmd_click_widget)
 
     p = sub.add_parser("widget-extents")
+    p.add_argument("--in-window", action="store_true")
     p.add_argument("--app", default=None)
     p.add_argument("--window", default=None)
     p.add_argument("--name", required=True)

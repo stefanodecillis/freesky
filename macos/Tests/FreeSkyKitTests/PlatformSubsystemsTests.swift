@@ -750,12 +750,14 @@ final class PlatformSubsystemsTests: XCTestCase {
         try await controller.startInput(rate: 24_000) { _ in }
         controller.release()
         XCTAssertTrue(driver.isVoiceProcessingEnabled, "The microphone is on")
+        XCTAssertTrue(controller.isVoiceProcessingOn)
         XCTAssertTrue(driver.isEngineRunning)
 
         await controller.stopInput()
         driver.log.removeAll()
         controller.release()
         XCTAssertEqual(driver.log, ["setVoiceProcessing:false", "reconnectPlayerToMixer"])
+        XCTAssertFalse(controller.isVoiceProcessingOn)
         controller.release()
         XCTAssertEqual(driver.log.count, 2, "Once is enough")
 
@@ -1042,7 +1044,7 @@ final class PlatformSubsystemsTests: XCTestCase {
 
         FakeCoreHarness.shared.reset()
         let interface = FreeSkyCInterface(
-            start: { _, _, host in
+            start: { _, _, _, host in
                 FakeCoreHarness.shared.lock.withLock { FakeCoreHarness.shared.host = host }
                 return OpaquePointer(bitPattern: 0x1234)
             },
@@ -1125,7 +1127,7 @@ final class PlatformSubsystemsTests: XCTestCase {
             func playAudio(rate: UInt32, samples: [Int16]) {}
         }
         let interface = FreeSkyCInterface(
-            start: { _, _, host in
+            start: { _, _, _, host in
                 Order.shared.host = host
                 return OpaquePointer(bitPattern: 0x9ABC)
             },
@@ -1282,7 +1284,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         let bridge = SlowHostBridge()
 
         let interface = FreeSkyCInterface(
-            start: { _, _, host in
+            start: { _, _, _, host in
                 RoutingHarness.shared.lock.withLock { RoutingHarness.shared.host = host }
                 return OpaquePointer(bitPattern: 0x5678)
             },

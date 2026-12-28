@@ -12,12 +12,13 @@ moment you stop it.
 | `freesky-core` | Sessions, the agent loop, safety, execution, settings | api |
 | `freesky-providers` | Model adapters | api |
 | `freesky-motion` | Draws the animations for a working agent | api |
+| `freesky-telemetry` | Measures, and passes on what the user allows | api |
 | `freesky-linux` | Capture, input, accessibility, shortcuts, audio, key storage | api |
 | `freesky-gtk` | The Linux application, `freesky` | all of the above |
-| `freesky-ffi` | C interface for the Swift application | api, core, providers, motion |
+| `freesky-ffi` | C interface for the Swift application | api, core, providers, motion, telemetry |
 | `macos/` | The macOS application: AppKit, SwiftUI and the macOS platform layer | ffi |
 
-Core, providers and platforms never depend on each other. If two of them need to
+Core, providers, platforms and telemetry never depend on each other. If two of them need to
 share something, it belongs in `freesky-api`.
 
 ## Two models, two jobs
@@ -312,6 +313,28 @@ with a click on the place, when the page is scrolled, when the agent acts, with 
 any case after a while (`touched` in `session.rs`). If the agent has asked for the click, that is the
 answer, and it goes on once the hand rests. Linux does not tell where the user has clicked, so there the
 mark waits for the next request or its time.
+
+## What is measured
+
+[telemetry.md](telemetry.md) lists everything, for people who want to know what leaves. How it is built:
+
+- **The core measures, `freesky-telemetry` decides.** The core calls `Telemetry::record` with a `Measure` where something
+  happens; most of them come out of the events the windows get anyway (`Measure::of`). It neither knows the settings
+  nor waits.
+- **A `Measure` has no room for text**, and neither has what is sent: `Value` takes only `&'static str`, so a name
+  from the screen or an error from a server does not compile. That is why the types are the filter, and there is no
+  other. The name of a model is reduced to its line and version (`Model::of`), a server of the user's own to "own_server".
+- **Two ways out that do not know each other.** `usage.rs` is for FreeSky's makers. Every property names the level it
+  needs, and an event is cut to the level when it is recorded and again when it is sent. `export.rs` is the user's: the
+  JSON of OpenTelemetry, to a file and to receivers. Each signal has a lane of its own, so none waits for another.
+- **The page in the settings is told, not asked.** While it is open (`WatchDiagnostics`), the core asks for a report every
+  two seconds and passes it on (`Event::Diagnostics`). `diagnostics.rs` keeps the last hour for it, in memory only.
+- **Who sends is decided by the application**, not by the crate: only one that says which version it is
+  (`Options::version`) sends usage data. The tests and the tools do not.
+- **Resources are read when the state changes, and once a minute.** What was used since belongs to the state that has
+  just ended (`Monitor`). About the window server and the others, macOS answers only `ps`, so they are asked for every
+  five seconds at most. If neither the file, nor a receiver, nor Full wants it, nothing is read at all.
+- **Damaged settings mean Off** (`Store::open`): the user may have said so in them.
 
 ## Privacy
 

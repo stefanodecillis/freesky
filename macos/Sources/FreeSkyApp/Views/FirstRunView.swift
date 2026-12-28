@@ -94,6 +94,7 @@ public struct FirstRunView: View {
         }
     }
 
+    @ViewBuilder
     private var task: some View {
         Section {
             TextField(Strings.FirstRun.taskPlaceholder, text: $draft, prompt: Text(Strings.FirstRun.taskPlaceholder))
@@ -108,6 +109,11 @@ public struct FirstRunView: View {
                 }
                 .buttonStyle(.area)
             }
+        }
+        Section {
+            UsageLevelPicker(viewModel: viewModel)
+        } footer: {
+            Text(Strings.Telemetry.firstRun).foregroundStyle(.secondary)
         }
     }
 

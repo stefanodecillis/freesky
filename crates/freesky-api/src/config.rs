@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{action::Risk, model::CoordinateSpace};
+use crate::{action::Risk, model::CoordinateSpace, telemetry::Signal};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +15,7 @@ pub struct Config {
     pub memory: Memory,
     pub safety: Safety,
     pub lab: Lab,
+    pub telemetry: Telemetry,
     /// The model that sees the screen and acts.
     pub agent: ModelRef,
     /// The model that talks, if replies are spoken.
@@ -241,6 +242,76 @@ pub struct Lab {
     /// The agent may work inside one application, behind what the user does, see
     /// [`crate::platform::Platform::work_inside`].
     pub inside_apps: bool,
+}
+
+/// How much goes to FreeSky's makers. What that is, `docs/telemetry.md` says for each level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLevel {
+    Off,
+    /// That FreeSky is used, and how tasks end.
+    #[default]
+    Minimal,
+    /// Also how fast it is, what it costs the computer, and what goes wrong.
+    Full,
+}
+
+impl UsageLevel {
+    /// In the order in which they are offered.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Minimal, Self::Full];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Minimal => "minimal",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// Numbers about FreeSky itself, see [`crate::telemetry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Telemetry {
+    /// For FreeSky's makers.
+    pub usage: UsageLevel,
+    /// For the user: the last few days in a file on this computer.
+    pub keep: bool,
+    /// For the user: where OpenTelemetry goes.
+    pub receivers: Receivers,
+}
+
+impl Default for Telemetry {
+    fn default() -> Self {
+        Self { usage: UsageLevel::default(), keep: true, receivers: Receivers::default() }
+    }
+}
+
+/// An address for each signal, as people write it. Empty for none.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Receivers {
+    pub traces: String,
+    pub metrics: String,
+    pub logs: String,
+}
+
+impl Receivers {
+    pub fn of(&self, signal: Signal) -> &str {
+        match signal {
+            Signal::Traces => &self.traces,
+            Signal::Metrics => &self.metrics,
+            Signal::Logs => &self.logs,
+        }
+    }
+
+    pub fn set(&mut self, signal: Signal, address: String) {
+        *match signal {
+            Signal::Traces => &mut self.traces,
+            Signal::Metrics => &mut self.metrics,
+            Signal::Logs => &mut self.logs,
+        } = address;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

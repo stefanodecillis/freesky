@@ -6,6 +6,12 @@ public final class SettingsWindowController {
     private let viewModel: AppViewModel
     private let tracker: OwnWindowTracker
     private var window: NSWindow?
+    /// Tests have a window of their own, and never bring it forward.
+    var newWindow: () -> NSWindow = { NSWindow() }
+    var bringForward: (NSWindow) -> Void = { window in
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     public init(viewModel: AppViewModel, tracker: OwnWindowTracker) {
         self.viewModel = viewModel
@@ -14,7 +20,8 @@ public final class SettingsWindowController {
 
     public func show() {
         if window == nil {
-            let window = Self.makeWindow(viewModel)
+            let window = Self.makeWindow(viewModel, in: newWindow())
+            follow(window)
             window.center()
             window.setFrameAutosaveName("FreeSky Settings")
             tracker.register(window)
@@ -22,9 +29,21 @@ public final class SettingsWindowController {
         }
         // Something may have been started, or be back, since the last time.
         viewModel.loadModels(again: true)
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        window.map(bringForward)
+        viewModel.areSettingsOpen = true
         tracker.publishCurrentFrames()
+    }
+
+    /// The window is kept when it is closed, and its views do not hear of it: for them nothing disappears.
+    private func follow(_ window: NSWindow) {
+        for (name, isOpen) in [
+            (NSWindow.willCloseNotification, false), (NSWindow.didMiniaturizeNotification, false),
+            (NSWindow.didDeminiaturizeNotification, true),
+        ] {
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak viewModel] _ in
+                MainActor.assumeIsolated { viewModel?.areSettingsOpen = isOpen }
+            }
+        }
     }
 
     /// With the sidebar up to the upper edge, as macOS makes them.

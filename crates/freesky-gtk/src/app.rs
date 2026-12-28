@@ -534,6 +534,14 @@ fn init_runtime(
                     let backend = backend.clone();
                     Box::new(move |permission| backend.send(Command::RequestPermission { permission }))
                 },
+                on_usage_level: {
+                    let (backend, state) = (backend.clone(), state.clone());
+                    Box::new(move |level| {
+                        let mut config = state.borrow().config.clone();
+                        config.telemetry.usage = level;
+                        backend.send(Command::SetConfig { config: Box::new(config) });
+                    })
+                },
                 on_finish: {
                     let backend = backend.clone();
                     let state = state.clone();

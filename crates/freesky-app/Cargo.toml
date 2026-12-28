@@ -11,6 +11,7 @@ async-trait.workspace = true
 freesky-api.workspace = true
 freesky-core.workspace = true
 freesky-providers.workspace = true
+freesky-telemetry.workspace = true
 tokio.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

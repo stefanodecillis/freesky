@@ -52,6 +52,9 @@ final class ProtocolSerializationTests: XCTestCase {
             .saveMemory(id: 7, text: "Uses Helium"),
             .removeMemory(id: 7),
             .resetMemory,
+            .testTelemetry(signal: .logs, endpoint: "http://localhost:4318/v1/logs"),
+            .watchDiagnostics(on: true),
+            .watchDiagnostics(on: false),
         ]
         for command in allCommands {
             let encoded = try FreeSkyJSON.encode(command)
@@ -125,6 +128,9 @@ final class ProtocolSerializationTests: XCTestCase {
             .stayAwake(on: true),
             .memory(entries: [MemoryEntry(id: 1, text: "Name: Ada")]),
             .memory(entries: [], refused: "The memory is full: 40 entries. Remove one first."),
+            .telemetryOverruled(usage: nil, receivers: [.traces: "", .logs: "http://localhost:4318/v1/logs"]),
+            .telemetryTested(signal: .metrics, endpoint: "http://x", error: "Nobody answers at this address."),
+            .diagnostics(report: Diagnostics()),
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]
         for event in allEvents {
@@ -132,6 +138,68 @@ final class ProtocolSerializationTests: XCTestCase {
             let roundTripped = try FreeSkyJSON.decode(Event.self, from: data)
             XCTAssertEqual(roundTripped, event)
         }
+    }
+
+    func testLiteralTelemetryMatchesRustSerde() throws {
+        // Mirrors crates/freesky-api/tests/contract.rs
+        func check<T: Codable & Equatable>(_ value: T, _ json: String, line: UInt = #line) throws {
+            XCTAssertEqual(try decodeJSON(T.self, json), value, line: line)
+            XCTAssertEqual(try canonicalJSON(value), try canonicalJSONString(json), line: line)
+        }
+        try check(Telemetry(), #"{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""}}"#)
+        XCTAssertEqual(
+            try decodeJSON(Telemetry.self, #"{"receivers":{"logs":"x"}}"#), Telemetry(receivers: Receivers(logs: "x"))
+        )
+        try check(
+            Event.telemetryOverruled(usage: .off, receivers: [.logs: "http://x/v1/logs"]),
+            #"{"type":"telemetry_overruled","usage":"off","receivers":{"logs":"http://x/v1/logs"}}"#
+        )
+        try check(
+            Event.telemetryTested(signal: .traces, endpoint: "x", error: nil),
+            #"{"type":"telemetry_tested","signal":"traces","endpoint":"x","error":null}"#
+        )
+        try check(Command.watchDiagnostics(on: true), #"{"type":"watch_diagnostics","on":true}"#)
+        try check(
+            Command.testTelemetry(signal: .metrics, endpoint: "x"),
+            #"{"type":"test_telemetry","signal":"metrics","endpoint":"x"}"#
+        )
+        let report = Diagnostics(
+            processes: [ProcessUse(who: .windowServer, now: 0.5, memory: 7)],
+            minutes: [Minute(freesky: 0.25)],
+            timings: [Timing(what: .model, count: 3, failed: 1, averageMs: 900, longestMs: 1200)],
+            incidents: [Incident(kind: .fault, part: .speech, fault: .rateLimited, count: 2, minutesAgo: 5)]
+        )
+        try check(
+            Event.diagnostics(report: report),
+            #"{"type":"diagnostics","report":{"processes":[{"who":"window_server","now":0.5,"average":null,"peak":null,"#
+                + #""memory":7}],"minutes":[{"freesky":0.25,"window_server":null}],"timings":[{"what":"model","count":3,"#
+                + #""failed":1,"average_ms":900,"longest_ms":1200}],"incidents":[{"kind":"fault","held":null,"#
+                + #""part":"speech","fault":"rate_limited","last_action":null,"count":2,"minutes_ago":5}]}}"#
+        )
+    }
+
+    /// The names in `crates/freesky-api/src/telemetry.rs`. One that is missing here takes the whole report away.
+    func testTheClosedListsOfTheMeasurementsAreThoseOfRust() throws {
+        func names<List: RawRepresentable & CaseIterable>(_: List.Type) -> Set<String> where List.RawValue == String {
+            Set(List.allCases.map(\.rawValue))
+        }
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appending(path: "crates/freesky-api/src/telemetry.rs"), encoding: .utf8)
+        func inRust(_ list: String) throws -> Set<String> {
+            let start = try XCTUnwrap(source.range(of: "\n    \(list) {"), "\(list) is not there")
+            let end = try XCTUnwrap(source.range(of: "\n    }", range: start.upperBound..<source.endIndex))
+            let entries = source[start.upperBound..<end.lowerBound].matches(of: /= "([a-z_]+)",/)
+            return Set(entries.map { String($0.1) })
+        }
+        XCTAssertEqual(names(Signal.self), try inRust("Signal"))
+        XCTAssertEqual(names(Who.self), try inRust("Who"))
+        XCTAssertEqual(names(Timed.self), try inRust("Timed"))
+        XCTAssertEqual(names(IncidentKind.self), try inRust("IncidentKind"))
+        XCTAssertEqual(names(Held.self), try inRust("Held"))
+        XCTAssertEqual(names(Part.self), try inRust("Part"))
+        XCTAssertEqual(names(Fault.self), try inRust("Fault"))
+        XCTAssertEqual(names(ActionKind.self), try inRust("ActionKind"))
     }
 
     func testLiteralHostRequestsAndRepliesMatchHostRs() throws {
@@ -186,6 +254,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .elements(limit: 50),
             .openApp(name: "Finder"),
             .defaultBrowser,
+            .held,
             .startInput(rate: 24_000),
             .stopInput,
             .stopPlayback,

@@ -4,6 +4,7 @@ pub mod ai;
 pub mod canvas;
 pub mod confirmation;
 mod connect;
+pub mod diagnostics;
 pub mod indicator;
 mod keyboard;
 mod mark;
@@ -14,6 +15,7 @@ pub mod onboarding;
 pub mod overlay;
 pub mod panel;
 pub mod settings;
+pub mod telemetry;
 pub mod tray;
 
 use freesky_api::Rect;

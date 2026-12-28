@@ -181,14 +181,34 @@ limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thin
 
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with
 the microphone on, your speech goes to the provider of the transcription model, or of the
-voice model if replies are spoken. With a local model, nothing leaves. FreeSky has no server
-and no telemetry. Pictures, sound and conversations are never written to disk, and forgotten
+voice model if replies are spoken. With a local model, none of that leaves. FreeSky has no server.
+Pictures, sound and conversations are never written to disk, and forgotten
 five minutes after you have closed FreeSky. If you switch the memory on, its entries lie in a file on your
 computer that is not encrypted, and go to the provider of the agent model with every task. The screen is captured only while FreeSky works,
 and only when it needs a picture. The microphone in the bar shows whether FreeSky listens, and
 while the bar says "Working", it may look at the screen. When you lock the screen, FreeSky stops
 and closes, microphone included. (With a separate program such as swaylock it does not notice:
 close the bar yourself.)
+
+### Usage data, and your own measurements
+
+FreeSky tells its makers that it is used and how tasks end, unless you say otherwise. Settings, Privacy, or the last step
+of the first setup:
+
+- **Off**: nothing is sent.
+- **Minimal**, which it begins with: the system, how a task began and ended, how long it took, how many steps and tokens,
+  and which line of models. Nothing is sent before you have finished the setup.
+- **Full**: also how fast it is, what it costs your computer, and what goes wrong.
+
+It is numbers and words from fixed lists, linked by a random number that Off deletes. It never contains what you say, type or see,
+nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
+names every single field.
+
+The same kind of numbers is there for you, in more detail: Settings, Diagnostics shows where the time goes, what went
+wrong, and what FreeSky and the parts of the system that work for it cost your computer. They are also in a file, and go
+through OpenTelemetry to receivers of your own, such as Grafana, if you name them.
+
+![What FreeSky costs, and where its time goes](docs/screenshots/sway_light_diagnostics.png)
 
 ## What it cannot protect you from
 
@@ -218,7 +238,8 @@ Do not leave it alone with anything you could not afford to lose.
 ## Contributing
 
 [docs/architecture.md](docs/architecture.md) explains how it is built,
-[docs/linux.md](docs/linux.md) what is special about Linux, and
+[docs/linux.md](docs/linux.md) what is special about Linux,
+[docs/telemetry.md](docs/telemetry.md) what is measured, and
 [CONTRIBUTING.md](CONTRIBUTING.md) how to run the tests, including the ones that give a
 real model real tasks.
 

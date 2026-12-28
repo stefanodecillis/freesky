@@ -13,6 +13,7 @@ use freesky_api::{
     model::{ModelInfo, Purpose, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ActionOutcome, ConnectStep, Connection, Hearing, MemoryEntry, OverlayItem, OverlayShape, Speaker},
+    telemetry::{ActionKind, Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Timed, Timing, Who},
 };
 use futures_util::stream::{self, BoxStream};
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -89,6 +90,64 @@ pub struct DemoBackend {
     cmd_tx: mpsc::UnboundedSender<Command>,
     events_rx: Mutex<Option<mpsc::UnboundedReceiver<Event>>>,
     runtime: Option<tokio::runtime::Runtime>,
+}
+
+/// An hour with a task in it, and ten minutes in which something ran on.
+fn demo_diagnostics() -> Diagnostics {
+    let wave = |minute: usize| (minute as f32 * 1.7).sin().abs();
+    let minutes = (0..60).map(|minute| {
+        let (own, server) = match minute {
+            14..22 => (0.24 + 0.08 * wave(minute), 0.30 + 0.12 * wave(minute)),
+            22..33 => (0.51 + 0.02 * wave(minute), 0.74 + 0.05 * wave(minute)),
+            _ => (0.002, 0.06 + 0.04 * wave(minute)),
+        };
+        Minute { freesky: Some(own), window_server: Some(server) }
+    });
+    let process = |who, now, average, peak, megabytes: u64| ProcessUse {
+        who,
+        now: Some(now),
+        average: Some(average),
+        peak: Some(peak),
+        memory: megabytes << 20,
+    };
+    let timing = |what, count, failed, average_ms, longest_ms| Timing { what, count, failed, average_ms, longest_ms };
+    Diagnostics {
+        processes: vec![
+            process(Who::FreeSky, 0.002, 0.13, 0.53, 186),
+            process(Who::WindowServer, 0.08, 0.22, 0.79, 143),
+            process(Who::AudioServer, 0.0, 0.004, 0.03, 21),
+            process(Who::ScreenCapture, 0.0, 0.01, 0.09, 34),
+        ],
+        minutes: minutes.collect(),
+        timings: vec![
+            timing(Timed::Task, 4, 0, 74_300, 181_000),
+            timing(Timed::Look, 61, 0, 420, 2_150),
+            timing(Timed::Model, 63, 2, 1_940, 9_400),
+            timing(Timed::Action, 88, 1, 310, 1_720),
+            timing(Timed::MicrophoneStart, 3, 0, 240, 310),
+            timing(Timed::Transcription, 5, 0, 860, 1_300),
+        ],
+        incidents: vec![
+            Incident {
+                kind: IncidentKind::BusyWhileIdle,
+                held: None,
+                part: None,
+                fault: None,
+                last_action: Some(ActionKind::Drag),
+                count: 1,
+                minutes_ago: 36,
+            },
+            Incident {
+                kind: IncidentKind::Fault,
+                held: None,
+                part: Some(Part::Agent),
+                fault: Some(Fault::Network),
+                last_action: None,
+                count: 2,
+                minutes_ago: 41,
+            },
+        ],
+    }
 }
 
 impl Drop for DemoBackend {
@@ -556,6 +615,19 @@ impl DemoState {
                 self.emit(Event::Memory { entries: Vec::new(), refused: None });
             }
             Command::Touched { .. } => {}
+            Command::WatchDiagnostics { on: true } => {
+                self.emit(Event::Diagnostics { report: Box::new(demo_diagnostics()) });
+            }
+            Command::WatchDiagnostics { on: false } => {}
+            Command::TestTelemetry { signal, endpoint } => {
+                let tx = self.ev_tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    let wrong = "This is not an address. It looks like http://localhost:4318.";
+                    let error = (!endpoint.starts_with("http")).then(|| wrong.into());
+                    let _ = tx.send(Event::TelemetryTested { signal, endpoint, error });
+                });
+            }
             Command::Connect { to } => self.connect(to),
             Command::CancelConnect => {
                 if self.cancel_connect() {

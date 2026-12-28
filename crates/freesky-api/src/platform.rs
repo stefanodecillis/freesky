@@ -12,6 +12,7 @@ use crate::{
     action::MouseButton,
     frame::Frame,
     geometry::{DisplayInfo, Point, Rect},
+    telemetry::Held,
 };
 
 /// FreeSky's own bundle identifier and Wayland app id. The agent may not type into it.
@@ -253,6 +254,11 @@ pub trait Platform: Send + Sync {
     /// `None` if they have not chosen or the desktop does not say.
     async fn default_browser(&self) -> Option<String> {
         None
+    }
+
+    /// What of the system FreeSky still holds, as the system sees it and not as FreeSky remembers it.
+    async fn held(&self) -> Vec<Held> {
+        vec![]
     }
 }
 

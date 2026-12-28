@@ -106,6 +106,10 @@ final class ScreenshotRenderTests: XCTestCase {
                 let window = SettingsWindowController.makeWindow(
                     makeSettingsViewModel(section: section), in: OutsideWindow(), forPicture: true
                 )
+                // These are longer than the window, and all of them is worth seeing.
+                if let height: CGFloat = [.privacy: 780, .diagnostics: 1465][section] {
+                    window.setContentSize(CGSize(width: SettingsView.size.width, height: height))
+                }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
             }
             let locked = makeSettingsViewModel(section: .safety)
@@ -443,7 +447,43 @@ final class ScreenshotRenderTests: XCTestCase {
             capabilities.insideApps = true
             vm.apply(.capabilities(capabilities: capabilities))
         }
+        if section == .diagnostics { vm.apply(.diagnostics(report: makeReport())) }
         return vm
+    }
+
+    /// An hour with one task in it, during which the window server had to work as well.
+    private func makeReport() -> Diagnostics {
+        let task: [(Float, Float)] = [
+            (0.09, 0.14), (0.31, 0.38), (0.44, 0.52), (0.38, 0.47), (0.52, 0.63), (0.41, 0.55), (0.47, 0.58), (0.22, 0.31), (0.05, 0.12),
+        ]
+        let minutes = (0..<60).map { place in
+            guard (24..<33).contains(place) else {
+                // Never quite the same, but the same in every picture.
+                let wave = Float(place * 7 % 11) / 11
+                return Minute(freesky: 0.002 + 0.003 * wave, windowServer: 0.02 + 0.035 * Float(place * 5 % 13) / 13)
+            }
+            return Minute(freesky: task[place - 24].0, windowServer: task[place - 24].1)
+        }
+        let own = minutes.compactMap(\.freesky)
+        return Diagnostics(
+            processes: [
+                ProcessUse(who: .freesky, now: 0.003, average: own.reduce(0, +) / 60, peak: own.max(), memory: 280_000_000),
+                ProcessUse(who: .windowServer, now: 0.041, memory: 1_290_000_000),
+                ProcessUse(who: .audioServer, now: 0.012, memory: 61_000_000),
+                ProcessUse(who: .screenCapture, now: 0, memory: 38_000_000),
+                ProcessUse(who: .accessibility, now: 0.001, memory: 19_000_000),
+            ],
+            minutes: minutes,
+            timings: [
+                Timing(what: .task, count: 6, failed: 1, averageMs: 74_300, longestMs: 192_000),
+                Timing(what: .look, count: 131, averageMs: 640, longestMs: 2900),
+                Timing(what: .model, count: 128, failed: 2, averageMs: 3400, longestMs: 19_400),
+                Timing(what: .action, count: 117, averageMs: 380, longestMs: 1700),
+                Timing(what: .microphoneStart, count: 1, averageMs: 270, longestMs: 270),
+                Timing(what: .transcription, count: 9, averageMs: 1200, longestMs: 2600),
+            ],
+            incidents: [Incident(kind: .busyWhileIdle, lastAction: .drag, count: 3, minutesAgo: 5)]
+        )
     }
 
     private func makeFirstRunViewModel() -> AppViewModel {
@@ -457,7 +497,7 @@ final class ScreenshotRenderTests: XCTestCase {
 
 /// Stays outside of every screen, where AppKit would bring a window with a title bar back, and never
 /// takes the keyboard. It says that it has it, because controls are grey otherwise.
-private final class OutsideWindow: NSWindow {
+class OutsideWindow: NSWindow {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }

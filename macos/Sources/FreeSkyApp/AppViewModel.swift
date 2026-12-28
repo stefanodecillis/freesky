@@ -8,6 +8,23 @@ public enum TopCorner: String, Equatable, Hashable, Sendable {
     case topRight
 }
 
+/// Whether a receiver for the owner's own measurements answers.
+public enum TelemetryTest: Equatable, Sendable {
+    case running(endpoint: String)
+    case done(endpoint: String, error: String?)
+}
+
+/// What there is to say about the receiver of one signal.
+public enum ReceiverState: Equatable, Sendable {
+    case off
+    case untested
+    case testing
+    case connected
+    case failed(String)
+    /// The environment decides, and this may be that nothing is sent.
+    case setByEnvironment(isOff: Bool)
+}
+
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case ai
     case general
@@ -17,6 +34,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case safety
     case privacy
     case instructions
+    case diagnostics
     /// What is still being tried out. Always the last one.
     case lab
 
@@ -32,6 +50,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .safety: Strings.Settings.Tabs.safety
         case .privacy: Strings.Settings.Tabs.privacy
         case .instructions: Strings.Settings.Tabs.instructions
+        case .diagnostics: Strings.Settings.Tabs.diagnostics
         case .lab: Strings.Settings.Tabs.lab
         }
     }
@@ -195,6 +214,15 @@ public final class AppViewModel {
     public var insidePicture: FreeSkyKit.Picture?
     /// What FreeSky knows about the owner.
     public private(set) var memory: [MemoryEntry] = []
+    /// What the environment decides over the settings: how much FreeSky's makers get, and where the owner's
+    /// own measurements go. Empty for nowhere.
+    public private(set) var usageOverruled: UsageLevel?
+    public private(set) var receiversOverruled: [Signal: String] = [:]
+    /// The last one of each signal.
+    public private(set) var telemetryTests: [Signal: TelemetryTest] = [:]
+    /// Comes only while the page with it is open.
+    public private(set) var diagnostics: Diagnostics?
+    private var isWatchingDiagnostics = false
     /// Why the owner's last change to it was refused.
     public private(set) var memoryRefusal: String?
     /// Incremented each time the core tells it, also when nothing has changed because a change was refused.
@@ -209,7 +237,13 @@ public final class AppViewModel {
     /// The owner has clicked into the bar while the agent works. The keys go there until they have sent
     /// something or given it up.
     public private(set) var isTyping = false
-    public var selectedSettingsSection: SettingsSection = .ai
+    public var selectedSettingsSection: SettingsSection = .ai {
+        didSet { watchDiagnostics() }
+    }
+    /// The window with the settings can be seen.
+    public var areSettingsOpen = false {
+        didSet { watchDiagnostics() }
+    }
 
     public var onShowSettings: (() -> Void)?
     public var onShowFirstRun: (() -> Void)?
@@ -496,6 +530,18 @@ public final class AppViewModel {
             memory = entries
             memoryRefusal = refused
             memoryRevision += 1
+
+        case .telemetryOverruled(let usage, let receivers):
+            (usageOverruled, receiversOverruled) = (usage, receivers)
+
+        case .telemetryTested(let signal, let endpoint, let error):
+            // The owner may have tested another one since.
+            if telemetryTests[signal] == .running(endpoint: endpoint) {
+                telemetryTests[signal] = .done(endpoint: endpoint, error: error)
+            }
+
+        case .diagnostics(let report):
+            diagnostics = report
 
         case .problem(let message, let hint):
             problem = ProblemBanner(message: message, hint: hint)
@@ -820,6 +866,51 @@ public final class AppViewModel {
 
     public func resetMemory() {
         _ = core.send(.resetMemory)
+    }
+
+    public func testTelemetry(_ signal: Signal, endpoint: String) {
+        telemetryTests[signal] = .running(endpoint: endpoint)
+        _ = core.send(.testTelemetry(signal: signal, endpoint: endpoint))
+    }
+
+    /// Where a signal goes, whoever has decided it.
+    public func receiver(of signal: Signal) -> String {
+        receiversOverruled[signal] ?? config.telemetry.receivers[signal]
+    }
+
+    /// `address`: what is written there now. A test says nothing about any other.
+    public func receiverState(of signal: Signal, address: String) -> ReceiverState {
+        switch telemetryTests[signal] {
+        case .running(address): .testing
+        case .done(address, nil): .connected
+        case .done(address, .some(let why)): .failed(why)
+        default:
+            if receiversOverruled[signal] != nil {
+                .setByEnvironment(isOff: address.isEmpty)
+            } else {
+                address.isEmpty ? .off : .untested
+            }
+        }
+    }
+
+    /// As in the core, which measures the last hour for its receivers and for FreeSky's makers, too.
+    public var isLastHourKept: Bool {
+        config.telemetry.keep || (usageOverruled ?? config.telemetry.usage) == .full
+            || Signal.allCases.contains { !receiver(of: $0).isEmpty }
+    }
+
+    /// How much FreeSky's makers may get. The core takes a lower level also while a task runs.
+    public var usageLevelsToChoose: [UsageLevel] {
+        guard areProtectedSettingsLocked else { return UsageLevel.allCases }
+        return Array(UsageLevel.allCases.prefix { $0 != config.telemetry.usage }) + [config.telemetry.usage]
+    }
+
+    /// The core measures for the page only while somebody can see it, because that costs something as well.
+    private func watchDiagnostics() {
+        let watches = areSettingsOpen && selectedSettingsSection == .diagnostics
+        guard watches != isWatchingDiagnostics else { return }
+        isWatchingDiagnostics = watches
+        _ = core.send(.watchDiagnostics(on: watches))
     }
 
     public func reportOwnWindows(_ rects: [Rect]) {

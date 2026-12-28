@@ -14,6 +14,15 @@ struct PrivacySettingsView: View {
                     PermissionRow(viewModel: viewModel, permission: $0)
                 }
             }
+            .disabled(viewModel.areProtectedSettingsLocked)
+            // Whoever wants to send less can do so at any time.
+            Section {
+                UsageLevelPicker(viewModel: viewModel)
+            } header: {
+                Text(Strings.Telemetry.usageHeading)
+            } footer: {
+                Text(Strings.Telemetry.usageAbout).foregroundStyle(.secondary)
+            }
             Section {
                 ForEach(viewModel.config.privacy.excludedApps, id: \.self) { id in
                     let app = AppCatalog.entry(for: id)
@@ -38,11 +47,11 @@ struct PrivacySettingsView: View {
             } footer: {
                 Text(Strings.Privacy.excludedDetail).foregroundStyle(.secondary)
             }
+            .disabled(viewModel.areProtectedSettingsLocked)
             Section {} footer: {
                 Text(Strings.Privacy.staysHere).foregroundStyle(.secondary)
             }
         }
-        .disabled(viewModel.areProtectedSettingsLocked)
         .task {
             // The owner may be granting them in System Settings meanwhile.
             while !Task.isCancelled {

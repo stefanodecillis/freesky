@@ -32,6 +32,8 @@ extension Command {
         case .saveMemory(let id, let text): "\(id == nil ? "add" : "change") an entry of the memory, \(text.count) characters"
         case .removeMemory: "remove an entry of the memory"
         case .resetMemory: "reset_memory"
+        case .testTelemetry(let signal, _): "test the receiver for \(signal.rawValue)"
+        case .watchDiagnostics(let on): "watch diagnostics \(on)"
         case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
         case .setOwnWindows, .dismissOverlay: nil
         }
@@ -69,7 +71,9 @@ extension Event {
         case .inside(let app, let waiting): app == nil ? "on the whole screen" : "inside an application\(waiting ? ", waiting" : "")"
         case .memory(let entries, let refused):
             "memory of \(entries.count) entries, \(entries.filter(\.learned).count) learned\(refused == nil ? "" : ", a change was refused")"
-        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture: nil
+        case .telemetryOverruled: "the environment decides about telemetry"
+        case .telemetryTested(let signal, _, let error): "receiver for \(signal.rawValue) \(error == nil ? "answers" : "does not answer")"
+        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture, .diagnostics: nil
         }
     }
 }

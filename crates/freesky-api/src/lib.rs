@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod model;
 pub mod platform;
 pub mod protocol;
+pub mod telemetry;
 
 pub use action::{Action, MouseButton, Risk};
 pub use config::Config;

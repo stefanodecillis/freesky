@@ -20,6 +20,7 @@ use freesky_api::{
     model::{LiveEvent, LiveInput, LiveModel, LiveSession, LiveSetup, ModelError, ToolCall, ToolResult, ToolSpec},
     platform::PlatformError,
     protocol::{Hearing, Speaker},
+    telemetry::{Fault, Measure, Part},
 };
 use serde_json::json;
 use tokio::{
@@ -454,6 +455,9 @@ impl Task {
                     Ok(text) => said.push(text.trim().into()),
                     // Half a request can mean something else than the whole.
                     Err(error) => {
+                        if let Some(fault) = Fault::of(&error) {
+                            self.shared.events.fault(Part::Speech, fault);
+                        }
                         said.clear();
                         self.shared.events.problem(self.shared.trouble(&error, &provider.id));
                     }
@@ -665,7 +669,11 @@ async fn listen(
         if switch.wait_for(|on| *on).await.is_err() {
             return Ok(());
         }
-        let mut chunks = start_input(shared.audio.as_ref(), rate).await?;
+        let begun = Instant::now();
+        let mut chunks = start_input(shared.audio.as_ref(), rate)
+            .await
+            .inspect_err(|_| shared.events.fault(Part::Microphone, Fault::System))?;
+        shared.events.measure(Measure::MicrophoneStarted { took: begun.elapsed() });
         shared.events.capturing(None, Some(true));
         let mut complain_at = Some(Instant::now() + NO_SOUND);
         loop {

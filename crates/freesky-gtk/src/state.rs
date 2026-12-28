@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
+    config::UsageLevel,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
+    telemetry::{Diagnostics, Signal},
 };
 
 use crate::strings;
@@ -105,6 +107,14 @@ pub struct TestResult {
     pub latency_ms: u32,
 }
 
+/// Whether a receiver for the user's own measurements answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TelemetryTest {
+    pub endpoint: String,
+    /// `None` while it is under way.
+    pub result: Option<Result<(), String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemNotice {
     pub message: String,
@@ -191,6 +201,13 @@ pub struct ViewState {
     pub listing: BTreeSet<String>,
     /// How far the last attempt to connect a provider has come.
     pub connecting: Option<ConnectStep>,
+    /// What the environment decides over the settings: how much FreeSky's makers get...
+    pub usage_overruled: Option<UsageLevel>,
+    /// ...and where the user's own measurements go. Empty for nowhere.
+    pub receivers_overruled: BTreeMap<Signal, String>,
+    pub telemetry_tests: BTreeMap<Signal, TelemetryTest>,
+    /// As it was told last. Nobody tells it while the page is closed.
+    pub diagnostics: Diagnostics,
     pub problem: Option<ProblemNotice>,
     pub own_windows: Vec<Rect>,
     pub demo_mode: bool,
@@ -252,6 +269,10 @@ impl ViewState {
             models: BTreeMap::new(),
             listing: BTreeSet::new(),
             connecting: None,
+            usage_overruled: None,
+            receivers_overruled: BTreeMap::new(),
+            telemetry_tests: BTreeMap::new(),
+            diagnostics: Diagnostics::default(),
             problem: None,
             own_windows: Vec::new(),
             demo_mode,
@@ -269,6 +290,9 @@ impl ViewState {
             }
             Command::TestProvider { provider, model } => {
                 self.tests.insert((provider.clone(), model.clone()), None);
+            }
+            Command::TestTelemetry { signal, endpoint } => {
+                self.telemetry_tests.insert(*signal, TelemetryTest { endpoint: endpoint.clone(), result: None });
             }
             _ => {}
         }
@@ -407,6 +431,16 @@ impl ViewState {
                 (self.memory, self.memory_refused) = (entries, refused);
                 self.times_remembered += 1;
             }
+            Event::TelemetryOverruled { usage, receivers } => {
+                (self.usage_overruled, self.receivers_overruled) = (usage, receivers);
+            }
+            Event::TelemetryTested { signal, endpoint, error } => {
+                // The user may have tested another one since.
+                if let Some(test) = self.telemetry_tests.get_mut(&signal).filter(|test| test.endpoint == endpoint) {
+                    test.result = Some(error.map_or(Ok(()), Err));
+                }
+            }
+            Event::Diagnostics { report } => self.diagnostics = *report,
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });
             }
@@ -993,6 +1027,33 @@ mod tests {
         let to = freesky_api::protocol::Connection::Service { service: "ollama".into(), key: None };
         s.sent(&Command::Connect { to });
         assert_eq!(s.connecting, None);
+    }
+
+    #[test]
+    fn a_test_of_a_receiver_is_about_the_address_that_was_tested() {
+        let mut s = ViewState::new(true, false);
+        let test = |signal, endpoint: &str| Command::TestTelemetry { signal, endpoint: endpoint.into() };
+        let tested = |signal, endpoint: &str, error: Option<&str>| Event::TelemetryTested {
+            signal,
+            endpoint: endpoint.into(),
+            error: error.map(String::from),
+        };
+        let (traces, logs) = (Signal::Traces, Signal::Logs);
+        s.sent(&test(traces, "http://a"));
+        s.sent(&test(traces, "http://b"));
+        s.sent(&test(logs, "http://a"));
+        s.apply_event(tested(traces, "http://a", Some("Nobody answers")), 10);
+        assert_eq!(s.telemetry_tests[&traces].result, None, "The answer about the first comes too late");
+        assert_eq!(s.telemetry_tests[&logs].result, None, "And is not about the logs");
+        // A test saves the address first, and the core confirms that while the test is under way.
+        s.apply_event(Event::ConfigChanged { config: Box::new(Config::default()) }, 15);
+        s.apply_event(tested(traces, "http://b", None), 20);
+        s.apply_event(tested(logs, "http://a", Some("Nobody answers")), 25);
+        assert_eq!(s.telemetry_tests[&traces].result, Some(Ok(())));
+        assert_eq!(s.telemetry_tests[&logs].result, Some(Err("Nobody answers".into())));
+        let receivers = BTreeMap::from([(logs, "http://c".to_string())]);
+        s.apply_event(Event::TelemetryOverruled { usage: Some(UsageLevel::Off), receivers: receivers.clone() }, 40);
+        assert_eq!((s.usage_overruled, s.receivers_overruled), (Some(UsageLevel::Off), receivers));
     }
 
     #[test]

@@ -4,10 +4,11 @@
 
 use freesky_api::{
     Risk,
-    config::{ActionSpeed, Decision, ModelSpeed, WorkingAnimation},
+    config::{ActionSpeed, Decision, ModelSpeed, UsageLevel, WorkingAnimation},
     model::Purpose,
     platform::{Permission, PermissionStatus},
     protocol::Hearing,
+    telemetry::{ActionKind, Fault, Held, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Who},
 };
 
 pub const APP_NAME: &str = "FreeSky";
@@ -328,6 +329,223 @@ pub const PRIVACY_ADD_APP: &str = "Application ID (for example org.keepassxc.Kee
 pub const PRIVACY_ADD_BTN: &str = "Add";
 pub const PRIVACY_REMOVE_APP: &str = "Remove application";
 
+pub const USAGE_GROUP: &str = "Usage data";
+pub const USAGE_ABOUT: &str = "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you \
+    say, type or see, nor the name of an app, a file, a server or a person.";
+pub const USAGE_ROW: &str = "Share usage data";
+pub const SET_BY_ENVIRONMENT: &str = "Set by the environment FreeSky was started in";
+
+pub fn usage_level(level: UsageLevel) -> &'static str {
+    match level {
+        UsageLevel::Off => "Off",
+        UsageLevel::Minimal => "Minimal",
+        UsageLevel::Full => "Full",
+    }
+}
+
+pub fn usage_level_about(level: UsageLevel) -> &'static str {
+    match level {
+        UsageLevel::Off => "Nothing is sent",
+        UsageLevel::Minimal => "That FreeSky is used, and how tasks end",
+        UsageLevel::Full => "Also how fast it is, what it costs your computer, and what goes wrong",
+    }
+}
+
+// Settings -> Diagnostics
+pub const NAV_DIAGNOSTICS: &str = "Diagnostics";
+pub const DIAGNOSTICS_NOW: &str = "Right now";
+pub const DIAGNOSTICS_NOW_ABOUT: &str = "In percent of one processor. The parts of the system that work for FreeSky work for \
+    every other app as well, so compare before and after.";
+pub const DIAGNOSTICS_HOUR: &str = "The last hour";
+pub const DIAGNOSTICS_HOUR_AGO: &str = "60 minutes ago";
+pub const DIAGNOSTICS_THIS_MINUTE: &str = "Now";
+pub const DIAGNOSTICS_FIRST_MINUTE: &str = "The first minute is not over yet";
+pub const DIAGNOSTICS_TIMINGS: &str = "Where the time goes";
+pub const DIAGNOSTICS_TIMINGS_ABOUT: &str = "On average, since FreeSky was started.";
+pub const DIAGNOSTICS_NO_TIMINGS: &str = "Nothing yet. Give FreeSky a task";
+pub const DIAGNOSTICS_INCIDENTS: &str = "What went wrong";
+pub const DIAGNOSTICS_NO_INCIDENTS: &str = "Nothing since FreeSky was started";
+pub const UNKNOWN: &str = "–";
+
+pub fn who(who: Who) -> &'static str {
+    match who {
+        Who::FreeSky => "FreeSky",
+        Who::WindowServer => "Window server",
+        Who::AudioServer => "Sound",
+        Who::ScreenCapture => "Screen recording",
+        Who::Accessibility => "Accessibility",
+    }
+}
+
+pub fn who_about(process: &ProcessUse) -> String {
+    let does = match process.who {
+        Who::FreeSky => None,
+        Who::WindowServer => Some("Draws the screen"),
+        Who::AudioServer => Some("Plays and records"),
+        Who::ScreenCapture => Some("Takes the pictures"),
+        Who::Accessibility => Some("Says what controls there are"),
+    };
+    let hour = process.average.zip(process.peak);
+    let hour = hour.map(|(average, peak)| format!("Last hour: {}, at most {}", share(average), share(peak)));
+    does.map(String::from).into_iter().chain(hour).collect::<Vec<_>>().join(". ")
+}
+
+/// Of one processor.
+pub fn share(share: f32) -> String {
+    match share * 100.0 {
+        percent if percent < 0.05 => "0%".into(),
+        percent if percent < 9.95 => format!("{percent:.1}%").replace(".0%", "%"),
+        percent => format!("{percent:.0}%"),
+    }
+}
+
+pub fn memory(bytes: u64) -> String {
+    match bytes >> 20 {
+        megabytes if megabytes < 1024 => format!("{megabytes} MB"),
+        megabytes => format!("{:.1} GB", megabytes as f64 / 1024.0),
+    }
+}
+
+pub fn time(ms: u32) -> String {
+    match ms {
+        0..1000 => format!("{ms} ms"),
+        1000..60_000 => format!("{:.1} s", f64::from(ms) / 1000.0),
+        _ => format!("{} min {} s", ms / 60_000, ms / 1000 % 60),
+    }
+}
+
+pub fn at_most(ms: u32) -> String {
+    format!("{} at most", time(ms))
+}
+
+pub fn timed(what: Timed) -> &'static str {
+    match what {
+        Timed::Task => "A task",
+        Timed::Look => "Looking at the screen",
+        Timed::Model => "The model's answer",
+        Timed::Action => "An action",
+        Timed::MicrophoneStart => "Starting the microphone",
+        Timed::Transcription => "Writing down what you say",
+    }
+}
+
+pub fn times(count: u32, failed: u32) -> String {
+    let times = if count == 1 { "Once".into() } else { format!("{count} times") };
+    if failed == 0 { times } else { format!("{times}, {failed} failed") }
+}
+
+pub fn minute(minute: &Minute, ago: usize) -> String {
+    let when = match ago {
+        0 => "The last minute".to_string(),
+        1 => "A minute ago".into(),
+        ago => format!("{ago} minutes ago"),
+    };
+    let line = |of: Who, value: Option<f32>| format!("{}: {}", who(of), value.map_or(UNKNOWN.into(), share));
+    [when, line(Who::FreeSky, minute.freesky), line(Who::WindowServer, minute.window_server)].join("\n")
+}
+
+/// For whoever cannot see the lines.
+pub fn chart(minutes: &[Minute]) -> String {
+    let most = |of: fn(&Minute) -> Option<f32>| minutes.iter().filter_map(of).reduce(f32::max);
+    let part = |of: Who, value: Option<f32>| format!("{} {}", who(of), value.map_or(UNKNOWN.into(), share));
+    let (own, server) = (most(|minute| minute.freesky), most(|minute| minute.window_server));
+    format!("At most in the last hour: {}, {}", part(Who::FreeSky, own), part(Who::WindowServer, server))
+}
+
+pub fn incident(incident: &Incident) -> String {
+    match (incident.kind, incident.held, incident.part, incident.fault) {
+        (IncidentKind::BusyWhileIdle, ..) => "FreeSky was busy with nothing to do".into(),
+        (IncidentKind::HeldWhileIdle, Some(held), ..) => match held {
+            Held::Screen => "The screen was still being recorded",
+            Held::Microphone => "The microphone was still on",
+            Held::VoiceProcessing => "Voice processing was still on",
+        }
+        .into(),
+        (_, _, Some(part), Some(fault)) => format!("{}: {}", part_name(part), fault_name(fault)),
+        _ => "Something went wrong".into(),
+    }
+}
+
+fn part_name(part: Part) -> &'static str {
+    match part {
+        Part::Agent => "Task",
+        Part::Screen => "Screen",
+        Part::Microphone => "Microphone",
+        Part::Speech => "Speech",
+    }
+}
+
+fn fault_name(fault: Fault) -> &'static str {
+    match fault {
+        Fault::KeyRejected => "the key was rejected",
+        Fault::ModelMissing => "the model is not available",
+        Fault::RateLimited => "too many requests",
+        Fault::NoCredit => "the credit is used up",
+        Fault::ProviderFailed => "the provider has failed",
+        Fault::RequestRefused => "the provider refused the request",
+        Fault::Network => "the provider could not be reached",
+        Fault::UnexpectedAnswer => "the provider sent something unexpected",
+        Fault::System => "it could not be used",
+        Fault::Internal => "FreeSky has made a mistake",
+    }
+}
+
+pub fn incident_about(incident: &Incident) -> String {
+    let when = match incident.minutes_ago {
+        0 => "just now".to_string(),
+        1 => "a minute ago".into(),
+        minutes @ 2..120 => format!("{minutes} minutes ago"),
+        minutes => format!("{} hours ago", minutes / 60),
+    };
+    let count = incident.count;
+    let mut about = if count == 1 { format!("Once, {when}") } else { format!("{count} times, the last {when}") };
+    if incident.held == Some(Held::VoiceProcessing) {
+        about += ". It makes other apps quiet";
+    }
+    if let (IncidentKind::BusyWhileIdle, Some(action)) = (incident.kind, incident.last_action) {
+        about += match action {
+            ActionKind::Move => ". Before that it had moved the pointer",
+            ActionKind::Click => ". Before that it had clicked",
+            ActionKind::Drag => ". Before that it had dragged something",
+            ActionKind::Scroll => ". Before that it had scrolled",
+            ActionKind::Type => ". Before that it had typed",
+            ActionKind::Keys => ". Before that it had pressed keys",
+            ActionKind::OpenApp => ". Before that it had opened an app",
+            ActionKind::Wait | ActionKind::Draw => "",
+        };
+    }
+    about
+}
+
+pub const MEASUREMENTS_GROUP: &str = "Your own measurements";
+pub const MEASUREMENTS_ABOUT: &str = "All of this, in more detail and only for you. It contains nothing of what you say, \
+    type or see.";
+pub const MEASUREMENTS_KEEP: &str = "Keep on this computer";
+pub const MEASUREMENTS_KEEP_SUB: &str = "The last days, in measurements.jsonl beside the settings. Off deletes it";
+pub const RECEIVERS_GROUP: &str = "OpenTelemetry";
+pub const RECEIVERS_ABOUT: &str =
+    "Send it to a receiver of your own, such as Grafana. Leave a line empty to send nothing.";
+pub const RECEIVER_TEST: &str = "Test";
+pub const RECEIVER_OFF: &str = "Off";
+pub const RECEIVER_TESTING: &str = "Testing…";
+pub const RECEIVER_CONNECTED: &str = "Connected";
+pub const RECEIVER_FAILED: &str = "Failed";
+
+pub fn signal(signal: Signal) -> &'static str {
+    match signal {
+        Signal::Traces => "Traces",
+        Signal::Metrics => "Metrics",
+        Signal::Logs => "Logs",
+    }
+}
+
+pub fn receiver(of: Signal, is_overruled: bool) -> String {
+    if is_overruled {
+        return format!("{}, set by the environment", signal(of));
+    }
+    format!("{}, such as http://localhost:4318/v1/{}", signal(of), of.name())
+}
+
 // Settings -> Memory
 pub const MEMORY_ENABLED: &str = "Remember what helps in later tasks";
 pub const MEMORY_ENABLED_SUB: &str = "Few things only: which browser and profile you use for what, how you like things done, \
@@ -410,6 +628,8 @@ pub const ONBOARDING_BACK: &str = "Back";
 pub const ONBOARDING_CONTINUE: &str = "Continue";
 pub const ONBOARDING_SKIP: &str = "Skip for now";
 pub const ONBOARDING_RUN_TASK: &str = "Run task";
+pub const ONBOARDING_USAGE_ABOUT: &str = "Only numbers and words from a fixed list: never what you say, type or see. You can \
+    change it at any time in the settings, under Privacy.";
 pub const ONBOARDING_FINISH: &str = "Open bar";
 pub const ONBOARDING_ALLOW: &str = "Allow";
 pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "For example: Open Calculator";
@@ -496,6 +716,47 @@ mod tests {
     }
 
     #[test]
+    fn numbers_are_written_as_people_read_them() {
+        assert_eq!([0.0002, 0.003, 0.0149, 0.05, 0.52, 1.84].map(share), ["0%", "0.3%", "1.5%", "5%", "52%", "184%"]);
+        assert_eq!([64 << 20, 1300 << 20].map(memory), ["64 MB", "1.3 GB"]);
+        assert_eq!([0, 313, 2090, 62_400].map(time), ["0 ms", "313 ms", "2.1 s", "1 min 2 s"]);
+        assert_eq!((times(1, 0), times(128, 2)), ("Once".into(), "128 times, 2 failed".into()));
+    }
+
+    #[test]
+    fn everything_that_can_go_wrong_has_a_sentence() {
+        let blank = Incident {
+            kind: IncidentKind::Fault,
+            held: None,
+            part: None,
+            fault: None,
+            last_action: None,
+            count: 1,
+            minutes_ago: 0,
+        };
+        let loop_after_a_drag = Incident {
+            kind: IncidentKind::BusyWhileIdle,
+            last_action: Some(ActionKind::Drag),
+            count: 3,
+            minutes_ago: 5,
+            ..blank
+        };
+        assert_eq!(
+            incident_about(&loop_after_a_drag),
+            "3 times, the last 5 minutes ago. Before that it had dragged something"
+        );
+        let held = |held: &Held| Incident { kind: IncidentKind::HeldWhileIdle, held: Some(*held), ..blank };
+        let fault = |fault: &Fault| Incident { part: Some(Part::Speech), fault: Some(*fault), ..blank };
+        let all = Held::ALL.iter().map(held).chain(Fault::ALL.iter().map(fault)).chain([loop_after_a_drag]);
+        let mut titles: Vec<_> = all.map(|one| incident(&one)).collect();
+        let count = titles.len();
+        assert!(titles.iter().all(|title| title != "Something went wrong"));
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), count, "Each says something of its own");
+    }
+
+    #[test]
     fn ui_strings_follow_tone_rules() {
         let samples = [
             APP_NAME,
@@ -530,6 +791,17 @@ mod tests {
             ONBOARDING_STEP_1_SUB,
             ONBOARDING_STEP_2_SUB,
             ONBOARDING_STEP_3_SUB,
+            USAGE_ABOUT,
+            SET_BY_ENVIRONMENT,
+            usage_level_about(UsageLevel::Off),
+            usage_level_about(UsageLevel::Minimal),
+            usage_level_about(UsageLevel::Full),
+            MEASUREMENTS_ABOUT,
+            MEASUREMENTS_KEEP_SUB,
+            RECEIVERS_ABOUT,
+            DIAGNOSTICS_NOW_ABOUT,
+            DIAGNOSTICS_NO_TIMINGS,
+            DIAGNOSTICS_NO_INCIDENTS,
             DESKTOP_UNAVAILABLE_HINT,
             SHORTCUTS_UNAVAILABLE_HINT,
             OTHER_MODEL_ABOUT,

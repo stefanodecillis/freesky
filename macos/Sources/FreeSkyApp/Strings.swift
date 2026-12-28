@@ -105,6 +105,7 @@ public enum Strings {
             public static let safety = "Safety"
             public static let privacy = "Privacy"
             public static let instructions = "Instructions"
+            public static let diagnostics = "Diagnostics"
             public static let lab = "Lab"
         }
     }
@@ -361,6 +362,215 @@ public enum Strings {
         public static func addIdentifier(_ id: String) -> String { "Add \(id)" }
         public static let staysHere =
             "Pictures and sound are never written to disk. Of what you say, only what the memory keeps is written down, and only while it is on. Keys are in your Keychain."
+    }
+
+    public enum Telemetry {
+        public static let usageHeading = "Usage data"
+        public static let usageAbout =
+            "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you say, type or see, nor the name of an app, a file, a server or a person."
+        public static let usage = "Share usage data"
+        public static func name(_ level: UsageLevel) -> String {
+            switch level {
+            case .off: "Off"
+            case .minimal: "Minimal"
+            case .full: "Full"
+            }
+        }
+        public static func detail(_ level: UsageLevel) -> String {
+            switch level {
+            case .off: "Nothing is sent."
+            case .minimal: "That FreeSky is used, and how tasks end."
+            case .full: "Also how fast it is, what it costs your Mac, and what goes wrong."
+            }
+        }
+        public static let setByEnvironment = "Set by the environment FreeSky was started in."
+        /// At the end of the setup. Nothing is sent before it is finished.
+        public static let firstRun =
+            "Only numbers and words from a fixed list: never what you say, type or see. You can change it at any time in the settings, under Privacy."
+        public static let ownHeading = "Your own measurements"
+        public static let ownAbout = "Only for you, and in more detail. Nothing of this goes to FreeSky's makers."
+        public static let keep = "Keep on this Mac"
+        public static let keepDetail = "The last days, in measurements.jsonl beside the settings. Off deletes it."
+        public static let receivers = "OpenTelemetry receivers"
+        public static func name(_ signal: Signal) -> String {
+            switch signal {
+            case .traces: "Traces"
+            case .metrics: "Metrics"
+            case .logs: "Logs"
+            }
+        }
+        public static func example(_ signal: Signal) -> String { "http://localhost:4318/v1/\(signal.rawValue)" }
+        public static let test = "Test"
+        public static func state(_ state: ReceiverState) -> String {
+            switch state {
+            case .off: "Off"
+            case .untested: "Not tested yet"
+            case .testing: "Testing..."
+            case .connected: "Connected"
+            case .failed(let why): why
+            case .setByEnvironment(isOff: false): "Set by the environment"
+            case .setByEnvironment(isOff: true): "Off, set by the environment"
+            }
+        }
+    }
+
+    public enum Diagnostics {
+        public static let now = "Right now"
+        public static let nowAbout =
+            "The parts of macOS that work for FreeSky work for every other app as well. Compare before and after."
+        public static let measuring = "One moment"
+        public static func name(_ who: Who) -> String {
+            switch who {
+            case .freesky: appName
+            case .windowServer: "Window server"
+            case .audioServer: "Sound"
+            case .screenCapture: "Screen recording"
+            case .accessibility: "Accessibility"
+            }
+        }
+        /// What it does, and of FreeSky what the last hour was like.
+        public static func detail(_ process: ProcessUse) -> String? {
+            switch process.who {
+            case .freesky:
+                if let average = process.average, let peak = process.peak {
+                    "\(share(average)) on average in the last hour, \(share(peak)) at most"
+                } else {
+                    nil
+                }
+            case .windowServer: "Draws the screen"
+            case .audioServer: "Plays and records"
+            case .screenCapture: "Takes the pictures"
+            case .accessibility: "Says what controls there are"
+            }
+        }
+
+        public static let lastHour = "The last hour"
+        public static let lastHourAbout = "100 % is all of one processor."
+        public static let onlyWhileOpen =
+            "100 % is all of one processor. Nothing is kept on this Mac, so this only grows while the page is open."
+        public static let noMinuteYet = "The first minute is not over yet."
+        public static let hourAgo = "60 minutes ago"
+        public static let present = "Now"
+        /// What the pointer is on in the chart. The last minute that is over has ended just now.
+        public static func minute(endedAgo minutes: Int) -> String {
+            minutes == 0 ? "The last minute" : ago(minutes)
+        }
+
+        public static let timings = "Where the time goes"
+        public static let noTimings = "Nothing yet. Give FreeSky a task."
+        public static func name(_ what: Timed) -> String {
+            switch what {
+            case .task: "A task"
+            case .look: "Looking at the screen"
+            case .model: "The model's answer"
+            case .action: "An action"
+            case .microphoneStart: "Starting the microphone"
+            case .transcription: "Writing down what you say"
+            }
+        }
+        public static func detail(_ timing: Timing) -> String {
+            switch (timing.count, timing.failed) {
+            case (1, 0): "Once"
+            case (1, _): "Once, and it failed"
+            case (let count, 0): "\(count) times"
+            case (let count, let failed): "\(count) times, \(failed) failed"
+            }
+        }
+        /// Of a single time it would be the same once more.
+        public static func longest(_ timing: Timing) -> String? {
+            timing.count > 1 ? "\(time(ms: timing.longestMs)) at most" : nil
+        }
+
+        public static let incidents = "What went wrong"
+        public static let noIncidents = "Nothing since FreeSky was started."
+        public static func title(_ incident: Incident) -> String {
+            switch incident.kind {
+            case .busyWhileIdle: "FreeSky was busy with nothing to do"
+            case .heldWhileIdle:
+                switch incident.held {
+                case .microphone: "The microphone was still on"
+                case .screen: "The screen was still being recorded"
+                case .voiceProcessing: "Voice processing was still on"
+                case nil: "Something was still on"
+                }
+            case .fault: "\(name(incident.part)): \(name(incident.fault))"
+            }
+        }
+        public static func detail(_ incident: Incident) -> String {
+            let last = ago(Int(incident.minutesAgo))
+            let when = incident.count == 1 ? last.prefix(1).uppercased() + last.dropFirst() : "\(incident.count) times, the last \(last)"
+            return switch (incident.kind, incident.held, incident.lastAction) {
+            case (.busyWhileIdle, _, let action?): "\(when), after \(name(action))"
+            case (.heldWhileIdle, .voiceProcessing, _): "\(when). It makes other apps quiet."
+            default: when
+            }
+        }
+        private static func name(_ part: Part?) -> String {
+            switch part {
+            case .agent: "Task"
+            case .screen: "Screen"
+            case .microphone: "Microphone"
+            case .speech: "Speech"
+            case nil: appName
+            }
+        }
+        private static func name(_ fault: Fault?) -> String {
+            switch fault {
+            case .keyRejected: "the provider rejected the key"
+            case .modelMissing: "the provider does not have this model"
+            case .rateLimited: "too many requests"
+            case .noCredit: "no credit left"
+            case .providerFailed: "the provider had a problem"
+            case .requestRefused: "the provider refused the request"
+            case .network: "the provider could not be reached"
+            case .unexpectedAnswer: "the answer could not be understood"
+            // There was no picture, or no sound.
+            case .system: "it could not be used"
+            case .internal: "FreeSky itself had a problem"
+            case nil: "something did not work"
+            }
+        }
+        private static func name(_ action: ActionKind) -> String {
+            switch action {
+            case .move: "moving the pointer"
+            case .click: "a click"
+            case .drag: "a drag"
+            case .scroll: "scrolling"
+            case .type: "typing"
+            case .keys: "a keyboard shortcut"
+            case .wait: "a pause"
+            case .openApp: "opening an app"
+            case .draw: "drawing"
+            }
+        }
+
+        /// 0.52 is 52 %.
+        public static func share(_ share: Float) -> String { percent(Double(share) * 100) }
+        public static func percent(_ percent: Double) -> String {
+            String(format: percent < 9.95 ? "%.1f\u{A0}%%" : "%.0f\u{A0}%%", percent)
+        }
+        public static func memory(_ bytes: UInt64) -> String {
+            let megabytes = Double(bytes) / 1_048_576
+            return megabytes < 999.5
+                ? String(format: "%.0f\u{A0}MB", megabytes) : String(format: "%.1f\u{A0}GB", megabytes / 1024)
+        }
+        public static func time(ms: UInt32) -> String {
+            let seconds = Double(ms) / 1000
+            if ms < 1000 { return "\(ms)\u{A0}ms" }
+            if seconds < 59.5 { return String(format: seconds < 9.95 ? "%.1f\u{A0}s" : "%.0f\u{A0}s", seconds) }
+            let whole = Int(seconds.rounded())
+            return whole % 60 == 0 ? "\(whole / 60)\u{A0}min" : "\(whole / 60)\u{A0}min \(whole % 60)\u{A0}s"
+        }
+        private static func ago(_ minutes: Int) -> String {
+            switch minutes {
+            case 0: "just now"
+            case 1: "1 minute ago"
+            case ..<60: "\(minutes) minutes ago"
+            case ..<120: "1 hour ago"
+            case ..<2880: "\(minutes / 60) hours ago"
+            default: "\(minutes / 1440) days ago"
+            }
+        }
     }
 
     public enum Memory {

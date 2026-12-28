@@ -15,12 +15,13 @@ use freesky_api::{
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
     platform::{HumanActivity, Permission},
     protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
+    telemetry::{self, Fault, Measure, Overruled, TaskEnd, Trigger},
 };
 use futures_util::StreamExt;
 use tokio::{
     sync::{broadcast, mpsc, oneshot},
-    task::spawn_blocking,
-    time::{Instant, sleep_until, timeout},
+    task::{JoinHandle, spawn_blocking},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -54,6 +55,7 @@ const WHILE_WORKING: &str = "This cannot be changed while the agent is working."
 const STOP_FIRST: &str = "Press Stop, then change it.";
 /// If no setting says how long: the user has done what the agent asked for.
 const AFTER_CLICK: Duration = Duration::from_secs(3);
+const DIAGNOSTICS_EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) enum Msg {
     Command(Command),
@@ -76,13 +78,25 @@ struct Human {
 /// What an agent could use to widen its own powers or see more than it should.
 fn guarded(config: &Config) -> impl PartialEq {
     // All of them by name, so that nobody adds one without deciding whether it belongs here.
-    let Config { general, control, voice: _, privacy, memory, safety, lab, agent, live, transcriber, providers } =
-        config.clone();
+    let Config {
+        general,
+        control,
+        voice: _,
+        privacy,
+        memory,
+        safety,
+        lab,
+        telemetry,
+        agent,
+        live,
+        transcriber,
+        providers,
+    } = config.clone();
     let models = (agent, live, transcriber, providers);
     let limits = (control.max_turns, control.long_tasks);
     let shortcuts = (general.shortcut, general.stop_shortcut, general.mute_shortcut);
     let rules = (general.custom_instructions, limits, shortcuts, lab);
-    (safety, privacy, memory, models, rules)
+    (safety, privacy, memory, telemetry, models, rules)
 }
 
 struct Active {
@@ -115,6 +129,8 @@ struct Session {
     voice_turn: Arc<tokio::sync::Mutex<()>>,
     /// The agent waits for an answer.
     asked: bool,
+    /// A task has begun and has not ended, though it may be paused.
+    underway: bool,
     /// What comes next is a new task, and that begins on the whole screen.
     fresh: bool,
     /// Until then the computer has to stay on.
@@ -125,6 +141,8 @@ struct Session {
     drawn_until: Option<Instant>,
     /// An attempt to connect a provider.
     connecting: Option<CancellationToken>,
+    /// Tells the windows what is measured, while the user is looking at it.
+    diagnostics: Option<JoinHandle<()>>,
 }
 
 pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<Msg>) {
@@ -145,11 +163,13 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         voice: None,
         voice_turn: Arc::default(),
         asked: false,
+        underway: false,
         fresh: true,
         awake_until: None,
         closed_at: None,
         drawn_until: None,
         connecting: None,
+        diagnostics: None,
     };
     session.announce();
     loop {
@@ -170,9 +190,11 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         }
     }
     session.shared.gate.stop();
+    session.watch_diagnostics(false);
     session.go_idle();
     watcher.abort();
     session.shared.forget_apps().await;
+    session.shared.events.0.telemetry.close().await;
 }
 
 /// Closes the gate itself instead of leaving that to the session's queue.
@@ -222,6 +244,10 @@ impl Session {
         shared.events.emit(Event::State { state: self.state });
         shared.events.emit(Event::Capabilities { capabilities: shared.platform.capabilities() });
         shared.events.emit(Event::ConfigChanged { config: Box::new((*shared.config()).clone()) });
+        let Overruled { usage, receivers } = shared.events.0.telemetry.overruled();
+        if usage.is_some() || !receivers.is_empty() {
+            shared.events.emit(Event::TelemetryOverruled { usage, receivers });
+        }
         shared.announce_memory(None);
         for trouble in shared.trouble.lock().unwrap().drain(..) {
             shared.events.problem(trouble);
@@ -341,6 +367,14 @@ impl Session {
             Command::SaveMemory { id, text } => self.change_memory(|store| store.save_memory(id, &text, false)),
             Command::RemoveMemory { id } => self.change_memory(|store| store.remove_memory(id)),
             Command::ResetMemory => self.change_memory(Store::clear_memory),
+            Command::WatchDiagnostics { on } => self.watch_diagnostics(on),
+            Command::TestTelemetry { signal, endpoint } => {
+                let events = self.shared.events.clone();
+                tokio::spawn(async move {
+                    let error = events.0.telemetry.test(signal, &endpoint).await.err();
+                    events.emit(Event::TelemetryTested { signal, endpoint, error });
+                });
+            }
         }
     }
 
@@ -409,8 +443,50 @@ impl Session {
         }
     }
 
+    fn watch_diagnostics(&mut self, on: bool) {
+        if let Some(before) = self.diagnostics.take() {
+            before.abort();
+        }
+        self.diagnostics = on.then(|| {
+            let events = self.shared.events.clone();
+            tokio::spawn(async move {
+                loop {
+                    let report = Box::new(events.0.telemetry.diagnostics().await);
+                    events.emit(Event::Diagnostics { report });
+                    sleep(DIAGNOSTICS_EVERY).await;
+                }
+            })
+        });
+    }
+
+    /// Counts a task from the first word to the end, whatever pauses and corrections there are between.
+    fn measure_start(&mut self, start: &Start, answers: bool) {
+        let events = &self.shared.events;
+        if std::mem::replace(&mut self.underway, true) {
+            return events.measure(Measure::TaskSteered);
+        }
+        let by = match start {
+            Start::Instruct(_) | Start::Heard(..) | Start::Relayed(_) if answers => Trigger::Answer,
+            Start::Instruct(_) => Trigger::Typed,
+            Start::Heard(..) => Trigger::Spoken,
+            Start::Relayed(_) => Trigger::Relayed,
+            Start::Resume => Trigger::Resumed,
+            Start::Followed => Trigger::Pointed,
+        };
+        let config = self.shared.config();
+        let model = telemetry::Model::of(&config.agent, &config.providers);
+        events.measure(Measure::TaskBegan { by, model });
+    }
+
+    fn measure_end(&mut self, end: TaskEnd) {
+        if std::mem::take(&mut self.underway) {
+            self.shared.events.measure(Measure::TaskEnded(end));
+        }
+    }
+
     fn go_idle(&mut self) {
         self.end_run();
+        self.measure_end(TaskEnd::Stopped);
         self.shared.gate.close();
         self.shared.executor.release();
         self.shared.executor.forget_lines();
@@ -509,7 +585,7 @@ impl Session {
 
     fn start(&mut self, start: Start) {
         let Some(perception) = self.perception.clone() else { return };
-        self.asked = false;
+        let answers = std::mem::take(&mut self.asked);
         self.end_run();
         self.shared.executor.release();
         let wiped = self.wipe();
@@ -518,6 +594,7 @@ impl Session {
             self.pending = Some(start);
             return;
         };
+        self.measure_start(&start, answers);
         let (id, cancel) = (self.shared.next_id(), CancellationToken::new());
         let run = Run {
             shared: self.shared.clone(),
@@ -545,6 +622,7 @@ impl Session {
         let shared = self.shared.clone();
         tokio::spawn(async move {
             if tokio::spawn(run.run(start)).await.is_err() {
+                shared.events.fault(telemetry::Part::Agent, Fault::Internal);
                 let trouble =
                     ("The agent stopped because of an internal error.".into(), Some("Please report this.".into()));
                 shared.tell(Msg::Run(id, Report::End(End::Failed { trouble, resumable: false })));
@@ -618,6 +696,7 @@ impl Session {
             let _ = reply.send(false);
             // It records the refusal and ends by itself.
             self.run = None;
+            self.measure_end(TaskEnd::Refused);
             self.shared.gate.close();
             self.fresh = true;
             self.shared.leave_app_soon(self.perception.clone());
@@ -653,6 +732,15 @@ impl Session {
     }
 
     fn ended(&mut self, end: End) {
+        self.measure_end(match &end {
+            // Whoever cancelled it knows whether it goes on.
+            End::Cancelled => return,
+            End::Finished { answer: Some(_), .. } => TaskEnd::Answered,
+            End::Finished { note: Some(_), .. } => TaskEnd::Noted,
+            End::Finished { .. } => TaskEnd::Done,
+            End::Asked(_) => TaskEnd::Asked,
+            End::Failed { .. } => TaskEnd::Failed,
+        });
         let next = match end {
             // Whoever cancelled it has set the state.
             End::Cancelled => return,
@@ -813,7 +901,12 @@ impl Session {
         }
         let old = self.shared.config();
         let refused = match self.state {
-            SessionState::Executing => guarded(&old) != guarded(&config),
+            SessionState::Executing => {
+                // Nobody has to wait for the end of a task to say that less is to be sent.
+                let mut asked = config.clone();
+                asked.telemetry.usage = asked.telemetry.usage.max(old.telemetry.usage);
+                guarded(&old) != guarded(&asked)
+            }
             SessionState::AwaitingConfirmation => old.lab != config.lab,
             _ => false,
         };
@@ -822,6 +915,7 @@ impl Session {
             return self.refuse_while_working();
         }
         *self.shared.config.write().unwrap() = Arc::new(config.clone());
+        self.shared.events.0.telemetry.configure(&config);
         self.watch_over();
         let (shared, saved) = (self.shared.clone(), config.clone());
         let saved = spawn_blocking(move || shared.store.save(&saved)).await.unwrap_or_else(|e| Err(e.to_string()));

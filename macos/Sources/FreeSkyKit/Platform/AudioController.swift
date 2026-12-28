@@ -187,6 +187,12 @@ public protocol AudioBackend: AnyObject, Sendable {
     func stopInput() async
     func play(rate: UInt32, samples: [Int16]) throws
     func stopPlayback() async -> UInt32
+    /// While it is, macOS turns every other app down.
+    var isVoiceProcessingOn: Bool { get }
+}
+
+extension AudioBackend {
+    public var isVoiceProcessingOn: Bool { false }
 }
 
 public protocol MicrophonePermissionChecking: Sendable {
@@ -336,6 +342,8 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
             }
         }
     }
+
+    public var isVoiceProcessingOn: Bool { driver.isVoiceProcessingEnabled }
 
     private func milliseconds(since began: TimeInterval) -> Int {
         Int(((clock() - began) * 1000).rounded())
@@ -553,7 +561,10 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
     public var isPlayerPlaying: Bool { playerNode.isPlaying }
     /// Not asked of the engine: its input node comes into being with the question, and with it the
     /// use of the microphone, also for somebody who only listens to replies.
-    public private(set) var isVoiceProcessingEnabled = false
+    public var isVoiceProcessingEnabled: Bool { voiceProcessingLock.withLock { isVoiceProcessingSet } }
+    /// Telemetry asks from outside of the controller's locks, which are taken for as long as macOS hangs.
+    private let voiceProcessingLock = NSLock()
+    private var isVoiceProcessingSet = false
     public var timeSinceDeviceChange: TimeInterval { devices.timeSinceChange }
 
     // AVFAudio raises exceptions that Swift cannot catch when a player is used without its engine.
@@ -587,7 +598,7 @@ public final class SystemAVAudioEngineDriver: AudioEngineDriver, @unchecked Send
 
     public func setVoiceProcessing(_ on: Bool) throws {
         try engine.inputNode.setVoiceProcessingEnabled(on)
-        isVoiceProcessingEnabled = on
+        voiceProcessingLock.withLock { isVoiceProcessingSet = on }
         if on {
             // Other apps become quieter while FreeSky listens. This is the least macOS offers.
             engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
@@ -759,6 +770,8 @@ public final class SystemAudioBackend: AudioBackend, @unchecked Sendable {
     public func stopPlayback() async -> UInt32 {
         await controller.stopPlayback()
     }
+
+    public var isVoiceProcessingOn: Bool { controller.isVoiceProcessingOn }
 }
 
 private final class InputSupplyFlag: @unchecked Sendable {

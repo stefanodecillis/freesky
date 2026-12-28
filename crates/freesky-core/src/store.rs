@@ -9,7 +9,11 @@ use std::{
     sync::Mutex,
 };
 
-use freesky_api::{Config, protocol::MemoryEntry};
+use freesky_api::{
+    Config,
+    config::{Telemetry, UsageLevel},
+    protocol::MemoryEntry,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::consent::on_one_line;
@@ -107,11 +111,17 @@ impl Store {
         let next_id = entries.iter().map(|entry| entry.id).max().unwrap_or(0) + 1;
         let kept = Kept { entries, next_id, unreadable: memory.unreadable };
         let store = Self { dir, unreadable: settings.unreadable, memory: Mutex::new(kept) };
-        let mut troubles: Vec<Trouble> = settings.trouble.into_iter().chain(memory.trouble).collect();
+        let mut troubles: Vec<Trouble> = settings.trouble.clone().into_iter().chain(memory.trouble).collect();
         if is_new && let Err(e) = store.take_over_old_notes() {
             troubles.push((format!("The notes of an earlier version could not be taken over. {e}"), None));
         }
-        (store, settings.value.unwrap_or_default(), troubles)
+        // The user may have said that nothing is to be sent, and that is among what was lost.
+        let lost = settings.trouble.is_some();
+        let mut config: Config = settings.value.unwrap_or_default();
+        if lost {
+            config.telemetry = Telemetry { usage: UsageLevel::Off, ..config.telemetry };
+        }
+        (store, config, troubles)
     }
 
     pub fn save(&self, config: &Config) -> Result<(), String> {

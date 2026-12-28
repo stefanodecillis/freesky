@@ -10,6 +10,7 @@ use freesky_api::{
     platform::{Platform, SecretStore},
 };
 use freesky_core::{Core, ModelFactory, Parts, Services, SignedIn};
+use freesky_telemetry::{Environment, Options, Recorder};
 use tokio::sync::mpsc;
 
 pub use freesky_core::CoreHandle;
@@ -96,12 +97,21 @@ impl Services for Models {
 }
 
 /// Must be called inside a tokio runtime. The core ends when every handle is dropped.
+///
+/// `version` is for the applications that people use, see [`freesky_telemetry::Options::version`].
 pub fn start(
     platform: Arc<dyn Platform>,
     audio: Arc<dyn AudioIo>,
     secrets: Arc<dyn SecretStore>,
     config_dir: PathBuf,
+    version: Option<String>,
 ) -> (CoreHandle, mpsc::UnboundedReceiver<Event>) {
     let (models, services) = (Arc::new(Models), Arc::new(Models));
-    Core::start(Parts { platform, audio, secrets, models, services, config_dir })
+    let telemetry = Recorder::start(Options {
+        dir: config_dir.clone(),
+        version,
+        platform: platform.clone(),
+        environment: Environment::read(),
+    });
+    Core::start(Parts { platform, audio, secrets, models, services, config_dir, telemetry })
 }
