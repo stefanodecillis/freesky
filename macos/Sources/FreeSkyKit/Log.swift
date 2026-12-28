@@ -32,7 +32,8 @@ extension Command {
         case .saveMemory(let id, let text): "\(id == nil ? "add" : "change") an entry of the memory, \(text.count) characters"
         case .removeMemory: "remove an entry of the memory"
         case .resetMemory: "reset_memory"
-        case .testTelemetry: "test a receiver for measurements"
+        case .testTelemetry(let signal, _): "test the receiver for \(signal.rawValue)"
+        case .watchDiagnostics(let on): "watch diagnostics \(on)"
         case .touched(_, let scrolled): scrolled ? "scrolled under a drawing" : "clicked beside or on a drawing"
         case .setOwnWindows, .dismissOverlay: nil
         }
@@ -71,8 +72,8 @@ extension Event {
         case .memory(let entries, let refused):
             "memory of \(entries.count) entries, \(entries.filter(\.learned).count) learned\(refused == nil ? "" : ", a change was refused")"
         case .telemetryOverruled: "the environment decides about telemetry"
-        case .telemetryTested(_, let error): "receiver for measurements \(error == nil ? "answers" : "does not answer")"
-        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture: nil
+        case .telemetryTested(let signal, _, let error): "receiver for \(signal.rawValue) \(error == nil ? "answers" : "does not answer")"
+        case .capabilities, .microphoneLevel, .agentCursor, .overlays, .insidePicture, .diagnostics: nil
         }
     }
 }

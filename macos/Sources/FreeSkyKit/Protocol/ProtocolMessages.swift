@@ -168,8 +168,10 @@ public enum Command: Equatable, Hashable, Sendable {
     case removeMemory(id: UInt64)
     /// Removes all of it.
     case resetMemory
-    /// Whether a receiver for OpenTelemetry takes measurements at this address.
-    case testTelemetry(endpoint: String)
+    /// Whether a receiver for OpenTelemetry takes this signal at this address.
+    case testTelemetry(signal: Signal, endpoint: String)
+    /// Somebody looks at the page with the measurements, or no longer. Until then nothing is measured for it.
+    case watchDiagnostics(on: Bool)
 }
 
 /// One thing that is known about the owner or the Mac.
@@ -214,6 +216,7 @@ extension Command: Codable {
         case permission
         case at
         case scrolled
+        case signal
         case endpoint
         case to
     }
@@ -282,7 +285,12 @@ extension Command: Codable {
         case "reset_memory":
             self = .resetMemory
         case "test_telemetry":
-            self = .testTelemetry(endpoint: try container.decode(String.self, forKey: .endpoint))
+            self = .testTelemetry(
+                signal: try container.decode(Signal.self, forKey: .signal),
+                endpoint: try container.decode(String.self, forKey: .endpoint)
+            )
+        case "watch_diagnostics":
+            self = .watchDiagnostics(on: try container.decode(Bool.self, forKey: .on))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -359,9 +367,13 @@ extension Command: Codable {
             try container.encode(id, forKey: .id)
         case .resetMemory:
             try container.encode("reset_memory", forKey: .type)
-        case .testTelemetry(let endpoint):
+        case .testTelemetry(let signal, let endpoint):
             try container.encode("test_telemetry", forKey: .type)
+            try container.encode(signal, forKey: .signal)
             try container.encode(endpoint, forKey: .endpoint)
+        case .watchDiagnostics(let on):
+            try container.encode("watch_diagnostics", forKey: .type)
+            try container.encode(on, forKey: .on)
         }
     }
 }
@@ -450,9 +462,12 @@ public enum Event: Equatable, Hashable, Sendable {
     /// Everything that is kept, at the start and after each change.
     /// `refused`: why nothing has come of what the owner has just wanted to change.
     case memory(entries: [MemoryEntry], refused: String? = nil)
-    /// What the environment has decided over the settings, once at the start.
-    case telemetryOverruled(usage: UsageLevel?, endpoint: String?)
-    case telemetryTested(endpoint: String, error: String?)
+    /// What the environment has decided over the settings, once at the start. Only the signals it decides
+    /// about are there, with an empty address for nowhere.
+    case telemetryOverruled(usage: UsageLevel?, receivers: [Signal: String])
+    case telemetryTested(signal: Signal, endpoint: String, error: String?)
+    /// Every two seconds after `Command.watchDiagnostics`, the first at once.
+    case diagnostics(report: Diagnostics)
     case problem(message: String, hint: String?)
 }
 
@@ -496,7 +511,10 @@ extension Event: Codable {
         case models
         case app
         case waiting
+        case signal
         case endpoint
+        case receivers
+        case report
         case picture
         case entries
         case refused
@@ -610,10 +628,13 @@ extension Event: Codable {
         case "telemetry_overruled":
             self = .telemetryOverruled(
                 usage: try container.decodeIfPresent(UsageLevel.self, forKey: .usage),
-                endpoint: try container.decodeIfPresent(String.self, forKey: .endpoint)
+                receivers: try container.decodeIfPresent([Signal: String].self, forKey: .receivers) ?? [:]
             )
+        case "diagnostics":
+            self = .diagnostics(report: try container.decode(Diagnostics.self, forKey: .report))
         case "telemetry_tested":
             self = .telemetryTested(
+                signal: try container.decode(Signal.self, forKey: .signal),
                 endpoint: try container.decode(String.self, forKey: .endpoint),
                 error: try container.decodeIfPresent(String.self, forKey: .error)
             )
@@ -734,12 +755,16 @@ extension Event: Codable {
             try container.encode("memory", forKey: .type)
             try container.encode(entries, forKey: .entries)
             try container.encode(refused, forKey: .refused)
-        case .telemetryOverruled(let usage, let endpoint):
+        case .telemetryOverruled(let usage, let receivers):
             try container.encode("telemetry_overruled", forKey: .type)
             try container.encode(usage, forKey: .usage)
-            try container.encode(endpoint, forKey: .endpoint)
-        case .telemetryTested(let endpoint, let error):
+            try container.encode(receivers, forKey: .receivers)
+        case .diagnostics(let report):
+            try container.encode("diagnostics", forKey: .type)
+            try container.encode(report, forKey: .report)
+        case .telemetryTested(let signal, let endpoint, let error):
             try container.encode("telemetry_tested", forKey: .type)
+            try container.encode(signal, forKey: .signal)
             try container.encode(endpoint, forKey: .endpoint)
             try container.encode(error, forKey: .error)
         case .problem(let message, let hint):

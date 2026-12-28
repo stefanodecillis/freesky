@@ -363,19 +363,19 @@ public struct Telemetry: Codable, Equatable, Hashable, Sendable {
     public var usage: UsageLevel
     /// For the owner: the last few days in a file on this Mac.
     public var keep: Bool
-    /// For the owner: a receiver for OpenTelemetry. Empty for none.
-    public var endpoint: String
+    /// For the owner: receivers for OpenTelemetry.
+    public var receivers: Receivers
 
-    public init(usage: UsageLevel = .minimal, keep: Bool = true, endpoint: String = "") {
+    public init(usage: UsageLevel = .minimal, keep: Bool = true, receivers: Receivers = Receivers()) {
         self.usage = usage
         self.keep = keep
-        self.endpoint = endpoint
+        self.receivers = receivers
     }
 
     private enum CodingKeys: String, CodingKey {
         case usage
         case keep
-        case endpoint
+        case receivers
     }
 
     public init(from decoder: Decoder) throws {
@@ -383,7 +383,50 @@ public struct Telemetry: Codable, Equatable, Hashable, Sendable {
         let defaults = Telemetry()
         usage = try container.decodeIfPresent(UsageLevel.self, forKey: .usage) ?? defaults.usage
         keep = try container.decodeIfPresent(Bool.self, forKey: .keep) ?? defaults.keep
-        endpoint = try container.decodeIfPresent(String.self, forKey: .endpoint) ?? defaults.endpoint
+        receivers = try container.decodeIfPresent(Receivers.self, forKey: .receivers) ?? defaults.receivers
+    }
+}
+
+/// Where each signal goes. Empty for nowhere.
+public struct Receivers: Codable, Equatable, Hashable, Sendable {
+    public var traces: String
+    public var metrics: String
+    public var logs: String
+
+    public init(traces: String = "", metrics: String = "", logs: String = "") {
+        self.traces = traces
+        self.metrics = metrics
+        self.logs = logs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case traces
+        case metrics
+        case logs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        traces = try container.decodeIfPresent(String.self, forKey: .traces) ?? ""
+        metrics = try container.decodeIfPresent(String.self, forKey: .metrics) ?? ""
+        logs = try container.decodeIfPresent(String.self, forKey: .logs) ?? ""
+    }
+
+    public subscript(signal: Signal) -> String {
+        get {
+            switch signal {
+            case .traces: traces
+            case .metrics: metrics
+            case .logs: logs
+            }
+        }
+        set {
+            switch signal {
+            case .traces: traces = newValue
+            case .metrics: metrics = newValue
+            case .logs: logs = newValue
+            }
+        }
     }
 }
 
