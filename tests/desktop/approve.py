@@ -10,8 +10,8 @@ import time
 
 def kde():
     """Plasma has a permission store for programs its user trusts beforehand."""
-    if not icons:
-        kde_tray()
+    if not trays:
+        trays.append(kde_tray())
     for app in ("", "org.freesky.Probe"):
         subprocess.run(
             ["busctl", "--user", "call", "org.freedesktop.impl.portal.PermissionStore",
@@ -106,6 +106,7 @@ TRAY = """<node><interface name="org.kde.StatusNotifierWatcher">
 <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
 </interface></node>"""
 icons = []
+trays = []
 
 
 def kde_tray():
