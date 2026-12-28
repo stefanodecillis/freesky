@@ -168,58 +168,31 @@ This uses window server functions that Apple does not document. They are looked 
 FreeSky starts. If one is missing, the agent shares your pointer as on Linux, and then
 moving it is taking over again.
 
-## A desktop of its own
+## Working inside one application
 
-Off by default (`lab.own_desktop`). With it, the model has one tool more, `switch_desktop`, and a paragraph
-about when to use it; without it, tools and prompt are what they were, to the letter. The agent goes to a
-desktop that the user does not see, does the task there, and neither is in the other's way.
+Off by default (`lab.inside_apps`). With it, the model has two tools more, `work_inside` and `whole_screen`, and a
+paragraph about when to use them; without it, tools and prompt are what they were, to the letter. Inside an
+application the agent sees only that window, and its clicks and keys reach only it, whatever lies over it. The whole
+screen stays within reach at any time.
 
-- **The platform has two desktops, the core knows on which one it is.** After `Platform::switch_desktop`,
-  displays, pictures, input and controls are those of the other one. Everything above, from the gate to the
-  safety rules, is the same code for both. What the user does is always about theirs.
+- **The platform has two places, the core knows in which one it is.** After `Platform::work_inside`, displays,
+  pictures, input and controls are those of one window. Everything above, from the gate to the safety rules, is the
+  same code for both. What the user does is always about the whole computer.
 - **Going there is not an action among others.** Recording has ended and everything is let go before
-  (`Shared::switch_desktop`), and what the model had planned for the picture it saw is not done on the other
-  desktop. A new task begins on the user's; a correction or an answer goes on where the task was.
-- **Nothing of it shows on the user's desktop.** No pointer, no drawings, and our own windows are not in the
-  way there, although they may have the same coordinates. The last picture goes to the windows
-  (`Event::OwnDesktopPicture`), for a user who wants to look, or is asked about a step they cannot see.
-- **The user does not have to pause for it to leave.** Where the two share a mouse, a hand on it takes the
-  desktop back at once. But until the agent has touched the user's desktop there is nothing to take back, so it
-  may first think and go. If it stays and the user is busy, it is told so once, and then waits as always.
-- **Why not simply behind the user's windows?** That was tried. On macOS a click lifts the window over the one
-  the user works in, and Chrome stops drawing what is covered, so the agent acts on an old picture. On Linux
-  there is one keyboard focus for everybody.
+  (`Shared::work_inside`), and what the model had planned for the picture it saw is not done in the other place. A new
+  task begins on the whole screen; a correction or an answer goes on where the task was.
+- **If it goes wrong, the whole screen is there.** No way in, a window that is closed, a step that does not work from
+  inside: the model hears why and goes on outside. The user hears nothing of it.
+- **Somebody may have to agree first**, in the browser or in the system's own dialog. The bar then says that it waits
+  (`Event::Inside`), and a stop does not wait for them. What was agreed to is kept until the session is forgotten
+  (`Platform::forget_apps`).
+- **The user does not have to pause for it to go in.** Where the two share a mouse, a hand on it takes the desktop back
+  at once. But until the agent has touched the whole screen there is nothing to take back, so it may first think and
+  go. If it stays outside and the user is busy, it is told so once, and then waits as always.
+- **What the picture cannot show is said in words** (`Platform::app_notes`): the address of a page, other tabs, the
+  entries of an open list, a question the page asks.
 
-On Linux it is a second Sway without a screen, see [linux.md](linux.md#a-desktop-of-its-own).
-
-On macOS it is a display that is in the window server and on no desk (`AgentDisplay`). The classes for it
-are not documented, so they are looked up by name and never linked: where they are gone FreeSky still starts,
-and the switch is disabled. The display lies diagonal to the box around the real ones, so that the user's
-pointer finds no edge to cross, and a pointer that gets there all the same is brought back.
-`AgentDesktopState` says which desktop the agent is on, and everything below the core asks it:
-
-- **The core gets that display alone**, below its menu bar, which shows the user's menu bar items
-  (`DesktopCaptureBackend`). On the user's side the display does not exist, and none of our windows goes there.
-- **Its hands reach only what is there for it** (`AgentInputBackend`): windows of applications on that display.
-  No Dock, no menu bar, never the borrowed pointer, no file drag. A key goes only if the window that takes it
-  lies there, and never into an application the user has in front. The same window decides who gets the key.
-- **Its questions stay there** (`DesktopQuestions`): never about what the user has in front, and of an
-  application with windows on both desktops only about one on its own.
-- **Applications come without taking the user's place** (`OwnDesktopController`). One that does not run is
-  started, and the front place goes back at once if it takes it; one that runs opens a new window, and only
-  that window is taken over. What a started application opens later is gathered there. If the user brings
-  such an application forward themselves, its windows go to them and are theirs.
-- **In the end nothing is left.** What was started is asked to quit, what was opened to close, and what has
-  something unsaved comes to the user's display with its question. Nothing is killed.
-
-One thing the user can still notice: while a pop-up menu is open there, macOS gives that menu the keyboard,
-whoever has opened it. So a menu of the agent's is closed the moment the user presses a key, which costs them
-that one key, and after five seconds in any case. The model is told to open a menu and choose from it in one
-reply, by keyboard. A click of the user's arrives where it was meant and closes the menu by itself.
-
-The rules are tested with a stand-in for macOS (`OwnDesktopTests`), and tried on a real Mac through
-`HostDispatcher` with `swift run FreeSkyDesktopProbe`, by hand or with the real core and a model, see
-[macos-live-test.md](macos-live-test.md#7-a-desktop-of-its-own).
+How it is done on Linux is in [linux.md](linux.md#inside-one-application).
 
 ## Safety is ours, not the model's
 

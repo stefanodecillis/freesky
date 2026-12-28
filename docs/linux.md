@@ -21,44 +21,45 @@ returns an error that says so.
 `app_id` is the name of the installed `.desktop` file. Portals show it to the user, and
 GNOME accepts no global shortcuts without it.
 
-## A desktop of its own
+## Inside one application
 
-`own.rs` starts a second Sway without a screen and a session bus, and `LinuxDesktops` sends everything to
-whichever desktop the agent is on. For that, nothing in this crate may look into the environment for a session:
-it asks `Session` (`session.rs`), which stands for the user's or for ours.
+`inside/` is the only code for it, and `LinuxComputer` sends everything either there or to `LinuxPlatform`, which
+knows nothing of it. No Wayland desktop lets a program click into a window that lies behind others. There are two ways
+around that, and both are a `Room`:
 
-What is different there, and why:
+**A browser of the Chromium family (`page.rs`)**, on every desktop. Since version 144 it lets others in through the
+DevTools protocol once the user has allowed that at `chrome://inspect/#remote-debugging`, and it asks at every new
+connection. `doors.rs` finds the running ones by the file `DevToolsActivePort` in their profile.
 
-- **A runtime folder of its own**, `$XDG_RUNTIME_DIR/freesky-desktop-<pid>`. Programs put their sockets there
-  under fixed names. The first version shared the user's folder, and then the second accessibility bus took the
-  place of the first: nobody could read the user's windows any more. `own.py users` looks for that.
-- **A bus that starts one service only**, the one for accessibility. A second keyring, settings or file
-  service would write to the same files as the user's.
-- **No display of the user's** in the environment, and no XWayland. A program that found `DISPLAY` would open
-  on the user's screen.
-- **Browsers get a profile** in `$XDG_DATA_HOME/freesky/own-desktop`. With the user's own, a second browser
-  only tells the first to open a window, and ends as if all were well. Other programs do that too, so
-  `open_app` waits there until it sees a window, and otherwise says what has probably happened.
-- **No access to what holds the user's keys**, such as the agents for SSH and GPG.
-- **It ends with FreeSky**, whatever happens. Sway and the bus each have a small shell in front of them that ends
-  them when a pipe from FreeSky closes. (The kernel's signal for the death of a parent would be simpler, but it is
-  not sent to a program with file capabilities, and Arch Linux gives Sway one.) Without their display the
-  applications go as well. What was started from a terminal does not, so everything carries a mark in its
-  environment, and FreeSky takes away what is left when it is started again.
+- The page is the agent's whole screen. What the browser draws around it is not in the picture, but the usual
+  shortcuts work (`mod+l`, `mod+t`, `mod+1`, `alt+left`), because `page.rs` does what the browser would.
+- It works in a tab, never in a new window: a new window takes the user's keyboard on GNOME and Plasma.
+- Questions about controls run in a world of their own and use the browser's accessibility names, so a page cannot
+  answer for itself. Frames of other sites have a connection of their own.
+- Right clicks, file dialogs and what belongs to the browser are refused with a sentence that sends the model outside.
 
-    scripts/dev.sh tests/desktop/sway.sh tests/desktop/own.py
-    scripts/dev.sh --image gnome tests/desktop/gnome.sh tests/desktop/beside.py \
-      env FREESKY_TEST_OWN=1 tests/desktop/check.py input capture access names typing
+A window that is fully covered is put to sleep after a few seconds: it draws one picture a second or none, and
+clicks take five seconds. Being recorded keeps it awake, so on GNOME and Plasma the user shares the window once
+(`portal/share.rs`), and nobody looks at those pictures. Sway and Hyprland can make a display that nobody sees, and
+the window is there while the agent works in it (`hideaway.rs`). A small shell gives it back even if FreeSky dies.
 
-`beside.py` runs a command while somebody types in a window of the user's desktop, and fails if a letter is
-lost or arrives elsewhere.
+**A second seat (`seat.rs`)**, on Sway only: a pointer and a keyboard of the agent's own, for any application that is
+not built on Chromium. A new seat begins with the focus where the user is, so before it types it makes sure
+that the focus is in the window it works in. GTK looks for seats only when an application starts, so one that is older than
+the seat is refused. With `seat freesky fallback false` in Sway's configuration none is.
+
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/inside.py [work browser after end refusal question seat]
+    FREESKY_TEST_KEY=... tests/tasks/run.sh --desktop gnome inside_form inside_look inside_show inside_both
+
+`inside.py` does all of it under a window in which somebody types the whole time, and fails if a letter is lost or
+arrives elsewhere.
 
 ## Trying it
 
     cargo run -p freesky-linux --example freesky-probe                      # what is allowed here
     cargo run -p freesky-linux --example freesky-probe do "active" "click 200 300"
     cargo run -p freesky-linux --example freesky-probe do "capture 30" "frame /tmp/a.ppm"
-    cargo run -p freesky-linux --example freesky-probe -- --own do "open Calculator" "active"
+    cargo run -p freesky-linux --example freesky-probe do "inside Chromium" "notes" "press mod l"
 
 It writes a picture only to a file it is given, and never prints one.
 

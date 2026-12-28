@@ -14,9 +14,8 @@ on your own machine.
 - **Go on working beside it.** On macOS it has a pointer and a keyboard of its own. Click and type
   where you like: it stops only when you press Stop or tell it to. On Linux it shares your mouse, so
   it lets go at once when you touch it, and continues when you stop.
-- **Or let it work out of sight.** Experimental, and off until you switch it on in Settings, Lab: for
-  tasks of which only the result counts, FreeSky then goes to [a desktop of its own](#a-desktop-of-its-own),
-  and you do not notice it on yours.
+- **Or let it work behind your windows.** Experimental, and off until you switch it on in Settings, Lab: FreeSky
+  can then [work inside one app](#work-inside-apps) while you go on with something else, also on Linux.
 - **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
   small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
@@ -57,26 +56,27 @@ on your own machine.
 
 X11 is not supported.
 
-## A desktop of its own
+## Work inside apps
 
-Settings, Lab has a switch for it. FreeSky goes on using your whole computer as before. But if a task can be
-done from scratch and only the result counts, such as looking something up, working something out or writing a
-file, it can do that on a second desktop that you do not see, while you type and click on yours. It decides
-when that fits; "in the background" or "on my screen" decides it for it.
+Settings, Lab has a switch for it. FreeSky goes on using your whole computer as before. But if a task happens in
+one app, it can also do it right there, in your own window with your own accounts, while your windows lie over it
+and you type and click in them. It decides when that fits, and goes back to the whole screen whenever something
+does not work from inside. "In the background" or "on my screen" decides it for it.
 
 ![The page in the settings](docs/screenshots/sway_light_lab.png)
 
-- The bar says "On its own desktop" meanwhile. "Show its desktop" in the menu of its icon lets you look at it,
-  and a question about a step there shows the place.
-- What is open there stays for the next request, and is closed with the session, five minutes after you have
-  closed the bar. Files are where you always have them.
-- **macOS** makes a display for it that is on no desk. An application that does not run starts there. One that
-  runs opens a new window there, and your own windows of it stay where they are. What you have in front is
-  never used there, and an application you bring forward yourself comes to you with its windows. It needs
-  functions of macOS that Apple does not document: where they are missing, the switch is disabled.
-- **Linux** needs Sway for it, also on GNOME and KDE Plasma: FreeSky starts a second one without a screen.
-  Applications start anew there, without sound and without your saved passwords, and the browser has a profile
-  of its own. Flatpak and Snap applications open only on your desktop so far.
+- The bar says where it is, for example "Working in Safari". A question about a step there shows the window, which you
+  may not see.
+- It leaves your tabs and documents alone. In a browser it begins with a tab of its own.
+- **macOS**: any app. It uses functions of macOS that Apple does not document. Where they are missing, the switch
+  is disabled.
+- **Linux**: a browser that is open, if it is Chrome, Chromium, Brave, Edge or another relative of theirs. Allow it
+  once at `chrome://inspect/#remote-debugging`. Each time FreeSky connects, the browser asks you, and only you can say
+  yes: whoever is let in there can see everything in that browser. The connection ends five minutes after you have
+  closed the bar. GNOME and KDE Plasma also ask once which window to share, because they stop drawing what is covered.
+- **Sway** has a second pointer and keyboard to give, so there it works in most other apps too. Put the line
+  `seat freesky fallback false` into its configuration, or apps that were open before FreeSky needed it do not notice them.
+  While FreeSky works in a window on Sway or Hyprland, that window is away from your workspace.
 
 ## Install
 

@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       pipewire wireplumber pipewire-pulse pipewire-alsa pipewire-bin pulseaudio-utils espeak-ng \
       xdg-desktop-portal xdg-desktop-portal-wlr xdg-utils \
       sway swaybg grim wtype foot wev jq \
-      gnome-calculator gnome-text-editor \
+      gnome-calculator gnome-text-editor chromium \
       fonts-dejavu-core fonts-inter adwaita-icon-theme librsvg2-common \
       libgl1-mesa-dri mesa-vulkan-drivers \
       python3 python3-pil python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-atspi-2.0 \
@@ -39,7 +39,7 @@ RUN setcap -r /usr/bin/kwin_wayland
 # Hyprland is not in Debian. This stage only runs tests: build in the others.
 FROM archlinux:base AS hyprland
 RUN pacman -Syu --noconfirm --needed hyprland gtk4 python-gobject python-pillow at-spi2-core \
-      pipewire wireplumber libpulse xkeyboard-config mesa jq procps-ng gnome-calculator gnome-text-editor \
+      pipewire wireplumber libpulse xkeyboard-config mesa jq procps-ng gnome-calculator gnome-text-editor chromium \
       ttf-dejavu dbus labwc \
  && pacman -Scc --noconfirm
 # As above, for real-time priority.
