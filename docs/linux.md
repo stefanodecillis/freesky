@@ -98,6 +98,10 @@ choice and we do not ask for it. Otherwise:
 
 Escape twice works only with `/dev/input`. Everywhere else the stop shortcut does that job.
 
+**The default browser.** Read from the `mimeapps.list` files, in the order of the specification, one of
+the desktop's own (`gnome-mimeapps.list`) before the general one. `xdg-settings` would say the same, but is
+not installed everywhere. If nothing is set there, the agent is told nothing.
+
 **Typing.** On wlroots we bring our own keymap and add keys to it as needed, so any
 character can be typed. Portals only take presses of keys the user has. Other characters
 go over the clipboard, which gets its contents back 400 ms later.

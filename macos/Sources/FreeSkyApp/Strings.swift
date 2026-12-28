@@ -101,6 +101,7 @@ public enum Strings {
             public static let general = "General"
             public static let tasks = "Tasks"
             public static let voice = "Voice"
+            public static let memory = "Memory"
             public static let safety = "Safety"
             public static let privacy = "Privacy"
             public static let instructions = "Instructions"
@@ -358,15 +359,29 @@ public enum Strings {
         public static let search = "Search"
         public static let nothingFound = "No app of that name. A bundle identifier works too."
         public static func addIdentifier(_ id: String) -> String { "Add \(id)" }
-        public static let memory = "Memory"
-        public static let remember = "Remember between tasks"
-        public static let rememberDetail = "Keeps short notes about your setup on this Mac."
-        public static let forgetTitle = "Forget everything"
-        public static let forget = "Forget"
-        public static let forgetQuestion = "Forget everything FreeSky has noted?"
-        public static let forgotten = "Forgotten."
         public static let staysHere =
-            "Pictures, sound and what you say are never written to disk. Keys are in your Keychain."
+            "Pictures and sound are never written to disk. Of what you say, only what the memory keeps is written down, and only while it is on. Keys are in your Keychain."
+    }
+
+    public enum Memory {
+        public static let enabled = "Remember what helps in later tasks"
+        public static let enabledDetail =
+            "Few things only: which browser and profile you use for what, how you like things done, your details for forms. FreeSky writes them down by itself when you mention or correct them."
+        public static let known = "What FreeSky knows"
+        public static let knownDetail =
+            "It stays on this Mac, and goes to your AI with every task while this is on. Do not write passwords here."
+        public static let nothing = "Nothing yet. Write something below, or tell FreeSky to remember it."
+        public static let learned = "Learned by FreeSky"
+        public static let entry = "Entry"
+        public static let new = "New entry"
+        public static let example = "For example: I use the profile Work for clients"
+        public static let add = "Add"
+        public static let remove = "Remove"
+        public static let forgetTitle = "Forget everything"
+        public static let forget = "Forget..."
+        public static let forgetQuestion = "Forget everything?"
+        public static let forgetDetail = "All entries are deleted. This cannot be undone."
+        public static let forgetNow = "Forget"
     }
 
     public enum Permissions {

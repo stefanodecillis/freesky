@@ -17,6 +17,8 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case workInside(app: String)
     /// Back to the whole computer.
     case leaveApp
+    /// Answered with the name of the application that opens web pages, or null.
+    case defaultBrowser
     case startInput(rate: UInt32)
     case stopInput
     case stopPlayback
@@ -68,6 +70,8 @@ extension HostRequest: Codable {
             self = .workInside(app: try container.decode(String.self, forKey: .app))
         case "leave_app":
             self = .leaveApp
+        case "default_browser":
+            self = .defaultBrowser
         case "start_input":
             self = .startInput(rate: try container.decode(UInt32.self, forKey: .rate))
         case "stop_input":
@@ -129,6 +133,8 @@ extension HostRequest: Codable {
             try container.encode(app, forKey: .app)
         case .leaveApp:
             try container.encode("leave_app", forKey: .type)
+        case .defaultBrowser:
+            try container.encode("default_browser", forKey: .type)
         case .startInput(let rate):
             try container.encode("start_input", forKey: .type)
             try container.encode(rate, forKey: .rate)

@@ -113,6 +113,9 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
                 await inside?.leave()
                 return .okNull
 
+            case .defaultBrowser:
+                return .okOptional(appLauncher.defaultBrowser())
+
             case .startInput(let rate):
                 let sink = lock.withLock { audioSink }
                 try await audio.startInput(rate: rate) { samples in

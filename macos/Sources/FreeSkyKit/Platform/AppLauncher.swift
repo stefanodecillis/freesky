@@ -79,6 +79,8 @@ public enum AppMatchResolver {
 
 public protocol AppLaunching: Sendable {
     func openApp(named name: String) async throws
+    /// What the user has chosen to open web pages with, by a name that `openApp` knows.
+    func defaultBrowser() -> String?
 }
 
 /// Focuses an already-running app or launches it through NSWorkspace by name, localised name, or bundle ID.
@@ -181,9 +183,21 @@ public final class SystemAppLauncher: AppLaunching, Sendable {
         return FoundApp(name: match?.localizedName ?? trimmed, bundleID: bundleID, url: url, pid: pid)
     }
 
+    public func defaultBrowser() -> String? {
+        browserURL()?.deletingPathExtension().lastPathComponent
+    }
+
+    private func browserURL() -> URL? {
+        URL(string: "https://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    }
+
     private func resolveInstalledAppURL(named query: String) -> URL? {
         if let direct = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query) {
             return direct
+        }
+        // It may lie in a folder where nobody would look for it, and the agent has its name from us.
+        if let browser = browserURL(), defaultBrowser()?.lowercased() == query.lowercased() {
+            return browser
         }
         let installed = installedApps()
         guard let match = AppMatchResolver.bestMatch(query: query, candidates: installed.map(\.0)) else {

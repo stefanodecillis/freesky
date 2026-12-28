@@ -220,23 +220,37 @@ public struct Privacy: Codable, Equatable, Hashable, Sendable {
     ]
 
     public var excludedApps: [String]
-    public var remember: Bool
 
-    public init(excludedApps: [String] = Privacy.defaultExcludedApps, remember: Bool = true) {
+    public init(excludedApps: [String] = Privacy.defaultExcludedApps) {
         self.excludedApps = excludedApps
-        self.remember = remember
     }
 
     private enum CodingKeys: String, CodingKey {
         case excludedApps = "excluded_apps"
-        case remember
     }
 
     public init(from decoder: Decoder) throws {
         let defaults = Privacy()
         let container = try decoder.container(keyedBy: CodingKeys.self)
         excludedApps = try container.decodeIfPresent([String].self, forKey: .excludedApps) ?? defaults.excludedApps
-        remember = try container.decodeIfPresent(Bool.self, forKey: .remember) ?? defaults.remember
+    }
+}
+
+public struct Memory: Codable, Equatable, Hashable, Sendable {
+    /// The agent is told what is kept about the owner, and may keep something itself.
+    public var enabled: Bool
+
+    public init(enabled: Bool = false) {
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? Memory().enabled
     }
 }
 
@@ -429,6 +443,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
     public var control: Control
     public var voice: Voice
     public var privacy: Privacy
+    public var memory: Memory
     public var safety: Safety
     public var lab: Lab
     public var agent: ModelRef
@@ -441,6 +456,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         control: Control = Control(),
         voice: Voice = Voice(),
         privacy: Privacy = Privacy(),
+        memory: Memory = Memory(),
         safety: Safety = Safety(),
         lab: Lab = Lab(),
         agent: ModelRef = ModelRef(),
@@ -452,6 +468,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         self.control = control
         self.voice = voice
         self.privacy = privacy
+        self.memory = memory
         self.safety = safety
         self.lab = lab
         self.agent = agent
@@ -465,6 +482,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         case control
         case voice
         case privacy
+        case memory
         case safety
         case lab
         case agent
@@ -479,6 +497,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         control = try container.decodeIfPresent(Control.self, forKey: .control) ?? Control()
         voice = try container.decodeIfPresent(Voice.self, forKey: .voice) ?? Voice()
         privacy = try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? Privacy()
+        memory = try container.decodeIfPresent(Memory.self, forKey: .memory) ?? Memory()
         safety = try container.decodeIfPresent(Safety.self, forKey: .safety) ?? Safety()
         lab = try container.decodeIfPresent(Lab.self, forKey: .lab) ?? Lab()
         agent = try container.decodeIfPresent(ModelRef.self, forKey: .agent) ?? ModelRef()
@@ -493,6 +512,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         try container.encode(control, forKey: .control)
         try container.encode(voice, forKey: .voice)
         try container.encode(privacy, forKey: .privacy)
+        try container.encode(memory, forKey: .memory)
         try container.encode(safety, forKey: .safety)
         try container.encode(lab, forKey: .lab)
         try container.encode(agent, forKey: .agent)

@@ -4,7 +4,7 @@ import SwiftUI
 /// The icons drawn for FreeSky, and the marks of the services it can be connected to. See `assets/icons`.
 enum Icon: String, CaseIterable, Sendable {
     case mark
-    case ai, general, tasks, voice, safety, privacy, instructions, lab
+    case ai, general, tasks, voice, memory, safety, privacy, instructions, lab
     case server
     case claude, gemini, openai, openrouter, ollama, lmstudio
 
@@ -16,6 +16,7 @@ enum Icon: String, CaseIterable, Sendable {
         case .general: IconArt.general
         case .tasks: IconArt.tasks
         case .voice: IconArt.voice
+        case .memory: IconArt.memory
         case .safety: IconArt.safety
         case .privacy: IconArt.privacy
         case .instructions: IconArt.instructions

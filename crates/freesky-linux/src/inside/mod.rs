@@ -119,10 +119,12 @@ impl LinuxComputer {
             .context("could not look for applications")?;
         let app = match apps::find(&apps, name) {
             Some(app) => app,
-            // "The browser" is the one that is open.
+            // "The browser" is the one the user has chosen, or else the one that is open.
             None if name.to_lowercase().contains("browser") => {
+                let chosen = self.whole.default_browser().await;
+                let chosen = chosen.and_then(|name| apps::find(&apps, &name));
                 let open = apps.iter().find(|app| doors.iter().any(|door| door.belongs_to(app)));
-                open.ok_or_else(|| failed("no browser lets you in. Name the one you mean"))?
+                chosen.or(open).ok_or_else(|| failed("no browser lets you in. Name the one you mean"))?
             }
             None => {
                 let similar = apps::similar(&apps, name).join(", ");
@@ -252,6 +254,10 @@ impl Platform for LinuxComputer {
 
     async fn open_app(&self, name: &str) -> Result<()> {
         self.whole.open_app(name).await
+    }
+
+    async fn default_browser(&self) -> Option<String> {
+        self.whole.default_browser().await
     }
 
     async fn work_inside(&self, app: &str) -> Result<WindowInfo> {

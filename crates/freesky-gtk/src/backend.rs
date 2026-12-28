@@ -12,7 +12,7 @@ use freesky_api::{
     config::{ApiStyle, ModelRef, Provider},
     model::{ModelInfo, Purpose, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ActionOutcome, ConnectStep, Connection, Hearing, OverlayItem, OverlayShape, Speaker},
+    protocol::{ActionOutcome, ConnectStep, Connection, Hearing, MemoryEntry, OverlayItem, OverlayShape, Speaker},
 };
 use futures_util::stream::{self, BoxStream};
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -111,6 +111,8 @@ impl DemoBackend {
             ["anthropic", "openai", "ollama"].into_iter().filter_map(freesky_providers::service).collect();
         config.agent = ModelRef { provider: "anthropic".into(), model: "claude-sonnet-5-6".into(), coordinates: None };
 
+        config.memory.enabled = true;
+
         let caps = detect_capabilities(layer_shell_supported);
         let _ = ev_tx.send(Event::Capabilities { capabilities: caps });
         let _ = ev_tx.send(Event::ConfigChanged { config: Box::new(config.clone()) });
@@ -122,6 +124,7 @@ impl DemoBackend {
             let _ = ev_tx.send(Event::Permission { permission: perm, status: PermissionStatus::Granted });
         }
         let _ = ev_tx.send(Event::State { state: SessionState::Idle });
+        let _ = ev_tx.send(Event::Memory { entries: demo_memory(), refused: None });
 
         runtime.spawn(async move {
             let (done, mut connected) = mpsc::unbounded_channel();
@@ -151,8 +154,18 @@ impl Backend for DemoBackend {
     }
 }
 
+fn demo_memory() -> Vec<MemoryEntry> {
+    let entries = [
+        (1, "Uses the browser profile Work for everything about clients", true),
+        (2, "Name for forms: Ada Lovelace", false),
+        (3, "Wants dates written as 28/12/2026", true),
+    ];
+    entries.map(|(id, text, learned)| MemoryEntry { id, text: text.into(), learned }).into()
+}
+
 struct DemoState {
     config: Config,
+    memory: Vec<MemoryEntry>,
     keys: BTreeMap<String, bool>,
     ev_tx: mpsc::UnboundedSender<Event>,
     next_id: u64,
@@ -179,6 +192,7 @@ impl DemoState {
         keys.insert("anthropic".into(), true);
         Self {
             config,
+            memory: demo_memory(),
             keys,
             ev_tx,
             next_id: 1,
@@ -523,7 +537,24 @@ impl DemoState {
             Command::RequestPermission { permission } => {
                 self.emit(Event::Permission { permission, status: PermissionStatus::Granted });
             }
-            Command::ResetMemory => drop(self.ev_tx.send(Event::MemoryCleared)),
+            Command::SaveMemory { id, text } => {
+                match self.memory.iter_mut().find(|entry| Some(entry.id) == id) {
+                    Some(entry) => (entry.text, entry.learned) = (text, false),
+                    None => {
+                        let id = self.memory.iter().map(|entry| entry.id).max().unwrap_or(0) + 1;
+                        self.memory.push(MemoryEntry { id, text, learned: false });
+                    }
+                }
+                self.emit(Event::Memory { entries: self.memory.clone(), refused: None });
+            }
+            Command::RemoveMemory { id } => {
+                self.memory.retain(|entry| entry.id != id);
+                self.emit(Event::Memory { entries: self.memory.clone(), refused: None });
+            }
+            Command::ResetMemory => {
+                self.memory.clear();
+                self.emit(Event::Memory { entries: Vec::new(), refused: None });
+            }
             Command::Touched { .. } => {}
             Command::Connect { to } => self.connect(to),
             Command::CancelConnect => {

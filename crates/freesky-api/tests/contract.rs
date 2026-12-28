@@ -3,7 +3,7 @@ use std::sync::Arc;
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{Decision, Safety},
-    protocol::Picture,
+    protocol::{MemoryEntry, Picture},
 };
 
 #[test]
@@ -32,6 +32,13 @@ fn waiting_for_resume_is_written_as_zero() {
 }
 
 #[test]
+fn nobody_gets_a_memory_who_has_not_chosen_it() {
+    // An earlier version had something like it on without telling anybody.
+    let old: Config = toml::from_str("[privacy]\nremember = true\n").unwrap();
+    assert!(!old.memory.enabled && !toml::to_string(&old).unwrap().contains("remember"));
+}
+
+#[test]
 fn a_partial_section_keeps_the_other_defaults() {
     let config: Config = toml::from_str("[control]\nmax_turns = 5\n").unwrap();
     assert_eq!(config.control.max_turns, 5);
@@ -49,6 +56,11 @@ fn json_shapes_the_swift_shell_relies_on() {
     );
     let hearing = Event::Hearing { hearing: freesky_api::protocol::Hearing::Understanding };
     assert_eq!(json(&hearing), r#"{"type":"hearing","hearing":"understanding"}"#);
+    let entries = vec![MemoryEntry { id: 3, text: "Uses Helium".into(), learned: true }];
+    let memory = r#"{"type":"memory","entries":[{"id":3,"text":"Uses Helium","learned":true}],"refused":null}"#;
+    assert_eq!(json(&Event::Memory { entries, refused: None }), memory);
+    let save: Command = serde_json::from_str(r#"{"type":"save_memory","id":null,"text":"x"}"#).unwrap();
+    assert_eq!(save, Command::SaveMemory { id: None, text: "x".into() });
     let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
     assert!(click.is_input());
 }

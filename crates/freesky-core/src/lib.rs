@@ -10,6 +10,7 @@ mod consent;
 mod executor;
 mod gate;
 mod history;
+mod memory;
 mod perception;
 mod safety;
 mod session;
@@ -144,8 +145,12 @@ struct Shared {
     executor: Arc<Executor>,
     events: Events,
     store: Store,
-    /// What went wrong while loading the settings, until it has been reported.
-    trouble: Mutex<Option<Trouble>>,
+    /// What went wrong while loading what is on disk, until it has been reported.
+    trouble: Mutex<Vec<Trouble>>,
+    /// The name of the default browser, as of the last run.
+    browser: Mutex<Option<String>>,
+    /// How often the user has changed the memory.
+    memory_edits: AtomicU64,
     config: RwLock<Arc<Config>>,
     overlays: Mutex<Vec<OverlayItem>>,
     inside: Inside,
@@ -352,6 +357,8 @@ impl Shared {
             events,
             store,
             trouble: Mutex::new(trouble),
+            browser: Mutex::default(),
+            memory_edits: AtomicU64::new(0),
             config: RwLock::new(Arc::new(config)),
             overlays: Mutex::default(),
             inside: Inside::default(),
@@ -374,6 +381,19 @@ impl Shared {
         if let Some(inbox) = self.inbox.upgrade() {
             let _ = inbox.send(msg);
         }
+    }
+
+    fn announce_memory(&self, refused: Option<String>) {
+        self.events.emit(Event::Memory { entries: self.store.memory(), refused });
+    }
+
+    /// It may have been changed since the last run. If the desktop does not answer in time, it has not.
+    async fn find_browser(&self) -> Option<String> {
+        const LIMIT: Duration = Duration::from_millis(500);
+        let found = timeout(LIMIT, self.platform.default_browser()).await.ok().flatten();
+        let mut browser = self.browser.lock().unwrap();
+        *browser = found.or(browser.take());
+        browser.clone()
     }
 
     fn emergency_stop(&self) {
@@ -492,7 +512,9 @@ impl Shared {
             window_at(target),
             window_at(drop_target),
         );
-        let mut now = Situation { target, drop_target, focused, window, under, drop_under, line: Line::default() };
+        let browser = self.browser.lock().unwrap().clone();
+        let mut now =
+            Situation { target, drop_target, focused, window, under, drop_under, line: Line::default(), browser };
         now.line = self.executor.line(safety::shell_name(&now));
         now
     }

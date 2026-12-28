@@ -7,6 +7,7 @@ mod connect;
 pub mod indicator;
 mod keyboard;
 mod mark;
+mod memory;
 mod meter;
 mod motion;
 pub mod onboarding;

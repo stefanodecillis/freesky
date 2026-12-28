@@ -69,6 +69,42 @@ The core says when the computer has to stay on (`Event::StayAwake`): while the a
 minutes when a question interrupts the task. Once the task is done, it may sleep at once. The
 applications pass that on to the system.
 
+## What it knows about the user
+
+![The page of the settings about the memory](screenshots/macos/settings-memory-light.png)
+
+The default browser is the system's to know. The core asks for it at the start of each run
+(`Platform::default_browser`) and tells the model, whether there is a memory or not. Left to itself, a model
+opens the browser it has read most about. Whatever that browser is called, `safety.rs` counts it as one.
+
+Everything else that lasts, such as which profile is for what, or the user's name for forms, is the memory
+(`memory.enabled`, off by default). Up to 40 entries of 300 characters lie in `memory.toml`, and go into the
+system prompt of every run, all of them: so few need no search. The user sees, adds, changes and removes
+them on a page of the settings (`SaveMemory`, `RemoveMemory`, `ResetMemory`; `Event::Memory` always brings
+the whole list, and the reason if a change was refused).
+
+The agent may add to it with `remember` and take away with `forget`, but it only proposes. It has read the
+screen, and a page that gets a line in there would steer every task from then on. Small models also find
+nearly everything worth keeping. So, as with approvals, a second short request decides (`memory.rs`):
+
+- It sees what the user has said and what FreeSky has asked them, the entries, and the proposal. Not the
+  screen, nor the agent's reports, nor the reasons for a step they have approved, nor how a voice model puts
+  their request, because a page can shape all of those.
+- It keeps what the user has said or corrected, is about them or this computer, and still holds in months.
+  Tasks, messages and other people are dropped, unless the user has asked in so many words to remember them.
+- Its answer is `KEEP`, `REPLACE` with the number of the entry that is corrected, or `DROP`. Anything else, an
+  error and ten seconds of silence are a no.
+
+The proposal itself can try to talk to that model. So some rules need none: addresses, links and
+numbers of six digits or more must stand in the user's own words, and what looks like the number of a card, a
+key or a PIN is never kept. After three refusals in a run the agent is not heard again. A full memory refuses;
+nothing is pushed out unseen.
+
+What is kept never counts as the user's word: the check that spares a question (`consent.rs`) does not get
+it, so an entry cannot approve a step. What the agent keeps counts from the next run on: then the
+beginning of all requests of a run is the same, which providers charge less for. What the user changes while
+they are asked about a step counts from the next request on.
+
 ## Connecting a provider
 
 The windows send only what the user has given: a service with or without a key, or an address. The
@@ -241,7 +277,7 @@ switch is disabled and FreeSky is what it was.
 
 The rules are tested with a stand-in for macOS (`InsideAppTests`), each broken on purpose once, and tried on a
 real Mac through `HostDispatcher` with `swift run FreeSkyDesktopProbe`, see
-[macos-live-test.md](macos-live-test.md#7-work-inside-apps).
+[macos-live-test.md](macos-live-test.md#8-work-inside-apps).
 
 ## Safety is ours, not the model's
 
@@ -281,8 +317,10 @@ mark waits for the next request or its time.
 
 - The screen is captured only during a task, and only when a picture is needed. The indicator
   is lit whenever something is captured.
-- Frames, audio and transcripts stay in memory and are never written to disk. A closed session can
-  be taken up again for five minutes; then what was said and answered in it is forgotten.
+- Frames, audio and transcripts are never written to disk. A closed session can
+  be taken up again for five minutes; then what was said and answered in it is forgotten. If the user has
+  switched the memory on, single facts they have mentioned are kept in a file only they can read, and go to the
+  provider of the agent model with every task.
 - Keys live in the system's credential store.
 - Excluded applications are blanked where the desktop allows it; where it does not,
   the whole capture pauses while one of them is in front.

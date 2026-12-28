@@ -248,6 +248,12 @@ pub trait Platform: Send + Sync {
 
     /// Gives up what was kept so that the user need not agree again. The agent has left before.
     async fn forget_apps(&self) {}
+
+    /// What the user has chosen to open web pages with, by a name that [`Platform::open_app`] knows.
+    /// `None` if they have not chosen or the desktop does not say.
+    async fn default_browser(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Keeps API keys in the system's credential store.

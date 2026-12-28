@@ -9,7 +9,7 @@ use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape, Picture, Speaker},
+    protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
 };
 
 use crate::strings;
@@ -150,8 +150,12 @@ pub struct ViewState {
     pub panel_visible: bool,
     /// The user's settings have arrived. Until then `config` holds the defaults.
     pub configured: bool,
-    /// How often the notes were deleted, as confirmed by the core.
-    pub times_forgotten: u32,
+    /// What is known about the user.
+    pub memory: Vec<MemoryEntry>,
+    /// Why the user's last change to that was refused.
+    pub memory_refused: Option<String>,
+    /// How often the core has told that. It repeats itself when it refuses a change.
+    pub times_remembered: u32,
     /// The computer must stay on although nobody touches it.
     pub stays_awake: bool,
     pub draft_text: String,
@@ -210,7 +214,9 @@ impl ViewState {
             session: SessionState::Idle,
             panel_visible: false,
             configured: false,
-            times_forgotten: 0,
+            memory: Vec::new(),
+            memory_refused: None,
+            times_remembered: 0,
             stays_awake: false,
             draft_text: String::new(),
             messages: Vec::new(),
@@ -397,8 +403,10 @@ impl ViewState {
                 self.listing.remove(&provider);
                 self.models.insert(provider, error.map_or(Ok(models), Err));
             }
-            // The settings window claims it by itself for now.
-            Event::MemoryCleared => self.times_forgotten += 1,
+            Event::Memory { entries, refused } => {
+                (self.memory, self.memory_refused) = (entries, refused);
+                self.times_remembered += 1;
+            }
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });
             }

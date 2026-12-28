@@ -515,10 +515,6 @@ fn init_runtime(
                     Box::new(move |cfg| backend.send(Command::SetConfig { config: Box::new(cfg) }))
                 },
                 on_command: send.clone(),
-                on_reset_memory: {
-                    let backend = backend.clone();
-                    Box::new(move || backend.send(Command::ResetMemory))
-                },
                 on_geometry_changed: Box::new(move || geom()),
             },
         )

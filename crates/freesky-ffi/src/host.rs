@@ -74,6 +74,8 @@ pub enum HostRequest<'a> {
         app: &'a str,
     },
     LeaveApp,
+    /// The name of the application that opens web pages, or null.
+    DefaultBrowser,
     StartInput {
         rate: u32,
     },
@@ -321,6 +323,10 @@ impl Platform for HostPlatform {
 
     async fn leave_app(&self) {
         let _ = self.ask::<()>(HostRequest::LeaveApp, REQUEST_TIMEOUT).await;
+    }
+
+    async fn default_browser(&self) -> Option<String> {
+        self.ask(HostRequest::DefaultBrowser, REQUEST_TIMEOUT).await.ok().flatten()
     }
 }
 

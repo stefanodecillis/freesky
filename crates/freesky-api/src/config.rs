@@ -12,6 +12,7 @@ pub struct Config {
     pub control: Control,
     pub voice: Voice,
     pub privacy: Privacy,
+    pub memory: Memory,
     pub safety: Safety,
     pub lab: Lab,
     /// The model that sees the screen and acts.
@@ -148,7 +149,6 @@ pub struct Voice {
 pub struct Privacy {
     /// App ids that are never captured, and never typed into.
     pub excluded_apps: Vec<String>,
-    pub remember: bool,
 }
 
 impl Default for Privacy {
@@ -168,8 +168,16 @@ impl Default for Privacy {
                 "org.kde.kwalletmanager",
             ]
         };
-        Self { excluded_apps: excluded.iter().map(|id| id.to_string()).collect(), remember: true }
+        Self { excluded_apps: excluded.iter().map(|id| id.to_string()).collect() }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memory {
+    /// The agent is told what is kept about the user, and may keep something itself. The entries are
+    /// not here, see [`crate::protocol::MemoryEntry`].
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

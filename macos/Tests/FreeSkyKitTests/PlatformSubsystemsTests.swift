@@ -925,6 +925,9 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertEqual(similar.first, "Helium")
         XCTAssertEqual(similar.count, 5)
         XCTAssertEqual(AppMatchResolver.distance("iridium", "helium"), 4)
+        // Every Mac has one, and it is given as a name, not as a path.
+        let browser = try XCTUnwrap(SystemAppLauncher(targets: AgentTargetStore()).defaultBrowser())
+        XCTAssertFalse(browser.isEmpty || browser.contains("/") || browser.hasSuffix(".app"), browser)
 
         final class ConflictHotKeyBackend: HotKeyBackend, @unchecked Sendable {
             func setHandler(_ handler: @escaping @Sendable (HotKeySlot) -> Void) {}

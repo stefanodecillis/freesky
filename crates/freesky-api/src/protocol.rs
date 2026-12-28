@@ -84,6 +84,15 @@ pub enum Command {
     RequestPermission {
         permission: Permission,
     },
+    /// Something for the agent to know in every task: a new entry, or another text for an old one.
+    SaveMemory {
+        id: Option<u64>,
+        text: String,
+    },
+    RemoveMemory {
+        id: u64,
+    },
+    /// Removes all of it.
     ResetMemory,
 }
 
@@ -115,6 +124,23 @@ mod in_base64 {
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<[u8]>, D::Error> {
         STANDARD.decode(String::deserialize(from)?).map(Into::into).map_err(D::Error::custom)
     }
+}
+
+/// One thing that is known about the user or the computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryEntry {
+    pub id: u64,
+    pub text: String,
+    /// The agent has written it down, not the user.
+    #[serde(default)]
+    pub learned: bool,
+}
+
+impl MemoryEntry {
+    /// Characters.
+    pub const LONGEST: usize = 300;
+    /// Everything goes along with every request, so there cannot be many.
+    pub const MOST: usize = 40;
 }
 
 /// A way to get at models.
@@ -318,8 +344,13 @@ pub enum Event {
     InsidePicture {
         picture: Picture,
     },
-    /// The notes really are gone, after [`Command::ResetMemory`].
-    MemoryCleared,
+    /// Everything that is kept, at the start and after each change.
+    Memory {
+        entries: Vec<MemoryEntry>,
+        /// Why nothing has come of what the user has just wanted to change.
+        #[serde(default)]
+        refused: Option<String>,
+    },
     /// `hint` says what the user can do about it.
     Problem {
         message: String,

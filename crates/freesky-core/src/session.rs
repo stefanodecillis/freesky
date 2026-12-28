@@ -4,7 +4,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -32,7 +32,7 @@ use crate::{
     gate::Closure,
     history::History,
     perception::Perception,
-    store,
+    store::{self, Store},
     voice::{self, Heard, Note, Voice},
 };
 
@@ -50,6 +50,8 @@ const DRAWN: Duration = Duration::from_secs(60);
 const DRAWN_WHILE_ASKING: Duration = Duration::from_secs(5 * 60);
 /// A click beside a small button is meant for it.
 const NEAR: f64 = 12.0;
+const WHILE_WORKING: &str = "This cannot be changed while the agent is working.";
+const STOP_FIRST: &str = "Press Stop, then change it.";
 /// If no setting says how long: the user has done what the agent asked for.
 const AFTER_CLICK: Duration = Duration::from_secs(3);
 
@@ -73,12 +75,14 @@ struct Human {
 
 /// What an agent could use to widen its own powers or see more than it should.
 fn guarded(config: &Config) -> impl PartialEq {
-    let Config { general, control, privacy, safety, lab, agent, live, transcriber, providers, .. } = config.clone();
+    // All of them by name, so that nobody adds one without deciding whether it belongs here.
+    let Config { general, control, voice: _, privacy, memory, safety, lab, agent, live, transcriber, providers } =
+        config.clone();
     let models = (agent, live, transcriber, providers);
     let limits = (control.max_turns, control.long_tasks);
     let shortcuts = (general.shortcut, general.stop_shortcut, general.mute_shortcut);
     let rules = (general.custom_instructions, limits, shortcuts, lab);
-    (safety, privacy, models, rules)
+    (safety, privacy, memory, models, rules)
 }
 
 struct Active {
@@ -218,7 +222,8 @@ impl Session {
         shared.events.emit(Event::State { state: self.state });
         shared.events.emit(Event::Capabilities { capabilities: shared.platform.capabilities() });
         shared.events.emit(Event::ConfigChanged { config: Box::new((*shared.config()).clone()) });
-        if let Some(trouble) = shared.trouble.lock().unwrap().take() {
+        shared.announce_memory(None);
+        for trouble in shared.trouble.lock().unwrap().drain(..) {
             shared.events.problem(trouble);
         }
         self.announce_keys();
@@ -333,14 +338,23 @@ impl Session {
                     }
                 });
             }
-            Command::ResetMemory if self.state == SessionState::Executing => self.refuse_while_working(),
-            Command::ResetMemory => match self.shared.store.forget_notes() {
-                Ok(()) => self.shared.events.emit(Event::MemoryCleared),
-                Err(error) => {
-                    self.shared.events.problem((format!("The memory could not be deleted: {error}."), None));
-                }
-            },
+            Command::SaveMemory { id, text } => self.change_memory(|store| store.save_memory(id, &text, false)),
+            Command::RemoveMemory { id } => self.change_memory(|store| store.remove_memory(id)),
+            Command::ResetMemory => self.change_memory(Store::clear_memory),
         }
+    }
+
+    /// The page in the settings says itself why something was refused: nobody may be looking at the bar.
+    fn change_memory(&self, change: impl FnOnce(&Store) -> Result<(), String>) {
+        let refused = if self.state == SessionState::Executing {
+            Some(format!("{WHILE_WORKING} {STOP_FIRST}"))
+        } else {
+            change(&self.shared.store).err()
+        };
+        if refused.is_none() {
+            self.shared.memory_edits.fetch_add(1, Ordering::Relaxed);
+        }
+        self.shared.announce_memory(refused);
     }
 
     fn set_state(&mut self, state: SessionState) {
@@ -482,6 +496,7 @@ impl Session {
         // The user's hand is on the mouse. It goes on with this once that rests.
         self.pending = Some(match self.pending.take() {
             Some(Start::Instruct(before)) => Start::Instruct(format!("{before} {text}")),
+            Some(Start::Relayed(before)) => Start::Relayed(format!("{before} {text}")),
             Some(Start::Heard(before, when)) => Start::Heard(format!("{before} {text}"), when),
             Some(Start::Resume | Start::Followed) | None => Start::Heard(text, When::Working),
         });
@@ -518,6 +533,7 @@ impl Session {
             moved: Mutex::default(),
             sent_on: AtomicBool::new(false),
             told_unread: AtomicBool::new(false),
+            not_kept: AtomicU32::new(0),
             wiped,
             fresh: std::mem::take(&mut self.fresh),
         };
@@ -718,12 +734,13 @@ impl Session {
                 self.say(&text);
                 self.start(Start::Heard(text, when));
             }
+            Heard::Words(text) => self.talk.lock().unwrap().heard(&text),
             Heard::Call { call, instruction } => {
                 let busy = matches!(self.state, SessionState::Executing | SessionState::AwaitingConfirmation);
                 let asked = self.run.as_ref().and_then(|run| run.confirmation.as_ref()).map(|asked| asked.id);
                 let (result, begins) = match (call.name.as_str(), instruction) {
                     ("start_task" | "correct_task", Some(text)) => {
-                        self.start(Start::Instruct(text));
+                        self.start(Start::Relayed(text));
                         (Ok("The agent is on it. Notes about its progress follow."), true)
                     }
                     ("start_task" | "correct_task", None) => (Err("The instruction is missing."), false),
@@ -863,15 +880,12 @@ impl Session {
 
     fn refuse_to_connect(&self) {
         let hint = "Press Stop, then try again.";
-        let message = "This cannot be changed while the agent is working.";
-        self.shared.connecting(ConnectStep::Failed { message: message.into(), hint: Some(hint.into()) });
+        self.shared.connecting(ConnectStep::Failed { message: WHILE_WORKING.into(), hint: Some(hint.into()) });
     }
 
     /// While the agent has the mouse, a click in the settings may be its own.
     fn refuse_while_working(&self) {
-        let hint = "Press Stop, then change it.";
-        let message = "This cannot be changed while the agent is working.";
-        self.shared.events.problem((message.into(), Some(hint.into())));
+        self.shared.events.problem((WHILE_WORKING.into(), Some(STOP_FIRST.into())));
     }
 
     fn set_key(&self, provider: String, key: Option<String>) {

@@ -33,6 +33,9 @@ on your own machine.
   deleted without another question. It asks if it wants to send, delete or agree to anything else,
   or to change something about security, and before it spends an amount you have not named. Say yes
   or no, or click. Passwords and administrator commands are off by default.
+- **It opens what you use.** Your default browser, not the one the model has heard of most. If you switch the
+  memory on, it also knows which profile you use for what, how you like things done and what to write into
+  a form.
 - **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them. Once you
   have clicked, the mark goes and it shows you the next step.
 - **The AI you already have.** Sign in with your ChatGPT plan or OpenRouter, paste a key for Claude,
@@ -155,6 +158,16 @@ What moves above the bar is up to you: the cloud, a globe, a crystal, an eye or 
 General on macOS and Settings, Appearance on Linux show all five in motion. If your system is set to
 reduce motion, they stand still.
 
+### Memory
+
+Settings, Memory. It is off until you switch it on. Then FreeSky keeps the few things that help in later
+tasks: "I use the profile Work for clients", "I always write dates like 2026-12-28", your name and address for
+forms. It writes them down by itself when you mention or correct them, or when you say "remember that…", and
+says nothing about it. What a task was about, whom you wrote to and who your colleagues are, it does not keep. You see every
+entry on that page, and can add, change and remove them.
+
+![What FreeSky knows, in the settings](docs/screenshots/sway_light_memory.png)
+
 ### Long tasks
 
 FreeSky stops after 100 steps, a few minutes, and asks whether to go on. For more, turn on *Long
@@ -169,8 +182,9 @@ limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thin
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with
 the microphone on, your speech goes to the provider of the transcription model, or of the
 voice model if replies are spoken. With a local model, nothing leaves. FreeSky has no server
-and no telemetry. Pictures, sound and conversations are kept in memory only, and forgotten
-five minutes after you have closed FreeSky. The screen is captured only while FreeSky works,
+and no telemetry. Pictures, sound and conversations are never written to disk, and forgotten
+five minutes after you have closed FreeSky. If you switch the memory on, its entries lie in a file on your
+computer that is not encrypted, and go to the provider of the agent model with every task. The screen is captured only while FreeSky works,
 and only when it needs a picture. The microphone in the bar shows whether FreeSky listens, and
 while the bar says "Working", it may look at the screen. When you lock the screen, FreeSky stops
 and closes, microphone included. (With a separate program such as swaylock it does not notice:
@@ -194,6 +208,9 @@ close the bar yourself.)
 - **The screen can lie.** A web page can contain text written to mislead the model. It is
   told to treat the screen as data, and it cannot approve its own actions or change its
   own rules, but no model resists every trick.
+- **The memory can be wrong.** What FreeSky writes down by itself has to rest on your own words, and a second look
+  checks that without having seen the screen. That look is a model's, too, so glance at the page now and then. An entry never
+  replaces your yes.
 - **An approved step is a real step.** There is no undo for a sent message.
 
 Do not leave it alone with anything you could not afford to lose.

@@ -96,7 +96,18 @@ With a voice model, turn on *Speak replies aloud* in Settings, Voice:
 | Ask something, then talk over the reply | It goes quiet at once and does not hear itself |
 | With Delete still set to *Ask*, ask it to delete a scratch file, and say "yes" when it asks | It asks aloud, and deletes the file without a click |
 
-## 7. Work inside apps
+## 7. What it knows about you
+
+| Do | Expect |
+|---|---|
+| With the memory off, say "open my browser" | It opens your default browser, whatever model you use |
+| Switch the memory on in Settings, Memory, and say "remember that I use the profile Work for clients" | Nothing appears on the screen, and the entry stands on that page, marked "Learned by FreeSky" |
+| Ask for something in the browser for a client | It chooses that profile by itself |
+| Ask it to write to somebody, and mention a colleague | No new entry |
+| Add your name and address on that page, then ask it to fill in a form | It enters them without asking |
+| Change an entry and click into another one; empty one and press Return | The first is changed, the second is gone |
+
+## 8. Work inside apps
 
 In Settings, Lab, switch on *Work inside apps*. On a Mac that cannot do it the switch is disabled and says so.
 Keep a document of your own open over the other windows and go on typing in it through all of this.
@@ -129,7 +140,7 @@ again:
 - `swift run FreeSkyDesktopProbe task <folder with a config.toml> "<task>"` gives the real core that one task
   while the stand-in types, and prints what happens as JSON lines. Never point it at FreeSky's own folder.
 
-## 8. Quit and return
+## 9. Quit and return
 
 | Do | Expect |
 |---|---|

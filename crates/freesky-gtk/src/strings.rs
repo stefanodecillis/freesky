@@ -135,6 +135,7 @@ pub const NAV_AI: &str = "AI";
 pub const NAV_APPEARANCE: &str = "Appearance";
 pub const NAV_CONTROL: &str = "Tasks";
 pub const NAV_VOICE: &str = "Voice";
+pub const NAV_MEMORY: &str = "Memory";
 pub const NAV_PRIVACY: &str = "Privacy";
 pub const NAV_SAFETY: &str = "Safety";
 pub const NAV_SHORTCUTS: &str = "Shortcuts";
@@ -326,12 +327,28 @@ pub const PRIVACY_EXCLUDED_DESC_PAUSE: &str =
 pub const PRIVACY_ADD_APP: &str = "Application ID (for example org.keepassxc.KeePassXC)";
 pub const PRIVACY_ADD_BTN: &str = "Add";
 pub const PRIVACY_REMOVE_APP: &str = "Remove application";
-pub const PRIVACY_MEMORY_GROUP: &str = "Memory";
-pub const PRIVACY_REMEMBER: &str = "Remember task preferences";
-pub const PRIVACY_REMEMBER_SUB: &str = "Keep short notes from past sessions locally";
-pub const PRIVACY_RESET_MEMORY: &str = "Reset memory";
-pub const PRIVACY_RESET_MEMORY_SUB: &str = "Delete all saved session notes";
-pub const PRIVACY_MEMORY_CLEARED: &str = "Saved memory has been cleared.";
+
+// Settings -> Memory
+pub const MEMORY_ENABLED: &str = "Remember what helps in later tasks";
+pub const MEMORY_ENABLED_SUB: &str = "Few things only: which browser and profile you use for what, how you like things done, \
+    your details for forms. FreeSky writes them down by itself when you mention or correct them";
+pub const MEMORY_KNOWN: &str = "What FreeSky knows";
+pub const MEMORY_KNOWN_ABOUT: &str =
+    "It stays on this computer, and goes to your AI with every task while this is on. Do not write passwords here.";
+pub const MEMORY_NOTHING: &str = "Nothing yet";
+pub const MEMORY_NOTHING_SUB: &str = "Write something below, or tell FreeSky to remember it";
+pub const MEMORY_LEARNED: &str = "Learned by FreeSky";
+pub const MEMORY_WRITTEN: &str = "Written by you";
+pub const MEMORY_ADD: &str = "Add something, such as: I use the profile Work for clients";
+pub const MEMORY_REMOVE: &str = "Remove";
+pub const MEMORY_FORGET_ALL: &str = "Forget everything";
+pub const MEMORY_FORGET: &str = "Forget";
+pub const MEMORY_FORGET_QUESTION: &str = "Forget everything?";
+pub const MEMORY_FORGET_ABOUT: &str = "All entries are deleted. This cannot be undone.";
+
+pub fn memory_remove(entry: &str) -> String {
+    format!("Remove: {entry}")
+}
 
 // Settings -> Safety
 pub const SAFETY_LEGEND_GROUP: &str = "Policy levels";

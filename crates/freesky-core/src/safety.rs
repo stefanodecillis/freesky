@@ -27,6 +27,8 @@ pub(crate) struct Situation {
     pub drop_under: Option<WindowInfo>,
     /// What the line holds that Enter would send off.
     pub line: Line,
+    /// The name of the default browser. Nobody can list all there are.
+    pub browser: Option<String>,
 }
 
 /// Typed by us since the last Enter.
@@ -222,7 +224,7 @@ const MAIL_SITES: &str =
     "gmail|outlook|outlook.com|proton mail|yahoo mail|roundcube webmail|zimbra|fastmail|icloud mail|icloud";
 
 const BROWSERS: &str = "firefox|chrome|chromium|safari|edge|msedge|microsoft-edge|brave|brave-browser|vivaldi|opera|\
-    zen|arc|librewolf|epiphany";
+    zen|arc|librewolf|epiphany|helium";
 
 const FILE_MANAGERS: &str = "finder|nautilus|dolphin|thunar|nemo|pcmanfm|pcmanfm-qt|caja";
 const TRASH: &str = "trash|bin|cestino|papelera|corbeille|papierkorb|lixeira|lixo";
@@ -468,7 +470,7 @@ fn enter(now: &Situation, modifiers: &[&str]) -> Risk {
     let mail = app_or_site(now, MAILS, MAIL_SITES) || begins(&name, MAIL_BODY);
     let chat = !mail && (app_or_site(now, CHATS, CHAT_SITES) || begins(&name, COMPOSE));
     // The combination submits the form a text area belongs to, whatever that is.
-    let form = role == "text_area" && window_is(now, BROWSERS);
+    let form = role == "text_area" && in_browser(now);
     // In a chat Enter sends and Shift+Enter breaks the line. In a mail Enter breaks
     // the line and only the combination sends.
     let sends = in_field && ((chat && !modifiers.contains(&"shift")) || ((mail || form) && modifiers.contains(&"mod")));
@@ -483,13 +485,18 @@ fn window_is(now: &Situation, list: &str) -> bool {
 
 /// A program, or the same service open in a browser.
 fn app_or_site(now: &Situation, apps: &str, sites: &str) -> bool {
-    let titled = || now.window.as_ref().is_some_and(|w| is_site(&w.title, sites));
-    window_is(now, apps) || (window_is(now, BROWSERS) && titled())
+    let titled = || now.window.as_ref().is_some_and(|w| is_site(&w.title, sites, now.browser.as_deref()));
+    window_is(now, apps) || (in_browser(now) && titled())
+}
+
+fn in_browser(now: &Situation) -> bool {
+    let named = |window: &WindowInfo| now.browser.as_ref().is_some_and(|name| fold(name) == fold(&window.app_name));
+    window_is(now, BROWSERS) || now.window.as_ref().is_some_and(named)
 }
 
 /// A page puts its name first or last, set off from the rest: "(3) WhatsApp", "general -
 /// Acme - Slack". "Teams planning - Google Docs" is a document.
-fn is_site(title: &str, sites: &str) -> bool {
+fn is_site(title: &str, sites: &str, browser: Option<&str>) -> bool {
     let title = fold(title).replace(['–', '—', '|', '·', '•'], " - ");
     let mut parts: Vec<String> = title
         .split(" - ")
@@ -499,7 +506,8 @@ fn is_site(title: &str, sites: &str) -> bool {
         .filter(|part| !part.is_empty())
         .collect();
     // The browser adds its own name at the end.
-    parts.pop_if(|last| last.split(' ').any(|word| listed(BROWSERS, word)));
+    let browser = browser.map(|name| words(name).join(" "));
+    parts.pop_if(|last| Some(&*last) == browser.as_ref() || last.split(' ').any(|word| listed(BROWSERS, word)));
     [parts.first(), parts.last()].into_iter().flatten().any(|part| listed(sites, part))
 }
 
@@ -598,6 +606,11 @@ fn begins(words: &[String], list: &str) -> bool {
         let mut words = words.iter();
         phrase.split_whitespace().all(|wanted| words.next().is_some_and(|word| word == wanted))
     })
+}
+
+/// Whether a text is about a password or another secret.
+pub(crate) fn names_a_secret(text: &str) -> bool {
+    has_phrase(&words(text), SECRETS)
 }
 
 fn has_phrase(words: &[String], list: &str) -> bool {
@@ -847,6 +860,12 @@ mod tests {
         assert_eq!(typing("hello\n", &chat), Risk::Communicate);
         assert_eq!(keys(&["enter"], &at("com.slack.Slack", "", "text_field", "Search")), Risk::Edit);
         assert_eq!(keys(&["enter"], &at("org.mozilla.firefox", "(3) WhatsApp", "text_field", "")), Risk::Communicate);
+        assert_eq!(keys(&["enter"], &at("net.imput.helium", "(3) WhatsApp", "text_field", "")), Risk::Communicate);
+        let mut unheard_of = at("org.example.Comet", "general - Acme - Slack - Night Comet", "text_field", "");
+        unheard_of.window.as_mut().unwrap().app_name = "Night Comet".into();
+        assert_eq!(keys(&["enter"], &unheard_of), Risk::Edit);
+        unheard_of.browser = Some("Night Comet".into());
+        assert_eq!(keys(&["enter"], &unheard_of), Risk::Communicate, "the default browser is one");
         assert_eq!(keys(&["enter"], &at("org.gnome.TextEditor", "slack notes", "text_area", "")), Risk::Edit);
 
         for title in

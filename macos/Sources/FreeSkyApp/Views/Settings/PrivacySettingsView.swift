@@ -5,7 +5,6 @@ import SwiftUI
 struct PrivacySettingsView: View {
     @Bindable var viewModel: AppViewModel
     @State private var isChoosing = false
-    @State private var isResetting = false
 
     var body: some View {
         Form {
@@ -39,27 +38,11 @@ struct PrivacySettingsView: View {
             } footer: {
                 Text(Strings.Privacy.excludedDetail).foregroundStyle(.secondary)
             }
-            Section(Strings.Privacy.memory) {
-                Toggle(isOn: viewModel.binding(\.privacy.remember)) {
-                    RowLabel(Strings.Privacy.remember, Strings.Privacy.rememberDetail)
-                }
-                LabeledContent {
-                    Button(Strings.Privacy.forget) { isResetting = true }
-                } label: {
-                    RowLabel(
-                        Strings.Privacy.forgetTitle,
-                        viewModel.memoryResetNoticeVisible ? Strings.Privacy.forgotten : nil
-                    )
-                }
-            }
             Section {} footer: {
                 Text(Strings.Privacy.staysHere).foregroundStyle(.secondary)
             }
         }
         .disabled(viewModel.areProtectedSettingsLocked)
-        .confirmationDialog(Strings.Privacy.forgetQuestion, isPresented: $isResetting) {
-            Button(Strings.Privacy.forget, role: .destructive) { viewModel.resetMemory() }
-        }
         .task {
             // The owner may be granting them in System Settings meanwhile.
             while !Task.isCancelled {
