@@ -267,8 +267,9 @@ def check_work(probe):
         probe("click 700 300")
         probe("press home")
         until("the top of the page", lambda: (probe("at 90 40") or {}).get("name") == "Pay now", 3)
-        within = probe("at 460 320")
-        assert (within["role"], within["name"]) == ("button", "Inner"), f"in a frame: {within}"
+        # The page glides to its place.
+        until("the button in a frame", lambda: ((e := probe("at 460 320")) or {}).get("name") == "Inner"
+              and e["role"] == "button", 3)
         note(f"the user typed {user.close()} letters, all is well")
         user = None
     finally:
