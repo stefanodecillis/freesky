@@ -507,11 +507,32 @@ final class InsideAppTests: XCTestCase {
         for role in ["AXMenuButton", "AXMenuBarItem"] {
             mac.roles = [role]
             XCTAssertFalse(rig.click(Point(x: 500, y: 260)), role)
+            XCTAssertTrue(rig.hands.wasNotFromInside, role)
         }
         // A context menu.
         XCTAssertFalse(rig.hands.postMouseButton(button: .right, down: true, at: Point(x: 500, y: 260), clickCount: 1, modifiers: []))
         XCTAssertTrue(mac.sent.isEmpty)
         XCTAssertFalse(rig.hands.wasRefusedThere, "The model is to go to the whole screen for it, not to wait")
+        XCTAssertTrue(rig.hands.wasNotFromInside)
+        // The core hears which of the two it was, and the model the sentence that belongs to it.
+        let input = InputController(backend: rig.hands, layout: MappedKeyboardLayout.usQWERTY)
+        let place = Point(x: 500, y: 260)
+        XCTAssertEqual(input.perform(.button(button: .right, down: true, at: place, clickCount: 1)), .notFromInside)
+        mac.roles = ["AXMenuButton"]
+        XCTAssertEqual(input.perform(.button(button: .left, down: true, at: place, clickCount: 1)), .notFromInside)
+        // A list that does not take the keyboard cannot be chosen from here.
+        mac.roles = ["AXPopUpButton"]
+        mac.focusWorks = false
+        XCTAssertEqual(input.perform(.button(button: .left, down: true, at: place, clickCount: 1)), .notFromInside)
+        // Beside the window there is nothing of this application.
+        XCTAssertEqual(input.perform(.button(button: .left, down: true, at: Point(x: 10, y: 10), clickCount: 1)), .notFromInside)
+        // While the user uses the application it is their turn, whatever was asked for.
+        mac.front = Self.browser
+        mac.userIdle = 0.5
+        XCTAssertEqual(input.perform(.button(button: .left, down: true, at: place, clickCount: 1)), .notThere)
+        mac.front = Self.usersApp
+        XCTAssertEqual(input.perform(.button(button: .left, down: true, at: place, clickCount: 1)), .ok)
+        XCTAssertFalse(rig.hands.wasNotFromInside)
     }
 
     func testKeysGoToTheProcessOnlyWhileItsWindowTakesThem() async throws {

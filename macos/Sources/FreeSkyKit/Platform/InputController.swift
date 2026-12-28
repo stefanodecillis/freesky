@@ -17,12 +17,15 @@ public protocol InputPostingBackend: Sendable {
     /// The last event was refused inside an application because the user is using that application
     /// themselves now, or its window is gone. The core tells the model so, instead of "not accepted".
     var wasRefusedThere: Bool { get }
+    /// The last event failed because it cannot be done from inside an application at all.
+    var wasNotFromInside: Bool { get }
 }
 
 extension InputPostingBackend {
     public func cancelPress() {}
     public func interruptWait() {}
     public var wasRefusedThere: Bool { false }
+    public var wasNotFromInside: Bool { false }
 }
 
 /// Posts atomic `InputEvent`s synchronously on the calling thread and tracks held buttons/keys
@@ -137,7 +140,9 @@ public final class InputController: @unchecked Sendable {
         }
     }
 
-    private var failure: InputDispatchStatus { backend.wasRefusedThere ? .notThere : .failed }
+    private var failure: InputDispatchStatus {
+        backend.wasRefusedThere ? .notThere : backend.wasNotFromInside ? .notFromInside : .failed
+    }
 
     /// Without the lock, which the call that waits is holding.
     public func interruptWait() {

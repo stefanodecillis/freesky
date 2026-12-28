@@ -45,6 +45,7 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
     private var prepared: (window: UInt32, at: TimeInterval)?
     private let refusalLock = NSLock()
     private var refused = false
+    private var notFromInside = false
     private var interrupted = false
 
     public init(system: any InsideSystem, place: AgentPlace) {
@@ -54,8 +55,15 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
 
     public var isPermitted: Bool { true }
     public var wasRefusedThere: Bool { refusalLock.withLock { refused } }
+    public var wasNotFromInside: Bool { refusalLock.withLock { notFromInside && !refused } }
 
-    private func begin() { refusalLock.withLock { refused = false } }
+    private func begin() { refusalLock.withLock { refused = false; notFromInside = false } }
+
+    /// Always false: what is asked for cannot be done from inside, and the model has to hear why.
+    private func elsewhere() -> Bool {
+        refusalLock.withLock { notFromInside = true }
+        return false
+    }
 
     private struct Aim {
         let inside: InsideWindow
@@ -81,8 +89,10 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
     /// Where a point of the picture is now. The window may have moved since the picture was taken, so
     /// the point is counted from the window's corner, never from the screen's.
     private func aim(_ point: Point) -> Aim? {
-        guard let (inside, bounds) = window(), let local = place.local(point),
-              local.x >= 0, local.y >= 0, local.x < bounds.w, local.y < bounds.h else {
+        guard let (inside, bounds) = window(), let local = place.local(point) else { return nil }
+        guard local.x >= 0, local.y >= 0, local.x < bounds.w, local.y < bounds.h else {
+            // Not in this window.
+            _ = elsewhere()
             return nil
         }
         return Aim(inside: inside, bounds: bounds, local: local)
@@ -130,7 +140,7 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
         begin()
         return lock.withLock {
             // A context menu would take the user's keyboard while it is open.
-            guard button == .left else { return false }
+            guard button == .left else { return elsewhere() }
             return down ? press(at: point, clickCount: clickCount) : release(at: point, clickCount: clickCount)
         }
     }
@@ -140,12 +150,12 @@ public final class InsideInputBackend: InputPostingBackend, @unchecked Sendable 
         listUntil = 0
         guard let aim = aim(point) else { return false }
         let role = system.role(at: aim.screen, pid: aim.inside.pid)
-        if let role, Self.menuRoles.contains(role) { return false }
+        if let role, Self.menuRoles.contains(role) { return elsewhere() }
         if let role, Self.listRoles.contains(role) {
             // Not pressed: its menu would hold the keyboard of the whole Mac. It gets the application's
             // keyboard instead, and what is typed next chooses from it.
             prepare(aim.inside, window: aim.inside.windowID)
-            guard system.focus(at: aim.screen, pid: aim.inside.pid) else { return false }
+            guard system.focus(at: aim.screen, pid: aim.inside.pid) else { return elsewhere() }
             held = .list
             listUntil = system.now + Self.listTime
             return true
@@ -298,6 +308,7 @@ public final class PlaceInputBackend: InputPostingBackend, @unchecked Sendable {
 
     public var isPermitted: Bool { whole.isPermitted }
     public var wasRefusedThere: Bool { place.isInside && inside.wasRefusedThere }
+    public var wasNotFromInside: Bool { place.isInside && inside.wasNotFromInside }
 
     public func postPointerMove(to point: Point, dragging: MouseButton?, modifiers: CGEventFlags) -> Bool {
         hands.postPointerMove(to: point, dragging: dragging, modifiers: modifiers)

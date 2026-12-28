@@ -221,15 +221,18 @@ one of them is the code it was.
   application's keys, and not at all if the application does not say which one does.
 - **No menu is ever opened there.** An open menu has the keyboard of the whole Mac. A pop-up list that is
   clicked is given the keyboard instead, the letters typed next choose from it, and the Enter after them is
-  kept back. A right click, a menu button and the menu bar fail, and the model does that step on the whole
-  screen. Menu commands go as shortcuts.
+  kept back. A right click, a menu button, the menu bar and a place beside the window are answered with
+  `FREESKY_INPUT_NOT_FROM_INSIDE`: the model hears why, and uses a shortcut, another control or the whole screen.
 - **The user comes first in their own application.** If they have this very application in front and have
   touched mouse or keyboard within two seconds, nothing is sent and the core is answered that it is not there
   (`FREESKY_INPUT_NOT_THERE`), as when the window is gone. An application that comes forward by itself gives
   the front place back; one that the user brings forward stays (`userHasJustChosen`: a mouse press, or
   Command held).
 
-What it cannot do: a window on another desktop or a minimised one, drags of files, anything in a menu. The two
+What it cannot do: a window on another desktop or a minimised one, drags of files, anything in a menu. Nobody
+has to agree first on macOS, so it never waits for that, and there are no notes in words (`app_notes`,
+`forget_apps` are not asked of the host): the picture and the controls are all it has. It does not open a tab
+of its own in a browser either: it finds the window as the user left it. The two
 window server functions for it are not documented, so they are looked up by name: where they are missing, the
 switch is disabled and FreeSky is what it was.
 

@@ -2,7 +2,7 @@
 // uses, with the requests and input events the core would send. Not part of the application.
 //
 //   swift run FreeSkyDesktopProbe live <directory>
-//   swift run FreeSkyDesktopProbe task <config directory> [--alone] [--limit <seconds>] <task>
+//   swift run FreeSkyDesktopProbe task <config directory> [--alone] [--aside] [--limit <seconds>] <task>
 //
 // `live` opens three targets of its own: a native window, a WebKit view, and Chrome with a profile
 // that is nobody's. A small application stands in for the user: it is in front, its key window lies
@@ -10,7 +10,9 @@
 // whether anything of the target showed above the user's window, and whether the user lost a letter.
 //
 // `task` gives the real core one task with the model of `config.toml` in that directory, never
-// FreeSky's own, and prints what happens as JSON lines, without typed text and without pictures.
+// FreeSky's own, and prints what happens as JSON lines, without typed text and without pictures. The
+// stand-in's window lies over the whole screen and it types, unless `--aside` keeps it small and quiet.
+// TextEdit, Calculator and Chrome must not be running: what the task starts of them is closed again.
 //
 // Run it only on a Mac whose owner is away: it does not start while they are at it, and ends when
 // they come back.
@@ -633,6 +635,8 @@ final class Probe: @unchecked Sendable {
         if user?.isRunning == true { user?.terminate() }
         for host in hosts.values where host.isRunning { host.terminate() }
         monitor.stop()
+        // Time to quit by itself, so that none of its helpers is left behind.
+        _ = await until(5) { apps.allSatisfy { NSRunningApplication(processIdentifier: $0)?.isTerminated ?? true } }
         await pause(0.8)
         for pid in apps { if let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated { app.forceTerminate() } }
         print("\n\(passed) passed, \(failed.count) failed\(failed.isEmpty ? "" : ": " + failed.joined(separator: "; "))")
@@ -747,6 +751,15 @@ final class Probe: @unchecked Sendable {
             let status = await self.click(button.center)
             let arrived = await self.until(1.5) { count() == before + 1 }
             return (arrived, "status \(status), b \(before)->\(count())")
+        }
+        if let button = await element("button", named: "FSPButton")?.bounds {
+            sampler.start(target: inside.pid, cover: cover)
+            let right = input(.button(button: .right, down: true, at: button.center, clickCount: 1))
+            let beside = input(.button(button: .left, down: true, at: Point(x: bounds.x - 40, y: bounds.y - 40), clickCount: 1))
+            await pause(0.4)
+            let seen = sampler.stop()
+            check("\(label): a right click and a click beside the window say that this cannot be done from inside",
+                  right == .notFromInside && beside == .notFromInside && !seen.menu && userIsInFront, "\(right), \(beside), menu \(seen.menu)")
         }
         await act("typing 20 letters") { _ in
             guard let place = await self.element("text_field", below: top)?.bounds else { return (false, "no field") }
@@ -878,8 +891,13 @@ final class Probe: @unchecked Sendable {
         }
     }
 
-    func task(_ text: String, alone: Bool, limit: Double) async {
+    /// The applications a task may start. They are the test's only if they did not run before.
+    static let testApps = ["com.apple.TextEdit", "com.apple.calculator", "com.google.Chrome"]
+
+    func task(_ text: String, alone: Bool, aside: Bool, limit: Double) async {
         #if FREESKY_LINK_CORE
+        let owners = Self.testApps.filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
+        guard owners.isEmpty else { return print("The owner has \(owners.joined(separator: ", ")) running. Not started.") }
         if alone {
             previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
             let keyIdle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
@@ -898,8 +916,15 @@ final class Probe: @unchecked Sendable {
         let began = Notes.now()
         let line = eventLines
         let typed = userState
-        if !alone { tell("type on") }
+        if !alone, !aside {
+            // Over everything, and typing all the time.
+            let screen = CGDisplayBounds(CGMainDisplayID())
+            tell("cover 0 30 \(Int(screen.width)) \(Int(screen.height) - 30)")
+            await pause(0.4)
+            tell("type on")
+        }
         var steps = 0, inside = "", finished = false, worked = false, answer = ""
+        var sampled: Int32 = 0, above = 0, places: [String] = []
         let watchdog = Task {
             try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
             guard !Task.isCancelled else { return }
@@ -935,6 +960,13 @@ final class Probe: @unchecked Sendable {
                 _ = core.send(.answer(id: id, approve: true))
             case .inside(let app, let waiting):
                 if let app { inside = app }
+                places.append(app ?? "whole screen")
+                // Was anything of that application above the user's window while the agent was in it?
+                if sampled != 0 { above += sampler.stop().ms; sampled = 0 }
+                if app != nil, !alone, let pid = place.inside?.pid {
+                    sampled = pid
+                    sampler.start(target: pid, cover: userState.window)
+                }
                 say(began, ["inside": app ?? "", "waiting": waiting])
             case .question(let text):
                 say(began, ["question": text])
@@ -953,18 +985,30 @@ final class Probe: @unchecked Sendable {
         }
         watchdog.cancel()
         let seconds = Notes.now() - began
+        if sampled != 0 { above += sampler.stop().ms }
         if !alone { tell("type off") }
         await pause(0.4)
         let now = userState
+        // What the test's own windows are called in the end, and who is in front.
+        let started = Self.testApps.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        let titles = started.flatMap { app in
+            system.real.windows(of: app.processIdentifier).map { system.real.title(of: $0.id, pid: app.processIdentifier) }
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         _ = core.send(.deactivate)
         await pause(0.5)
         say(began, ["summary": [
-            "inside": inside, "finished": finished, "seconds": Int(seconds), "steps": steps, "answer": answer,
+            "inside": inside, "places": places, "finished": finished, "seconds": Int(seconds), "steps": steps, "answer": answer,
+            "above_the_user_ms_while_inside": above, "titles": titles, "front_at_the_end": front,
             "letters_sent": now.sent - typed.sent, "letters_arrived": now.arrived - typed.arrived,
             "letters_held_back": now.held - typed.held, "user_without_keyboard_ms": lost(since: line),
         ] as [String: Any]])
         core.shutdown()
-        if !alone { await end() } else { monitor.stop() }
+        let pids = started.map(\.processIdentifier)
+        if !alone { await end(apps: pids) } else {
+            monitor.stop()
+            started.forEach { $0.terminate() }
+        }
         #else
         print("Built without the core.")
         #endif
@@ -987,16 +1031,17 @@ default:
     application.setActivationPolicy(.accessory)
     var rest = Array(arguments.dropFirst(3))
     let mode = arguments[1]
-    var alone = false, limit = 150.0
+    var alone = false, aside = false, limit = 150.0
     while let first = rest.first, first.hasPrefix("--") {
         rest.removeFirst()
         if first == "--alone" { alone = true }
+        if first == "--aside" { aside = true }
         if first == "--limit", let seconds = rest.first.flatMap(Double.init) { limit = seconds; rest.removeFirst() }
     }
     let text = rest.joined(separator: " ")
     let probe = MainActor.assumeIsolated { Probe(withPage: mode != "task") }
     Task.detached {
-        if mode == "task" { await probe.task(text, alone: alone, limit: limit) } else { await probe.live() }
+        if mode == "task" { await probe.task(text, alone: alone, aside: aside, limit: limit) } else { await probe.live() }
         exit(0)
     }
     // Whatever happens, it does not stay.
