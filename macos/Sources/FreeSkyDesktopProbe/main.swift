@@ -421,6 +421,8 @@ final class Probe: @unchecked Sendable {
         // A browser profile that is nobody's, so that nothing of the owner's is opened or changed.
         let chrome = ["--user-data-dir=" + directory + "/chrome", "--no-first-run", "--no-default-browser-check", "--disable-sync"]
             + (withPage ? ["file://" + directory + "/page.html"] : [])
+            // A task may find a page open, as in a browser that somebody uses, and the tabs may be listed in the end.
+            + (ProcessInfo.processInfo.environment["FSP_CHROME_ARGS"]?.split(separator: " ").map(String.init) ?? [])
         guard let hands = MacAgentInputSystem(frontmost: frontmost, ignoredWindows: ignored),
               let real = SystemInside(launcher: launcher, frontmost: frontmost, launchArguments: ["com.google.Chrome": chrome]) else {
             print("This macOS does not offer what working inside an application needs.")
@@ -1026,11 +1028,17 @@ final class Probe: @unchecked Sendable {
             system.real.windows(of: app.processIdentifier).map { system.real.title(of: $0.id, pid: app.processIdentifier) }
         }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        var tabs: [String] = []
+        if let address = ProcessInfo.processInfo.environment["FSP_TABS"].flatMap(URL.init(string:)),
+           let (data, _) = try? await URLSession.shared.data(from: address),
+           let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            tabs = list.filter { $0["type"] as? String == "page" }.map { "\($0["url"] as? String ?? "") = \($0["title"] as? String ?? "")" }
+        }
         _ = core.send(.deactivate)
         await pause(0.5)
         say(began, ["summary": [
             "inside": inside, "places": places, "finished": finished, "seconds": Int(seconds), "steps": steps, "answer": answer,
-            "above_the_user_ms_while_inside": above, "left_by_itself": left, "first_window_before_and_after": stayed, "titles": titles, "front_at_the_end": front,
+            "above_the_user_ms_while_inside": above, "left_by_itself": left, "first_window_before_and_after": stayed, "titles": titles, "tabs": tabs, "front_at_the_end": front,
             "letters_sent": now.sent - typed.sent, "letters_arrived": now.arrived - typed.arrived,
             "letters_held_back": now.held - typed.held, "user_without_keyboard_ms": lost(since: line),
         ] as [String: Any]])
