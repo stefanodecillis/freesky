@@ -38,7 +38,7 @@ final class RealFFIIntegrationTests: XCTestCase {
                     stoppedCapture = true
                 }
                 return .okNull
-            case .activeWindow, .windowAt, .elementAt, .focusedElement:
+            case .activeWindow, .windowAt, .elementAt, .focusedElement, .defaultBrowser:
                 return .okNull
             case .elements:
                 return .ok([Element]())

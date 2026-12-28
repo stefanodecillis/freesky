@@ -221,6 +221,11 @@ pub trait Platform: Send + Sync {
     async fn elements(&self, limit: usize) -> Vec<Element>;
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError>;
+    /// What the user has chosen to open web pages with, by a name that [`Platform::open_app`] knows.
+    /// `None` if they have not chosen or the desktop does not say.
+    async fn default_browser(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Keeps API keys in the system's credential store.

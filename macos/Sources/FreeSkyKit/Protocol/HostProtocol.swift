@@ -13,6 +13,8 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case focusedElement
     case elements(limit: Int)
     case openApp(name: String)
+    /// Answered with the name of the application that opens web pages, or null.
+    case defaultBrowser
     case startInput(rate: UInt32)
     case stopInput
     case stopPlayback
@@ -59,6 +61,8 @@ extension HostRequest: Codable {
             self = .elements(limit: try container.decode(Int.self, forKey: .limit))
         case "open_app":
             self = .openApp(name: try container.decode(String.self, forKey: .name))
+        case "default_browser":
+            self = .defaultBrowser
         case "start_input":
             self = .startInput(rate: try container.decode(UInt32.self, forKey: .rate))
         case "stop_input":
@@ -115,6 +119,8 @@ extension HostRequest: Codable {
         case .openApp(let name):
             try container.encode("open_app", forKey: .type)
             try container.encode(name, forKey: .name)
+        case .defaultBrowser:
+            try container.encode("default_browser", forKey: .type)
         case .startInput(let rate):
             try container.encode("start_input", forKey: .type)
             try container.encode(rate, forKey: .rate)

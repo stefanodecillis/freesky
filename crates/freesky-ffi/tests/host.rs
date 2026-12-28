@@ -148,6 +148,15 @@ async fn the_window_under_the_pointer_is_known() {
 }
 
 #[tokio::test]
+async fn the_default_browser_is_known_if_the_shell_says_so() {
+    let ask = |reply| async move { start(reply, 0).1.default_browser().await };
+    let knows = |request: &str| (request == r#"{"type":"default_browser"}"#).then_some(r#"{"ok":"Helium"}"#);
+    assert_eq!(ask(knows).await.as_deref(), Some("Helium"));
+    assert_eq!(ask(|_| Some(r#"{"ok":null}"#)).await, None);
+    assert_eq!(ask(|_| Some(r#"{"error":{"kind":"failed","message":"what?"}}"#)).await, None);
+}
+
+#[tokio::test]
 async fn a_malformed_reply_is_an_error() {
     let (_, platform) = start(|_| Some("nonsense"), 0);
     assert!(matches!(platform.displays().await, Err(PlatformError::Failed { .. })));

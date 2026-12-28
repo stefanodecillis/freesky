@@ -501,4 +501,8 @@ impl Platform for LinuxPlatform {
         let token = self.wayland.activation_token(&app.id).await;
         apps::launch(app, token.as_deref())
     }
+
+    async fn default_browser(&self) -> Option<String> {
+        tokio::task::spawn_blocking(apps::default_browser).await.ok().flatten()
+    }
 }
