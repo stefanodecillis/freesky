@@ -55,6 +55,9 @@ const HELD_LIMIT: Duration = Duration::from_secs(2);
 /// The page asks every two seconds. Whoever has not asked for this long is no longer looking.
 const LOOKING: Duration = Duration::from_secs(10);
 const CLOSE_LIMIT: Duration = Duration::from_secs(1);
+/// An OpenTelemetry collector hangs up after a minute of silence, which is just when the next metrics come.
+/// What is sent at that moment never arrives, so FreeSky hangs up first.
+const CONNECTION_REST: Duration = Duration::from_secs(30);
 
 pub struct Options {
     /// Where the settings are. The file with measurements and the random number lie there, too.
@@ -89,6 +92,7 @@ impl Recorder {
             // A receiver's credentials would go along.
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(CONNECTION_REST)
             .user_agent("freesky")
             .build()
             .unwrap_or_default();
