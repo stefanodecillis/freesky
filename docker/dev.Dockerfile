@@ -38,11 +38,11 @@ RUN setcap -r /usr/bin/kwin_wayland
 
 # Hyprland is not in Debian. This stage only runs tests: build in the others.
 FROM archlinux:base AS hyprland
-RUN pacman -Syu --noconfirm --needed hyprland gtk4 python-gobject python-pillow at-spi2-core \
+RUN pacman -Syu --noconfirm --needed hyprland sway foot gtk4 python-gobject python-pillow at-spi2-core \
       pipewire wireplumber libpulse xkeyboard-config mesa jq procps-ng gnome-calculator gnome-text-editor \
       ttf-dejavu dbus labwc \
  && pacman -Scc --noconfirm
 # As above, for real-time priority.
-RUN setcap -r /usr/bin/labwc
+RUN setcap -r /usr/bin/labwc; setcap -r /usr/bin/sway; true
 ENV LANG=C.UTF-8
 WORKDIR /src

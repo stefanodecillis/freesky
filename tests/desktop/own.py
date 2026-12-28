@@ -166,12 +166,14 @@ def check_users_session():
     names = "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi; " \
             "d = Atspi.get_desktop(0); print([d.get_child_at_index(i).get_name() for i in range(d.get_child_count())])"
     window = subprocess.Popen(["gnome-calculator"], stderr=subprocess.DEVNULL)
-    time.sleep(3)
 
     def seen():
-        return subprocess.run(["python3", "-c", names], capture_output=True, text=True).stdout
+        done = subprocess.run(["python3", "-c", names], capture_output=True, text=True)
+        return done.stdout or done.stderr
 
-    assert "gnome-calculator" in seen()
+    end = time.monotonic() + 15
+    while "gnome-calculator" not in seen():
+        assert time.monotonic() < end, f"only {seen()}"
     before = users_things()
     probe = Probe("--own")
     probe("capture 5")

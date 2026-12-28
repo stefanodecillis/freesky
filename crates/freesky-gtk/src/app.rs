@@ -65,6 +65,7 @@ fn quit(app: &libadwaita::Application, slot: &RefCell<Option<Rc<AppRuntime>>>) {
     // Drop the hold guard before quitting so GApplication exits cleanly.
     if let Some(rt) = slot.borrow_mut().take() {
         rt.backend.send(Command::Deactivate);
+        rt.backend.close();
     }
     app.quit();
 }

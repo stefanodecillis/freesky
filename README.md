@@ -14,6 +14,9 @@ on your own machine.
 - **Go on working beside it.** On macOS it has a pointer and a keyboard of its own. Click and type
   where you like: it stops only when you press Stop or tell it to. On Linux it shares your mouse, so
   it lets go at once when you touch it, and continues when you stop.
+- **Or let it work out of sight.** Experimental, and off until you switch it on in Settings, Lab: for
+  tasks of which only the result counts, FreeSky then goes to [a desktop of its own](#a-desktop-of-its-own),
+  and you do not notice it on yours.
 - **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
   small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
@@ -53,6 +56,23 @@ on your own machine.
 | Excluded applications | blanked | blanked | capture pauses | left out |
 
 X11 is not supported.
+
+## A desktop of its own
+
+Settings, Lab has a switch for it. FreeSky goes on using your whole computer as before. But if a task can be
+done from scratch and only the result counts, such as looking something up, working something out or writing a
+file, it can do that on a second desktop that you do not see, while you type and click on yours. It decides
+when that fits; "in the background" or "on my screen" decides it for it.
+
+![The page in the settings](docs/screenshots/sway_light_lab.png)
+
+- The bar says "On its own desktop" meanwhile. "Show its desktop" in the menu of its icon lets you look at it,
+  and a question about a step there shows the place.
+- What is open there stays for the next request, and is closed with the session, five minutes after you have
+  closed the bar. Files are where you always have them.
+- **Linux** needs Sway for it, also on GNOME and KDE Plasma: FreeSky starts a second one without a screen.
+  Applications start anew there, without sound and without your saved passwords, and the browser has a profile
+  of its own. Flatpak and Snap applications open only on your desktop so far.
 
 ## Install
 

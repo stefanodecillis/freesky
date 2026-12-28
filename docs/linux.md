@@ -21,11 +21,42 @@ returns an error that says so.
 `app_id` is the name of the installed `.desktop` file. Portals show it to the user, and
 GNOME accepts no global shortcuts without it.
 
+## A desktop of its own
+
+`own.rs` starts a second Sway without a screen and a session bus, and `LinuxDesktops` sends everything to
+whichever desktop the agent is on. For that, nothing in this crate may look into the environment for a session:
+it asks `Session` (`session.rs`), which stands for the user's or for ours.
+
+What is different there, and why:
+
+- **A runtime folder of its own**, `$XDG_RUNTIME_DIR/freesky-desktop-<pid>`. Programs put their sockets there
+  under fixed names. The first version shared the user's folder, and then the second accessibility bus took the
+  place of the first: nobody could read the user's windows any more. `own.py users` looks for that.
+- **A bus that starts one service only**, the one for accessibility. A second keyring, settings or file
+  service would write to the same files as the user's.
+- **No display of the user's** in the environment, and no XWayland. A program that found `DISPLAY` would open
+  on the user's screen.
+- **Browsers get a profile** in `$XDG_DATA_HOME/freesky/own-desktop`. With the user's own, a second browser
+  only tells the first to open a window, and ends as if all were well. Other programs do that too, so
+  `open_app` waits there until it sees a window, and otherwise says what has probably happened.
+- **It ends with FreeSky**, whatever happens. Sway and the bus are started by a thread that stays, and the
+  kernel ends them with it (`PR_SET_PDEATHSIG` is about the thread, not the process). Without their display the
+  applications go as well. What was started from a terminal does not, so everything carries a mark in its
+  environment, and the next desktop takes away what is left.
+
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/own.py
+    scripts/dev.sh --image gnome tests/desktop/gnome.sh tests/desktop/beside.py \
+      env FREESKY_TEST_OWN=1 tests/desktop/check.py input capture access names typing
+
+`beside.py` runs a command while somebody types in a window of the user's desktop, and fails if a letter is
+lost or arrives elsewhere.
+
 ## Trying it
 
     cargo run -p freesky-linux --example freesky-probe                      # what is allowed here
     cargo run -p freesky-linux --example freesky-probe do "active" "click 200 300"
     cargo run -p freesky-linux --example freesky-probe do "capture 30" "frame /tmp/a.ppm"
+    cargo run -p freesky-linux --example freesky-probe -- --own do "open Calculator" "active"
 
 It writes a picture only to a file it is given, and never prints one.
 

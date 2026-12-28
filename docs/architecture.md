@@ -168,6 +168,30 @@ This uses window server functions that Apple does not document. They are looked 
 FreeSky starts. If one is missing, the agent shares your pointer as on Linux, and then
 moving it is taking over again.
 
+## A desktop of its own
+
+Off by default (`lab.own_desktop`). With it, the model has one tool more, `switch_desktop`, and a paragraph
+about when to use it; without it, tools and prompt are what they were, to the letter. The agent goes to a
+desktop that the user does not see, does the task there, and neither is in the other's way.
+
+- **The platform has two desktops, the core knows on which one it is.** After `Platform::switch_desktop`,
+  displays, pictures, input and controls are those of the other one. Everything above, from the gate to the
+  safety rules, is the same code for both. What the user does is always about theirs.
+- **Going there is not an action among others.** Recording has ended and everything is let go before
+  (`Shared::switch_desktop`), and what the model had planned for the picture it saw is not done on the other
+  desktop. A new task begins on the user's; a correction or an answer goes on where the task was.
+- **Nothing of it shows on the user's desktop.** No pointer, no drawings, and our own windows are not in the
+  way there, although they may have the same coordinates. The last picture goes to the windows
+  (`Event::OwnDesktopPicture`), for a user who wants to look, or is asked about a step they cannot see.
+- **The user does not have to pause for it to leave.** Where the two share a mouse, a hand on it takes the
+  desktop back at once. But until the agent has touched the user's desktop there is nothing to take back, so it
+  may first think and go. If it stays and the user is busy, it is told so once, and then waits as always.
+- **Why not simply behind the user's windows?** That was tried. On macOS a click lifts the window over the one
+  the user works in, and Chrome stops drawing what is covered, so the agent acts on an old picture. On Linux
+  there is one keyboard focus for everybody.
+
+On Linux it is a second Sway without a screen, see [linux.md](linux.md#a-desktop-of-its-own).
+
 ## Safety is ours, not the model's
 
 A model reports how risky it thinks an action is. The core forms its own opinion

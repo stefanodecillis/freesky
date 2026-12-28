@@ -89,6 +89,8 @@ pub struct SettingsWindow {
     // Custom instructions page
     instructions_view: gtk4::TextView,
     own_desktop_row: libadwaita::SwitchRow,
+    /// What to do about it if there cannot be one.
+    own_desktop_missing: gtk4::Label,
 }
 
 impl SettingsWindow {
@@ -148,7 +150,7 @@ impl SettingsWindow {
             hyprland_code_label,
         ) = build_shortcuts_page(&config, &syncing, &callbacks);
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
-        let (lab_page, own_desktop_row) = build_lab_page(&config, &syncing, &callbacks);
+        let (lab_page, own_desktop_row, own_desktop_missing) = build_lab_page(&config, &syncing, &callbacks);
 
         stack.add_named(&ai_page, Some("ai"));
         stack.add_named(&appearance_page, Some("appearance"));
@@ -296,6 +298,7 @@ impl SettingsWindow {
             hyprland_code_label,
             instructions_view,
             own_desktop_row,
+            own_desktop_missing,
         })
     }
 
@@ -394,8 +397,7 @@ impl SettingsWindow {
         let (possible, on) = (state.capabilities.own_desktop, state.config.lab.own_desktop);
         self.own_desktop_row.set_active(on);
         self.own_desktop_row.set_sensitive(possible || on);
-        let about = if possible { strings::LAB_OWN_DESKTOP_SUB } else { strings::LAB_OWN_DESKTOP_MISSING };
-        self.own_desktop_row.set_subtitle(about);
+        self.own_desktop_missing.set_visible(!possible);
 
         // Custom instructions
         let buf = self.instructions_view.buffer();
@@ -1024,10 +1026,11 @@ fn build_lab_page(
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow) {
+) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow, gtk4::Label) {
     let page = libadwaita::PreferencesPage::new();
     let group = libadwaita::PreferencesGroup::builder().description(strings::LAB_ABOUT).build();
-    let row = libadwaita::SwitchRow::builder().title(strings::LAB_OWN_DESKTOP).build();
+    let row =
+        libadwaita::SwitchRow::builder().title(strings::LAB_OWN_DESKTOP).subtitle(strings::LAB_OWN_DESKTOP_SUB).build();
     row.connect_active_notify({
         let (config, syncing, callbacks) = (config.clone(), syncing.clone(), callbacks.clone());
         move |row| {
@@ -1040,8 +1043,12 @@ fn build_lab_page(
         }
     });
     group.add(&row);
+    // Not in the row, where it would be as pale as the switch that cannot be used.
+    let missing = gtk4::Label::builder().label(strings::LAB_OWN_DESKTOP_MISSING).wrap(true).xalign(0.0).build();
+    missing.set_margin_top(12);
+    group.add(&missing);
     page.add(&group);
-    (page, row)
+    (page, row, missing)
 }
 
 fn build_instructions_page(
