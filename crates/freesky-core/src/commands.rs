@@ -132,7 +132,7 @@ const MENTIONS: &[(Risk, &str)] = &[
 
 /// The rules the agent works under, its memory, and the name our program answers to.
 const OWN_FILES: &str = "io.github.freesky|.config/freesky|application support/freesky|xdg_config_home/freesky|\
-    xdg_config_home}/freesky|freesky/config.toml|freesky/memory.md";
+    xdg_config_home}/freesky|freesky/config.toml|freesky/memory.";
 
 /// Whether a text names FreeSky's own settings, in a shell or in a file dialog.
 pub(crate) fn names_our_files(text: &str) -> bool {

@@ -61,6 +61,8 @@ pub(crate) enum Heard {
         /// When the user began to say it.
         begun: Instant,
     },
+    /// What the user has said to the live model, which decides itself what to do about it.
+    Words(String),
     Call {
         call: ToolCall,
         instruction: Option<String>,
@@ -327,7 +329,10 @@ impl Task {
                 if (done && means_stop(&text)) || (!done && means_stop_already(&text)) {
                     return self.shared.emergency_stop();
                 }
-                talk.spoken |= done && text.chars().any(char::is_alphanumeric);
+                if done && text.chars().any(char::is_alphanumeric) {
+                    talk.spoken = true;
+                    self.hear(Heard::Words(text.clone()));
+                }
                 self.shared.events.emit(Event::Message { id, speaker: Speaker::User, text, done });
             }
             LiveEvent::AgentTranscript { text, done } => {
@@ -975,6 +980,8 @@ fn instructions(custom: &str, speak: bool) -> String {
         - For anything on the computer, call start_task at once, without a word. Do not claim to have done something before a \
         note says so.\n\
         - You cannot see the screen. For any question about what is on it, start a task as well.\n\
+        - You cannot remember anything for later either. If the user wants something remembered or forgotten, start a task, too, \
+        with their own words.\n\
         - If the user corrects or adds something during a task, call correct_task. If they want it to wait or stop, call \
         pause_task or stop_task.\n\
         - You receive notes about the agent's progress. Use them when the user asks; do not read them out.\n\
