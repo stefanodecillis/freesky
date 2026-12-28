@@ -44,7 +44,7 @@ on your own machine.
 > **Early software.** It controls a real mouse and keyboard. Read
 > [what it cannot protect you from](#what-it-cannot-protect-you-from) first.
 
-![An answer, written on the desktop](docs/screenshots/writing.png)
+![An answer, written on the desktop](docs/screenshots/answer_list.png)
 
 ## What works where
 
