@@ -9,7 +9,7 @@ use std::{
 
 use freesky_api::{
     Command, Config,
-    config::{ActionSpeed, Decision, General, ModelSpeed, WorkingAnimation},
+    config::{ActionSpeed, Decision, General, ModelSpeed, Telemetry, WorkingAnimation},
 };
 use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
@@ -18,7 +18,7 @@ use crate::{
     shortcuts::{hyprland_snippet, sway_snippet},
     state::ViewState,
     strings,
-    ui::{ai::AiGroups, memory::MemoryPage, motion::Motion},
+    ui::{ai::AiGroups, memory::MemoryPage, motion::Motion, telemetry::TelemetryGroups},
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -64,6 +64,7 @@ pub struct SettingsWindow {
     // Privacy page
     excluded_group: libadwaita::PreferencesGroup,
     excluded_rows: RefCell<Vec<gtk4::Widget>>,
+    telemetry: Rc<TelemetryGroups>,
 
     // Safety page
     safety_communicate: libadwaita::ComboRow,
@@ -123,7 +124,16 @@ impl SettingsWindow {
         let (voice_page, listen_on_open_row, replies_aloud_row, voice_name_row) =
             build_voice_page(&config, &syncing, &callbacks);
         let memory = MemoryPage::new(callbacks.on_command.clone());
-        let (privacy_page, excluded_group) = build_privacy_page(&config, &callbacks);
+        let change_telemetry = {
+            let (config, callbacks) = (config.clone(), callbacks.clone());
+            move |change: &dyn Fn(&mut Telemetry)| {
+                let mut next = config.borrow().clone();
+                change(&mut next.telemetry);
+                (callbacks.on_config_changed)(next);
+            }
+        };
+        let telemetry = TelemetryGroups::new(Rc::new(change_telemetry), callbacks.on_command.clone());
+        let (privacy_page, excluded_group) = build_privacy_page(&config, &callbacks, &telemetry);
         let (
             safety_page,
             safety_communicate,
@@ -277,6 +287,7 @@ impl SettingsWindow {
             voice_name_row,
             excluded_group,
             excluded_rows: RefCell::new(Vec::new()),
+            telemetry,
             safety_communicate,
             safety_agree,
             safety_delete,
@@ -309,6 +320,7 @@ impl SettingsWindow {
     pub fn render(&self, state: &ViewState) {
         self.ai.render(state);
         self.memory.render(state);
+        self.telemetry.render(state);
 
         // Settings that come back unchanged mean that a change was refused, and the switch shows it still.
         let same = self.times_configured.replace(state.times_configured) == state.times_configured;
@@ -719,8 +731,11 @@ fn build_voice_page(
 fn build_privacy_page(
     config: &Rc<RefCell<Config>>,
     callbacks: &Rc<SettingsCallbacks>,
+    telemetry: &TelemetryGroups,
 ) -> (libadwaita::PreferencesPage, libadwaita::PreferencesGroup) {
     let page = libadwaita::PreferencesPage::new();
+    // Above the applications, which are many: whoever looks for this should not have to search.
+    telemetry.groups().into_iter().for_each(|group| page.add(group));
 
     let excluded_group = libadwaita::PreferencesGroup::builder()
         .title(strings::PRIVACY_EXCLUDED_GROUP)

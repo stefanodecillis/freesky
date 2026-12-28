@@ -19,6 +19,7 @@ use freesky_api::{
         Capabilities, CaptureOptions, Element, HumanActivity, InputEvent, Permission, PermissionStatus, Platform,
         PlatformError, SecretStore, WindowInfo,
     },
+    telemetry::Held,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -76,6 +77,8 @@ pub enum HostRequest<'a> {
     LeaveApp,
     /// The name of the application that opens web pages, or null.
     DefaultBrowser,
+    /// See [`Platform::held`]. Answered with a list, in which there may be "voice_processing".
+    Held,
     StartInput {
         rate: u32,
     },
@@ -327,6 +330,11 @@ impl Platform for HostPlatform {
 
     async fn default_browser(&self) -> Option<String> {
         self.ask(HostRequest::DefaultBrowser, REQUEST_TIMEOUT).await.ok().flatten()
+    }
+
+    async fn held(&self) -> Vec<Held> {
+        let names: Vec<String> = self.ask(HostRequest::Held, REQUEST_TIMEOUT).await.unwrap_or_default();
+        Held::ALL.iter().copied().filter(|held| names.iter().any(|name| name == held.name())).collect()
     }
 }
 

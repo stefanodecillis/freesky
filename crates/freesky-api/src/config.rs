@@ -15,6 +15,7 @@ pub struct Config {
     pub memory: Memory,
     pub safety: Safety,
     pub lab: Lab,
+    pub telemetry: Telemetry,
     /// The model that sees the screen and acts.
     pub agent: ModelRef,
     /// The model that talks, if replies are spoken.
@@ -241,6 +242,49 @@ pub struct Lab {
     /// The agent may work inside one application, behind what the user does, see
     /// [`crate::platform::Platform::work_inside`].
     pub inside_apps: bool,
+}
+
+/// How much goes to FreeSky's makers. What that is, `docs/telemetry.md` says for each level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLevel {
+    Off,
+    /// That FreeSky is used, and how tasks end.
+    #[default]
+    Minimal,
+    /// Also how fast it is, what it costs the computer, and what goes wrong.
+    Full,
+}
+
+impl UsageLevel {
+    /// In the order in which they are offered.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Minimal, Self::Full];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Minimal => "minimal",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// Numbers about FreeSky itself, see [`crate::telemetry`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Telemetry {
+    /// For FreeSky's makers.
+    pub usage: UsageLevel,
+    /// For the user: the last few days in a file on this computer.
+    pub keep: bool,
+    /// For the user: a receiver for OpenTelemetry, up to where `/v1/traces` begins. Empty for none.
+    pub endpoint: String,
+}
+
+impl Default for Telemetry {
+    fn default() -> Self {
+        Self { usage: UsageLevel::default(), keep: true, endpoint: String::new() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

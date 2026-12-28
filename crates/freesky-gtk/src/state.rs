@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
     Command, Config, Event, Point, Rect, Risk, SessionState,
+    config::UsageLevel,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
@@ -105,6 +106,14 @@ pub struct TestResult {
     pub latency_ms: u32,
 }
 
+/// Whether a receiver for the user's own measurements answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TelemetryTest {
+    pub endpoint: String,
+    /// `None` while it is under way.
+    pub result: Option<Result<(), String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemNotice {
     pub message: String,
@@ -191,6 +200,11 @@ pub struct ViewState {
     pub listing: BTreeSet<String>,
     /// How far the last attempt to connect a provider has come.
     pub connecting: Option<ConnectStep>,
+    /// What the environment decides over the settings: how much FreeSky's makers get...
+    pub usage_overruled: Option<UsageLevel>,
+    /// ...and where the user's own measurements go. Empty for nowhere.
+    pub endpoint_overruled: Option<String>,
+    pub telemetry_test: Option<TelemetryTest>,
     pub problem: Option<ProblemNotice>,
     pub own_windows: Vec<Rect>,
     pub demo_mode: bool,
@@ -252,6 +266,9 @@ impl ViewState {
             models: BTreeMap::new(),
             listing: BTreeSet::new(),
             connecting: None,
+            usage_overruled: None,
+            endpoint_overruled: None,
+            telemetry_test: None,
             problem: None,
             own_windows: Vec::new(),
             demo_mode,
@@ -269,6 +286,9 @@ impl ViewState {
             }
             Command::TestProvider { provider, model } => {
                 self.tests.insert((provider.clone(), model.clone()), None);
+            }
+            Command::TestTelemetry { endpoint } => {
+                self.telemetry_test = Some(TelemetryTest { endpoint: endpoint.clone(), result: None });
             }
             _ => {}
         }
@@ -375,6 +395,9 @@ impl ViewState {
             Event::ConfigChanged { config } => {
                 self.configured = true;
                 self.times_configured += 1;
+                if self.config.telemetry.endpoint != config.telemetry.endpoint {
+                    self.telemetry_test = None;
+                }
                 self.config = *config;
                 let connected = |id: &String| self.config.providers.iter().any(|provider| provider.id == *id);
                 self.models.retain(|id, _| connected(id));
@@ -406,6 +429,15 @@ impl ViewState {
             Event::Memory { entries, refused } => {
                 (self.memory, self.memory_refused) = (entries, refused);
                 self.times_remembered += 1;
+            }
+            Event::TelemetryOverruled { usage, endpoint } => {
+                (self.usage_overruled, self.endpoint_overruled) = (usage, endpoint);
+            }
+            Event::TelemetryTested { endpoint, error } => {
+                // The user may have tested another one since.
+                if let Some(test) = self.telemetry_test.as_mut().filter(|test| test.endpoint == endpoint) {
+                    test.result = Some(error.map_or(Ok(()), Err));
+                }
             }
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });
@@ -993,6 +1025,28 @@ mod tests {
         let to = freesky_api::protocol::Connection::Service { service: "ollama".into(), key: None };
         s.sent(&Command::Connect { to });
         assert_eq!(s.connecting, None);
+    }
+
+    #[test]
+    fn a_test_of_a_receiver_is_about_the_address_that_was_tested() {
+        let mut s = ViewState::new(true, false);
+        let test = |endpoint: &str| Command::TestTelemetry { endpoint: endpoint.into() };
+        let tested = |endpoint: &str, error: Option<&str>| Event::TelemetryTested {
+            endpoint: endpoint.into(),
+            error: error.map(String::from),
+        };
+        s.sent(&test("http://a"));
+        s.sent(&test("http://b"));
+        s.apply_event(tested("http://a", Some("Nobody answers")), 10);
+        assert_eq!(s.telemetry_test.as_ref().unwrap().result, None, "The answer about the first comes too late");
+        s.apply_event(tested("http://b", None), 20);
+        assert_eq!(s.telemetry_test.as_ref().unwrap().result, Some(Ok(())));
+        let mut config = Config::default();
+        config.telemetry.endpoint = "http://c".into();
+        s.apply_event(Event::ConfigChanged { config: Box::new(config) }, 30);
+        assert_eq!(s.telemetry_test, None, "And says nothing about another address");
+        s.apply_event(Event::TelemetryOverruled { usage: Some(UsageLevel::Off), endpoint: None }, 40);
+        assert_eq!((s.usage_overruled, s.endpoint_overruled), (Some(UsageLevel::Off), None));
     }
 
     #[test]

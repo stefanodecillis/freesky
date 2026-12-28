@@ -8,6 +8,12 @@ public enum TopCorner: String, Equatable, Hashable, Sendable {
     case topRight
 }
 
+/// Whether a receiver for the owner's own measurements answers.
+public enum TelemetryTest: Equatable, Sendable {
+    case running(endpoint: String)
+    case done(endpoint: String, error: String?)
+}
+
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case ai
     case general
@@ -195,6 +201,11 @@ public final class AppViewModel {
     public var insidePicture: FreeSkyKit.Picture?
     /// What FreeSky knows about the owner.
     public private(set) var memory: [MemoryEntry] = []
+    /// What the environment decides over the settings: how much FreeSky's makers get, and where the owner's
+    /// own measurements go. Empty for nowhere.
+    public private(set) var usageOverruled: UsageLevel?
+    public private(set) var endpointOverruled: String?
+    public private(set) var telemetryTest: TelemetryTest?
     /// Why the owner's last change to it was refused.
     public private(set) var memoryRefusal: String?
     /// Incremented each time the core tells it, also when nothing has changed because a change was refused.
@@ -496,6 +507,15 @@ public final class AppViewModel {
             memory = entries
             memoryRefusal = refused
             memoryRevision += 1
+
+        case .telemetryOverruled(let usage, let endpoint):
+            (usageOverruled, endpointOverruled) = (usage, endpoint)
+
+        case .telemetryTested(let endpoint, let error):
+            // The owner may have tested another one since.
+            if telemetryTest == .running(endpoint: endpoint) {
+                telemetryTest = .done(endpoint: endpoint, error: error)
+            }
 
         case .problem(let message, let hint):
             problem = ProblemBanner(message: message, hint: hint)
@@ -820,6 +840,11 @@ public final class AppViewModel {
 
     public func resetMemory() {
         _ = core.send(.resetMemory)
+    }
+
+    public func testTelemetry(endpoint: String) {
+        telemetryTest = .running(endpoint: endpoint)
+        _ = core.send(.testTelemetry(endpoint: endpoint))
     }
 
     public func reportOwnWindows(_ rects: [Rect]) {

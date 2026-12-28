@@ -342,7 +342,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .path ?? NSTemporaryDirectory()
         try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
         do {
-            let core = try NativeCore(configDir: configDir, host: dispatcher)
+            let core = try NativeCore(configDir: configDir, version: AppVersion.current, host: dispatcher)
             #if FREESKY_TESTING
             TestHooks.start(directory: configDir) { [weak core] command in _ = core?.send(command) }
             #endif

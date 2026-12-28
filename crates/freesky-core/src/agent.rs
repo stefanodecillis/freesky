@@ -19,6 +19,7 @@ use freesky_api::{
     },
     platform::{Element, WindowInfo},
     protocol::{ActionOutcome, MemoryEntry, OverlayShape, Picture, Speaker},
+    telemetry::{self, Fault, Measure},
 };
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -197,6 +198,9 @@ struct Reply {
     error: Option<ModelError>,
     /// The error is that nothing came.
     silent: bool,
+    /// When it began to answer.
+    first: Option<Instant>,
+    took: Duration,
 }
 
 #[derive(Default)]
@@ -300,6 +304,7 @@ impl Run {
                     model = renewed;
                 }
             }
+            let looked_at = Instant::now();
             let screens = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return End::Cancelled,
@@ -309,6 +314,7 @@ impl Run {
                 },
             };
             self.look_away();
+            let look = looked_at.elapsed();
             let mut now = self.show(&screens, since.is_some()).await;
             let unchanged = before.as_ref().is_some_and(|(old, _)| !perception::differs(old, &screens));
             if let Some((_, inputs)) = &before
@@ -335,12 +341,22 @@ impl Run {
 
             let halt = self.cancel.child_token();
             let (sender, calls) = mpsc::unbounded_channel();
+            let begun = Instant::now();
             let (reply, acted) = tokio::join!(
                 self.read(model.as_ref(), request, sender, &halt),
                 self.act_on(calls, &screens, asked.space, &halt)
             );
-            add(&mut history.usage, reply.usage);
-            add(&mut history.usage, std::mem::take(&mut *self.checked.lock().unwrap()));
+            let mut usage = reply.usage;
+            add(&mut usage, std::mem::take(&mut *self.checked.lock().unwrap()));
+            add(&mut history.usage, usage);
+            let fault = reply.error.as_ref().and_then(Fault::of);
+            let first = reply.first.map(|at| at - begun);
+            let (answer, whole) = (reply.took, begun.elapsed());
+            // Also of a step that failed or was cut short: it has cost as much.
+            self.shared.events.measure(Measure::Step(telemetry::Step { look, first, answer, whole, usage, fault }));
+            if let Some(fault) = fault {
+                self.shared.events.fault(telemetry::Part::Agent, fault);
+            }
             let answered = !(reply.calls.is_empty() && reply.text.is_empty());
             let waiting = reply.calls.is_empty();
             let text = reply.text.clone();
@@ -463,6 +479,7 @@ impl Run {
                     self.watch();
                 }
                 Err(NoScreen::Failed(error)) => {
+                    self.shared.events.fault(telemetry::Part::Screen, Fault::System);
                     let hint = "Check that FreeSky may record the screen, then open it again.";
                     let trouble = (format!("The screen cannot be seen: {error}."), Some(hint.into()));
                     return Err(End::Failed { trouble, resumable: false });
@@ -543,6 +560,7 @@ impl Run {
         halt: &CancellationToken,
     ) -> Reply {
         let mut reply = Reply::default();
+        let begun = Instant::now();
         let mut message = None;
         let result = tokio::select! {
             biased;
@@ -558,6 +576,7 @@ impl Run {
         if let Some(id) = message {
             self.say(id, &reply.text, true);
         }
+        reply.took = begun.elapsed();
         reply
     }
 
@@ -578,6 +597,7 @@ impl Run {
             reply.silent = true;
             let next = timeout(SILENCE_LIMIT, stream.next()).await.map_err(|_| silent())?;
             reply.silent = false;
+            reply.first.get_or_insert_with(Instant::now);
             match next {
                 Some(event) => match event? {
                     ModelEvent::TextDelta(delta) => {
@@ -1147,6 +1167,7 @@ impl Run {
             return refuse(&format!("{why} {REFUSED}"));
         }
         self.shared.announce_memory(None);
+        self.shared.events.measure(Measure::Remembered);
         Ok("Done. It counts from the next task on.".into())
     }
 

@@ -5,10 +5,9 @@ import Foundation
 /// Function table mirroring every C symbol declared in `crates/freesky-ffi/include/freesky.h`.
 /// All references to the `freesky_*` C functions live exclusively in this file.
 public struct FreeSkyCInterface: Sendable {
+    /// Folder of the settings, capabilities, version of the app or NULL, callbacks.
     public typealias StartFn = @convention(c) (
-        UnsafePointer<CChar>?,
-        UnsafePointer<CChar>?,
-        FreeSkyHost
+        UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, FreeSkyHost
     ) -> OpaquePointer?
     public typealias ShutdownFn = @convention(c) (OpaquePointer?) -> Void
     public typealias SendFn = @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> Bool
@@ -231,6 +230,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
     public init(
         configDir: String,
         capabilities: Capabilities,
+        version: String? = nil,
         host: any HostPlatformBridge,
         interface: FreeSkyCInterface,
         onEventDecodeFailure: (@Sendable (String) -> Void)? = nil
@@ -285,7 +285,8 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
         let capabilitiesJSON = FreeSkyJSON.encodeString(capabilities)
         let startedHandle: OpaquePointer? = configDir.withCString { dirPtr in
             capabilitiesJSON.withCString { capPtr in
-                interface.start(dirPtr, capPtr, hostCallbacks)
+                guard let version else { return interface.start(dirPtr, capPtr, nil, hostCallbacks) }
+                return version.withCString { interface.start(dirPtr, capPtr, $0, hostCallbacks) }
             }
         }
 
@@ -316,14 +317,17 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
     }
 
     #if FREESKY_LINK_CORE
+    /// `version`: only from the app that people use, see `AppVersion`. Without it no usage data is sent.
     public convenience init(
         configDir: String,
         capabilities: Capabilities = .currentMacOS(),
+        version: String? = nil,
         host: any HostPlatformBridge
     ) throws {
         try self.init(
             configDir: configDir,
             capabilities: capabilities,
+            version: version,
             host: host,
             interface: .linked
         )

@@ -896,6 +896,7 @@ dependencies = [
  "freesky-core",
  "freesky-linux",
  "freesky-providers",
+ "freesky-telemetry",
  "serde_json",
  "tokio",
  "toml",
@@ -1013,6 +1014,27 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "wiremock",
+]
+
+[[package]]
+name = "freesky-telemetry"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "freesky-api",
+ "freesky-core",
+ "futures-util",
+ "libc",
+ "reqwest",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "uuid",
  "wiremock",
 ]
 

@@ -8,6 +8,7 @@ use freesky_api::{
     Frame, PixelFormat, Point,
     audio::AudioIo,
     platform::{Capabilities, CaptureOptions, InputEvent, Permission, Platform, PlatformError, SecretStore},
+    telemetry::Held,
 };
 use freesky_ffi::host::{FreeSkyHost, HostPlatform};
 
@@ -164,6 +165,15 @@ async fn the_default_browser_is_known_if_the_shell_says_so() {
     assert_eq!(ask(knows).await.as_deref(), Some("Helium"));
     assert_eq!(ask(|_| Some(r#"{"ok":null}"#)).await, None);
     assert_eq!(ask(|_| Some(r#"{"error":{"kind":"failed","message":"what?"}}"#)).await, None);
+}
+
+#[tokio::test]
+async fn what_is_still_held_is_known_if_the_shell_says_so() {
+    let ask = |reply| async move { start(reply, 0).1.held().await };
+    let knows = |request: &str| (request == r#"{"type":"held"}"#).then_some(r#"{"ok":["voice_processing","kettle"]}"#);
+    assert_eq!(ask(knows).await, [Held::VoiceProcessing]);
+    assert_eq!(ask(|_| Some(r#"{"ok":[]}"#)).await, []);
+    assert_eq!(ask(|_| Some(r#"{"error":{"kind":"failed","message":"what?"}}"#)).await, []);
 }
 
 #[tokio::test]

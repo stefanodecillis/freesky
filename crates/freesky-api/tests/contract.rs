@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::{Decision, Safety},
+    config::{Decision, Safety, UsageLevel},
     protocol::{MemoryEntry, Picture},
 };
 
@@ -39,6 +39,16 @@ fn nobody_gets_a_memory_who_has_not_chosen_it() {
 }
 
 #[test]
+fn an_unknown_level_of_usage_data_is_no_level_at_all() {
+    let level = |text: &str| toml::from_str::<Config>(text).map(|config| config.telemetry.usage);
+    assert_eq!(level("").unwrap(), UsageLevel::Minimal);
+    assert_eq!(level("[telemetry]\nusage = \"off\"\n").unwrap(), UsageLevel::Off);
+    // The settings then count as damaged, and with those nothing is sent, see `Store::open`.
+    assert!(level("[telemetry]\nusage = \"none\"\n").is_err());
+    assert!(UsageLevel::Off < UsageLevel::Minimal && UsageLevel::Minimal < UsageLevel::Full);
+}
+
+#[test]
 fn a_partial_section_keeps_the_other_defaults() {
     let config: Config = toml::from_str("[control]\nmax_turns = 5\n").unwrap();
     assert_eq!(config.control.max_turns, 5);
@@ -61,6 +71,14 @@ fn json_shapes_the_swift_shell_relies_on() {
     assert_eq!(json(&Event::Memory { entries, refused: None }), memory);
     let save: Command = serde_json::from_str(r#"{"type":"save_memory","id":null,"text":"x"}"#).unwrap();
     assert_eq!(save, Command::SaveMemory { id: None, text: "x".into() });
+    let telemetry = r#""telemetry":{"usage":"minimal","keep":true,"endpoint":""}"#;
+    assert!(json(&Config::default()).contains(telemetry));
+    let overruled = Event::TelemetryOverruled { usage: Some(UsageLevel::Off), endpoint: None };
+    assert_eq!(json(&overruled), r#"{"type":"telemetry_overruled","usage":"off","endpoint":null}"#);
+    let tested = Event::TelemetryTested { endpoint: "http://localhost:4318".into(), error: None };
+    assert_eq!(json(&tested), r#"{"type":"telemetry_tested","endpoint":"http://localhost:4318","error":null}"#);
+    let test: Command = serde_json::from_str(r#"{"type":"test_telemetry","endpoint":"x"}"#).unwrap();
+    assert_eq!(test, Command::TestTelemetry { endpoint: "x".into() });
     let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
     assert!(click.is_input());
 }

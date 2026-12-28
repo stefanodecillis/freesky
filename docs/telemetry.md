@@ -1,0 +1,151 @@
+# What FreeSky measures
+
+FreeSky counts and times what it does: how a task ended, how long the model took, how much processor time it used
+while it was idle. There are two ways out, and they do not know each other:
+
+| | For whom | At first | Where |
+|---|---|---|---|
+| [Usage data](#usage-data) | FreeSky's makers | Minimal | PostHog, in the EU |
+| [Your own measurements](#your-own-measurements) | you | a file on this computer | that file, and your own OpenTelemetry receiver if you name one |
+
+Both are in the settings, under Privacy.
+
+Neither contains what you say or type, answers, pictures, the names of apps, windows, files or people, your memory,
+your instructions, keys, addresses of servers, or error messages. This is not a filter that could miss something. The
+measurements are numbers and words from fixed lists in FreeSky's source
+([`telemetry.rs`](../crates/freesky-api/src/telemetry.rs)); there is no field for any other text. A
+[test](../crates/freesky-telemetry/tests/privacy.rs) runs a session in which all of that contains one word, and looks for
+the word in everything that leaves. It also fails if something is sent that this page does not name.
+
+## Usage data
+
+- **Off** sends nothing, not even that you chose it. What was waiting is thrown away, and so is the random number.
+- **Minimal** says that FreeSky is used, and how tasks end.
+- **Full** adds how fast it is, what it costs the computer, and what goes wrong.
+
+Nothing is sent before you have finished the first setup, which shows the choice. A lower level also counts for what
+was measured before and has not been sent. If the settings are damaged, FreeSky treats your choice as Off.
+
+### With every event
+
+`app_version`, `os.type`, `os.version` (macOS, the first number only), `host.arch`, `freesky.desktop` (Linux: sway,
+hyprland, gnome, kde, cosmic, niri, wayfire or other), `usage_level`, the time, and a random number.
+
+The random number tells one copy of FreeSky from another, so that ten tasks of one person are not taken for ten
+people. It is made up on your computer, in the file `usage-id` beside the settings, and says nothing about you or it.
+Off deletes it, and switching usage data on again makes up a new one. It does link the events of one copy with each other.
+
+PostHog is told not to make a profile (`process_person_profile`) and not to look up a place (`$geoip_disable`). Like every
+server, it sees the address a request comes from. `$ip` is always sent as 0.0.0.0, because PostHog would otherwise store
+the real one there.
+
+### Minimal
+
+| Event | Says | To find out |
+|---|---|---|
+| `app_active` | only what comes with every event; at the start, and once a day | whether FreeSky is used, on which systems |
+| `task_finished` | `trigger` (typed, spoken, …), `result` (done, answered, noted, ignored, asked, refused, stopped, failed), `seconds`, `steps`, `corrections`, `approvals`, `actions`, `actions_failed`, `tried_again`, `inside_app`, `service`, `model`, `model_version`, `input_tokens`, `cached_input_tokens`, `output_tokens` | how tasks end, with which models, and what they cost |
+
+- `result` is "ignored" if a task ended without an action, an answer or a remark: FreeSky thought that it was not meant.
+  If you speak again within 30 seconds, the next task has `tried_again`. Many of those mean that FreeSky misses requests.
+- `service` is one of the services FreeSky knows by address, or "own_server".
+- `model` is the line of a known maker, such as "claude_sonnet" or "gpt", and `model_version` its number. Any other
+  model is "other", because the name of a private one can be that of a company.
+
+### Full
+
+| Event | Says | To find out |
+|---|---|---|
+| `app_active` | also `features`: which of memory, long_tasks, inside_apps, replies_aloud, listen_on_open, voice, instructions (that there are any) and own_receiver are on | what is worth working on |
+| `task_finished` | also `first_action_ms`, `look_ms`, `first_answer_ms`, `answer_ms`, `action_ms`, `retries`, `remembered`, `actions_by_kind` (how many clicks, drags, …) | where the time goes |
+| `health_summary`, every 6 hours | `memory_mb`, `memory_peak_mb`, `heard`, `heard_nothing`, `microphone_start_ms`, and for each state `…_minutes`, `…_cpu_percent`, `…_wakeups_per_second`, `…_watts`, `…_window_server_percent`, `…_audio_server_percent` | what FreeSky costs, and in which state |
+| `health_alarm`, once an hour at most | `kind`, `held`, `cpu_percent`, `window_server_percent`, `audio_server_percent`, `last_action`, `last_action_minutes_ago` | [what goes on although nothing should](#alarms) |
+| `fault_reported`, once an hour at most for each | `part` (agent, screen, microphone, speech), `fault` (network, rate_limited, …), `count` | what fails most often |
+
+The states are idle (the bar is closed), open, listening, working, paused (you have the computer) and asking (a step
+waits for your yes), so a name is for example `idle_cpu_percent`.
+
+## Your own measurements
+
+### The file
+
+`measurements.jsonl` lies beside the settings (`~/.config/freesky` on Linux, `~/Library/Application Support/FreeSky` on
+macOS). When something went wrong an hour ago, it is already written down. The file begins anew at 10 MB, and the one
+before is kept as `measurements.old.jsonl`. Each line is one request in the JSON of OpenTelemetry. *Keep on this
+computer* switches it off, and deletes both.
+
+### Your receiver
+
+Enter the address of anything that takes OpenTelemetry over HTTP with JSON, and press *Test*. To try it out on your own
+computer:
+
+    docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm
+
+The address is then `http://localhost:4318`, and Grafana is at `http://localhost:3000`. FreeSky adds `/v1/traces`,
+`/v1/metrics` and `/v1/logs` itself.
+
+- **Traces**: each task, with a span for every step (`look`, `model`) and every `action`.
+- **Metrics**, every minute. What counts up does so from the start of FreeSky.
+
+  | Name | By | |
+  |---|---|---|
+  | `process.cpu.time`, `freesky.state.time` | `freesky.state` | divide the first by the second for the share of a processor |
+  | `freesky.wakeups`, `freesky.energy` | `freesky.state` | energy on macOS only |
+  | `process.memory.usage` | | |
+  | `freesky.screen.time`, `freesky.microphone.time` | `freesky.state` | in which they were on |
+  | `freesky.related.cpu.time`, `freesky.related.state.time`, `freesky.related.memory.usage` | `freesky.process`, `freesky.state` | [see below](#processes-that-work-for-freesky) |
+  | `freesky.tasks`, `freesky.steps`, `freesky.actions`, `freesky.tokens`, `freesky.heard`, `freesky.faults` | kind and result | |
+
+- **Logs**: `heard` (milliseconds and number of characters), `microphone_started`, `fault`, and the two alarms.
+
+### Processes that work for FreeSky
+
+What FreeSky does also costs others. On 28 December 2026 a loop in FreeSky took half a processor, and the window server of
+macOS took as much again. The screen flickered, and FreeSky's own numbers would have told half of the story. So these are
+measured, too, under what they do and not under their names:
+
+| `freesky.process` | macOS | Linux |
+|---|---|---|
+| `window_server` | WindowServer | sway, Hyprland, gnome-shell, kwin_wayland and other compositors |
+| `audio_server` | coreaudiod | pipewire, wireplumber, pulseaudio |
+| `screen_capture` | replayd | xdg-desktop-portal |
+| `accessibility` | universalaccessd | at-spi2 |
+
+They work for every other app as well. So compare idle with working, and before with after. Other processes are not
+looked at, and never counted or named.
+
+### Alarms
+
+While FreeSky is idle, it looks once a minute whether something is wrong, and says so after the second time in a row:
+
+- `busy_while_idle`: it uses more than 5 % of a processor.
+- `held_while_idle`: the screen, the microphone or voice processing (which makes other apps quiet on macOS) is still on.
+
+An alarm says what FreeSky last did on the desktop and how long ago, because that is the first clue. You are not
+disturbed with it: it is in the file, at your receiver and, at Full, in the usage data.
+
+## Environment variables
+
+They count more than the settings, which then show them and cannot be changed.
+
+| | |
+|---|---|
+| `DO_NOT_TRACK=1` | usage data is Off |
+| `FREESKY_TELEMETRY=off`, `minimal` or `full` | the level of usage data; anything else is Off |
+| `CI` | usage data is Off, unless the line above says otherwise |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the address of your receiver |
+| `OTEL_EXPORTER_OTLP_HEADERS` | for a receiver that wants to know who sends, such as `Authorization=Basic%20…`. The settings have no field for this, because they are not a safe place for a password |
+| `OTEL_RESOURCE_ATTRIBUTES` | goes only to your receiver and your file, to tell your computers apart |
+| `OTEL_SDK_DISABLED=true` | nothing goes to a receiver |
+| `FREESKY_USAGE_HOST` | another PostHog, for trying things out |
+
+An app that is opened from the Finder or a menu does not see what you have set in a shell.
+
+Builds that are not meant for use send no usage data at all: debug builds on Linux, the tests, and the tools in this
+repository.
+
+## Adding something
+
+1. Put a number or a word from a closed list into `Measure`. If you need free text, you need something else.
+2. Decide on the level in `usage.rs`: Minimal only for what everybody would tell a stranger.
+3. Name it on this page. The test insists.

@@ -17,6 +17,7 @@ use freesky_api::{
     config::{Account, ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
     model::*,
     platform::*,
+    telemetry::{Measure, NoTelemetry, Overruled, Telemetry},
 };
 use freesky_core::{Core, CoreHandle, ModelFactory, Parts, Services, SignedIn};
 use futures_util::StreamExt;
@@ -454,6 +455,8 @@ impl SecretStore for Secrets {
 /// One piece of a scripted reply.
 #[derive(Clone, Debug)]
 pub enum Say {
+    /// Input tokens.
+    Used(u64),
     Text(&'static str),
     Call(&'static str, Value),
     State(Value),
@@ -575,6 +578,7 @@ impl VisionModel for Handle {
                         Ok(ModelEvent::ToolCall(ToolCall { id, name: name.into(), arguments }))
                     }
                     Some(Say::State(state)) => Ok(ModelEvent::ProviderState(state)),
+                    Some(Say::Used(input_tokens)) => Ok(ModelEvent::Usage(Usage { input_tokens, ..Usage::default() })),
                     Some(Say::Pause(ms)) => {
                         tokio::time::sleep(Duration::from_millis(ms)).await;
                         continue;
@@ -720,6 +724,35 @@ impl ModelFactory for Factory {
     }
 }
 
+/// Writes down what is measured.
+#[derive(Default)]
+pub struct Notebook {
+    pub measures: Mutex<Vec<Measure>>,
+    pub configs: Mutex<Vec<Config>>,
+    pub closed: AtomicBool,
+    /// What the environment is said to decide.
+    pub overruled: Mutex<Overruled>,
+}
+
+#[async_trait]
+impl Telemetry for Notebook {
+    fn configure(&self, config: &Config) {
+        self.configs.lock().unwrap().push(config.clone());
+    }
+    fn record(&self, measure: Measure) {
+        self.measures.lock().unwrap().push(measure);
+    }
+    fn overruled(&self) -> Overruled {
+        self.overruled.lock().unwrap().clone()
+    }
+    async fn test(&self, endpoint: &str) -> Result<(), String> {
+        if endpoint == "http://here" { Ok(()) } else { Err("Nobody is there.".into()) }
+    }
+    async fn close(&self) {
+        self.closed.store(true, SeqCst);
+    }
+}
+
 pub struct Rig {
     pub core: CoreHandle,
     pub events: mpsc::UnboundedReceiver<Event>,
@@ -762,6 +795,14 @@ impl Rig {
     }
 
     pub fn in_dir(dir: tempfile::TempDir, script: impl IntoIterator<Item = Vec<Say>>) -> Self {
+        Self::measured(dir, script, Arc::new(NoTelemetry))
+    }
+
+    pub fn measured(
+        dir: tempfile::TempDir,
+        script: impl IntoIterator<Item = Vec<Say>>,
+        telemetry: Arc<dyn Telemetry>,
+    ) -> Self {
         let (desktop, audio, secrets) = (Desktop::new(), Arc::new(Audio::default()), Arc::new(Secrets::default()));
         let models = Arc::new(Models { script: Mutex::new(script.into_iter().collect()), ..Models::default() });
         let (core, events) = Core::start(Parts {
@@ -771,6 +812,7 @@ impl Rig {
             models: Arc::new(Factory(models.clone())),
             services: Arc::new(Factory(models.clone())),
             config_dir: dir.path().into(),
+            telemetry,
         });
         Self { core, events, desktop, audio, secrets, models, dir, seen: vec![] }
     }

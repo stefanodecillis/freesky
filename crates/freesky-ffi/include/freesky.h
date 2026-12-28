@@ -44,8 +44,10 @@ typedef struct {
 } FreeSkyHost;
 
 // `config_dir` is a plain path. `capabilities` is a `Capabilities`. Returns NULL and
-// logs to stderr if either is malformed.
-FreeSky *freesky_start(const char *config_dir, const char *capabilities, FreeSkyHost host);
+// logs to stderr if either is malformed. `version` is that of an application people use, such as
+// "0.1.0" or "0.1.0+20261228" with the day of the build. NULL for tests and tools: then no usage data
+// is ever sent.
+FreeSky *freesky_start(const char *config_dir, const char *capabilities, const char *version, FreeSkyHost host);
 // Stops everything and waits up to a second for it. No callback runs afterwards, and later
 // calls with this handle do nothing, so threads that are still answering need no care.
 // Must not be called from inside a callback, and callbacks must not wait for the thread

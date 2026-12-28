@@ -363,6 +363,41 @@ public enum Strings {
             "Pictures and sound are never written to disk. Of what you say, only what the memory keeps is written down, and only while it is on. Keys are in your Keychain."
     }
 
+    public enum Telemetry {
+        public static let usageHeading = "Usage data"
+        public static let usageAbout =
+            "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you say, type or see, nor the name of an app, a file, a server or a person."
+        public static let usage = "Share usage data"
+        public static func name(_ level: UsageLevel) -> String {
+            switch level {
+            case .off: "Off"
+            case .minimal: "Minimal"
+            case .full: "Full"
+            }
+        }
+        public static func detail(_ level: UsageLevel) -> String {
+            switch level {
+            case .off: "Nothing is sent."
+            case .minimal: "That FreeSky is used, and how tasks end."
+            case .full: "Also how fast it is, what it costs your Mac, and what goes wrong."
+            }
+        }
+        public static let setByEnvironment = "Set by the environment FreeSky was started in."
+        /// At the end of the setup. Nothing is sent before it is finished.
+        public static let firstRun =
+            "Only numbers and words from a fixed list: never what you say, type or see. You can change it at any time in the settings, under Privacy."
+        public static let ownHeading = "Your own measurements"
+        public static let ownAbout =
+            "The same kind of numbers, in more detail and only for you: where the time goes, and what FreeSky costs your Mac in which state."
+        public static let keep = "Keep on this Mac"
+        public static let keepDetail = "The last days, in measurements.jsonl beside the settings. Off deletes it."
+        public static let receiver = "OpenTelemetry receiver"
+        public static let receiverDetail = "Leave it empty to send nothing."
+        public static let test = "Test"
+        public static let testing = "Testing..."
+        public static let testFine = "It takes traces, metrics and logs."
+    }
+
     public enum Memory {
         public static let enabled = "Remember what helps in later tasks"
         public static let enabledDetail =

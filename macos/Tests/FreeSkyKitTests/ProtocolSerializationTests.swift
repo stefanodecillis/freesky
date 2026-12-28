@@ -52,6 +52,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .saveMemory(id: 7, text: "Uses Helium"),
             .removeMemory(id: 7),
             .resetMemory,
+            .testTelemetry(endpoint: "http://localhost:4318"),
         ]
         for command in allCommands {
             let encoded = try FreeSkyJSON.encode(command)
@@ -125,6 +126,8 @@ final class ProtocolSerializationTests: XCTestCase {
             .stayAwake(on: true),
             .memory(entries: [MemoryEntry(id: 1, text: "Name: Ada")]),
             .memory(entries: [], refused: "The memory is full: 40 entries. Remove one first."),
+            .telemetryOverruled(usage: .off, endpoint: nil),
+            .telemetryTested(endpoint: "http://localhost:4318", error: "Nobody answers at this address."),
             .problem(message: "Key rejected", hint: "Update your API key in Settings."),
         ]
         for event in allEvents {

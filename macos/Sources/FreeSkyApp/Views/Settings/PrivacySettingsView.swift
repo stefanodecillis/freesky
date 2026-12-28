@@ -14,6 +14,7 @@ struct PrivacySettingsView: View {
                     PermissionRow(viewModel: viewModel, permission: $0)
                 }
             }
+            TelemetrySections(viewModel: viewModel)
             Section {
                 ForEach(viewModel.config.privacy.excludedApps, id: \.self) { id in
                     let app = AppCatalog.entry(for: id)

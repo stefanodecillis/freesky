@@ -7,12 +7,18 @@ use std::rc::Rc;
 
 use freesky_api::{
     Command,
+    config::UsageLevel,
     platform::{Permission, PermissionStatus},
 };
 use gtk4::prelude::*;
 use libadwaita::prelude::*;
 
-use crate::{ai::is_ready, state::ViewState, strings, ui::ai::AiGroups};
+use crate::{
+    ai::is_ready,
+    state::ViewState,
+    strings,
+    ui::{ai::AiGroups, telemetry::UsageRow},
+};
 
 const ONBOARDING_WIDTH: i32 = 560;
 /// Cuts through a row of the list, which shows that there are more.
@@ -23,6 +29,8 @@ pub struct OnboardingCallbacks {
     /// From the step about AI.
     pub on_command: Rc<dyn Fn(Command)>,
     pub on_request_permission: Box<dyn Fn(Permission)>,
+    /// Nothing is sent before the setup is finished.
+    pub on_usage_level: Box<dyn Fn(UsageLevel)>,
     pub on_finish: Box<dyn Fn(Option<String>)>,
     pub on_geometry_changed: Box<dyn Fn()>,
 }
@@ -37,6 +45,7 @@ pub struct OnboardingWindow {
     screen_btn: gtk4::Button,
     input_status: gtk4::Label,
     input_btn: gtk4::Button,
+    usage: UsageRow,
 }
 
 impl OnboardingWindow {
@@ -173,6 +182,15 @@ impl OnboardingWindow {
         }
         step3.append(&examples);
 
+        let usage_group = libadwaita::PreferencesGroup::builder().description(strings::ONBOARDING_USAGE_ABOUT).build();
+        usage_group.set_margin_top(12);
+        let usage = UsageRow::new({
+            let cb = callbacks.clone();
+            move |level| (cb.on_usage_level)(level)
+        });
+        usage_group.add(&usage.row);
+        step3.append(&usage_group);
+
         let nav3 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         nav3.set_halign(gtk4::Align::End);
         nav3.set_vexpand(true);
@@ -248,6 +266,7 @@ impl OnboardingWindow {
             screen_btn,
             input_status,
             input_btn,
+            usage,
         })
     }
 
@@ -263,6 +282,7 @@ impl OnboardingWindow {
 
     pub fn render(&self, state: &ViewState) {
         self.ai.render(state);
+        self.usage.render(state);
         self.continue_btn.set_sensitive(is_ready(&state.config));
 
         let screen =

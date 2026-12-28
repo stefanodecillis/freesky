@@ -47,8 +47,8 @@ async fn main() {
         println!("{}", json!({"ms": begun.elapsed().as_millis() as u64, "event": value}));
     };
     say(json!({"capabilities": platform.capabilities()}));
-    let (core, mut events) =
-        freesky_app::start(platform.clone(), Arc::new(LinuxAudio::default()), Arc::new(Keyring), directory.into());
+    let (audio, keys) = (Arc::new(LinuxAudio::default()), Arc::new(Keyring));
+    let (core, mut events) = freesky_app::start(platform.clone(), audio, keys, directory.into(), None);
     core.send(Command::Activate);
     if listen {
         core.send(Command::SetMicrophone { on: true });

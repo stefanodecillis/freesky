@@ -116,6 +116,9 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
             case .defaultBrowser:
                 return .okOptional(appLauncher.defaultBrowser())
 
+            case .held:
+                return .ok(audio.isVoiceProcessingOn ? ["voice_processing"] : [String]())
+
             case .startInput(let rate):
                 let sink = lock.withLock { audioSink }
                 try await audio.startInput(rate: rate) { samples in

@@ -4,7 +4,7 @@
 
 use freesky_api::{
     Risk,
-    config::{ActionSpeed, Decision, ModelSpeed, WorkingAnimation},
+    config::{ActionSpeed, Decision, ModelSpeed, UsageLevel, WorkingAnimation},
     model::Purpose,
     platform::{Permission, PermissionStatus},
     protocol::Hearing,
@@ -328,6 +328,39 @@ pub const PRIVACY_ADD_APP: &str = "Application ID (for example org.keepassxc.Kee
 pub const PRIVACY_ADD_BTN: &str = "Add";
 pub const PRIVACY_REMOVE_APP: &str = "Remove application";
 
+pub const USAGE_GROUP: &str = "Usage data";
+pub const USAGE_ABOUT: &str = "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you \
+    say, type or see, nor the name of an app, a file, a server or a person.";
+pub const USAGE_ROW: &str = "Share usage data";
+pub const SET_BY_ENVIRONMENT: &str = "Set by the environment FreeSky was started in";
+
+pub fn usage_level(level: UsageLevel) -> &'static str {
+    match level {
+        UsageLevel::Off => "Off",
+        UsageLevel::Minimal => "Minimal",
+        UsageLevel::Full => "Full",
+    }
+}
+
+pub fn usage_level_about(level: UsageLevel) -> &'static str {
+    match level {
+        UsageLevel::Off => "Nothing is sent",
+        UsageLevel::Minimal => "That FreeSky is used, and how tasks end",
+        UsageLevel::Full => "Also how fast it is, what it costs your computer, and what goes wrong",
+    }
+}
+
+pub const MEASUREMENTS_GROUP: &str = "Your own measurements";
+pub const MEASUREMENTS_ABOUT: &str = "The same kind of numbers, in more detail and only for you: where the time goes, \
+    and what FreeSky costs your computer in which state.";
+pub const MEASUREMENTS_KEEP: &str = "Keep on this computer";
+pub const MEASUREMENTS_KEEP_SUB: &str = "The last days, in measurements.jsonl beside the settings. Off deletes it";
+pub const MEASUREMENTS_RECEIVER: &str = "OpenTelemetry receiver (for example http://localhost:4318)";
+pub const MEASUREMENTS_RECEIVER_ENVIRONMENT: &str = "OpenTelemetry receiver, set by the environment";
+pub const MEASUREMENTS_TEST: &str = "Test";
+pub const MEASUREMENTS_TESTING: &str = "Testing…";
+pub const MEASUREMENTS_TEST_FINE: &str = "The receiver takes traces, metrics and logs.";
+
 // Settings -> Memory
 pub const MEMORY_ENABLED: &str = "Remember what helps in later tasks";
 pub const MEMORY_ENABLED_SUB: &str = "Few things only: which browser and profile you use for what, how you like things done, \
@@ -410,6 +443,8 @@ pub const ONBOARDING_BACK: &str = "Back";
 pub const ONBOARDING_CONTINUE: &str = "Continue";
 pub const ONBOARDING_SKIP: &str = "Skip for now";
 pub const ONBOARDING_RUN_TASK: &str = "Run task";
+pub const ONBOARDING_USAGE_ABOUT: &str = "Only numbers and words from a fixed list: never what you say, type or see. You can \
+    change it at any time in the settings, under Privacy.";
 pub const ONBOARDING_FINISH: &str = "Open bar";
 pub const ONBOARDING_ALLOW: &str = "Allow";
 pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "For example: Open Calculator";
@@ -530,6 +565,14 @@ mod tests {
             ONBOARDING_STEP_1_SUB,
             ONBOARDING_STEP_2_SUB,
             ONBOARDING_STEP_3_SUB,
+            USAGE_ABOUT,
+            SET_BY_ENVIRONMENT,
+            usage_level_about(UsageLevel::Off),
+            usage_level_about(UsageLevel::Minimal),
+            usage_level_about(UsageLevel::Full),
+            MEASUREMENTS_ABOUT,
+            MEASUREMENTS_KEEP_SUB,
+            MEASUREMENTS_TEST_FINE,
             DESKTOP_UNAVAILABLE_HINT,
             SHORTCUTS_UNAVAILABLE_HINT,
             OTHER_MODEL_ABOUT,

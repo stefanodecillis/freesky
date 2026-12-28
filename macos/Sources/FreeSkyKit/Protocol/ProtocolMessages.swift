@@ -168,6 +168,8 @@ public enum Command: Equatable, Hashable, Sendable {
     case removeMemory(id: UInt64)
     /// Removes all of it.
     case resetMemory
+    /// Whether a receiver for OpenTelemetry takes measurements at this address.
+    case testTelemetry(endpoint: String)
 }
 
 /// One thing that is known about the owner or the Mac.
@@ -212,6 +214,7 @@ extension Command: Codable {
         case permission
         case at
         case scrolled
+        case endpoint
         case to
     }
 
@@ -278,6 +281,8 @@ extension Command: Codable {
             self = .removeMemory(id: try container.decode(UInt64.self, forKey: .id))
         case "reset_memory":
             self = .resetMemory
+        case "test_telemetry":
+            self = .testTelemetry(endpoint: try container.decode(String.self, forKey: .endpoint))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type,
@@ -354,6 +359,9 @@ extension Command: Codable {
             try container.encode(id, forKey: .id)
         case .resetMemory:
             try container.encode("reset_memory", forKey: .type)
+        case .testTelemetry(let endpoint):
+            try container.encode("test_telemetry", forKey: .type)
+            try container.encode(endpoint, forKey: .endpoint)
         }
     }
 }
@@ -442,6 +450,9 @@ public enum Event: Equatable, Hashable, Sendable {
     /// Everything that is kept, at the start and after each change.
     /// `refused`: why nothing has come of what the owner has just wanted to change.
     case memory(entries: [MemoryEntry], refused: String? = nil)
+    /// What the environment has decided over the settings, once at the start.
+    case telemetryOverruled(usage: UsageLevel?, endpoint: String?)
+    case telemetryTested(endpoint: String, error: String?)
     case problem(message: String, hint: String?)
 }
 
@@ -485,6 +496,7 @@ extension Event: Codable {
         case models
         case app
         case waiting
+        case endpoint
         case picture
         case entries
         case refused
@@ -594,6 +606,16 @@ extension Event: Codable {
             self = .memory(
                 entries: try container.decode([MemoryEntry].self, forKey: .entries),
                 refused: try container.decodeIfPresent(String.self, forKey: .refused)
+            )
+        case "telemetry_overruled":
+            self = .telemetryOverruled(
+                usage: try container.decodeIfPresent(UsageLevel.self, forKey: .usage),
+                endpoint: try container.decodeIfPresent(String.self, forKey: .endpoint)
+            )
+        case "telemetry_tested":
+            self = .telemetryTested(
+                endpoint: try container.decode(String.self, forKey: .endpoint),
+                error: try container.decodeIfPresent(String.self, forKey: .error)
             )
         case "problem":
             self = .problem(
@@ -712,6 +734,14 @@ extension Event: Codable {
             try container.encode("memory", forKey: .type)
             try container.encode(entries, forKey: .entries)
             try container.encode(refused, forKey: .refused)
+        case .telemetryOverruled(let usage, let endpoint):
+            try container.encode("telemetry_overruled", forKey: .type)
+            try container.encode(usage, forKey: .usage)
+            try container.encode(endpoint, forKey: .endpoint)
+        case .telemetryTested(let endpoint, let error):
+            try container.encode("telemetry_tested", forKey: .type)
+            try container.encode(endpoint, forKey: .endpoint)
+            try container.encode(error, forKey: .error)
         case .problem(let message, let hint):
             try container.encode("problem", forKey: .type)
             try container.encode(message, forKey: .message)

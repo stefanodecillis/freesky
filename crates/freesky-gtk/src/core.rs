@@ -143,8 +143,10 @@ impl Shared {
             }
         };
         let directory = glib::user_config_dir().join("freesky");
-        let (core, mut events) =
-            freesky_app::start(platform, Arc::new(LinuxAudio::default()), Arc::new(Keyring), directory);
+        // A build for trying something out is nobody's use of FreeSky.
+        let version = (!cfg!(debug_assertions)).then(|| env!("CARGO_PKG_VERSION").to_string());
+        let (audio, keys) = (Arc::new(LinuxAudio::default()), Arc::new(Keyring));
+        let (core, mut events) = freesky_app::start(platform, audio, keys, directory, version);
         {
             let mut link = self.link();
             if let Link::Connecting(waiting) = std::mem::replace(&mut *link, Link::Ready(core.clone())) {

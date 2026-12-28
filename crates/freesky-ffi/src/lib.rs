@@ -50,7 +50,7 @@ unsafe fn read<'a>(text: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(text) }.to_str().ok()
 }
 
-fn start(config_dir: &str, capabilities: &str, host: FreeSkyHost) -> Result<FreeSky, String> {
+fn start(config_dir: &str, capabilities: &str, version: Option<&str>, host: FreeSkyHost) -> Result<FreeSky, String> {
     let capabilities: Capabilities = serde_json::from_str(capabilities).map_err(|e| format!("capabilities: {e}"))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .thread_name("freesky")
@@ -59,8 +59,13 @@ fn start(config_dir: &str, capabilities: &str, host: FreeSkyHost) -> Result<Free
         .map_err(|e| e.to_string())?;
     let platform = Arc::new(HostPlatform::new(host, capabilities));
     let _inside = runtime.enter();
-    let (core, mut events) =
-        freesky_app::start(platform.clone(), platform.clone(), platform.clone(), PathBuf::from(config_dir));
+    let (core, mut events) = freesky_app::start(
+        platform.clone(),
+        platform.clone(),
+        platform.clone(),
+        PathBuf::from(config_dir),
+        version.map(String::from),
+    );
     let shell = platform.clone();
     let events = runtime.spawn(async move {
         while let Some(event) = events.recv().await {
@@ -72,18 +77,20 @@ fn start(config_dir: &str, capabilities: &str, host: FreeSkyHost) -> Result<Free
 }
 
 /// # Safety
-/// The strings must be NUL-terminated, and `host` must stay valid until `freesky_shutdown`.
+/// The strings must be NUL-terminated, and `host` must stay valid until `freesky_shutdown`. Only `version` may
+/// be NULL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn freesky_start(
     config_dir: *const c_char,
     capabilities: *const c_char,
+    version: *const c_char,
     host: FreeSkyHost,
 ) -> *mut FreeSky {
     let (Some(config_dir), Some(capabilities)) = (unsafe { read(config_dir) }, unsafe { read(capabilities) }) else {
         eprintln!("freesky_start: an argument is missing or not UTF-8");
         return std::ptr::null_mut();
     };
-    match start(config_dir, capabilities, host) {
+    match start(config_dir, capabilities, unsafe { read(version) }, host) {
         Ok(core) => Box::into_raw(Box::new(core)),
         Err(error) => {
             eprintln!("freesky_start: {error}");

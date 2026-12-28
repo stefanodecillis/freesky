@@ -101,7 +101,7 @@ fn directory() -> CString {
 
 fn begin() -> (&'static Shell, *mut FreeSky) {
     let shell: &'static Shell = Box::leak(Box::default());
-    let core = unsafe { freesky_start(directory().as_ptr(), CAPABILITIES.as_ptr(), host(shell)) };
+    let core = unsafe { freesky_start(directory().as_ptr(), CAPABILITIES.as_ptr(), std::ptr::null(), host(shell)) };
     assert!(!core.is_null());
     shell.core.store(core, SeqCst);
     (shell, core)
@@ -189,8 +189,8 @@ fn calls_that_arrive_after_a_shutdown_do_nothing() {
 fn nonsense_is_refused() {
     let shell: &'static Shell = Box::leak(Box::default());
     unsafe {
-        assert!(freesky_start(directory().as_ptr(), c"{}".as_ptr(), host(shell)).is_null());
-        assert!(freesky_start(std::ptr::null(), CAPABILITIES.as_ptr(), host(shell)).is_null());
+        assert!(freesky_start(directory().as_ptr(), c"{}".as_ptr(), std::ptr::null(), host(shell)).is_null());
+        assert!(freesky_start(std::ptr::null(), CAPABILITIES.as_ptr(), std::ptr::null(), host(shell)).is_null());
         freesky_shutdown(std::ptr::null_mut());
         assert!(!freesky_send(std::ptr::null(), c"{}".as_ptr()));
     }

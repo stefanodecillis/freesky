@@ -1,0 +1,434 @@
+//! What FreeSky measures about itself, and where that goes.
+//!
+//! There are two ways out, and they do not know each other. [`export`] is the user's own: OpenTelemetry, to a
+//! receiver of theirs and to a file on their computer. [`usage`] is for FreeSky's makers, as little or as much
+//! as the user allows. Both get [`freesky_api::telemetry::Measure`]s, which have no room for text.
+
+mod environment;
+mod export;
+mod monitor;
+mod system;
+mod tally;
+mod usage;
+mod value;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use freesky_api::{
+    config::{Config, UsageLevel},
+    platform::Platform,
+    telemetry::{Fault, Measure, Overruled, Part, Telemetry},
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::spawn_blocking,
+    time::{Instant, sleep, timeout},
+};
+
+pub use environment::Environment;
+use export::{Counted, Signal, Writer};
+use monitor::{Monitor, Phase, Spent};
+use system::{System, ThisComputer};
+use tally::{Moment, Tally, Task};
+use usage::Health;
+use value::{Attributes, Value};
+
+const MINUTE: Duration = Duration::from_secs(60);
+/// While nobody wants to know what FreeSky costs, it wakes up only to say once a day that it is still there.
+const HOUR: Duration = Duration::from_secs(3600);
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const SUMMARY_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// Asking about other processes costs more than asking about our own.
+const RELATED_SPACING: Duration = Duration::from_secs(5);
+/// The same fault or alarm is not reported more often than this, but counted.
+const REPEATED_AFTER: Duration = HOUR;
+const HELD_LIMIT: Duration = Duration::from_secs(2);
+
+pub struct Options {
+    /// Where the settings are. The file with measurements and the random number lie there, too.
+    pub dir: PathBuf,
+    /// Of an application that people use. Without it, as in tests and builds for trying something out,
+    /// nothing goes to FreeSky's makers.
+    pub version: Option<String>,
+    pub platform: Arc<dyn Platform>,
+    pub environment: Environment,
+}
+
+enum Msg {
+    Configure(Box<Config>),
+    Measure(Measure, Moment),
+    Close(oneshot::Sender<()>),
+}
+
+/// Takes measurements from anywhere and never waits.
+pub struct Recorder {
+    inbox: mpsc::UnboundedSender<Msg>,
+    environment: Environment,
+    client: reqwest::Client,
+}
+
+impl Recorder {
+    /// Must be called inside a tokio runtime. Ends when it is dropped.
+    pub fn start(options: Options) -> Arc<Self> {
+        let client = reqwest::Client::builder()
+            // A receiver's credentials would go along.
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent("freesky")
+            .build()
+            .unwrap_or_default();
+        let (inbox, messages) = mpsc::unbounded_channel();
+        let environment = options.environment.clone();
+        let version = options.version.as_deref().and_then(usage::plain_version);
+        let host = options.environment.usage_host.clone().unwrap_or_else(|| usage::HOST.into());
+        let copy = usage::Copy { version, system: this_computer() };
+        let (usage, for_usage) = mpsc::unbounded_channel();
+        tokio::spawn(usage::Sender::new(client.clone(), host, copy, options.dir.clone()).run(for_usage));
+        let (export, for_export) = mpsc::unbounded_channel();
+        let headers = options.environment.headers.clone();
+        tokio::spawn(export::Exporter::new(client.clone(), headers, options.dir.clone()).run(for_export));
+        tokio::spawn(Worker::new(options, Box::new(ThisComputer), usage, export).run(messages));
+        Arc::new(Self { inbox, environment, client })
+    }
+}
+
+#[async_trait]
+impl Telemetry for Recorder {
+    fn configure(&self, config: &Config) {
+        let _ = self.inbox.send(Msg::Configure(Box::new(config.clone())));
+    }
+
+    fn record(&self, measure: Measure) {
+        let _ = self.inbox.send(Msg::Measure(measure, Moment::now()));
+    }
+
+    fn overruled(&self) -> Overruled {
+        let Environment { usage, export_disabled, endpoint, .. } = &self.environment;
+        Overruled { usage: *usage, endpoint: if *export_disabled { Some(String::new()) } else { endpoint.clone() } }
+    }
+
+    async fn test(&self, endpoint: &str) -> Result<(), String> {
+        export::test(&self.client, endpoint, &self.environment.headers).await
+    }
+
+    async fn close(&self) {
+        let (done, closed) = oneshot::channel();
+        let _ = self.inbox.send(Msg::Close(done));
+        let _ = closed.await;
+    }
+}
+
+struct Worker {
+    options: Options,
+    /// Away for a moment while it is asked.
+    system: Option<Box<dyn System>>,
+    config: Option<Box<Config>>,
+    writer: Writer,
+    usage: mpsc::UnboundedSender<usage::Msg>,
+    export: mpsc::UnboundedSender<export::Msg>,
+    level: UsageLevel,
+    exports: bool,
+    tally: Tally,
+    monitor: Monitor,
+    counted: Counted,
+    /// Since the last summary.
+    health: Health,
+    spent_before: BTreeMap<Phase, Spent>,
+    summary_at: Instant,
+    active_at: Option<Instant>,
+    idle_before: Spent,
+    alarms: HashMap<monitor::About, Instant>,
+    faults: HashMap<(Part, Fault), (Instant, u32)>,
+}
+
+impl Worker {
+    fn new(
+        options: Options,
+        system: Box<dyn System>,
+        usage: mpsc::UnboundedSender<usage::Msg>,
+        export: mpsc::UnboundedSender<export::Msg>,
+    ) -> Self {
+        let version = options.version.as_deref().and_then(usage::plain_version);
+        let writer = Writer::new(&this_computer(), version.as_deref(), &options.environment.attributes);
+        Self {
+            options,
+            system: Some(system),
+            config: None,
+            writer,
+            usage,
+            export,
+            level: UsageLevel::Off,
+            exports: false,
+            tally: Tally::default(),
+            monitor: Monitor::default(),
+            counted: Counted::default(),
+            health: Health::default(),
+            spent_before: BTreeMap::new(),
+            summary_at: Instant::now(),
+            active_at: None,
+            idle_before: Spent::default(),
+            alarms: HashMap::new(),
+            faults: HashMap::new(),
+        }
+    }
+
+    async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Msg>) {
+        loop {
+            let pause = if self.watches() { MINUTE } else { HOUR };
+            tokio::select! {
+                biased;
+                msg = inbox.recv() => match msg {
+                    Some(Msg::Configure(config)) => self.configure(config).await,
+                    Some(Msg::Measure(measure, now)) => self.measure(measure, now).await,
+                    Some(Msg::Close(done)) => {
+                        self.close().await;
+                        let _ = done.send(());
+                    }
+                    None => return,
+                },
+                () = sleep(pause) => self.look().await,
+            }
+        }
+    }
+
+    /// Whether anybody wants to know what FreeSky costs the computer.
+    fn watches(&self) -> bool {
+        self.exports || self.level == UsageLevel::Full
+    }
+
+    async fn configure(&mut self, config: Box<Config>) {
+        let environment = &self.options.environment;
+        let may_say = environment.usage.or(self.options.version.as_ref().map(|_| config.telemetry.usage));
+        // Before the end of the first setup the user has not seen what they can choose.
+        let level = may_say.filter(|_| config.general.onboarded).unwrap_or(UsageLevel::Off);
+        let endpoint = environment.endpoint.clone().unwrap_or_else(|| config.telemetry.endpoint.clone());
+        let endpoint = Some(endpoint).filter(|endpoint| !environment.export_disabled && !endpoint.trim().is_empty());
+        let keep = config.telemetry.keep;
+        self.exports = keep || endpoint.is_some();
+        if level != self.level {
+            // What was measured below a level is not told once it is raised.
+            (self.health, self.summary_at) = (Health::default(), Instant::now());
+            self.spent_before = self.monitor.spent().clone();
+            self.faults.clear();
+        }
+        self.level = level;
+        let _ = self.usage.send(usage::Msg::Level(level));
+        let _ = self.export.send(export::Msg::Where { keep, endpoint });
+        self.config = Some(config);
+        self.say_active();
+        self.read(true).await;
+    }
+
+    fn tell(&self, event: usage::Event) {
+        if self.level != UsageLevel::Off {
+            let _ = self.usage.send(usage::Msg::Event(event, Moment::now()));
+        }
+    }
+
+    fn keep(&self, signal: Signal, request: impl FnOnce(&Writer) -> serde_json::Value) {
+        if self.exports {
+            let _ = self.export.send(export::Msg::Request(signal, request(&self.writer)));
+        }
+    }
+
+    fn say_active(&mut self) {
+        if self.level == UsageLevel::Off {
+            self.active_at = None;
+        } else if let Some(config) = &self.config
+            && self.active_at.is_none_or(|at| at.elapsed() >= DAY)
+        {
+            self.tell(usage::active(config));
+            self.active_at = Some(Instant::now());
+        }
+    }
+
+    /// `all`: also what is only worth asking for if something changes or a while has passed.
+    async fn read(&mut self, all: bool) {
+        let now = Instant::now();
+        let Some(mut system) = self.system.take_if(|_| all && (self.exports || self.level == UsageLevel::Full)) else {
+            return self.monitor.read(now, None, None);
+        };
+        let wants_related = self.monitor.wants_related(now, RELATED_SPACING);
+        let asked = spawn_blocking(move || {
+            let own = system.own();
+            let related = wants_related.then(|| system.related());
+            (system, own, related)
+        });
+        if let Ok((system, own, related)) = asked.await {
+            self.system = Some(system);
+            self.monitor.read(Instant::now(), own, related);
+        }
+    }
+
+    async fn measure(&mut self, measure: Measure, now: Moment) {
+        match measure {
+            Measure::State(state) => {
+                let changes = Phase::of(state, false) != Phase::of(self.monitor.state(), false);
+                self.read(changes).await;
+                self.monitor.change(Some(state), None);
+            }
+            Measure::Capturing { screen, microphone } => {
+                // The screen goes on and off with every step.
+                self.read(microphone != self.monitor.microphone()).await;
+                self.monitor.change(None, Some((screen, microphone)));
+            }
+            Measure::Heard { speech, took, characters } => {
+                let nothing = characters == 0;
+                self.health.heard += 1;
+                self.health.heard_nothing += u32::from(nothing);
+                self.counted.heard[usize::from(nothing)] += 1;
+                let says = vec![
+                    ("freesky.speech_ms", Value::Count(speech.as_millis() as u64)),
+                    ("freesky.took_ms", Value::Count(took.as_millis() as u64)),
+                    ("freesky.characters", Value::Count(characters.into())),
+                ];
+                self.keep(Signal::Logs, |writer| writer.note(now, "heard", says));
+            }
+            Measure::MicrophoneStarted { took } => {
+                self.health.microphone_starts.add(took);
+                let says = vec![("freesky.took_ms", Value::Count(took.as_millis() as u64))];
+                self.keep(Signal::Logs, |writer| writer.note(now, "microphone_started", says));
+            }
+            Measure::Fault { part, fault } => self.fault(part, fault, now),
+            _ => {}
+        }
+        if let Some(task) = self.tally.add(measure, now) {
+            self.finished(&task);
+        }
+    }
+
+    fn finished(&mut self, task: &Task) {
+        self.counted.add(task);
+        self.tell(usage::task(task));
+        self.keep(Signal::Traces, |writer| writer.task(task));
+    }
+
+    fn fault(&mut self, part: Part, fault: Fault, now: Moment) {
+        *self.counted.faults.entry((part, fault)).or_default() += 1;
+        self.keep(Signal::Logs, |writer| writer.fault(now, part, fault));
+        if self.level != UsageLevel::Full {
+            return;
+        }
+        // The first one at once, those that follow within the hour together with the next after it.
+        match self.faults.get_mut(&(part, fault)) {
+            Some((at, more)) if at.elapsed() < REPEATED_AFTER => *more += 1,
+            before => {
+                let count = 1 + before.map_or(0, |(_, more)| *more);
+                self.faults.insert((part, fault), (Instant::now(), 0));
+                self.tell(usage::fault(part, fault, count));
+            }
+        }
+    }
+
+    /// Now and then.
+    async fn look(&mut self) {
+        self.say_active();
+        if !self.watches() {
+            return;
+        }
+        self.read(true).await;
+        self.judge().await;
+        self.keep_metrics();
+        if self.level == UsageLevel::Full && self.summary_at.elapsed() >= SUMMARY_EVERY {
+            self.summarize();
+        }
+    }
+
+    fn keep_metrics(&self) {
+        self.keep(Signal::Metrics, |writer| writer.metrics(Moment::now(), &self.monitor, &self.counted));
+    }
+
+    async fn judge(&mut self) {
+        if self.monitor.phase() != Phase::Idle {
+            return;
+        }
+        let held = timeout(HELD_LIMIT, self.options.platform.held()).await.unwrap_or_default();
+        let last_input = self.tally.last_input.map(|(kind, at)| (kind, at.elapsed()));
+        let alarms = self.monitor.judge(&self.idle_before, &held, last_input);
+        self.idle_before = self.monitor.spent().get(&Phase::Idle).cloned().unwrap_or_default();
+        for alarm in alarms {
+            if self.alarms.get(&alarm.about).is_some_and(|at| at.elapsed() < REPEATED_AFTER) {
+                continue;
+            }
+            self.alarms.insert(alarm.about, Instant::now());
+            self.keep(Signal::Logs, |writer| writer.alarm(Moment::now(), &alarm));
+            self.tell(usage::alarm(&alarm));
+        }
+    }
+
+    fn summarize(&mut self) {
+        let spent = self.monitor.spent();
+        let nothing = Spent::default();
+        let since =
+            |(phase, spent): (&Phase, &Spent)| (*phase, spent.since(self.spent_before.get(phase).unwrap_or(&nothing)));
+        self.health.spent = spent.iter().map(since).collect();
+        (self.health.memory, self.health.memory_peak) = (self.monitor.memory, self.monitor.memory_peak);
+        self.tell(usage::health(&self.health));
+        self.spent_before = spent.clone();
+        (self.health, self.summary_at) = (Health::default(), Instant::now());
+    }
+
+    async fn close(&mut self) {
+        if self.watches() {
+            self.read(true).await;
+            self.keep_metrics();
+        }
+        // A short visit says little, and the next start says it again.
+        if self.level == UsageLevel::Full && self.summary_at.elapsed() >= MINUTE {
+            self.summarize();
+        }
+        let (usage_done, usage_closed) = oneshot::channel();
+        let (export_done, export_closed) = oneshot::channel();
+        let _ = self.usage.send(usage::Msg::Close(usage_done));
+        let _ = self.export.send(export::Msg::Close(export_done));
+        let _ = tokio::join!(usage_closed, export_closed);
+    }
+}
+
+/// What kind of computer this is. Not which one.
+fn this_computer() -> Attributes {
+    let mut about = vec![("os.type", Value::Word(os())), ("host.arch", Value::Word(std::env::consts::ARCH))];
+    if let Some(major) = macos_version() {
+        about.push(("os.version", Value::Version(major, None)));
+    }
+    if cfg!(target_os = "linux") {
+        about
+            .push(("freesky.desktop", Value::Word(desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()))));
+    }
+    about
+}
+
+fn os() -> &'static str {
+    // As OpenTelemetry calls it.
+    if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS }
+}
+
+/// "ubuntu:GNOME"
+fn desktop(names: &str) -> &'static str {
+    const KNOWN: [&str; 7] = ["sway", "hyprland", "gnome", "kde", "cosmic", "niri", "wayfire"];
+    let names = names.to_lowercase();
+    names.split(':').find_map(|name| KNOWN.into_iter().find(|known| *known == name)).unwrap_or("other")
+}
+
+fn macos_version() -> Option<u8> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let text = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok()?;
+    major_of(&text)
+}
+
+fn major_of(plist: &str) -> Option<u8> {
+    let (_, rest) = plist.split_once("<key>ProductVersion</key>")?;
+    let (_, version) = rest.split_once("<string>")?;
+    version.split(['.', '<']).next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests;

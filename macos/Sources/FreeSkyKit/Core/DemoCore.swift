@@ -167,6 +167,9 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             changeMemory { $0.removeAll { $0.id == id } }
         case .resetMemory:
             changeMemory { $0 = [] }
+        case .testTelemetry(let endpoint):
+            let error = endpoint.hasPrefix("http") ? nil : "This is not an address. It looks like http://localhost:4318."
+            emit(.telemetryTested(endpoint: endpoint, error: error))
         }
         return true
     }

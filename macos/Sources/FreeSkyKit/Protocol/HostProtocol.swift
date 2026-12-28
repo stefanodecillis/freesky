@@ -19,6 +19,8 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case leaveApp
     /// Answered with the name of the application that opens web pages, or null.
     case defaultBrowser
+    /// Answered with a list of what FreeSky still holds of macOS, such as "voice_processing".
+    case held
     case startInput(rate: UInt32)
     case stopInput
     case stopPlayback
@@ -72,6 +74,8 @@ extension HostRequest: Codable {
             self = .leaveApp
         case "default_browser":
             self = .defaultBrowser
+        case "held":
+            self = .held
         case "start_input":
             self = .startInput(rate: try container.decode(UInt32.self, forKey: .rate))
         case "stop_input":
@@ -135,6 +139,8 @@ extension HostRequest: Codable {
             try container.encode("leave_app", forKey: .type)
         case .defaultBrowser:
             try container.encode("default_browser", forKey: .type)
+        case .held:
+            try container.encode("held", forKey: .type)
         case .startInput(let rate):
             try container.encode("start_input", forKey: .type)
             try container.encode(rate, forKey: .rate)

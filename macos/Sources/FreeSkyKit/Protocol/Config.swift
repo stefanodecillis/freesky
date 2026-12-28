@@ -350,6 +350,43 @@ public struct Lab: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// How much goes to FreeSky's makers.
+public enum UsageLevel: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case off
+    case minimal
+    case full
+}
+
+/// Numbers about FreeSky itself. What they are, `docs/telemetry.md` says.
+public struct Telemetry: Codable, Equatable, Hashable, Sendable {
+    /// For FreeSky's makers.
+    public var usage: UsageLevel
+    /// For the owner: the last few days in a file on this Mac.
+    public var keep: Bool
+    /// For the owner: a receiver for OpenTelemetry. Empty for none.
+    public var endpoint: String
+
+    public init(usage: UsageLevel = .minimal, keep: Bool = true, endpoint: String = "") {
+        self.usage = usage
+        self.keep = keep
+        self.endpoint = endpoint
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case usage
+        case keep
+        case endpoint
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Telemetry()
+        usage = try container.decodeIfPresent(UsageLevel.self, forKey: .usage) ?? defaults.usage
+        keep = try container.decodeIfPresent(Bool.self, forKey: .keep) ?? defaults.keep
+        endpoint = try container.decodeIfPresent(String.self, forKey: .endpoint) ?? defaults.endpoint
+    }
+}
+
 public struct ModelRef: Codable, Equatable, Hashable, Sendable {
     public var provider: String
     public var model: String
@@ -446,6 +483,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
     public var memory: Memory
     public var safety: Safety
     public var lab: Lab
+    public var telemetry: Telemetry
     public var agent: ModelRef
     public var live: ModelRef?
     public var transcriber: ModelRef?
@@ -459,6 +497,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         memory: Memory = Memory(),
         safety: Safety = Safety(),
         lab: Lab = Lab(),
+        telemetry: Telemetry = Telemetry(),
         agent: ModelRef = ModelRef(),
         live: ModelRef? = nil,
         transcriber: ModelRef? = nil,
@@ -471,6 +510,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         self.memory = memory
         self.safety = safety
         self.lab = lab
+        self.telemetry = telemetry
         self.agent = agent
         self.live = live
         self.transcriber = transcriber
@@ -485,6 +525,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         case memory
         case safety
         case lab
+        case telemetry
         case agent
         case live
         case transcriber
@@ -500,6 +541,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         memory = try container.decodeIfPresent(Memory.self, forKey: .memory) ?? Memory()
         safety = try container.decodeIfPresent(Safety.self, forKey: .safety) ?? Safety()
         lab = try container.decodeIfPresent(Lab.self, forKey: .lab) ?? Lab()
+        telemetry = try container.decodeIfPresent(Telemetry.self, forKey: .telemetry) ?? Telemetry()
         agent = try container.decodeIfPresent(ModelRef.self, forKey: .agent) ?? ModelRef()
         live = try container.decodeIfPresent(ModelRef.self, forKey: .live)
         transcriber = try container.decodeIfPresent(ModelRef.self, forKey: .transcriber)
@@ -515,6 +557,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         try container.encode(memory, forKey: .memory)
         try container.encode(safety, forKey: .safety)
         try container.encode(lab, forKey: .lab)
+        try container.encode(telemetry, forKey: .telemetry)
         try container.encode(agent, forKey: .agent)
         try container.encode(live, forKey: .live)
         try container.encode(transcriber, forKey: .transcriber)

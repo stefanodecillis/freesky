@@ -556,6 +556,15 @@ impl DemoState {
                 self.emit(Event::Memory { entries: Vec::new(), refused: None });
             }
             Command::Touched { .. } => {}
+            Command::TestTelemetry { endpoint } => {
+                let tx = self.ev_tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    let wrong = "This is not an address. It looks like http://localhost:4318.";
+                    let error = (!endpoint.starts_with("http")).then(|| wrong.into());
+                    let _ = tx.send(Event::TelemetryTested { endpoint, error });
+                });
+            }
             Command::Connect { to } => self.connect(to),
             Command::CancelConnect => {
                 if self.cancel_connect() {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     action::{Action, Risk},
-    config::Config,
+    config::{Config, UsageLevel},
     geometry::{Point, Rect},
     model::{ModelInfo, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
@@ -94,6 +94,10 @@ pub enum Command {
     },
     /// Removes all of it.
     ResetMemory,
+    /// Whether a receiver for OpenTelemetry takes measurements at this address.
+    TestTelemetry {
+        endpoint: String,
+    },
 }
 
 /// A JPEG, in base64 where it is written as text.
@@ -350,6 +354,17 @@ pub enum Event {
         /// Why nothing has come of what the user has just wanted to change.
         #[serde(default)]
         refused: Option<String>,
+    },
+    /// What the environment has decided over the settings, once at the start.
+    TelemetryOverruled {
+        /// How much goes to FreeSky's makers.
+        usage: Option<UsageLevel>,
+        /// Where the user's own measurements go.
+        endpoint: Option<String>,
+    },
+    TelemetryTested {
+        endpoint: String,
+        error: Option<String>,
     },
     /// `hint` says what the user can do about it.
     Problem {

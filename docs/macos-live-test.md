@@ -140,7 +140,18 @@ again:
 - `swift run FreeSkyDesktopProbe task <folder with a config.toml> "<task>"` gives the real core that one task
   while the stand-in types, and prints what happens as JSON lines. Never point it at FreeSky's own folder.
 
-## 9. Quit and return
+## 9. What it measures
+
+| Do | Expect |
+|---|---|
+| In Settings, Privacy, look at *Usage data* | "Minimal", and what that means. Each level explains itself when you choose it. |
+| Give it a task, then look into `~/Library/Application Support/FreeSky/measurements.jsonl` | A line with `"name":"task"`, and one with metrics each minute, in which `window_server` has a processor time. None of your words. |
+| Enter `http://localhost:4318` as receiver while nothing runs there, and press *Test* | "Nothing can be reached at this address." |
+| Run `docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm`, and press *Test* again | "It takes traces, metrics and logs." A minute later the numbers are in Grafana. |
+| Choose *Off* | The file `usage-id` in that folder is gone |
+| Listen, close the bar, and wait three minutes | No `held_while_idle` in `measurements.jsonl`: voice processing is off again |
+
+## 10. Quit and return
 
 | Do | Expect |
 |---|---|

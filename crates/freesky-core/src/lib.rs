@@ -34,6 +34,7 @@ use freesky_api::{
     model::{LiveModel, ModelError, Transcriber, VisionModel},
     platform::{Element, Platform, PlatformError, SecretStore, WindowInfo},
     protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape},
+    telemetry::{Fault, Measure, Part, Telemetry},
 };
 use tokio::{
     sync::mpsc,
@@ -80,6 +81,7 @@ pub struct Parts {
     pub models: Arc<dyn ModelFactory>,
     pub services: Arc<dyn Services>,
     pub config_dir: PathBuf,
+    pub telemetry: Arc<dyn Telemetry>,
 }
 
 pub struct Core;
@@ -338,12 +340,14 @@ impl Shared {
     fn new(parts: Parts, events: mpsc::UnboundedSender<Event>, inbox: mpsc::WeakUnboundedSender<Msg>) -> Self {
         let events = Events(Arc::new(EventsInner {
             sender: events,
+            telemetry: parts.telemetry,
             capturing: Mutex::default(),
             hearing: Mutex::default(),
             watching_since: Mutex::default(),
         }));
         let gate = Arc::new(Gate::default());
         let (store, config, trouble) = Store::open(parts.config_dir);
+        events.0.telemetry.configure(&config);
         Self {
             executor: Arc::new(Executor::new(parts.platform.clone(), gate.clone(), events.clone())),
             platform: parts.platform,
@@ -546,6 +550,7 @@ struct Events(Arc<EventsInner>);
 
 struct EventsInner {
     sender: mpsc::UnboundedSender<Event>,
+    telemetry: Arc<dyn Telemetry>,
     capturing: Mutex<(bool, bool)>,
     hearing: Mutex<Hearing>,
     /// When this session first saw the screen.
@@ -554,7 +559,19 @@ struct EventsInner {
 
 impl Events {
     fn emit(&self, event: Event) {
+        if let Some(measure) = Measure::of(&event) {
+            self.measure(measure);
+        }
         let _ = self.0.sender.send(event);
+    }
+
+    /// What the windows need not hear of.
+    fn measure(&self, measure: Measure) {
+        self.0.telemetry.record(measure);
+    }
+
+    fn fault(&self, part: Part, fault: Fault) {
+        self.measure(Measure::Fault { part, fault });
     }
 
     fn problem(&self, (message, hint): Trouble) {
