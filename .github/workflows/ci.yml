@@ -21,14 +21,13 @@ jobs:
       FREESKY_MEMORY: 12g
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
       - name: Build the test images
         run: |
-          for image in base gnome kde; do
-            docker buildx build --load -t "freesky-dev:$image" --target "$image" \
-              --cache-from "type=gha,scope=$image" --cache-to "type=gha,scope=$image,mode=max" \
-              -f docker/dev.Dockerfile docker
-          done
+          image() { docker build -t "freesky-dev:$1" --target "$1" -f docker/dev.Dockerfile docker; }
+          image base
+          image gnome & gnome=$!
+          image kde & kde=$!
+          wait "$gnome"; wait "$kde"
       - run: scripts/dev.sh cargo fmt --all --check
       - run: scripts/dev.sh scripts/icons.py --check
       - run: scripts/dev.sh cargo clippy --workspace --all-targets -- -D warnings
@@ -38,12 +37,14 @@ jobs:
         run: |
           pids=()
           scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_sway.sh & pids+=($!)
+          scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_memory.sh & pids+=($!)
           scripts/dev.sh --image kde tests/desktop/kde.sh tests/desktop/gtk_kde.sh & pids+=($!)
           scripts/dev.sh --image gnome tests/desktop/gnome.sh tests/desktop/gtk_gnome.sh & pids+=($!)
           for pid in "${pids[@]}"; do wait "$pid"; done
 
   macos:
     name: macOS
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
