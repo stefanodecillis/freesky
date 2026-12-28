@@ -64,6 +64,11 @@ public protocol OwnDesktopSystem: Sendable {
 
     var pointer: Point { get }
     func movePointer(to point: Point)
+    /// Menus that are open in this area, of whatever application.
+    func menus(on area: Rect) -> [DesktopWindow]
+    /// As Escape does it.
+    func closeMenu(_ menu: DesktopWindow)
+
     /// The user has just pressed a mouse button or holds Command: an application that comes forward
     /// now was asked for by them, in the Dock, with Command+Tab or by opening a file. Not their
     /// ordinary typing, which goes on while the agent opens something.
@@ -145,6 +150,9 @@ public actor OwnDesktopController: OwnDesktopControlling {
     static let closeWait: TimeInterval = 3
     static let poll: TimeInterval = 0.05
     static let pointerPoll: TimeInterval = 0.03
+    /// No menu stays open on the agent's desktop for longer. A model that has opened one and thinks
+    /// about it finds it closed, and opens and chooses in one go the next time.
+    static let menuLimit: TimeInterval = 5
     /// An application that is started without coming forward often shows no window by itself.
     static let firstWindowWait: TimeInterval = 2
 
@@ -162,6 +170,8 @@ public actor OwnDesktopController: OwnDesktopControlling {
     private var left: [Desktop: AgentTarget] = [:]
     private var watch: Task<Void, Never>?
     private let watches: Bool
+    /// Since when a menu has been open on the agent's desktop.
+    private var menuSince: TimeInterval?
     /// Counts every change of sides and every end. Whoever has waited looks at it afterwards: the core
     /// does not wait for an application once the user has stopped the task, and goes elsewhere meanwhile.
     private var visit: UInt64 = 0
@@ -203,6 +213,7 @@ public actor OwnDesktopController: OwnDesktopControlling {
 
     private func ensureDisplay() async throws {
         if let own = state.own, system.bounds(of: own.displayID) != nil { return }
+        askToEnd()
         forgetDisplay()
         let failure = PlatformError.failed(
             message: "macOS did not make a display for your own desktop. Do the task on the user's desktop."
@@ -249,14 +260,20 @@ public actor OwnDesktopController: OwnDesktopControlling {
         // It may have been closed meanwhile.
         guard state.own?.displayID == own.displayID else { return }
         guard isThere else {
+            // macOS has put its windows before the user. What was opened for the agent must not stay
+            // there as if they had opened it: it is asked to go, as at the end.
             Log.session.notice("its own display is gone")
+            askToEnd()
             return forgetDisplay()
         }
         let wanted = AgentDisplayPlacement.origin(real: system.realDisplays(besides: own.displayID))
         if system.bounds(of: own.displayID).map({ Point(x: $0.x, y: $0.y) }) != wanted {
             system.place(own.displayID, at: wanted)
         }
-        guard let bounds = system.bounds(of: own.displayID) else { return forgetDisplay() }
+        guard let bounds = system.bounds(of: own.displayID) else {
+            askToEnd()
+            return forgetDisplay()
+        }
         let menuBar = system.menuBarHeight(of: own.displayID)
         // Its menu bar may be on its way again. Better the old height than none.
         let now = AgentDesktopState.Own(
@@ -270,7 +287,7 @@ public actor OwnDesktopController: OwnDesktopControlling {
         state.own = nil
         watch?.cancel()
         watch = nil
-        // What was on it is before the user now, and theirs. A later desktop begins with nothing.
+        // What is still open is before the user now, and theirs. A later desktop begins with nothing.
         launched = []
         opened = []
         left[.own] = nil
@@ -458,16 +475,8 @@ public actor OwnDesktopController: OwnDesktopControlling {
             targets.set(target)
         }
         guard let own = state.own else { return }
-        // Asked, never forced: what has something unsaved answers with a question, and that goes to the user.
-        for window in opened where system.windows(of: window.pid).contains(where: { $0.id == window.id }) {
-            system.askToClose(window)
-        }
-        for pid in launched where system.isRunning(pid) {
-            system.askToQuit(pid)
-        }
         let (asked, apps) = (opened, launched)
-        opened = []
-        launched = []
+        askToEnd()
         _ = await waited(Self.closeWait) {
             let windowsLeft = asked.contains { window in
                 self.system.windows(of: window.pid).contains { $0.id == window.id }
@@ -478,6 +487,19 @@ public actor OwnDesktopController: OwnDesktopControlling {
             bringToUser(system.windows(on: own.bounds))
         }
         forgetDisplay()
+    }
+
+    /// What was started for the agent is asked to quit, and what was opened for it to close. Asked,
+    /// never forced: what has something unsaved answers with a question, and that goes to the user.
+    private func askToEnd() {
+        for window in opened where system.windows(of: window.pid).contains(where: { $0.id == window.id }) {
+            system.askToClose(window)
+        }
+        for pid in launched where system.isRunning(pid) {
+            system.askToQuit(pid)
+        }
+        opened = []
+        launched = []
     }
 
     // MARK: Keeping the two apart
@@ -491,10 +513,49 @@ public actor OwnDesktopController: OwnDesktopControlling {
             while !Task.isCancelled, let self {
                 await self.keepPointerOut()
                 // Windows are slower than a pointer, and asking for them costs more.
-                if round % 3 == 0 { await self.gatherWindows() }
+                if round % 3 == 0 {
+                    await self.gatherWindows()
+                    await self.watchMenus()
+                }
                 round += 1
                 await self.system.pause(Self.pointerPoll)
             }
+        }
+    }
+
+    // MARK: Menus
+
+    /// The user has pressed a key or a mouse button. Called from the thread that hears of it, and must
+    /// not wait. While a menu is open macOS gives it the keyboard, whoever has opened it and wherever it
+    /// is, so a menu of the agent's swallows what the user types. It is closed at once, and costs them
+    /// that one key.
+    public nonisolated func userActed() {
+        guard state.isAway else { return }
+        Task { await closeMenus() }
+    }
+
+    /// Only on its own desktop: on the user's, the menus are the user's business.
+    func closeMenus() {
+        menuSince = nil
+        guard let own = state.place else { return }
+        for menu in system.menus(on: own.bounds) {
+            system.closeMenu(menu)
+        }
+    }
+
+    /// Also if nobody types: the user's next key would be lost to it.
+    func watchMenus() {
+        guard let own = state.place, !system.menus(on: own.bounds).isEmpty else {
+            menuSince = nil
+            return
+        }
+        guard let since = menuSince else {
+            menuSince = system.now
+            return
+        }
+        if system.now - since >= Self.menuLimit {
+            Log.session.notice("a menu was open on its own desktop for too long, and is closed")
+            closeMenus()
         }
     }
 

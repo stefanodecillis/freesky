@@ -104,6 +104,12 @@ public struct TakeoverDetector: Sendable {
         }
     }
 
+    /// A key that the user has pressed themselves, whatever it is and wherever it goes.
+    public func isUsersKey(_ event: TapEvent) -> Bool {
+        guard !isOurs(event), case .keyboard(_, true, false) = event.kind else { return false }
+        return true
+    }
+
     public mutating func process(_ event: TapEvent) -> TakeoverDecision {
         if event.kind == .tapDisabled {
             return .reenableTap
@@ -268,22 +274,26 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
         let onActivity: @Sendable (HumanActivity) -> Void
         let onEmergencyStop: @Sendable () -> Void
         let onTouch: @Sendable (Point, Bool) -> Void
+        let onKey: @Sendable () -> Void
 
         init(
             detector: TakeoverDetector,
             onActivity: @escaping @Sendable (HumanActivity) -> Void,
             onEmergencyStop: @escaping @Sendable () -> Void,
-            onTouch: @escaping @Sendable (Point, Bool) -> Void
+            onTouch: @escaping @Sendable (Point, Bool) -> Void,
+            onKey: @escaping @Sendable () -> Void
         ) {
             self.detector = detector
             self.onActivity = onActivity
             self.onEmergencyStop = onEmergencyStop
             self.onTouch = onTouch
+            self.onKey = onKey
         }
     }
 
     private let surroundings: (any TakeoverSurroundings)?
     private let onTouch: @Sendable (Point, Bool) -> Void
+    private let onKey: @Sendable () -> Void
     private let lock = NSLock()
     private var thread: Thread?
     private var runLoop: CFRunLoop?
@@ -291,12 +301,15 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
     private var runLoopSource: CFRunLoopSource?
     private var retainedState: Unmanaged<TapState>?
 
-    /// `onTouch` hears of every press and every scroll of the owner, on the thread of the tap.
+    /// `onTouch` hears of every press and every scroll of the owner, `onKey` of every key they press,
+    /// both on the thread of the tap.
     public init(
         surroundings: (any TakeoverSurroundings)? = nil,
+        onKey: @escaping @Sendable () -> Void = {},
         onTouch: @escaping @Sendable (Point, Bool) -> Void = { _, _ in }
     ) {
         self.surroundings = surroundings
+        self.onKey = onKey
         self.onTouch = onTouch
     }
 
@@ -326,7 +339,8 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
                 detector: TakeoverDetector(surroundings: self.surroundings),
                 onActivity: onActivity,
                 onEmergencyStop: onEmergencyStop,
-                onTouch: self.onTouch
+                onTouch: self.onTouch,
+                onKey: self.onKey
             )
             let retained = Unmanaged.passRetained(state)
 
@@ -458,6 +472,7 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
             timestamp: now
         )
         if let touch = state.detector.touch(event) { state.onTouch(touch.at, touch.scrolled) }
+        if state.detector.isUsersKey(event) { state.onKey() }
         let decision = state.detector.process(event)
 
         switch decision {

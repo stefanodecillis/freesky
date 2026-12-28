@@ -42,6 +42,15 @@ final class OwnDesktopTests: XCTestCase {
         var pointer = Point(x: 500, y: 500)
         var pointerMoves: [Point] = []
         var userHasJustChosen = false
+        var openMenus: [DesktopWindow] = []
+        var closedMenus: [Int32] = []
+
+        func menus(on area: Rect) -> [DesktopWindow] { openMenus.filter { area.contains($0.bounds.center) } }
+
+        func closeMenu(_ menu: DesktopWindow) {
+            closedMenus.append(menu.pid)
+            openMenus.removeAll { $0.id == menu.id }
+        }
 
         func createDisplay() -> DisplayId? {
             created += 1
@@ -957,16 +966,19 @@ final class OwnDesktopTests: XCTestCase {
         mac.app("Editor")
         mac.later.append((mac.clock + 0.2, { mac.all.append(mac.window(1, of: 50)) }))
         try await rig.controller.openApp(named: "Editor")
-        // macOS takes the display away, and puts the window before the user.
+        // macOS takes the display away, and puts the window before the user. It has something unsaved.
         mac.online = [:]
         mac.all = [mac.window(1, of: 50)]
+        mac.quits = false
         await rig.controller.displaysChanged()
+        // What was started for the agent is asked to go at once, and not left as if the user had opened it.
+        XCTAssertEqual(mac.askedToQuit, [50])
         let own = try await rig.there()
         await rig.controller.gatherWindows()
-        XCTAssertFalse(own.holds(mac.all[0].bounds), "It is theirs now")
+        XCTAssertFalse(own.holds(mac.all[0].bounds), "What stays with its question is theirs now")
         XCTAssertNil(rig.targets.current)
         await rig.controller.close()
-        XCTAssertTrue(mac.askedToQuit.isEmpty)
+        XCTAssertEqual(mac.askedToQuit, [50], "And is not asked a second time")
     }
 
     func testAnApplicationTheUserBringsForwardComesToThemAndIsTheirs() async throws {
@@ -1118,6 +1130,121 @@ final class OwnDesktopTests: XCTestCase {
         rig.mac.pointer = Point(x: -30, y: -20)
         await rig.controller.keepPointerOut()
         XCTAssertEqual(rig.mac.pointerMoves.count, 2)
+    }
+
+    // MARK: Menus there
+
+    private static let menu = DesktopWindow(id: 90, pid: 50, bounds: Rect(x: -1300, y: -700, w: 290, h: 232))
+
+    func testAMenuOfTheAgentsIsClosedTheMomentTheUserPressesAKey() async throws {
+        let rig = Rig()
+        _ = try await rig.there()
+        let mac = rig.mac
+        await rig.controller.closeMenus()
+        XCTAssertTrue(mac.closedMenus.isEmpty, "Without a menu there is nothing to do")
+        // The agent has opened a pop-up list, and thinks about what to choose.
+        mac.openMenus = [Self.menu]
+        await rig.controller.closeMenus()
+        XCTAssertEqual(mac.closedMenus, [50])
+        XCTAssertTrue(mac.openMenus.isEmpty)
+
+        // The user's own menus, on their own displays, are never touched, wherever the agent is.
+        mac.openMenus = [DesktopWindow(id: 91, pid: Self.userApp, bounds: Rect(x: 300, y: 30, w: 200, h: 300))]
+        await rig.controller.closeMenus()
+        await rig.controller.watchMenus()
+        XCTAssertEqual(mac.closedMenus, [50])
+    }
+
+    func testOnTheUsersDesktopNoMenuIsClosed() async throws {
+        let rig = Rig()
+        _ = try await rig.there()
+        try await rig.controller.switchDesktop(to: .user)
+        let mac = rig.mac
+        // Even one that is still open on its own display, where nobody works now.
+        mac.openMenus = [Self.menu, DesktopWindow(id: 91, pid: Self.userApp, bounds: Rect(x: 300, y: 30, w: 200, h: 300))]
+        rig.controller.userActed()
+        await rig.controller.closeMenus()
+        for _ in 0..<3 {
+            mac.clock += 10
+            await rig.controller.watchMenus()
+        }
+        XCTAssertTrue(mac.closedMenus.isEmpty)
+        XCTAssertEqual(mac.openMenus.count, 2)
+    }
+
+    func testAMenuThatStaysOpenIsClosedAfterFiveSecondsWhoeverTypes() async throws {
+        let rig = Rig()
+        _ = try await rig.there()
+        let mac = rig.mac
+        mac.openMenus = [Self.menu]
+        await rig.controller.watchMenus()
+        mac.clock += 4.9
+        await rig.controller.watchMenus()
+        XCTAssertTrue(mac.closedMenus.isEmpty, "A model needs a moment between opening and choosing")
+        mac.clock += 0.2
+        await rig.controller.watchMenus()
+        XCTAssertEqual(mac.closedMenus, [50])
+        // Each menu has its own five seconds.
+        await rig.controller.watchMenus()
+        mac.openMenus = [Self.menu]
+        await rig.controller.watchMenus()
+        mac.clock += 3
+        await rig.controller.watchMenus()
+        XCTAssertEqual(mac.closedMenus, [50])
+        mac.clock += 2.1
+        await rig.controller.watchMenus()
+        XCTAssertEqual(mac.closedMenus, [50, 50])
+    }
+
+    func testOnlyAKeyOfTheUsersOwnCountsAsOne() {
+        let detector = TakeoverDetector(ownEventTag: 7, ownPID: 99)
+        let key = { (tag: Int64, pid: Int32, down: Bool, repeats: Bool) in
+            TapEvent(
+                kind: .keyboard(keyCode: 38, isKeyDown: down, isAutoRepeat: repeats), eventSourceUserData: tag,
+                sourcePID: pid, timestamp: 1
+            )
+        }
+        XCTAssertTrue(detector.isUsersKey(key(0, 0, true, false)))
+        XCTAssertFalse(detector.isUsersKey(key(7, 0, true, false)), "What FreeSky types is not the user")
+        XCTAssertFalse(detector.isUsersKey(key(0, 99, true, false)))
+        XCTAssertFalse(detector.isUsersKey(key(0, 0, true, true)), "A key held down is one key")
+        XCTAssertFalse(detector.isUsersKey(TapEvent(kind: .pointer(.pressed), timestamp: 1)))
+    }
+
+    // MARK: What the core is told
+
+    func testARefusalThereIsToldApartFromAnEventThatMacOSDidNotTake() {
+        let hands = Hands()
+        let input = InputController(backend: hands.backend, layout: MappedKeyboardLayout.usQWERTY)
+        let there = Point(x: -1300, y: -700)
+        let press = { (window: HitWindow?, at: Point) -> InputDispatchStatus in
+            hands.system.window = window
+            if let window { hands.targets.note((window.windowID, window.pid), under: at) }
+            return input.perform(.button(button: .left, down: true, at: at, clickCount: 1))
+        }
+        // A window on the user's display, and the menu bar of its own.
+        XCTAssertEqual(press(hands.window(6, at: Rect(x: 100, y: 100, w: 600, h: 400)), there), .notThere)
+        XCTAssertEqual(press(hands.window(), Point(x: -1300, y: -880)), .notThere)
+        // Nothing there at all is not a refusal.
+        XCTAssertEqual(press(nil, there), .failed)
+
+        XCTAssertEqual(press(hands.window(), there), .ok)
+        XCTAssertEqual(input.perform(.button(button: .left, down: false, at: there, clickCount: 1)), .ok)
+        // The user has brought the application forward meanwhile.
+        hands.system.keyWindow = KeyWindow(bounds: Rect(x: -1400, y: -800, w: 600, h: 400))
+        XCTAssertEqual(input.perform(.text(grapheme: "a")), .ok)
+        hands.system.front = 40
+        XCTAssertEqual(input.perform(.text(grapheme: "b")), .notThere)
+        XCTAssertEqual(input.perform(.key(key: "enter", down: true)), .notThere)
+        hands.system.front = Self.userApp
+        XCTAssertEqual(input.perform(.text(grapheme: "c")), .ok, "The next one is judged anew")
+
+        // On the user's desktop nothing is ever refused for this reason.
+        let here = Hands(away: false)
+        let usual = InputController(backend: here.backend, layout: MappedKeyboardLayout.usQWERTY)
+        here.system.window = nil
+        XCTAssertEqual(usual.perform(.button(button: .left, down: true, at: there, clickCount: 1)), .failed)
+        XCTAssertEqual(usual.perform(.text(grapheme: "a")), .failed)
     }
 
     // MARK: The host

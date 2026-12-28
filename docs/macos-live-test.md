@@ -114,10 +114,15 @@ says so. Keep a document of your own open and go on typing in it through all of 
 | Open System Settings, Displays, while its desktop is open | A display "FreeSky" is listed, and gone once the desktop is closed. Your displays are arranged as before. |
 | Quit FreeSky while its desktop is open | It closes what it had opened there first, within a few seconds |
 
-Without a model and without your hands: `swift run FreeSkyDesktopProbe run /tmp/some-empty-folder 1` in
-`macos/`, on a Mac that nobody is using. It puts a small application in front that stands in for you, opens
-TextEdit, Safari and Chrome (with a profile of its own) on the agent's desktop, uses them there and closes
-everything again.
+Without your hands, in `macos/`, on a Mac that nobody is using. Each of these puts a small application in
+front that stands in for you, and closes everything again:
+
+- `swift run FreeSkyDesktopProbe run /tmp/some-empty-folder 1` opens TextEdit, Safari and Chrome (with a
+  profile of its own) on the agent's desktop and uses them there, without a model.
+- `swift run FreeSkyDesktopProbe menu /tmp/some-empty-folder` opens a pop-up list there and types into the
+  stand-in meanwhile: nine of ten letters have to arrive.
+- `swift run FreeSkyDesktopProbe task <folder with a config.toml> "<task>"` gives the real core that one task
+  while the stand-in types, and prints what happens as JSON lines. Never point it at FreeSky's own folder.
 
 ## 8. Quit and return
 

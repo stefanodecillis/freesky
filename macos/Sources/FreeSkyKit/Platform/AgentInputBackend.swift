@@ -156,6 +156,15 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     private var press: Press?
     /// Who got the key down also gets the key up, whatever the target is by then.
     private var keyReceivers: [UInt16: Int32] = [:]
+    /// Why the last event failed, see `wasRefusedThere`.
+    private let refusalLock = NSLock()
+    private var refusedThere = false
+
+    public var wasRefusedThere: Bool { refusalLock.withLock { refusedThere } }
+
+    private func refuseThere() { refusalLock.withLock { refusedThere = true } }
+    private func begin() { refusalLock.withLock { refusedThere = false } }
+
     /// The window that takes the keys of an application on the agent's own desktop, asked not long ago.
     private var keyWindow: (pid: Int32, window: KeyWindow?, at: TimeInterval)?
 
@@ -178,7 +187,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     public var isPermitted: Bool { system.isPermitted }
 
     public func postPointerMove(to point: Point, dragging: MouseButton?, modifiers: CGEventFlags) -> Bool {
-        lock.withLock {
+        begin()
+        return lock.withLock {
             pointer = point
             if let button = dragging {
                 return drag(button, to: point, modifiers: modifiers)
@@ -242,7 +252,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     public func postMouseButton(
         button: MouseButton, down: Bool, at point: Point, clickCount: UInt8, modifiers: CGEventFlags
     ) -> Bool {
-        lock.withLock {
+        begin()
+        return lock.withLock {
             pointer = point
             return down
                 ? pressDown(button, at: point, clickCount: clickCount, modifiers: modifiers)
@@ -318,7 +329,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     }
 
     public func postScroll(dx: Double, dy: Double) -> Bool {
-        lock.withLock {
+        begin()
+        return lock.withLock {
             guard let window = system.hitWindow(at: pointer), mayTouch(window), isInReach(window, at: pointer) else {
                 return false
             }
@@ -334,7 +346,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     }
 
     public func postKey(keyCode: UInt16, down: Bool, isModifier: Bool, modifiers: CGEventFlags) -> Bool {
-        lock.withLock {
+        begin()
+        return lock.withLock {
             let receiver: Int32
             if !down, let held = keyReceivers.removeValue(forKey: keyCode) {
                 receiver = held
@@ -357,7 +370,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     }
 
     public func postUnicodeText(_ text: String) -> Bool {
-        lock.withLock {
+        begin()
+        return lock.withLock {
             guard settle(), let receiver = keyboardReceiver() else { return false }
             return system.sendText(text, to: receiver)
         }
@@ -404,7 +418,10 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
         if isAway {
             // The same window decides whether a key may go and who gets it. An application can have
             // a panel open on the user's desktop, and its service must not get the agent's keys.
-            guard let window = keyWindowThere(of: target.pid) else { return nil }
+            guard let window = keyWindowThere(of: target.pid) else {
+                refuseThere()
+                return nil
+            }
             receiver = window.hostPID ?? target.pid
         } else {
             receiver = system.keyboardPID(for: target.pid)
@@ -429,10 +446,12 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     /// user's also there, and so is everything on any other display.
     private func isInReach(_ window: HitWindow, at point: Point) -> Bool {
         guard let desktop, desktop.isAway else { return true }
-        guard let own = desktop.place, own.work.contains(point), let bounds = window.bounds, own.holds(bounds) else {
-            return false
-        }
-        return window.isMenu || (0..<DeliveryRoute.chromeLayers.lowerBound).contains(window.layer)
+        let isThere = desktop.place.map { own in
+            own.work.contains(point) && window.bounds.map(own.holds) ?? false
+                && (window.isMenu || (0..<DeliveryRoute.chromeLayers.lowerBound).contains(window.layer))
+        } ?? false
+        if !isThere { refuseThere() }
+        return isThere
     }
 
     /// Keys go to an application, not to a window. So on its own desktop the agent types only if the

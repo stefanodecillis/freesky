@@ -248,6 +248,48 @@ public final class SystemOwnDesktop: OwnDesktopSystem, @unchecked Sendable {
         AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
     }
 
+    // MARK: Menus
+
+    public func menus(on area: Rect) -> [DesktopWindow] {
+        Self.listed(.optionOnScreenOnly).filter { $0.layer == HitWindow.popUpMenuLayer }
+            .map { DesktopWindow(id: $0.id, pid: $0.pid, bounds: Self.rect($0.bounds)) }
+            .filter { area.contains($0.bounds.center) }
+    }
+
+    /// Cancelled through Accessibility, which does not wait for the menu to fade, else with Escape, to
+    /// the application alone.
+    public func closeMenu(_ menu: DesktopWindow) {
+        if cancel(menu) { return }
+        let source = CGEventSource(stateID: .privateState)
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down) else { return }
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: InputController.injectedEventTag)
+            event.postToPid(menu.pid)
+        }
+    }
+
+    private func cancel(_ menu: DesktopWindow) -> Bool {
+        let app = AXUIElementCreateApplication(menu.pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        var hit: AXUIElement?
+        let middle = menu.bounds.center
+        guard AXUIElementCopyElementAtPosition(app, Float(middle.x), Float(middle.y), &hit) == .success, var element = hit else {
+            return false
+        }
+        // From the item under the point up to the menu it is in.
+        for _ in 0..<6 {
+            if Self.copy(element, kAXRoleAttribute) as? String == kAXMenuRole {
+                return AXUIElementPerformAction(element, kAXCancelAction as CFString) == .success
+            }
+            guard let parent = Self.copy(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else {
+                return false
+            }
+            element = parent as! AXUIElement
+        }
+        return false
+    }
+
     // MARK: Pointer and time
 
     public var pointer: Point {

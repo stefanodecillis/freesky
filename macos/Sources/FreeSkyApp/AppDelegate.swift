@@ -170,7 +170,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let drawings = Flag()
         let coordinator = TakeoverCoordinator(
-            monitor: SystemTakeoverMonitor(surroundings: ownInput == nil ? nil : surroundings) { point, scrolled in
+            monitor: SystemTakeoverMonitor(
+                surroundings: ownInput == nil ? nil : surroundings,
+                // A menu of the agent's on its own desktop must not keep what the user types.
+                onKey: { ownDesktop?.userActed() }
+            ) { point, scrolled in
+                if !scrolled { ownDesktop?.userActed() }
                 guard drawings.isOn else { return }
                 Task { @MainActor in vmBox.vm?.touched(at: point, scrolled: scrolled) }
             },

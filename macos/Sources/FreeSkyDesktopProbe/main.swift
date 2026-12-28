@@ -1,7 +1,13 @@
 // Tries the agent's own desktop on a real Mac, through the same `HostDispatcher` that FreeSky uses,
 // with the requests and input events the core would send. Not part of the application.
 //
-//   swift run FreeSkyDesktopProbe run <directory> <round>
+//   swift run FreeSkyDesktopProbe run <directory> <round>     the requests of the core, by hand
+//   swift run FreeSkyDesktopProbe menu <directory>            what an open menu there does to the user's keys
+//   swift run FreeSkyDesktopProbe task <config directory> [--alone] [--limit <seconds>] <task>
+//
+// `task` gives the real core one task with the model of `config.toml` in that directory, never FreeSky's
+// own, and prints what happens as JSON lines, without typed text and without pictures. Somebody types
+// into the stand-in all the while, unless `--alone`.
 //
 // It starts a small application that stands in for the user: in front, with a key window, counting
 // the keys it gets. Everything is opened on the agent's desktop, used there, and closed again.
@@ -15,8 +21,12 @@ import FreeSkyKit
 import ImageIO
 
 let arguments = CommandLine.arguments
-guard arguments.count >= 3, ["run", "user"].contains(arguments[1]) else {
-    print("usage: FreeSkyDesktopProbe run <directory> <round>")
+guard arguments.count >= 3, ["run", "menu", "task", "user"].contains(arguments[1]) else {
+    print("""
+    usage: FreeSkyDesktopProbe run <directory> <round>
+           FreeSkyDesktopProbe menu <directory>
+           FreeSkyDesktopProbe task <config directory> [--alone] [--limit <seconds>] <task>
+    """)
     exit(2)
 }
 let directory = arguments[2]
@@ -39,8 +49,39 @@ enum Notes {
 /// The stand-in for the user.
 @MainActor
 final class User: NSObject, NSApplicationDelegate {
+    /// The letter it types. Counted, and never let into the field.
+    static let letter: UInt16 = 38
     var window: NSWindow!
-    var f19 = 0, foreign = 0, last = ""
+    var f19 = 0, foreign = 0, sent = 0, arrived = 0, presses = 0, held = 0, last = ""
+    var typing = false
+    var burst = 0
+
+    /// A key the usual way, as from a keyboard.
+    func type() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: Self.letter, keyDown: down) else { return }
+            event.flags = []
+            event.setIntegerValueField(.eventSourceUserData, value: mark)
+            event.post(tap: .cghidEventTap)
+        }
+        sent += 1
+    }
+
+    /// A click on its own window, as from a mouse. The pointer goes back to where it was.
+    func click() {
+        guard let home = CGEvent(source: nil)?.location, let screen = NSScreen.screens.first else { return }
+        let at = CGPoint(x: window.frame.midX, y: screen.frame.height - window.frame.minY - 20)
+        let source = CGEventSource(stateID: .hidSystemState)
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)
+            event?.setIntegerValueField(.eventSourceUserData, value: mark)
+            event?.post(tap: .cghidEventTap)
+            usleep(30_000)
+        }
+        CGWarpMouseCursorPosition(home)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let top = NSScreen.screens[0].frame.height
@@ -54,9 +95,17 @@ final class User: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(field)
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [self] event in
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [self] event in
+            if event.type == .leftMouseDown {
+                presses += 1
+                return event
+            }
             if event.keyCode == 80 {
                 f19 += 1
+                return nil
+            }
+            if event.keyCode == Self.letter, event.cgEvent?.getIntegerValueField(.eventSourceUserData) == mark {
+                arrived += 1
                 return nil
             }
             // Counted, never read.
@@ -73,23 +122,44 @@ final class User: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // Somebody who types: five letters a second.
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [self] _ in
+            MainActor.assumeIsolated {
+                if burst > 0 {
+                    // Typed blind, whatever has the keyboard, as long as this application is in front.
+                    burst -= 1
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { type() }
+                } else if typing {
+                    // Only into its own window: a letter must never land elsewhere.
+                    if NSApp.isActive, window.isKeyWindow { type() } else { held += 1 }
+                }
+            }
+        }
         let began = CFAbsoluteTimeGetCurrent()
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [self] _ in
             MainActor.assumeIsolated {
-                try? "\(NSApp.isActive) \(window.isKeyWindow) \(f19) \(foreign)".write(
+                try? "\(NSApp.isActive) \(window.isKeyWindow) \(f19) \(foreign) \(sent) \(arrived) \(presses) \(held)".write(
                     toFile: directory + "/user-state", atomically: true, encoding: .utf8
                 )
-                if CFAbsoluteTimeGetCurrent() - began > 300 { exit(0) }
+                if CFAbsoluteTimeGetCurrent() - began > 400 { exit(0) }
                 let command = (try? String(contentsOfFile: directory + "/user-command", encoding: .utf8)) ?? ""
-                guard command != last, command.hasPrefix("quit") else { return }
+                guard command != last else { return }
                 last = command
-                // The front place goes back to who had it, if that still runs. Never by opening it.
-                if let pid = Int32(command.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)),
-                   let previous = NSRunningApplication(processIdentifier: pid), !previous.isTerminated {
-                    NSApp.yieldActivation(to: previous)
-                    previous.activate()
+                let words = command.split(separator: " ").dropFirst().map(String.init)
+                switch words.first {
+                case "type": typing = words.last == "on"
+                case "burst": burst = Int(words.last ?? "") ?? 0
+                case "click": click()
+                case "quit":
+                    // The front place goes back to who had it, if that still runs. Never by opening it.
+                    if let pid = Int32(words.last ?? ""), let previous = NSRunningApplication(processIdentifier: pid),
+                       !previous.isTerminated {
+                        NSApp.yieldActivation(to: previous)
+                        previous.activate()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { exit(0) }
+                default: break
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { exit(0) }
             }
         }
     }
@@ -171,9 +241,12 @@ final class Probe: @unchecked Sendable {
     let began = CFAbsoluteTimeGetCurrent()
     var watchesOwner = true
     let chromeProfile: String
+    let monitor: SystemTakeoverMonitor
+    var core: NativeCore?
 
+    /// `withPage`: Chrome starts with the test page. A model finds its own way there.
     @MainActor
-    init(round: String) {
+    init(round: String, withPage: Bool = true) {
         self.round = round
         chromeProfile = directory + "/chrome-\(round)"
         layout.startObserving()
@@ -188,7 +261,8 @@ final class Probe: @unchecked Sendable {
         let launcher = SystemAppLauncher(targets: targets)
         let page = "file://" + directory + "/page.html"
         // A browser profile that is nobody's, so that nothing of the owner's is opened or changed.
-        let chrome = ["--user-data-dir=" + chromeProfile, "--no-first-run", "--no-default-browser-check", "--disable-sync", page]
+        let chrome = ["--user-data-dir=" + chromeProfile, "--no-first-run", "--no-default-browser-check", "--disable-sync"]
+            + (withPage ? [page] : [])
         controller = OwnDesktopController(
             system: SystemOwnDesktop(launcher: launcher, frontmost: frontmost, launchArguments: ["com.google.Chrome": chrome]),
             state: desktop, targets: targets, letGo: { system.letGo(of: $0) }
@@ -211,6 +285,57 @@ final class Probe: @unchecked Sendable {
         )
         let frames = self.frames
         dispatcher.setStreamSinks(onFrame: { frames.take($0) }, onAudio: { _ in })
+        // The same ear for the user that FreeSky has. FSP_NOGUARD leaves the menus alone, to see what
+        // they do to the user without it.
+        let controller = self.controller
+        let guards = ProcessInfo.processInfo.environment["FSP_NOGUARD"] == nil
+        let hotKeys = HotKeyController(backend: CarbonHotKeyBackend(), layout: layout)
+        monitor = SystemTakeoverMonitor(
+            surroundings: SystemTakeoverSurroundings(targets: targets, frontmost: frontmost, ignoredWindows: ignored, hotKeys: hotKeys),
+            onKey: { if guards { controller.userActed() } }
+        ) { _, scrolled in
+            if guards, !scrolled { controller.userActed() }
+        }
+    }
+
+    func listen() {
+        try? monitor.start(
+            onActivity: { [weak self] in self?.core?.reportHumanActivity($0) },
+            onEmergencyStop: { [weak self] in self?.core?.emergencyStop() }
+        )
+    }
+
+    /// Starts the stand-in for the user and waits until it is in front. False if the owner is there.
+    func begin() async -> Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+        let keyIdle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
+        guard session["CGSSessionScreenIsLocked"] == nil, min(mouseIdle(), keyIdle) >= 60 else {
+            print("The owner is at the Mac, or it is locked. Not started.")
+            return false
+        }
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        for file in ["user-state", "user-command", "user-events.log"] { try? FileManager.default.removeItem(atPath: directory + "/" + file) }
+        let user = Process()
+        user.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        user.arguments = ["user", directory]
+        try? user.run()
+        self.user = user
+        userPID = user.processIdentifier
+        _ = await until(4) { self.userIsInFront }
+        listen()
+        guard userIsInFront else {
+            print("The stand-in for the user did not come forward. Not started.")
+            return false
+        }
+        return true
+    }
+
+    func end() async {
+        user("quit \(previousFront)")
+        await pause(1.2)
+        if user?.isRunning == true { user?.terminate() }
+        monitor.stop()
     }
 
     // MARK: Asking as the core does
@@ -313,10 +438,19 @@ final class Probe: @unchecked Sendable {
         fflush(stdout)
     }
 
-    var userState: (active: Bool, key: Bool, f19: Int, foreign: Int) {
+    var userState: (active: Bool, key: Bool, f19: Int, foreign: Int, sent: Int, arrived: Int, presses: Int, held: Int) {
         let parts = ((try? String(contentsOfFile: directory + "/user-state", encoding: .utf8)) ?? "").split(separator: " ")
-        guard parts.count == 4 else { return (false, false, 0, 0) }
-        return (parts[0] == "true", parts[1] == "true", Int(parts[2]) ?? 0, Int(parts[3]) ?? 0)
+        guard parts.count == 8 else { return (false, false, 0, 0, 0, 0, 0, 0) }
+        let number = { (index: Int) in Int(parts[index]) ?? 0 }
+        return (parts[0] == "true", parts[1] == "true", number(2), number(3), number(4), number(5), number(6), number(7))
+    }
+
+    var commands = 0
+
+    /// Tells the stand-in what to do next.
+    func user(_ command: String) {
+        commands += 1
+        try? "\(commands) \(command)".write(toFile: directory + "/user-command", atomically: true, encoding: .utf8)
     }
 
     var userIsInFront: Bool {
@@ -408,27 +542,9 @@ final class Probe: @unchecked Sendable {
     // MARK: The round
 
     func run() async {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
-        let keyIdle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
-        guard session["CGSSessionScreenIsLocked"] == nil, min(mouseIdle(), keyIdle) >= 60 else {
-            print("The owner is at the Mac, or it is locked. Not started.")
-            return
-        }
         try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         try? page.write(toFile: directory + "/page.html", atomically: true, encoding: .utf8)
-        previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-        for file in ["user-state", "user-command", "user-events.log"] { try? FileManager.default.removeItem(atPath: directory + "/" + file) }
-        let user = Process()
-        user.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        user.arguments = ["user", directory]
-        try? user.run()
-        self.user = user
-        userPID = user.processIdentifier
-        _ = await until(4) { self.userIsInFront }
-        guard userIsInFront else {
-            print("The stand-in for the user did not come forward. Not started.")
-            return await finish(apps: [])
-        }
+        guard await begin() else { return await finish(apps: []) }
         var ours: Set<Int32> = [userPID, ProcessInfo.processInfo.processIdentifier]
         let before = ownersWindows(besides: ours)
         let realDisplays = ((try? await ask(.displays, [DisplayInfo].self)) ?? nil) ?? []
@@ -724,6 +840,178 @@ final class Probe: @unchecked Sendable {
         check("the user is in front after Chrome", userIsInFront, userDetail)
     }
 
+    // MARK: Menus and the user's keys
+
+    func menuRun() async {
+        try? page.write(toFile: directory + "/page.html", atomically: true, encoding: .utf8)
+        guard await begin() else { return await end() }
+        watchesOwner = false
+        defer { print("front now \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), before \(previousFront)") }
+        guard (try? await send(.switchDesktop(to: .own))) != nil, (try? await send(.openApp(name: "Google Chrome"))) != nil,
+              let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").first?.processIdentifier else {
+            print("Chrome did not open there.")
+            await send(quietly: .closeOwnDesktop)
+            return await end()
+        }
+        let title: () async -> String = { (await self.window())?.title ?? "" }
+        _ = await until(6) { await self.element("button", named: "FSPButton") != nil }
+        let known = Set(listed().filter { $0.pid == pid }.map(\.id))
+        let menu = { listed().first { $0.pid == pid && !known.contains($0.id) && $0.layer == HitWindow.popUpMenuLayer } }
+        let open = { () async -> Bool in
+            guard let button = await self.element("button", named: "FSPButton")?.bounds else { return false }
+            _ = await self.click(Point(x: button.center.x, y: button.center.y + 129))
+            return await self.until(1.5) { menu() != nil }
+        }
+        // Ten letters, five a second, while the agent's menu is open.
+        for round in 1...5 {
+            guard await open() else { print("keys \(round): the menu did not open [\(await title())]"); continue }
+            let line = eventLines
+            let before = userState
+            user("burst 10")
+            let closedAfter = CFAbsoluteTimeGetCurrent()
+            var closed: Double?
+            _ = await until(2.8) {
+                if closed == nil, menu() == nil { closed = CFAbsoluteTimeGetCurrent() - closedAfter }
+                return false
+            }
+            let after = userState
+            let lost = lostFront(since: line)
+            print("keys \(round): sent \(after.sent - before.sent), arrived \(after.arrived - before.arrived); menu closed after \(closed.map { String(format: "%.2f s", $0) } ?? "never"); user key before \(before.key), after \(after.key), without keyboard since the burst \(lost.times)x \(lost.ms) ms")
+            if menu() != nil { _ = await press(["escape"]) }
+            await pause(0.5)
+        }
+        // The user's next click.
+        for round in 1...3 {
+            guard await open() else { print("click \(round): the menu did not open"); continue }
+            let before = userState
+            user("click")
+            await pause(1.0)
+            let after = userState
+            print("click \(round): the user's click arrived in their window: \(after.presses - before.presses) of 1; menu open afterwards: \(menu() != nil); user key \(after.key)")
+            if menu() != nil { _ = await press(["escape"]) }
+            await pause(0.5)
+        }
+        // Nobody types.
+        if await open() {
+            let start = CFAbsoluteTimeGetCurrent()
+            let closed = await until(9) { menu() == nil }
+            print("alone: closed by itself \(closed) after \(String(format: "%.1f", CFAbsoluteTimeGetCurrent() - start)) s; user key \(userState.key)")
+            if !closed { _ = await press(["escape"]) }
+        }
+        await send(quietly: .closeOwnDesktop)
+        await pause(0.5)
+        let left = NSRunningApplication(processIdentifier: pid).map { !$0.isTerminated } ?? false
+        print("Chrome still running: \(left)")
+        await end()
+    }
+
+    // MARK: A task for the real agent
+
+    func say(_ began: Double, _ event: [String: Any]) {
+        let line: [String: Any] = ["ms": Int((CFAbsoluteTimeGetCurrent() - began) * 1000), "event": event]
+        if let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys, .withoutEscapingSlashes]),
+           let text = String(data: data, encoding: .utf8) {
+            print(text)
+            fflush(stdout)
+        }
+    }
+
+    func taskRun(_ text: String, alone: Bool, limit: Double) async {
+        #if FREESKY_LINK_CORE
+        if alone {
+            previousFront = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+            let keyIdle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
+            guard min(mouseIdle(), keyIdle) >= 60 else { return print("The owner is at the Mac. Not started.") }
+            listen()
+        } else {
+            guard await begin() else { return await end() }
+        }
+        watchesOwner = false
+        guard let core = try? NativeCore(configDir: directory, host: dispatcher) else {
+            print("The core did not start.")
+            return alone ? () : await end()
+        }
+        self.core = core
+        let frames = self.frames
+        dispatcher.setStreamSinks(onFrame: { core.pushFrame($0); frames.take($0) }, onAudio: { _ in })
+        let began = CFAbsoluteTimeGetCurrent()
+        let line = eventLines
+        let typed = userState
+        if !alone { user("type on") }
+        var steps = 0, wasThere = false, finished = false, worked = false, answer = ""
+        let watchdog = Task {
+            try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self.say(began, ["limit": "time ran out"])
+            _ = core.send(.stop)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            core.shutdown()
+        }
+        _ = core.send(.activate)
+        _ = core.send(.instruct(text: text))
+        loop: for await event in core.events {
+            switch event {
+            case .state(let state):
+                say(began, ["state": state.rawValue])
+                if state == .executing { worked = true }
+                // Refused, or waiting for an answer that nobody gives.
+                if worked, state == .listening, !finished {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    break loop
+                }
+            case .actionStarted(_, let action, let summary):
+                steps += 1
+                var described = (try? JSONSerialization.jsonObject(with: FreeSkyJSON.encode(action))) as? [String: Any] ?? [:]
+                // What is typed is nobody's business here.
+                if let typedText = described["text"] as? String { described["text"] = nil; described["characters"] = typedText.count }
+                say(began, ["action": described, "summary": summary])
+            case .actionFinished(_, let outcome):
+                say(began, ["outcome": (try? JSONSerialization.jsonObject(with: FreeSkyJSON.encode(outcome))) ?? "?"])
+            case .message(_, .agent, let text, true):
+                say(began, ["says": text])
+            case .confirmationNeeded(let id, let message, let risk):
+                say(began, ["asks": message, "risk": risk.rawValue])
+                _ = core.send(.answer(id: id, approve: true))
+            case .ownDesktop(let open, let current):
+                wasThere = wasThere || current
+                say(began, ["own_desktop": current, "open": open])
+            case .question(let text):
+                say(began, ["question": text])
+            case .problem(let message, let hint):
+                say(began, ["problem": message, "hint": hint ?? ""])
+            case .capabilities(let capabilities):
+                say(began, ["own_desktop_possible": capabilities.ownDesktop])
+            case .taskFinished(let summary, let note, let reply, _):
+                finished = true
+                answer = reply ?? note ?? ""
+                say(began, ["finished": summary, "note": note ?? "", "answer": reply ?? ""])
+                break loop
+            default:
+                break
+            }
+        }
+        watchdog.cancel()
+        let seconds = CFAbsoluteTimeGetCurrent() - began
+        if !alone { user("type off") }
+        await pause(0.4)
+        let now = userState
+        let lost = lostFront(since: line)
+        _ = core.send(.deactivate)
+        _ = core.send(.closeOwnDesktop)
+        _ = await until(8) { self.desktop.own == nil }
+        say(began, ["summary": [
+            "desktop": wasThere ? "own" : "user", "finished": finished, "seconds": Int(seconds), "steps": steps,
+            "answer": answer, "letters_sent": now.sent - typed.sent, "letters_arrived": now.arrived - typed.arrived,
+            "letters_held_back": now.held - typed.held, "user_not_front_or_key_times": lost.times,
+            "user_not_front_or_key_ms": lost.ms, "desktop_closed": desktop.own == nil,
+        ] as [String: Any]])
+        core.shutdown()
+        if !alone { await end() } else { monitor.stop() }
+        #else
+        print("Built without the core.")
+        #endif
+    }
+
     /// Whether the user's pointer can get onto the agent's display, and whether it is brought back.
     func pointer() async {
         guard let own = desktop.own, let home = CGEvent(source: nil)?.location else { return }
@@ -780,9 +1068,10 @@ final class Probe: @unchecked Sendable {
         await send(quietly: .stopCapture)
         await send(quietly: .closeOwnDesktop)
         // The stand-in gives the front place back to who had it, if that still runs.
-        try? "quit \(previousFront)".write(toFile: directory + "/user-command", atomically: true, encoding: .utf8)
+        user("quit \(previousFront)")
         await pause(1.2)
         if user?.isRunning == true { user?.terminate() }
+        monitor.stop()
         let back = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         print("\nround \(round): \(passed) passed, \(failed.count) failed\(failed.isEmpty ? "" : ": " + failed.joined(separator: "; "))")
         print("front now \(back), before \(previousFront). Owner came back: \(ownerIsBack())")
@@ -801,12 +1090,25 @@ if arguments[1] == "user" {
     application.run()
 } else {
     application.setActivationPolicy(.accessory)
-    let probe = MainActor.assumeIsolated { Probe(round: arguments.count > 3 ? arguments[3] : "1") }
+    var rest = Array(arguments.dropFirst(3))
+    let mode = arguments[1]
+    var alone = false, limit = 150.0
+    while let first = rest.first, first.hasPrefix("--") {
+        rest.removeFirst()
+        if first == "--alone" { alone = true }
+        if first == "--limit", let seconds = rest.first.flatMap(Double.init) { limit = seconds; rest.removeFirst() }
+    }
+    let text = rest.joined(separator: " ")
+    let probe = MainActor.assumeIsolated { Probe(round: mode == "run" ? (rest.first ?? "1") : mode, withPage: mode != "task") }
     Task.detached {
-        await probe.run()
+        switch mode {
+        case "menu": await probe.menuRun()
+        case "task": await probe.taskRun(text, alone: alone, limit: limit)
+        default: await probe.run()
+        }
         exit(0)
     }
     // Whatever happens, it does not stay.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 170) { exit(3) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "task" ? limit + 40 : 170)) { exit(3) }
     application.run()
 }

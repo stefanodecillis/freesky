@@ -524,6 +524,8 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
             return Int32(FREESKY_INPUT_NOT_PERMITTED)
         case .failed:
             return Int32(FREESKY_INPUT_FAILED)
+        case .notThere:
+            return Int32(FREESKY_INPUT_NOT_THERE)
         }
     }
 

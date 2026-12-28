@@ -213,10 +213,12 @@ pointer finds no edge to cross, and a pointer that gets there all the same is br
   something unsaved comes to the user's display with its question. Nothing is killed.
 
 One thing the user can still notice: while a pop-up menu is open there, macOS gives that menu the keyboard,
-and what the user types does not reach their application until it has closed.
+whoever has opened it. So a menu of the agent's is closed the moment the user presses a key, which costs them
+that one key, and after five seconds in any case. The model is told to open a menu and choose from it in one
+reply, by keyboard. A click of the user's arrives where it was meant and closes the menu by itself.
 
 The rules are tested with a stand-in for macOS (`OwnDesktopTests`), and tried on a real Mac through
-`HostDispatcher` with `swift run FreeSkyDesktopProbe run <directory> <round>`, see
+`HostDispatcher` with `swift run FreeSkyDesktopProbe`, by hand or with the real core and a model, see
 [macos-live-test.md](macos-live-test.md#7-a-desktop-of-its-own).
 
 ## Safety is ours, not the model's

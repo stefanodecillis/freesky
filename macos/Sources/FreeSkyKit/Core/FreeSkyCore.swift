@@ -37,6 +37,8 @@ public enum InputDispatchStatus: Int32, Equatable, Sendable {
     case ok = 0
     case notPermitted = 1
     case failed = 2
+    /// Refused on the agent's own desktop: what it meant is not there for it (any more).
+    case notThere = 3
 }
 
 /// Abstracts the Rust core (or a scripted demo core) for the macOS shell.
