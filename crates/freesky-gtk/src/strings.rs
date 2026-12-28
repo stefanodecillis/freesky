@@ -40,6 +40,7 @@ pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for u
 pub const HINT_IDLE: &str = "Ask FreeSky";
 pub const HINT_TALK: &str = "Talk or type";
 pub const HINT_PAUSED: &str = "Paused";
+pub const RETURN_SENDS: &str = "Return sends the correction";
 pub const HINT_SPEECH: &str = "Listening";
 pub const HINT_UNDERSTANDING: &str = "One moment";
 pub const STATUS_WORKING: &str = "Working";

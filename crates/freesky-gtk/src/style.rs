@@ -74,6 +74,7 @@ scrolledwindow.bar-scroll,
 scrolledwindow.bar-scroll > scrollbar.vertical,
 scrolledwindow.bar-scroll > scrollbar.vertical slider { min-height: 0; background: transparent; }
 .bar-hint { font-size: 14px; color: rgba(255, 255, 255, 0.66); }
+.bar-returns { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.66); }
 .bar-hint.new-a { animation: bar-hint-a 200ms ease-out; }
 .bar-hint.new-b { animation: bar-hint-b 200ms ease-out; }
 @keyframes bar-hint-a { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }

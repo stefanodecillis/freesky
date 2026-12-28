@@ -113,6 +113,8 @@ pub struct PanelWindow {
     status: RefCell<String>,
     /// Whether the user is heard, and heard out. There while the microphone is on.
     meter: Rc<Meter>,
+    /// The button beside the microphone stops. This is how a correction is sent.
+    returns: gtk4::Label,
     /// Mutes and unmutes, whatever else is going on. Never filled like the main button: nobody has to
     /// press it to talk.
     mic: gtk4::Button,
@@ -205,6 +207,12 @@ impl PanelWindow {
 
         let meter = Meter::new();
         pill.append(meter.widget());
+        let returns = gtk4::Label::new(Some("↩"));
+        returns.add_css_class("bar-returns");
+        returns.set_tooltip_text(Some(strings::RETURN_SENDS));
+        returns.update_property(&[gtk4::accessible::Property::Label(strings::RETURN_SENDS)]);
+        returns.set_visible(false);
+        pill.append(&returns);
 
         let mic = gtk4::Button::from_icon_name(MIC_OFF);
         mic.add_css_class("bar-button");
@@ -356,6 +364,7 @@ impl PanelWindow {
             hint_text: Cell::new(strings::HINT_IDLE),
             status: RefCell::new(strings::STATUS_WORKING.into()),
             meter,
+            returns,
             mic,
             listening,
             main,
@@ -659,7 +668,9 @@ impl PanelWindow {
             set_class(&self.hint, "new-b", !odd);
         }
 
-        let action = Main::of(self.mode.get(), !text.trim().is_empty());
+        let has_text = !text.trim().is_empty();
+        self.returns.set_visible(has_text && self.mode.get() == BarMode::Working);
+        let action = Main::of(self.mode.get(), has_text);
         self.action.set(action);
         let was_there = self.main.is_visible();
         self.main.set_visible(action.is_some());

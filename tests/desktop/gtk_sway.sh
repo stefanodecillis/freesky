@@ -150,6 +150,7 @@ $ATSPI wait-text --window "FreeSky command bar" --text "Send instruction" --time
 "$BIN" ask "Open Files and check budget"
 $ATSPI wait-text --window "FreeSky command bar" --text "Stop the running task" --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 1
+$ATSPI wait-text --window "FreeSky command bar" --text "Return sends the correction" --timeout 1
 $ATSPI wait-text --window "FreeSky command bar" --text "Send instruction" --gone --timeout 1
 "$BIN" stop >/dev/null
 $ATSPI wait-text --window "FreeSky command bar" --text "Send instruction" --timeout 5

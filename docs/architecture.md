@@ -163,6 +163,20 @@ This is the property that matters most, and it is tested as one: **after the gat
 closes, no input event reaches the desktop**, whatever the model or the queue
 were doing.
 
+## Answers on the screen
+
+The agent decides with `finish` what an answer looks like, in a little Markdown; `tools.rs` tells it which form
+fits which question. Both applications read it alike (`answer.rs`, `DesktopText.swift`): a fact, a title,
+points, text, a table, code, or something beside the matter. The largest letters that fit are taken.
+
+The whole screen darkens evenly, so there is no box to look at. The bar stays bright and in reach: on macOS it lies
+above, on Linux, where nothing decides which of two layer surfaces is above, the canvas leaves a gap for it. A
+click beside the text closes it, but not in the first 0.6 s, when the user was about to click something else. It never
+takes the keyboard by itself. If something is pointed out on the screen as well, only the text has a
+background, and everything else stays bright and can be clicked.
+
+GNOME has no layer surfaces. There the canvas is a maximised window, and the bar lies below it until it is closed.
+
 ## The animation above the bar
 
 Both applications show the same pictures. `freesky-motion` draws a loop of 240 on one sheet, once, on

@@ -48,6 +48,10 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | Ask: *Show me where the search field in Finder is* | It points at it and does not click. |
 | Click what it points at | The mark goes at once, and it goes on with the next step if there is one |
 | Ask again, and scroll instead | The mark goes, because it would point at the wrong place |
+| Ask *What time is it in Tokyo?*, then *Why is the sky blue?*, then *Compare the three newest MacBooks* | One large line, then a paragraph or two, then a table. The whole screen darkens, without a box around the text; the bar, the menu bar and the Dock stay bright |
+| Click on the text, then beside it | The first click does nothing but let you select. The second closes the answer and reaches nothing behind it |
+| Click the menu bar icon | "Show Last Answer" and "Copy Last Answer", "Last task: …", and the shortcuts beside their entries |
+| Click the bar with the right button | The same menu |
 | Close the bar while nothing runs | The recording sign of macOS goes away |
 
 ## 4. Asking first
@@ -56,8 +60,11 @@ Make a scratch file in Finder and ask FreeSky to delete it.
 
 | Do | Expect |
 |---|---|
-| Wait for the card | It names the step in the first line. "Don't Allow" is the blue button. |
-| Click a button or press Return at once, before reading | Nothing happens for the first 0.4 seconds ("Review before responding") |
+| Wait for the card | It names the step in the first line. "Don't Allow" is the white button. |
+| Click a button or press Return at once, before reading | Nothing happens for the first 0.4 seconds  |
+| Press the shortcut that opens the bar, then Return | The card has a ring around "Don't Allow". Return refuses |
+| Ask again, press the shortcut, Tab, then Return | The ring moves to "Allow Once", and Return allows it. Without the shortcut, whatever you type goes to your own application and answers nothing |
+| Turn VoiceOver on (Command+F5) and ask again | It reads the question, and later that FreeSky has finished |
 | **Don't Allow** | The file is still there. "You did not allow this step." |
 | Leave Settings, Safety open, then start a task | The controls are locked, and one line says: "Cannot be changed while the agent is working. Press Stop first." |
 

@@ -20,10 +20,12 @@ on your own machine.
   small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
   menu of its icon in the menu bar or tray.
-- **It answers on the desktop.** What you wanted to know is written on the screen in large letters,
-  readable on whatever is behind them, and goes by itself once you have had time to read it. That
-  something is done it does not tell you: you see it. The small line below the bar is only for a
-  question it cannot go on without, and for what has gone wrong.
+- **Your screen is its canvas.** What you wanted to know is written across the whole screen in large letters,
+  without a window around it. Your question decides what it looks like: a time is one line, a reason is a
+  paragraph, a comparison is a table. A click beside it takes it away, or it goes by itself once you have had
+  time to read it, and the menu shows it again. That something is done it does not tell you: you see it, or
+  look for the last task in the menu. The small line below the bar is only for a question it cannot go on
+  without, and for what has gone wrong.
 - **It listens, and does not chat.** Say what you want, and it does it. Small bars beside the
   microphone move with your voice, and a wave through them says that it has heard you out. Go on
   talking while it works, to correct it or to add something. Whatever is not meant for it leads to nothing, and the
@@ -44,7 +46,9 @@ on your own machine.
 > **Early software.** It controls a real mouse and keyboard. Read
 > [what it cannot protect you from](#what-it-cannot-protect-you-from) first.
 
-![An answer, written on the desktop](docs/screenshots/answer_list.png)
+![A fact, written on the screen](docs/screenshots/answer_fact.png)
+
+![A comparison, written on the screen](docs/screenshots/answer_table.png)
 
 ## What works where
 

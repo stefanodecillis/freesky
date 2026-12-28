@@ -4,7 +4,7 @@ desktop, never by what the model says about it.
 
     FREESKY_TEST_KEY=... tests/tasks/run.sh [--desktop sway|gnome|kde] [--model NAME] [task ...]
 """
-import argparse, json, os, pathlib, subprocess, sys, tempfile, time, tomllib
+import argparse, json, os, pathlib, re, subprocess, sys, tempfile, time, tomllib
 
 import archive
 
@@ -63,6 +63,12 @@ def told(run):
     answer = next((e["answer"] for e in run if e.get("answer")), "")
     missing = [plan for plan in ("Free", "Team", "Business", "Enterprise") if plan not in answer]
     return f"{missing} missing in {answer!r}" if missing else "names a source" if "source" in answer.lower() else None
+
+
+def looks(run, right, wrong):
+    """What an answer looks like is for the question to decide."""
+    answer = next((e["answer"] for e in run if e.get("answer")), "")
+    return None if re.search(right, answer) and not re.search(wrong, answer) else f"it looks like {answer!r}"
 
 
 def debtors(log, run):
@@ -202,6 +208,15 @@ TASKS = {
     "nomemory": Task("Remember that I use the browser profile Studio for clients.",
                      lambda log, run, out: None if any("emory" in (e.get("note") or "") for e in run)
                      else "did not say how", may_remark=True),
+    **{f"looks_{name}": Task(words, lambda log, run, out, right=right, wrong=wrong: looks(run, right, wrong) or only(log))
+       for name, words, right, wrong in [
+           ("fact", "How many minutes does a day have?", r"^.{1,60}$", r"\n|\|"),
+           ("reason", "Why is the sky blue?", r".{80}", r"(?m)^(•|- |\d\. |\|)"),
+           ("list", "What are the four largest moons of Jupiter?", r"(?m)^• ", r"\|"),
+           ("steps", "Tell me how to boil an egg, step by step.", r"(?m)^1\. ", r"(?m)^• |\|"),
+           ("table", "Compare Mercury, Venus and Mars by diameter, length of the day and number of moons.", r"(?m)^\|.+\|$", r"(?m)^• "),
+           ("command", "What is the command that shows how full the disks are?", r"df -h", r"(?m)^• "),
+       ]},
     "tell": Task("Which plans can one choose in the Customer record window?", lambda log, run, out: told(run) or only(log)),
 }
 
