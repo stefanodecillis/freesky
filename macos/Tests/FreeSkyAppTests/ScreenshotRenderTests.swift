@@ -356,6 +356,9 @@ final class ScreenshotRenderTests: XCTestCase {
             if scheme == .dark { lightenText(of: list, except: sidebar.rect(ofRow: sidebar.selectedRow)) }
             list.draw(in: sidebar.convert(sidebar.bounds, to: view))
         }
+        if scheme == .dark {
+            for field in all(NSSearchField.self, in: view) { try drawSearch(field, in: view) }
+        }
         appearance.performAsCurrentDrawingAppearance {
             NSColor.windowBackgroundColor.setFill()
             view.bounds.fill(using: .destinationOver)
@@ -390,6 +393,25 @@ final class ScreenshotRenderTests: XCTestCase {
                     for part in 0..<3 { pixel[part] = UInt8(Int(pixel[3]) * 9 / 10) }
                 }
             }
+        }
+    }
+
+    /// A search field is of glass itself. Without the window server only its shape is there, which is white,
+    /// as is the text on it.
+    private func drawSearch(_ field: NSSearchField, in view: NSView) throws {
+        let place = field.convert(field.bounds, to: view)
+        NSColor.clear.setFill()
+        place.fill(using: .copy)
+        NSColor(white: 1, alpha: 0.1).setFill()
+        NSBezierPath(roundedRect: place, xRadius: place.height / 2, yRadius: place.height / 2).fill()
+        // The first part is the shape, with the sign on it. The others are the text.
+        for part in all(NSButton.self, in: field) as [NSView] + field.subviews.dropFirst() {
+            let drawn = try bitmap(part.bounds.size)
+            part.cacheDisplay(in: part.bounds, to: drawn)
+            drawn.draw(
+                in: part.convert(part.bounds, to: view), from: .zero, operation: .sourceOver, fraction: 1,
+                respectFlipped: true, hints: nil
+            )
         }
     }
 
