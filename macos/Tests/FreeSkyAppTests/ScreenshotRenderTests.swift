@@ -120,7 +120,7 @@ final class ScreenshotRenderTests: XCTestCase {
             )
             for (step, name) in [(FirstRunStep.ai, "ai"), (.permissions, "permissions"), (.task, "task")] {
                 let window = FirstRunWindowController.makeWindow(
-                    makeFirstRunViewModel(), step: step, in: OutsideWindow(), forPicture: true
+                    makeFirstRunViewModel(isConnected: step == .task), step: step, in: OutsideWindow(), forPicture: true
                 ) { _ in }
                 try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
             }
@@ -545,8 +545,14 @@ final class ScreenshotRenderTests: XCTestCase {
         )
     }
 
-    private func makeFirstRunViewModel() -> AppViewModel {
+    private func makeFirstRunViewModel(isConnected: Bool) -> AppViewModel {
         let vm = AppViewModel(core: SilentCore())
+        if isConnected {
+            var config = vm.config
+            config.providers = [Provider(id: "chatgpt", style: .openai, baseUrl: "https://api.openai.com/v1", account: .chatgpt)]
+            config.agent = ModelRef(provider: "chatgpt", model: DemoCore.models[1].id)
+            vm.apply(.configChanged(config: config))
+        }
         vm.apply(.permission(permission: .screenCapture, status: .granted))
         vm.apply(.permission(permission: .accessibility, status: .notDetermined))
         vm.apply(.permission(permission: .microphone, status: .notDetermined))
