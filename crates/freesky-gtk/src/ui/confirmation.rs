@@ -120,12 +120,14 @@ impl ConfirmationCard {
         let voice_label = gtk4::Label::new(Some(strings::CONFIRM_BY_VOICE));
         voice_label.add_css_class("freesky-confirm-sub");
         voice_label.set_xalign(0.0);
+        voice_label.set_wrap(true);
         card.append(&voice_label);
 
         // The card has the keyboard. Nobody would know how to use it.
         let keys_label = gtk4::Label::new(Some(strings::CONFIRM_BY_KEYS));
         keys_label.add_css_class("freesky-confirm-sub");
         keys_label.set_xalign(0.0);
+        keys_label.set_wrap(true);
         card.append(&keys_label);
 
         let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);

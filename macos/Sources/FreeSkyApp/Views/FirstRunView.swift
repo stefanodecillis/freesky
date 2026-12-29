@@ -58,7 +58,9 @@ public struct FirstRunView: View {
         case .permissions: (Strings.FirstRun.permissionsHeading, Strings.FirstRun.permissionsSubtitle)
         case .task: (
             Strings.FirstRun.taskHeading,
-            Strings.FirstRun.taskSubtitle(ShortcutSpec.parse(viewModel.config.general.shortcut)?.displaySymbols)
+            Self.hasModel(viewModel.config)
+                ? Strings.FirstRun.taskSubtitle(ShortcutSpec.parse(viewModel.config.general.shortcut)?.displaySymbols)
+                : Strings.FirstRun.notConnected
         )
         }
         return VStack(spacing: 6) {
@@ -139,7 +141,7 @@ public struct FirstRunView: View {
                 Button(Strings.FirstRun.finish) { finish(nil) }.quietButton()
                 Button(Strings.FirstRun.run, action: run).leadingButton()
                     .keyboardShortcut(.defaultAction)
-                    .disabled(wanted == nil)
+                    .disabled(wanted == nil || !Self.hasModel(viewModel.config))
             }
         }
         .controlSize(.large)
@@ -162,7 +164,7 @@ public struct FirstRunView: View {
     }
 
     private func run() {
-        if let wanted { finish(wanted) }
+        if let wanted, Self.hasModel(viewModel.config) { finish(wanted) }
     }
 
     private func finish(_ task: String?) {

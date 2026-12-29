@@ -231,6 +231,11 @@ private final class FreeSkyNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // Return and Escape belong to an input method while it proposes something, for instance for Japanese.
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "d" {

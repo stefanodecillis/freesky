@@ -23,10 +23,10 @@ const FACT: usize = 60;
 
 pub fn blocks(text: &str) -> Vec<Block<'_>> {
     let mut found = Vec::new();
-    let mut rest = text.lines().map(str::trim_end);
+    let mut rest = text.lines();
     while let Some(whole) = rest.next() {
-        let line = whole.trim_start();
-        let next = rest.clone().map(str::trim_start).find(|line| !line.is_empty()).unwrap_or_default();
+        let line = whole.trim();
+        let next = rest.clone().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
         let bare = line.trim_start_matches('#').trim_start();
         found.push(if line.is_empty() {
             continue;
@@ -38,7 +38,7 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
             Block::Code(code.join("\n"))
         } else if let Some(first) = cells(line) {
             let mut rows = vec![first];
-            while let Some(row) = rest.clone().next().and_then(|line| cells(line.trim_start())) {
+            while let Some(row) = rest.clone().next().and_then(|line| cells(line.trim())) {
                 rest.next();
                 rows.push(row);
             }
@@ -156,8 +156,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            blocks("Run this:\n```sh\nif a; then\n  # b\n\n- c\n```"),
-            [Block::Text("Run this:"), Block::Code("if a; then\n  # b\n\n- c".into())]
+            blocks("Run this:\n```sh\nif a; then  \n  # b\n\n- c\n```"),
+            [Block::Text("Run this:"), Block::Code("if a; then  \n  # b\n\n- c".into())]
         );
         assert_eq!(blocks("```\n```"), []);
         assert_eq!(blocks("|---|---|"), [Block::Fact("|---|---|")], "Not a table without anything in it");

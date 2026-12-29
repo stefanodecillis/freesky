@@ -181,6 +181,8 @@ public final class AppViewModel {
     public var lastTaskSummary: String?
     /// What it did in that task, for whoever looks for it.
     private var lastSteps: [(id: UInt64, text: String, outcome: ActionOutcome?)] = []
+    /// The task has not done anything yet.
+    private var isNewTask = false
     public private(set) var desktopText: DesktopText?
     /// The writing on the desktop goes with the panel, and comes back with it.
     public var visibleDesktopText: DesktopText? { isPanelVisible ? desktopText : nil }
@@ -405,7 +407,8 @@ public final class AppViewModel {
         switch event {
         case .state(let newState):
             let previous = sessionState
-            if newState == .executing, !isTaskRunning { (lastTaskSummary, lastSteps) = (nil, []) }
+            // What is known of the one before stays until this one has done something.
+            if newState == .executing, !isTaskRunning { isNewTask = true }
             let taskEnded = isTaskRunning && newState == .listening
             sessionState = newState
             if taskEnded && !isPanelVisible {
@@ -444,6 +447,7 @@ public final class AppViewModel {
             lastActionOutcome = nil
             switch action {
             case .click, .drag, .type, .keypress, .openApp:
+                beginRecord()
                 lastSteps = (lastSteps + [(id, Self.shortened(summary, to: 60), nil)]).suffix(12)
             // Nothing has become of the others.
             case .move, .scroll, .wait, .highlight, .arrow, .annotate, .clearOverlays: break
@@ -492,7 +496,11 @@ public final class AppViewModel {
             onAnnounce?(text, true)
 
         case .taskFinished(let summary, let note, let answer, let usage):
-            lastTaskSummary = summary
+            // Words that were not meant for FreeSky end here too, and leave nothing.
+            if !isNewTask || !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                beginRecord()
+                lastTaskSummary = summary
+            }
             let isSomething = { (text: String) in !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             if let answer, isSomething(answer) {
                 lastAnswer = answer
@@ -586,6 +594,8 @@ public final class AppViewModel {
             dismissWord()
             lastAnswer = nil
             messages = []
+            isNewTask = true
+            beginRecord()
 
         case .memory(let entries, let refused):
             memory = entries
@@ -811,6 +821,12 @@ public final class AppViewModel {
             case .cancelled, nil: Strings.MenuBar.interrupted(step.text)
             }
         }
+    }
+
+    private func beginRecord() {
+        guard isNewTask else { return }
+        isNewTask = false
+        (lastTaskSummary, lastSteps) = (nil, [])
     }
 
     private static func shortened(_ text: String, to longest: Int) -> String {

@@ -183,6 +183,8 @@ pub struct ViewState {
     /// What it did in that task, for whoever looks for it. By the number of the action.
     last_steps: Vec<(u64, String)>,
     running_step: Option<(u64, String)>,
+    /// The task has not done anything yet.
+    is_new_task: bool,
     pub canvas: Option<Canvas>,
     /// When it goes by itself. Not while the pointer is on it.
     canvas_until: Option<u64>,
@@ -257,6 +259,7 @@ impl ViewState {
             last_task_summary: None,
             last_steps: Vec::new(),
             running_step: None,
+            is_new_task: false,
             canvas: None,
             last_answer: None,
             canvas_until: None,
@@ -333,9 +336,8 @@ impl ViewState {
         match event {
             Event::State { state } => {
                 let was_active = self.is_task_active();
-                if state == SessionState::Executing && !was_active {
-                    (self.last_task_summary, self.last_steps) = (None, Vec::new());
-                }
+                // What is known of the one before stays until this one has done something.
+                self.is_new_task |= state == SessionState::Executing && !was_active;
                 if state == SessionState::HumanControl && self.session == SessionState::Executing {
                     effects.say = Some(strings::HINT_PAUSED);
                 }
@@ -379,6 +381,7 @@ impl ViewState {
                         | Action::OpenApp { .. }
                 );
                 if counts {
+                    self.begin_record();
                     // Until it is over, it has not been done.
                     self.last_steps.push((id, strings::step_interrupted(&shortened(&summary, STEP))));
                     let excess = self.last_steps.len().saturating_sub(MOST);
@@ -446,7 +449,11 @@ impl ViewState {
                 } else {
                     effects.say = Some(strings::FINISHED);
                 }
-                self.last_task_summary = Some(summary);
+                // Words that were not meant for FreeSky end here too, and leave nothing.
+                if !self.is_new_task || !summary.trim().is_empty() {
+                    self.begin_record();
+                    self.last_task_summary = Some(summary);
+                }
                 self.agent_cursor = None;
                 effects.cursor_changed = true;
             }
@@ -474,6 +481,8 @@ impl ViewState {
             }
             Event::SessionForgotten => {
                 (self.canvas, self.last_answer, self.word) = (None, None, None);
+                self.is_new_task = true;
+                self.begin_record();
                 self.messages.clear();
             }
             Event::StayAwake { on } => self.stays_awake = on,
@@ -636,6 +645,12 @@ impl ViewState {
     pub fn show_last_answer(&mut self, now_ms: u64) {
         if let Some(text) = self.last_answer.clone().filter(|_| self.can_show_last_answer()) {
             self.write(text, now_ms);
+        }
+    }
+
+    fn begin_record(&mut self) {
+        if std::mem::take(&mut self.is_new_task) {
+            (self.last_task_summary, self.last_steps, self.running_step) = (None, Vec::new(), None);
         }
     }
 
@@ -831,6 +846,9 @@ mod tests {
         assert_eq!(s.bar().caption, None);
 
         s.apply_event(state(SessionState::Executing), 6);
+        s.apply_event(state(SessionState::Listening), 6);
+        assert!(s.last_task().unwrap()[0].starts_with("Sorted"), "a task that did nothing takes nothing away");
+        s.apply_event(state(SessionState::Executing), 6);
         assert_eq!(s.apply_event(done(Some("42")), 7).say, None, "the answer itself is read out");
         s.apply_event(state(SessionState::Listening), 8);
         assert!(s.can_show_last_answer());
@@ -846,6 +864,8 @@ mod tests {
             s.last_task().unwrap(),
             [strings::TASK_ENDED_EARLY.into(), format!("{}… (interrupted)", "x".repeat(60))]
         );
+        s.apply_event(Event::SessionForgotten, 13);
+        assert_eq!(s.last_task(), None, "it goes with everything else that was said and done");
     }
 
     #[test]

@@ -109,7 +109,7 @@ extension SettingsSection {
                 + Purpose.allCases.flatMap { [Strings.Models.title($0), Strings.Models.detail($0)] }
         case .general:
             [Strings.General.openAtLogin, Strings.General.shortcuts, Strings.General.toggleShortcut, Strings.General.stopShortcut,
-             Strings.General.muteShortcut, Strings.General.animation] + Strings.General.barKeys.map(\.does)
+             Strings.General.muteShortcut, Strings.General.animation] + Strings.General.barKeys.flatMap { [$0.does, $0.keys] } + [Strings.General.inTheBar, Strings.General.escapeTwice]
                 + WorkingAnimation.allCases.map(Strings.General.name)
         case .tasks:
             [Strings.Tasks.speed, Strings.Tasks.fastModel, Strings.Tasks.length, Strings.Tasks.long, Strings.Tasks.longDetail,

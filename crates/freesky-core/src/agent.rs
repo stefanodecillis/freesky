@@ -1334,7 +1334,7 @@ fn easy_to_read(answer: &str) -> String {
         let fence = line.trim_start().starts_with("```");
         as_it_is ^= fence;
         if as_it_is || fence {
-            lines.push(line.trim_end().into());
+            lines.push(line.into());
             continue;
         }
         let text = item(line);
@@ -1517,7 +1517,7 @@ mod tests {
         let long = "x".repeat(70);
         assert_eq!(easy_to_read(&format!("News:\n- {long}\n- Two")), format!("News:\n\n• {long}\n\n• Two"));
         assert_eq!(easy_to_read("It is 5 - 3 = 2"), "It is 5 - 3 = 2");
-        let code = "Run:\n```\n- a: 1\n  - b\n```";
+        let code = "Run:\n```\n- a: 1  \n  - b\n```";
         assert_eq!(easy_to_read(&format!("{code}\n- One")), format!("{code}\n• One"), "Code stays as it is");
     }
 }

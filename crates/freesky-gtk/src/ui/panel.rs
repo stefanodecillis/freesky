@@ -281,7 +281,7 @@ impl PanelWindow {
         [&show_answer, &copy_answer].iter().for_each(|entry| entry.set_enabled(false));
         // GNOME has no tray to look it up in.
         let last_task = gio::Menu::new();
-        entries.append_submenu(Some(strings::MENU_LAST_TASK), &last_task);
+        entries.append_section(None, &last_task);
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
@@ -421,7 +421,11 @@ impl PanelWindow {
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed({
             let (text_view, cb) = (self.text_view.clone(), self.callbacks.clone());
-            move |_, key, _, modifiers| {
+            move |keys, key, _, modifiers| {
+                // It may accept what an input method proposes, for instance for Japanese.
+                if keys.current_event().is_some_and(|event| text_view.im_context_filter_keypress(&event)) {
+                    return glib::Propagation::Stop;
+                }
                 let is_enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
                 if is_enter && !modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
                     submit(&text_view, &cb);
@@ -673,9 +677,14 @@ impl PanelWindow {
         let last_task = state.last_task();
         if *self.last_task_shown.borrow() != last_task {
             self.last_task.remove_all();
-            // Without an action they can only be read.
-            for line in last_task.iter().flatten() {
-                self.last_task.append(Some(&line.replace('_', "__")), Some("win.none"));
+            if let Some([end, steps @ ..]) = last_task.as_deref() {
+                let (menu, below) = (gio::Menu::new(), gio::Menu::new());
+                // Without an action they can only be read.
+                let add = |to: &gio::Menu, line: &String| to.append(Some(&line.replace('_', "__")), Some("win.none"));
+                add(&menu, end);
+                steps.iter().for_each(|step| add(&below, step));
+                menu.append_section(None, &below);
+                self.last_task.append_submenu(Some(strings::MENU_LAST_TASK), &menu);
             }
             self.last_task_shown.replace(last_task);
         }

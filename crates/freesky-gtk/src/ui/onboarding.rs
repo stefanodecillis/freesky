@@ -43,6 +43,7 @@ pub struct OnboardingWindow {
     continue_btn: gtk4::Button,
     /// Names the shortcut.
     try_it: gtk4::Label,
+    run_btn: gtk4::Button,
     screen_status: gtk4::Label,
     screen_btn: gtk4::Button,
     input_status: gtk4::Label,
@@ -168,7 +169,7 @@ impl OnboardingWindow {
         step2.append(&nav2);
 
         // --- Step 3: Try a first task ---
-        let step3 = make_step_box(strings::ONBOARDING_STEP_3_TITLE, &strings::onboarding_try(""));
+        let step3 = make_step_box(strings::ONBOARDING_STEP_3_TITLE, &strings::onboarding_try("", true));
         let try_it = step3.last_child().and_downcast::<gtk4::Label>().expect("the line below the title");
         let task_entry = gtk4::Entry::builder().placeholder_text(strings::ONBOARDING_FIRST_TASK_PLACEHOLDER).build();
         task_entry.update_property(&[gtk4::accessible::Property::Label(strings::ONBOARDING_STEP_3_TITLE)]);
@@ -232,7 +233,11 @@ impl OnboardingWindow {
         }
         {
             let run_btn = run_btn.clone();
-            task_entry.connect_activate(move |_| run_btn.emit_clicked());
+            task_entry.connect_activate(move |_| {
+                if run_btn.is_sensitive() {
+                    run_btn.emit_clicked();
+                }
+            });
         }
         nav3.append(&back3);
         nav3.append(&open_btn);
@@ -268,6 +273,7 @@ impl OnboardingWindow {
             ai,
             continue_btn: next1,
             try_it,
+            run_btn,
             screen_status,
             screen_btn,
             input_status,
@@ -290,7 +296,8 @@ impl OnboardingWindow {
         self.ai.render(state);
         self.usage.render(state);
         self.continue_btn.set_sensitive(is_ready(&state.config));
-        self.try_it.set_text(&strings::onboarding_try(&state.config.general.shortcut));
+        self.try_it.set_text(&strings::onboarding_try(&state.config.general.shortcut, is_ready(&state.config)));
+        self.run_btn.set_sensitive(is_ready(&state.config));
 
         let screen =
             state.permissions.get(&Permission::ScreenCapture).copied().unwrap_or(PermissionStatus::NotDetermined);

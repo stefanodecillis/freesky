@@ -424,6 +424,9 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .executing))
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(vm.lastTask?.first, "Sorted the downloads.", "A task that did nothing takes nothing away")
+        vm.apply(.state(state: .executing))
         vm.apply(.taskFinished(summary: "", answer: "42", usage: Usage()))
         vm.apply(.state(state: .listening))
         XCTAssertTrue(vm.canShowLastAnswer)
@@ -434,6 +437,8 @@ final class AppViewModelTests: XCTestCase {
         step(5, String(repeating: "x", count: 70), nil)
         vm.apply(.state(state: .idle))
         XCTAssertEqual(vm.lastTask, [Strings.MenuBar.endedEarly, String(repeating: "x", count: 60) + "… (interrupted)"])
+        vm.apply(.sessionForgotten)
+        XCTAssertNil(vm.lastTask, "It goes with everything else that was said and done")
     }
 
     func testFilesThatAreDroppedAreWrittenAsPaths() {

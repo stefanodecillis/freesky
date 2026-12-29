@@ -8,7 +8,7 @@ use std::{
 };
 
 use freesky_api::{
-    Command, Config,
+    Command, Config, SessionState,
     config::{ActionSpeed, Decision, General, ModelSpeed, Telemetry, WorkingAnimation},
 };
 use gtk4::{glib, prelude::*};
@@ -71,6 +71,9 @@ pub struct SettingsWindow {
 
     // Privacy page
     excluded_group: libadwaita::PreferencesGroup,
+    /// The core takes no change to these while a task runs.
+    guarded: Vec<gtk4::Widget>,
+    locked: libadwaita::Banner,
     excluded_rows: RefCell<Vec<gtk4::Widget>>,
     usage: UsageGroup,
     diagnostics: Rc<DiagnosticsPage>,
@@ -252,6 +255,8 @@ impl SettingsWindow {
 
         let content_toolbar = libadwaita::ToolbarView::new();
         content_toolbar.add_top_bar(&content_header);
+        let locked = libadwaita::Banner::new(strings::SETTINGS_LOCKED);
+        content_toolbar.add_top_bar(&locked);
         content_toolbar.set_content(Some(&stack));
 
         let split = libadwaita::NavigationSplitView::new();
@@ -280,6 +285,14 @@ impl SettingsWindow {
 
         Rc::new(Self {
             window,
+            guarded: vec![
+                safety_page.upcast(),
+                instructions_page.upcast(),
+                excluded_group.clone().upcast(),
+                long_tasks_row.clone().upcast(),
+                inside_row.clone().upcast(),
+            ],
+            locked,
             config,
             last_rendered_config: RefCell::new(None),
             times_configured: Cell::new(0),
@@ -336,6 +349,13 @@ impl SettingsWindow {
         self.usage.render(state);
         self.diagnostics.render(state);
 
+        let is_locked = state.session == SessionState::Executing;
+        self.locked.set_revealed(is_locked);
+        for widget in &self.guarded {
+            widget.set_sensitive(!is_locked);
+        }
+        self.max_turns_row.set_sensitive(!is_locked && !state.config.control.long_tasks);
+
         // Settings that come back unchanged mean that a change was refused, and the switch shows it still.
         let same = self.times_configured.replace(state.times_configured) == state.times_configured;
         if same && self.last_rendered_config.borrow().as_ref() == Some(&state.config) {
@@ -367,7 +387,6 @@ impl SettingsWindow {
         self.resume_after_row.set_selected(resume_idx);
         self.long_tasks_row.set_active(state.config.control.long_tasks);
         self.max_turns_row.set_value(f64::from(state.config.control.max_turns));
-        self.max_turns_row.set_sensitive(!state.config.control.long_tasks);
 
         // Voice
         self.listen_on_open_row.set_active(state.config.voice.listen_on_open);
@@ -407,7 +426,7 @@ impl SettingsWindow {
         // Lab. What is on can always be switched off.
         let (possible, on) = (state.capabilities.inside_apps, state.config.lab.inside_apps);
         self.inside_row.set_active(on);
-        self.inside_row.set_sensitive(possible || on);
+        self.inside_row.set_sensitive(!is_locked && (possible || on));
 
         // Custom instructions
         let buf = self.instructions_view.buffer();

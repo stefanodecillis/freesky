@@ -672,6 +672,7 @@ public enum Strings {
             guard let shortcut else { return "Pick an example, or type something." }
             return "Pick an example, or type something. Later, \(shortcut) opens FreeSky."
         }
+        public static let notConnected = "You have not connected an AI yet. Go back to do that, or later in the settings."
         public static let taskPlaceholder = "What should FreeSky do?"
         public static let examples = ["Show me what is on my screen", "Open Calculator and work out 18% of 240", "Show me where I can change the wallpaper"]
         public static let run = "Start"

@@ -149,6 +149,7 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
+pub const SETTINGS_LOCKED: &str = "Some of this cannot be changed while FreeSky is working. Press Stop first.";
 pub const SETTINGS_SEARCH: &str = "Search the settings";
 pub const SETTINGS_NOTHING_FOUND: &str = "Nothing of that name.";
 pub const NAV_AI: &str = "AI";
@@ -690,7 +691,10 @@ pub fn keys(shortcut: &str) -> String {
     shortcut.split('+').map(name).collect::<Vec<_>>().join("+").replace('_', " ")
 }
 
-pub fn onboarding_try(shortcut: &str) -> String {
+pub fn onboarding_try(shortcut: &str, is_connected: bool) -> String {
+    if !is_connected {
+        return "You have not connected an AI yet. Go back to do that, or later in the settings.".into();
+    }
     if shortcut.is_empty() {
         return "Pick an example, or type something.".into();
     }
