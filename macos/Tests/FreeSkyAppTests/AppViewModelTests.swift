@@ -858,6 +858,7 @@ final class AppViewModelTests: XCTestCase {
 
         vm.apply(.taskFinished(summary: "Sent.", usage: Usage()))
         XCTAssertNil(vm.visibleDesktopText, "Only for what somebody wants to know")
+        vm.apply(.state(state: .listening))
         vm.showLastAnswer()
         XCTAssertEqual(vm.visibleDesktopText, answer)
     }
