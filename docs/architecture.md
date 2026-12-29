@@ -170,12 +170,14 @@ fits which question. Both applications read it alike (`answer.rs`, `DesktopText.
 points, text, a table, code, or something beside the matter. The largest letters that fit are taken.
 
 The whole screen darkens evenly, so there is no box to look at. On macOS it is blurred as well. The bar stays bright
-and in reach: on macOS it lies above; on Linux, where nothing decides which of two layer surfaces is above, the canvas
-leaves out its shape. A click beside the text closes it, but not in the first 0.6 s, when the user was about to click something else. It never
-takes the keyboard by itself. If something is pointed out on the screen as well, only the text has a
-background, and everything else stays bright and can be clicked.
+and in reach: on macOS it lies above; on Linux, where nothing decides which of two layer surfaces is above, the
+canvas leaves out its shape. A click beside the text closes it, but not in the first 0.6 s, when the user was about
+to click something else. It never takes the keyboard by itself; F6 in the bar gives it the keyboard. If something is
+pointed out on the screen as well, only the text has a background, and everything else stays bright and can be
+clicked. The last answer cannot be shown again while the agent works: it would lie over what the agent has to click.
 
-GNOME has no layer surfaces. There the canvas is a maximised window, and the bar is raised above it.
+GNOME has no layer surfaces. There the canvas is a maximised window over the bar, which GNOME has put in
+the middle of the screen, where it would cover the text. Escape or a click beside the text brings the bar back.
 
 ## The animation above the bar
 

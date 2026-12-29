@@ -261,6 +261,9 @@ impl OnboardingWindow {
             window.connect_unmap(move |_| (cb.on_geometry_changed)());
         }
 
+        // GTK tells a screen reader that asks for a window which has just closed about the last of all windows
+        // instead, and crashes if that has never been there. This is the last one.
+        gtk4::prelude::WidgetExt::realize(&window);
         Rc::new(Self {
             window,
             stack,

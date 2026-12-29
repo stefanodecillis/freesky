@@ -182,11 +182,7 @@ impl AppRuntime {
         self.confirmation.render(snapshot.confirmation.as_ref(), snapshot.capturing_mic, place);
         let working = snapshot.session == SessionState::Executing;
         let around = Around { monitor: self.panel.monitor(), drawn: !snapshot.visible_overlays().is_empty() };
-        if self.canvas.render(snapshot.visible_canvas(), around, working) {
-            // The bar comes back on top, with the keyboard: for the next question, and Escape closes the answer.
-            let bar = self.panel.window().clone();
-            glib::timeout_add_local_once(Duration::from_millis(60), move || bar.present());
-        }
+        self.canvas.render(snapshot.visible_canvas(), around, working);
         self.tray.render(&snapshot);
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);

@@ -260,9 +260,7 @@ impl CanvasView {
 
     /// `working`: the next thing to happen may be a picture of the screen for the agent, so nothing may
     /// linger.
-    ///
-    /// `true` if it has just come up over everything, the bar too.
-    pub fn render(&self, canvas: Option<&Canvas>, around: Around, working: bool) -> bool {
+    pub fn render(&self, canvas: Option<&Canvas>, around: Around, working: bool) {
         if canvas.is_none() && working {
             self.window.set_visible(false);
         }
@@ -271,7 +269,7 @@ impl CanvasView {
                 let monitor = self.around.borrow().monitor.clone();
                 self.surround(Around { monitor, ..around });
             }
-            return false;
+            return;
         }
         *self.shown.borrow_mut() = canvas.cloned();
         let Some(canvas) = canvas else {
@@ -283,7 +281,7 @@ impl CanvasView {
                     window.set_visible(false);
                 }
             });
-            return false;
+            return;
         };
         self.window.remove_css_class("leaving");
         self.shown_at.set(Instant::now());
@@ -340,7 +338,6 @@ impl CanvasView {
         self.surround(Around { monitor, ..around });
         self.window.present();
         self.window.announce(&spoken(&blocks), gtk4::AccessibleAnnouncementPriority::Medium);
-        !self.layer_shell
     }
 
     fn surround(&self, around: Around) {

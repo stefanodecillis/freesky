@@ -26,6 +26,7 @@ on your own machine.
   time to read it, and the menu shows it again. That something is done it does not tell you: you see it, or
   look for the last task in the menu. The small line below the bar is only for a question it cannot go on
   without, and for what has gone wrong.
+- **Files go in by dropping them.** Drop one on the bar, and its path is written there for FreeSky to work with.
 - **It listens, and does not chat.** Say what you want, and it does it. Small bars beside the
   microphone move with your voice, and a wave through them says that it has heard you out. Go on
   talking while it works, to correct it or to add something. Whatever is not meant for it leads to nothing, and the

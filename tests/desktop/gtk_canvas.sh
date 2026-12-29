@@ -72,7 +72,6 @@ grep -qF "TEXT:du -h --max-depth=1 ~ | sort -h | tail" "$log" || fail "the comma
 echo "PASS: a command can be copied by itself"
 
 ask "How is the weather?"
-# Without asking for the windows meanwhile, see "GTK falls" in docs/linux.md.
 "$bin" toggle; sleep 0.6; "$bin" toggle; sleep 0.6
 wtype -k F6; sleep 0.4; wtype -k Escape
 gone || fail "the keyboard does not reach the answer"
