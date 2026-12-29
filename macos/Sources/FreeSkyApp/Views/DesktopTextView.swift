@@ -132,7 +132,8 @@ struct DesktopWriting: View {
         .foregroundStyle(Color.white)
         .multilineTextAlignment(.leading)
         .shadow(color: .black.opacity(0.55), radius: 5, y: 1)
-        .accessibilityElement(children: .combine)
+        // Not combined, or nobody could reach the button of a command.
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
@@ -172,6 +173,8 @@ struct DesktopWriting: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(size * 0.55)
+                // For the button to copy it.
+                .padding(.trailing, 34)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: size * 0.4, style: .continuous)
                     shape.fill(Color(red: 0.12, green: 0.133, blue: 0.17)).overlay(shape.strokeBorder(Color.white.opacity(0.12)))
@@ -223,6 +226,7 @@ private struct Copyable: ViewModifier {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
                     hasCopied = true
+                    Announcement.say(Strings.Edit.copied, isUrgent: false)
                 } label: {
                     Image(systemName: hasCopied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 14, weight: .semibold))

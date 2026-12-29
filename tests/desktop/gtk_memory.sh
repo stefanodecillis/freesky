@@ -65,5 +65,7 @@ sees "Press the new keys."
 wtype k; sleep 0.3; sees "Press the new keys."
 wtype -M ctrl -M alt -k k -m alt -m ctrl
 sees "Press the new keys." --gone; sees "Ctrl+Alt+K"
+click_row "Stop at once"; wtype -M ctrl -M alt -k k -m alt -m ctrl
+sees "FreeSky uses these keys already."; wtype -k Escape; sees "FreeSky uses these keys already." --gone
 holds config.toml 'shortcut = "ctrl+alt+k"'
 echo "PASS: a shortcut is set by pressing it, and a letter alone is none"

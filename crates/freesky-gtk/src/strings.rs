@@ -81,6 +81,15 @@ pub const MENU_LAST_ANSWER: &str = "Show last answer";
 pub const MENU_COPY_ANSWER: &str = "Copy last answer";
 pub const MENU_LAST_TASK: &str = "Last task";
 pub const TASK_ENDED_EARLY: &str = "It ended before it was done.";
+pub fn step_failed(step: &str) -> String {
+    format!("{step} (failed)")
+}
+pub fn step_refused(step: &str) -> String {
+    format!("{step} (not allowed)")
+}
+pub fn step_interrupted(step: &str) -> String {
+    format!("{step} (interrupted)")
+}
 pub const FINISHED: &str = "FreeSky has finished";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
@@ -625,6 +634,19 @@ pub const SHORTCUTS_LAUNCH_AT_LOGIN: &str = "Open FreeSky at login";
 pub const SHORTCUTS_LAUNCH_AT_LOGIN_SUB: &str = "It waits in the background, so that the shortcut opens it at once";
 pub const SHORTCUTS_CHANGE: &str = "Change";
 pub const SHORTCUTS_PRESS: &str = "Press the new keys. Escape keeps the old ones.";
+pub const SHORTCUTS_TAKEN: &str = "FreeSky uses these keys already. Press others.";
+pub const SHORTCUTS_GNOME: &str = "GNOME keeps these keys for itself. Press others.";
+pub const BAR_KEYS_GROUP: &str = "In the bar";
+/// What can be pressed, and what it does.
+pub const BAR_KEYS: [(&str, &str); 7] = [
+    ("Enter", "Send"),
+    ("Shift+Enter", "New line"),
+    ("Ctrl+D", "Microphone on or off"),
+    ("Escape", "Take away an answer, then close the bar"),
+    ("F6", "Read an answer with the keyboard"),
+    ("Right click", "All options, and the last task"),
+    ("Drop a file", "Write its path, for FreeSky to work with"),
+];
 pub const SHORTCUTS_WM_GROUP: &str = "Sway and Hyprland bindings";
 pub const SHORTCUTS_WM_DESC: &str =
     "Tiling compositors manage global shortcuts in their config file. Add these lines to bind FreeSky.";

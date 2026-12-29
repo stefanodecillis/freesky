@@ -6,7 +6,7 @@ import SwiftUI
 public enum OverlayNoteGeometry {
     public static let maxCardWidth: CGFloat = 240
     public static let minCardWidth: CGFloat = 140
-    public static let closeButtonSize: CGFloat = 22
+    public static let closeButtonSize: CGFloat = 26
     public static let cardPadding: CGFloat = 10
     public static let edgeMargin: CGFloat = 12
 

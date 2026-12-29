@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
-    Command, Config, Event, Point, Rect, Risk, SessionState,
+    Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::UsageLevel,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
+    protocol::{ActionOutcome, ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
     telemetry::{Diagnostics, Signal},
 };
 
@@ -180,8 +180,9 @@ pub struct ViewState {
     pub draft_text: String,
     pub messages: Vec<PanelMessage>,
     pub last_task_summary: Option<String>,
-    /// What it did in that task, for whoever looks for it.
-    last_steps: Vec<String>,
+    /// What it did in that task, for whoever looks for it. By the number of the action.
+    last_steps: Vec<(u64, String)>,
+    running_step: Option<(u64, String)>,
     pub canvas: Option<Canvas>,
     /// When it goes by itself. Not while the pointer is on it.
     canvas_until: Option<u64>,
@@ -255,6 +256,7 @@ impl ViewState {
             messages: Vec::new(),
             last_task_summary: None,
             last_steps: Vec::new(),
+            running_step: None,
             canvas: None,
             last_answer: None,
             canvas_until: None,
@@ -365,17 +367,37 @@ impl ViewState {
             Event::Inside { app, waiting } => self.inside = Inside { app, waiting, picture: None },
             Event::InsidePicture { picture } => self.inside.picture = Some(picture),
             // The pointer shows it.
-            Event::ActionStarted { summary, .. } => {
-                const LONGEST: usize = 60;
+            Event::ActionStarted { id, action, summary } => {
                 const MOST: usize = 12;
-                let step = shortened(&summary, LONGEST);
-                if self.last_steps.last() != Some(&step) {
-                    self.last_steps.push(step);
+                // Nothing has become of the others.
+                let counts = matches!(
+                    action,
+                    Action::Click { .. }
+                        | Action::Drag { .. }
+                        | Action::Type { .. }
+                        | Action::Keypress { .. }
+                        | Action::OpenApp { .. }
+                );
+                if counts {
+                    // Until it is over, it has not been done.
+                    self.last_steps.push((id, strings::step_interrupted(&shortened(&summary, STEP))));
                     let excess = self.last_steps.len().saturating_sub(MOST);
                     self.last_steps.drain(..excess);
+                    self.running_step = Some((id, shortened(&summary, STEP)));
                 }
             }
-            Event::ActionFinished { .. } => {}
+            Event::ActionFinished { id, outcome } => {
+                if let Some((_, summary)) = self.running_step.take_if(|(running, _)| *running == id)
+                    && let Some((_, step)) = self.last_steps.iter_mut().find(|(known, _)| *known == id)
+                {
+                    *step = match outcome {
+                        ActionOutcome::Done => summary,
+                        ActionOutcome::Failed { .. } => strings::step_failed(&summary),
+                        ActionOutcome::Refused { .. } => strings::step_refused(&summary),
+                        ActionOutcome::Cancelled => strings::step_interrupted(&summary),
+                    };
+                }
+            }
             Event::Overlays { items } => {
                 if !self.layer_shell_available && !items.is_empty() && !self.gnome_overlay_notice_dismissed {
                     self.gnome_overlay_notice_pending = true;
@@ -628,7 +650,7 @@ impl ViewState {
             Some("") => strings::FINISHED.into(),
             Some(text) => shortened(text, 90),
         };
-        Some(std::iter::once(end).chain(self.last_steps.iter().cloned()).collect())
+        Some(std::iter::once(end).chain(self.last_steps.iter().map(|(_, step)| step.clone())).collect())
     }
 
     /// While it works, a screen full of text would be in its way.
@@ -721,6 +743,9 @@ impl ViewState {
     }
 }
 
+/// So many letters of a step are shown.
+const STEP: usize = 60;
+
 fn shortened(text: &str, longest: usize) -> String {
     match text.char_indices().nth(longest) {
         Some((end, _)) => format!("{}…", text[..end].trim_end()),
@@ -736,7 +761,7 @@ pub fn top_center_layer_rect(monitor: Rect, margin_top: f64, width: f64, height:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freesky_api::{Action, model::Usage};
+    use freesky_api::model::Usage;
 
     #[test]
     fn the_bar_only_ever_asks_for_words_and_shows_what_can_be_done() {
@@ -771,8 +796,11 @@ mod tests {
         let mut s = ViewState::new(true, false);
         s.panel_visible = true;
         let state = |state| Event::State { state };
-        let step =
-            |summary: &str| Event::ActionStarted { id: 1, action: Action::Wait { ms: 1 }, summary: summary.into() };
+        let step = |id, summary: &str, outcome: Option<ActionOutcome>| {
+            let action = Action::Type { text: String::new() };
+            let started = Event::ActionStarted { id, action, summary: summary.into() };
+            std::iter::once(started).chain(outcome.map(|outcome| Event::ActionFinished { id, outcome }))
+        };
         let done = |answer: Option<&str>| Event::TaskFinished {
             summary: "Sorted the downloads.".into(),
             note: None,
@@ -781,15 +809,25 @@ mod tests {
         };
         assert_eq!(s.last_task(), None);
         s.apply_event(state(SessionState::Executing), 0);
-        for summary in ["Open Files", "Click", "Click"] {
-            s.apply_event(step(summary), 1);
+        let refused = ActionOutcome::Refused { message: "no".into() };
+        let failed = ActionOutcome::Failed { message: "no".into() };
+        let steps = [("Open Files", ActionOutcome::Done), ("Delete a", refused), ("Click", failed)];
+        for (id, (summary, outcome)) in (1..).zip(steps) {
+            for event in step(id, summary, Some(outcome)) {
+                s.apply_event(event, 1);
+            }
         }
+        let wait = Event::ActionStarted { id: 9, action: Action::Wait { ms: 1 }, summary: "Wait".into() };
+        s.apply_event(wait, 1);
         assert_eq!(s.apply_event(state(SessionState::HumanControl), 2).say, Some("Paused"));
         s.apply_event(state(SessionState::Executing), 3);
         assert_eq!(s.last_task(), None, "it is not over yet");
         assert_eq!(s.apply_event(done(None), 4).say, Some(strings::FINISHED));
         s.apply_event(state(SessionState::Listening), 5);
-        assert_eq!(s.last_task().unwrap(), ["Sorted the downloads.", "Open Files", "Click"]);
+        assert_eq!(
+            s.last_task().unwrap(),
+            ["Sorted the downloads.", "Open Files", "Delete a (not allowed)", "Click (failed)"]
+        );
         assert_eq!(s.bar().caption, None);
 
         s.apply_event(state(SessionState::Executing), 6);
@@ -800,9 +838,14 @@ mod tests {
         assert!(!s.can_show_last_answer());
         s.show_last_answer(10);
         assert_eq!(s.visible_canvas(), None, "it would lie over what the agent works on");
-        s.apply_event(step(&"x".repeat(70)), 11);
+        for event in step(20, &"x".repeat(70), None) {
+            s.apply_event(event, 11);
+        }
         s.apply_event(state(SessionState::Idle), 12);
-        assert_eq!(s.last_task().unwrap(), [strings::TASK_ENDED_EARLY.into(), format!("{}…", "x".repeat(60))]);
+        assert_eq!(
+            s.last_task().unwrap(),
+            [strings::TASK_ENDED_EARLY.into(), format!("{}… (interrupted)", "x".repeat(60))]
+        );
     }
 
     #[test]

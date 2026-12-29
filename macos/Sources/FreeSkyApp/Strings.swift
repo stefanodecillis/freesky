@@ -100,8 +100,11 @@ public enum Strings {
         public static let capturingMic = "Listening on microphone"
         public static let capturingBoth = "Capturing screen and microphone"
         public static let idleStatus = "Not capturing"
-        public static let stopSession = "Stop session"
+        public static let stopSession = "Stop Session"
         public static let lastTask = "Last Task"
+        public static func failed(_ step: String) -> String { "\(step) (failed)" }
+        public static func refused(_ step: String) -> String { "\(step) (not allowed)" }
+        public static func interrupted(_ step: String) -> String { "\(step) (interrupted)" }
         public static let endedEarly = "It ended before it was done."
     }
 
@@ -288,6 +291,8 @@ public enum Strings {
             ("⌘D", "Microphone on or off"),
             ("⎋", "Take away an answer, then close the bar"),
             ("F6", "Read an answer with the keyboard"),
+            ("Right-click", "All options, and the last task"),
+            ("Drop a file", "Write its path, for FreeSky to work with"),
         ]
     }
 

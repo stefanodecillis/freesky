@@ -42,7 +42,10 @@ const COPIED: Duration = Duration::from_millis(1400);
 /// Between the columns of a table, and around code, in letters.
 const GAP: f64 = 1.2;
 const CODE: f64 = 0.72;
-const CODE_ROOM: f64 = 0.6;
+/// In the letters of the code.
+const CODE_ROOM: f64 = 0.8;
+/// At its right, for the button to copy it.
+const COPY_ROOM: f64 = 60.0;
 const DELAYS: [&str; 8] =
     ["canvas-d0", "canvas-d1", "canvas-d2", "canvas-d3", "canvas-d4", "canvas-d5", "canvas-d6", "canvas-d7"];
 
@@ -424,6 +427,21 @@ impl Ruler {
         (f64::from(wide) + 4.0, f64::from(high))
     }
 
+    fn code(&mut self, code: &str, letters: f64, room: Option<f64>) -> (f64, f64) {
+        let family = self.font.family();
+        self.font.set_family("monospace");
+        self.layout.set_attributes(None);
+        self.font.set_absolute_size(letters * f64::from(pango::SCALE));
+        self.font.set_weight(pango::Weight::Normal);
+        self.layout.set_font_description(Some(&self.font));
+        self.layout.set_width(room.map_or(-1, |room| (room * f64::from(pango::SCALE)) as i32));
+        self.layout.set_wrap(pango::WrapMode::WordChar);
+        self.layout.set_text(code);
+        let (wide, high) = self.layout.pixel_size();
+        family.inspect(|family| self.font.set_family(family));
+        (f64::from(wide) + 4.0, f64::from(high))
+    }
+
     /// How wide each column of a table becomes.
     fn columns(&mut self, rows: &[Vec<&str>], letters: f64, room: f64) -> Vec<f64> {
         let count = rows.first().map_or(0, Vec::len);
@@ -466,12 +484,13 @@ fn measure(window: &gtk4::Window, blocks: &[Block], size: f64, width: f64) -> (f
             (columns.iter().sum::<f64>() + GAP * size * columns.len().saturating_sub(1) as f64, high + size * 0.5)
         }
         Block::Code(code) => {
-            // Letters of one width are wider than those of the text.
             let letters = size * CODE;
-            let longest = code.lines().map(|line| line.chars().count()).max().unwrap_or_default() as f64;
-            let across = ((width - 2.0 * CODE_ROOM * size) / (letters * 0.62)).max(1.0);
-            let lines: f64 = code.lines().map(|line| (line.chars().count() as f64 / across).ceil().max(1.0)).sum();
-            (longest * letters * 0.62 + 2.0 * CODE_ROOM * size, lines * letters * 1.4 + 1.7 * size)
+            let around = CODE_ROOM * letters + COPY_ROOM;
+            let (needed, _) = ruler.code(code, letters, None);
+            let (wide, high) = ruler.code(code, letters, Some(width - around));
+            // Two lines of a command look like two commands. Smaller letters are better, while they can be read.
+            let broken = if needed + around > width && size >= SMALLEST_FACT { f64::INFINITY } else { 0.0 };
+            (wide + around, high + 2.0 * CODE_ROOM * letters + 0.5 * size + broken)
         }
         _ => (0.0, 0.0),
     };

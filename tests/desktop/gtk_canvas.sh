@@ -76,7 +76,11 @@ ask "How is the weather?"
 wtype -k F6; sleep 0.4; wtype -k Escape
 gone || fail "the keyboard does not reach the answer"
 $atspi wait-window --name "$bar" --timeout 1 || fail "Escape has closed the bar as well"
-echo "PASS: the keyboard can go to the answer and close it"
+"$bin" toggle; sleep 0.6; "$bin" toggle; sleep 0.6
+wtype -k F6; sleep 0.2; wtype "typed here"
+$atspi wait-text --window "$bar" --text "Send instruction" --timeout 4 || fail "F6 without an answer has let go of the keyboard"
+wtype -M ctrl -k a -m ctrl -k BackSpace
+echo "PASS: the keyboard can go to the answer and close it, and stays in the bar without one"
 
 for one in "weather:fact:21 °C" "why is the train late:reason:The railway expects" "this week:list:dentist" \
   "two plans:table:As many as you like" "which command:code:max-depth" "where is it:where:Export"; do

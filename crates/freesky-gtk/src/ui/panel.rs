@@ -139,6 +139,8 @@ pub struct PanelWindow {
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
     about_answer: [gio::SimpleAction; 2],
+    last_task: gio::Menu,
+    last_task_shown: RefCell<Option<Vec<String>>>,
     mode: Rc<Cell<BarMode>>,
     escape_can_minimise: Rc<Cell<bool>>,
     last_policy: Rc<Cell<PanelKeyboardPolicy>>,
@@ -277,6 +279,9 @@ impl PanelWindow {
         let show_answer = entry("show-answer", strings::MENU_LAST_ANSWER, |cb| (cb.on_show_answer)());
         let copy_answer = entry("copy-answer", strings::MENU_COPY_ANSWER, |cb| (cb.on_copy_answer)());
         [&show_answer, &copy_answer].iter().for_each(|entry| entry.set_enabled(false));
+        // GNOME has no tray to look it up in.
+        let last_task = gio::Menu::new();
+        entries.append_submenu(Some(strings::MENU_LAST_TASK), &last_task);
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
@@ -388,6 +393,8 @@ impl PanelWindow {
             gnome_notes,
             noted: RefCell::default(),
             about_answer: [show_answer, copy_answer],
+            last_task,
+            last_task_shown: RefCell::default(),
             mode,
             escape_can_minimise,
             last_policy,
@@ -663,6 +670,15 @@ impl PanelWindow {
         let what_it_does = if state.capturing_mic { strings::A11Y_MIC_STOP } else { strings::A11Y_MIC_START };
         self.mic.set_tooltip_text(Some(what_it_does));
         self.mic.update_property(&[gtk4::accessible::Property::Label(what_it_does)]);
+        let last_task = state.last_task();
+        if *self.last_task_shown.borrow() != last_task {
+            self.last_task.remove_all();
+            // Without an action they can only be read.
+            for line in last_task.iter().flatten() {
+                self.last_task.append(Some(&line.replace('_', "__")), Some("win.none"));
+            }
+            self.last_task_shown.replace(last_task);
+        }
         self.about_answer[0].set_enabled(state.can_show_last_answer());
         self.about_answer[1].set_enabled(state.last_answer.is_some());
 

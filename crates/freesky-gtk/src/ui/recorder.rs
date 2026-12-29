@@ -14,15 +14,20 @@ pub struct ShortcutRow {
 }
 
 impl ShortcutRow {
-    pub fn new(title: &str, on_change: impl Fn(String) + 'static) -> Self {
+    /// `refused`: why these keys cannot be had, if so.
+    pub fn new(
+        title: &str,
+        refused: impl Fn(&str) -> Option<&'static str> + 'static,
+        on_change: impl Fn(String) + 'static,
+    ) -> Self {
         let keys = gtk4::Label::new(None);
         keys.add_css_class("freesky-keys");
         keys.set_valign(gtk4::Align::Center);
         let row = libadwaita::ActionRow::builder().title(title).activatable(true).build();
         row.set_tooltip_text(Some(strings::SHORTCUTS_CHANGE));
         row.add_suffix(&keys);
-        let on_change = Rc::new(on_change);
-        row.connect_activated(move |row| ask(row, on_change.clone()));
+        let (refused, on_change) = (Rc::new(refused), Rc::new(on_change));
+        row.connect_activated(move |row| ask(row, refused.clone(), on_change.clone()));
         Self { row, keys, shortcut: Rc::default() }
     }
 
@@ -33,7 +38,11 @@ impl ShortcutRow {
     }
 }
 
-fn ask(row: &libadwaita::ActionRow, on_change: Rc<impl Fn(String) + 'static>) {
+fn ask(
+    row: &libadwaita::ActionRow,
+    refused: Rc<impl Fn(&str) -> Option<&'static str> + 'static>,
+    on_change: Rc<impl Fn(String) + 'static>,
+) {
     let dialog = libadwaita::AlertDialog::new(Some(&row.title()), Some(strings::SHORTCUTS_PRESS));
     dialog.add_response("cancel", strings::CANCEL);
     let pressed = gtk4::EventControllerKey::new();
@@ -47,10 +56,16 @@ fn ask(row: &libadwaita::ActionRow, on_change: Rc<impl Fn(String) + 'static>) {
                 |(place, key): (gdk::KeymapKey, gdk::Key)| (place.group() == 0 && place.level() == 0).then_some(key);
             let plain = dialog.display().map_keycode(code).into_iter().flatten().find_map(level);
             match shortcut_of(plain.unwrap_or(key), held) {
-                Some(shortcut) => {
-                    on_change(shortcut);
-                    dialog.close();
-                }
+                Some(shortcut) => match refused(&shortcut) {
+                    Some(why) => {
+                        dialog.set_body(why);
+                        dialog.upcast_ref::<gtk4::Widget>().announce(why, gtk4::AccessibleAnnouncementPriority::High);
+                    }
+                    None => {
+                        on_change(shortcut);
+                        dialog.close();
+                    }
+                },
                 // It gives up without closing anything else.
                 None if key == gdk::Key::Escape => {
                     dialog.close();
@@ -62,6 +77,31 @@ fn ask(row: &libadwaita::ActionRow, on_change: Rc<impl Fn(String) + 'static>) {
     });
     dialog.add_controller(pressed);
     dialog.present(Some(row));
+}
+
+/// GNOME accepts these without an error and then never reports a press, see `docs/linux.md`.
+pub fn is_kept_by_gnome(shortcut: &str) -> bool {
+    let is_gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|name| name.to_uppercase().contains("GNOME"));
+    let kept = [
+        "super+space",
+        "super+shift+space",
+        "ctrl+alt+escape",
+        "super+tab",
+        "super+shift+tab",
+        "alt+tab",
+        "alt+shift+tab",
+        "alt+escape",
+        "alt+space",
+        "alt+f2",
+        "alt+f4",
+        "ctrl+alt+delete",
+        "super+l",
+        "super+d",
+        "super+a",
+        "super+v",
+        "super+s",
+    ];
+    is_gnome && kept.contains(&shortcut)
 }
 
 /// As it stands in the settings. `None` if it would type something: a shortcut for the whole desktop needs

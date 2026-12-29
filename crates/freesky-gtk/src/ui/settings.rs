@@ -24,7 +24,7 @@ use crate::{
         diagnostics::DiagnosticsPage,
         memory::MemoryPage,
         motion::Motion,
-        recorder::ShortcutRow,
+        recorder::{ShortcutRow, is_kept_by_gnome},
         telemetry::{Change, UsageGroup},
     },
 };
@@ -948,7 +948,17 @@ fn add_shortcuts(
 
     let row = |title: &str, shortcut: fn(&mut General) -> &mut String| {
         let (config, callbacks) = (config.clone(), callbacks.clone());
-        let row = ShortcutRow::new(title, move |keys| {
+        let known = config.clone();
+        let refused = move |keys: &str| {
+            let mut others = known.borrow().general.clone();
+            // Its own may be pressed again.
+            shortcut(&mut others).clear();
+            if [&others.shortcut, &others.stop_shortcut, &others.mute_shortcut].iter().any(|other| *other == keys) {
+                return Some(strings::SHORTCUTS_TAKEN);
+            }
+            is_kept_by_gnome(keys).then_some(strings::SHORTCUTS_GNOME)
+        };
+        let row = ShortcutRow::new(title, refused, move |keys| {
             let mut next = config.borrow().clone();
             *shortcut(&mut next.general) = keys;
             (callbacks.on_config_changed)(next);
@@ -960,6 +970,15 @@ fn add_shortcuts(
     let stop_row = row(strings::SHORTCUTS_STOP, |general| &mut general.stop_shortcut);
     let mute_row = row(strings::SHORTCUTS_MUTE, |general| &mut general.mute_shortcut);
     page.add(&group);
+    let bar = libadwaita::PreferencesGroup::builder().title(strings::BAR_KEYS_GROUP).build();
+    for (keys, does) in strings::BAR_KEYS {
+        let row = libadwaita::ActionRow::builder().title(does).build();
+        let keys = gtk4::Label::new(Some(keys));
+        keys.add_css_class("dim-label");
+        row.add_suffix(&keys);
+        bar.add(&row);
+    }
+    page.add(&bar);
     page.add(&wm_group);
 
     (toggle_row, stop_row, mute_row, sway_code_label, hyprland_code_label)

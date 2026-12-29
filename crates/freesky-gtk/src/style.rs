@@ -9,6 +9,8 @@ const SYMBOLIC_ICON_SVG: &[u8] =
     include_bytes!("../data/icons/hicolor/symbolic/apps/io.github.freesky.FreeSky-symbolic.svg");
 
 const APP_CSS: &str = r#"
+/* Letters are measured in rem, 14.67 pixels as systems come: they follow the text size of the system. Only answers
+   on the screen do not, whose size is worked out. */
 /* Transparent window hosts for floating surfaces */
 window.freesky-floating,
 window.freesky-overlay-surface,
@@ -37,6 +39,7 @@ window.freesky-canvas-window {
 /* It opens out of a dot and closes into one. */
 .closed .bar { min-width: 14px; opacity: 0; }
 .closed .bar > * { opacity: 0; transition-delay: 0ms; }
+.bar:drop(active) { border-color: #a78bfa; box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.45); }
 .bar:focus-within { border-color: rgba(167, 139, 250, 0.75); }
 .bar.listening { border-color: #a78bfa; }
 .bar.paused, .bar.asking { border-color: #f0b040; }
@@ -49,7 +52,7 @@ window.freesky-canvas-window {
     border-color: rgba(255, 255, 255, 0.20);
 }
 .bar.small .bar-hint {
-    font-size: 13px;
+    font-size: 0.886rem;
     font-weight: 600;
     color: #ffffff;
     animation: bar-works 2400ms ease-in-out infinite;
@@ -69,12 +72,12 @@ window.freesky-canvas-window {
 .animation-choice { padding: 10px 6px 8px 6px; border-radius: 12px; }
 .animation-choice:checked { background-color: alpha(var(--accent-bg-color), 0.18); box-shadow: inset 0 0 0 2px var(--accent-bg-color); }
 
-.bar-input, .bar-input text { background: transparent; color: #ffffff; caret-color: #c4a5ff; font-size: 14px; }
+.bar-input, .bar-input text { background: transparent; color: #ffffff; caret-color: #c4a5ff; font-size: 0.955rem; }
 scrolledwindow.bar-scroll,
 scrolledwindow.bar-scroll > scrollbar.vertical,
 scrolledwindow.bar-scroll > scrollbar.vertical slider { min-height: 0; background: transparent; }
-.bar-hint { font-size: 14px; color: rgba(255, 255, 255, 0.66); }
-.bar-returns { font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.66); }
+.bar-hint { font-size: 0.955rem; color: rgba(255, 255, 255, 0.66); }
+.bar-returns { font-size: 0.955rem; font-weight: 600; color: rgba(255, 255, 255, 0.66); }
 .bar-hint.new-a { animation: bar-hint-a 200ms ease-out; }
 .bar-hint.new-b { animation: bar-hint-b 200ms ease-out; }
 @keyframes bar-hint-a { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -125,8 +128,8 @@ button.bar-corner:hover { background: rgb(96, 96, 104); }
     background-color: rgba(28, 28, 32, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
-.bar-caption-text { font-size: 13px; }
-.bar-caption-detail { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.bar-caption-text { font-size: 0.886rem; }
+.bar-caption-detail { font-size: 0.818rem; color: rgba(255, 255, 255, 0.72); }
 .bar-caption.problem { border-color: #ff7b72; }
 button.bar-caption-close {
     min-width: 24px;
@@ -152,13 +155,13 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
 .freesky-capture-pill button { color: #ffffff; background: transparent; }
 /* The room around the words belongs to the button, or a click there would do nothing. */
 .freesky-capture-pill button.flat { padding: 8px 10px 8px 22px; border-radius: 999px; }
-.freesky-capture-label { font-size: 13px; }
+.freesky-capture-label { font-size: 0.886rem; }
 button.freesky-capture-stop {
     margin: 3px 4px 3px 0;
     padding: 2px 10px;
     min-height: 24px;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: 0.818rem;
     font-weight: 600;
     color: #1c1c20;
     background: #ffffff;
@@ -184,7 +187,7 @@ button.freesky-capture-stop {
     background: rgba(255, 255, 255, 0.12);
     border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow: none;
-    font-size: 13px;
+    font-size: 0.886rem;
     font-weight: 600;
 }
 .freesky-confirm-card button:hover { background: rgba(255, 255, 255, 0.22); }
@@ -202,10 +205,10 @@ button.freesky-capture-stop {
     text-shadow: 0 0 3px rgba(0, 0, 0, 0.75), 0 2px 14px rgba(0, 0, 0, 0.65);
 }
 .bare .freesky-canvas {
-    border-radius: 24px;
+    border-radius: 34px;
     background-color: rgba(10, 12, 17, 0.88);
-    /* So far out that it is still as dark where it begins, or the edge could be seen. */
-    box-shadow: 0 0 40px 24px rgba(10, 12, 17, 0.88);
+    /* Spread further than it is soft, so that it is as dark where it begins, or the edge could be seen. */
+    box-shadow: 0 0 34px 36px rgba(10, 12, 17, 0.88);
 }
 .freesky-canvas label selection { background-color: rgba(167, 139, 250, 0.55); color: #ffffff; }
 .freesky-canvas.canvas-1 { font-size: 92px; }
@@ -228,7 +231,7 @@ button.freesky-capture-stop {
 .canvas-code {
     font-family: monospace;
     font-size: 0.72em;
-    padding: 0.8em;
+    padding: 0.8em 60px 0.8em 0.8em;
     border-radius: 0.6em;
     background-color: #1f222b;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
@@ -248,10 +251,10 @@ button.freesky-capture-stop {
 .leaving .canvas-layers { opacity: 0; }
 
 .freesky-confirm-card.high-risk { border-color: #ff6159; }
-.freesky-risk-badge { font-size: 12px; font-weight: 600; color: #f0b040; }
+.freesky-risk-badge { font-size: 0.818rem; font-weight: 600; color: #f0b040; }
 .freesky-risk-badge.high-risk { color: #ff7b72; }
-.freesky-confirm-message { font-size: 15px; font-weight: 600; }
-.freesky-confirm-sub { font-size: 12.5px; color: rgba(255, 255, 255, 0.76); }
+.freesky-confirm-message { font-size: 1.023rem; font-weight: 600; }
+.freesky-confirm-sub { font-size: 0.852rem; color: rgba(255, 255, 255, 0.76); }
 
 /* Overlay note close button */
 button.freesky-overlay-close {

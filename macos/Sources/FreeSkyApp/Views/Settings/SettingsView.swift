@@ -105,7 +105,7 @@ extension SettingsSection {
     private var content: [String] {
         switch self {
         case .ai:
-            [Strings.Models.heading, Strings.Connect.connected] + AIService.allCases.map(\.name)
+            [Strings.Models.heading, Strings.Models.test, Strings.Connect.connected, Strings.Connect.another, Strings.Connect.disconnect] + AIService.allCases.map(\.name)
                 + Purpose.allCases.flatMap { [Strings.Models.title($0), Strings.Models.detail($0)] }
         case .general:
             [Strings.General.openAtLogin, Strings.General.shortcuts, Strings.General.toggleShortcut, Strings.General.stopShortcut,
@@ -113,23 +113,26 @@ extension SettingsSection {
                 + WorkingAnimation.allCases.map(Strings.General.name)
         case .tasks:
             [Strings.Tasks.speed, Strings.Tasks.fastModel, Strings.Tasks.length, Strings.Tasks.long, Strings.Tasks.longDetail,
-             Strings.Tasks.most, Strings.Tasks.together, Strings.Tasks.takeover, Strings.Tasks.keepFocus]
+             Strings.Tasks.most, Strings.Tasks.together, Strings.Tasks.takeover, Strings.Tasks.keepFocus,
+             Strings.Tasks.steps]
         case .voice:
-            [Strings.Voice.listenOnOpen, Strings.Voice.listenOnOpenDetail, Strings.Voice.repliesAloud, Strings.Voice.repliesAloudDetail]
+            [Strings.Voice.listenOnOpen, Strings.Voice.listenOnOpenDetail, Strings.Voice.repliesAloud, Strings.Voice.repliesAloudDetail,
+             Strings.Voice.voice]
         case .memory:
             [Strings.Memory.enabled, Strings.Memory.enabledDetail, Strings.Memory.known, Strings.Memory.forgetTitle]
         case .safety:
-            [Strings.Safety.heading, Strings.Safety.communicate, Strings.Safety.communicateDetail, Strings.Safety.agree,
+            [Strings.Safety.heading, Strings.Safety.sensitive, Strings.Safety.communicate, Strings.Safety.communicateDetail, Strings.Safety.agree,
              Strings.Safety.agreeDetail, Strings.Safety.delete, Strings.Safety.purchase, Strings.Safety.purchaseDetail,
              Strings.Safety.credential, Strings.Safety.security, Strings.Safety.securityDetail, Strings.Safety.privileged,
              Strings.Safety.unknown]
         case .privacy:
-            [Strings.Permissions.heading, Strings.Privacy.excluded, Strings.Telemetry.usage]
+            [Strings.Permissions.heading, Strings.Privacy.excluded, Strings.Privacy.excludedDetail, Strings.Privacy.add,
+             Strings.Privacy.staysHere, Strings.Telemetry.usageHeading, Strings.Telemetry.usage]
                 + [Permission.screenCapture, .accessibility, .microphone].map(Strings.Permissions.title)
         case .instructions: [Strings.Settings.instructionsDetail]
         case .diagnostics:
             [Strings.Diagnostics.now, Strings.Diagnostics.lastHour, Strings.Diagnostics.timings, Strings.Diagnostics.incidents,
-             Strings.Telemetry.ownHeading, Strings.Telemetry.receivers, Strings.Telemetry.token]
+             Strings.Telemetry.ownHeading, Strings.Telemetry.keep, Strings.Telemetry.receivers, Strings.Telemetry.token]
         case .lab: [Strings.Lab.insideApps, Strings.Lab.insideAppsDetail]
         }
     }

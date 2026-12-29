@@ -61,6 +61,8 @@ struct FloatingPanelView: View {
     @State private var isHovered = false
     /// The pointer rests on the word of the small bar, or did, and is still at the bar.
     @State private var isOpened = false
+    /// A file is about to be dropped on it.
+    @State private var isFileOver = false
     @State private var resting: Task<Void, Never>?
 
     init(
@@ -161,6 +163,7 @@ struct FloatingPanelView: View {
                     onEscape: { viewModel.escape() },
                     onRead: { viewModel.onReadAnswer?() },
                     onFiles: { viewModel.add(files: $0) },
+                    onFilesOver: { isFileOver = $0 },
                     onToggleVoice: { viewModel.toggleMicrophone() },
                     onDragChanged: { onDragChanged?() },
                     onDragEnded: { onDragEnded?() }
@@ -196,11 +199,12 @@ struct FloatingPanelView: View {
         .clipShape(shape)
         .background(shape.fill(BarStyle.surface).shadow(color: .black.opacity(0.35), radius: 6, y: 2))
         .overlay(shape.strokeBorder(
-            BarStyle.border(bar.mode, isKey: isKey, isHighRisk: viewModel.pendingConfirmation?.risk.isHigh == true),
-            lineWidth: 1.25
+            isFileOver ? BarStyle.lightViolet
+                : BarStyle.border(bar.mode, isKey: isKey, isHighRisk: viewModel.pendingConfirmation?.risk.isHigh == true),
+            lineWidth: isFileOver ? 3 : 1.25
         ))
         .contentShape(shape)
-        .modifier(FileDrop { viewModel.add(files: $0) })
+        .modifier(FileDrop(onFiles: { viewModel.add(files: $0) }, onHover: { isFileOver = $0 }))
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { _ in onDragChanged?() }
@@ -325,6 +329,7 @@ struct FloatingPanelView: View {
 /// Not in a picture, which would show a yellow sign in its place.
 private struct FileDrop: ViewModifier {
     let onFiles: ([URL]) -> Void
+    let onHover: (Bool) -> Void
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
     func body(content: Content) -> some View {
@@ -334,7 +339,7 @@ private struct FileDrop: ViewModifier {
             content.dropDestination(for: URL.self) { files, _ in
                 onFiles(files)
                 return files.contains(where: \.isFileURL)
-            }
+            } isTargeted: { onHover($0) }
         }
     }
 }

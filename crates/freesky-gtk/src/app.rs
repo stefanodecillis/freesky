@@ -411,7 +411,9 @@ fn init_runtime(
                     }
                 }),
                 on_read_answer: Box::new(move || {
-                    if let Some(rt) = slot_read.borrow().as_ref() {
+                    let slot = slot_read.borrow();
+                    // Without an answer the bar keeps the keyboard, or the next keys would go elsewhere.
+                    if let Some(rt) = slot.as_ref().filter(|rt| rt.state.borrow().visible_canvas().is_some()) {
                         rt.panel.let_go_of_keyboard();
                         rt.canvas.take_keyboard();
                     }

@@ -42,6 +42,7 @@ struct AreaButtonStyle<Look: Shape>: ButtonStyle {
         let style: AreaButtonStyle
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var isHovered = false
 
         var body: some View {
@@ -49,7 +50,7 @@ struct AreaButtonStyle<Look: Shape>: ButtonStyle {
                 .overlay {
                     style.look.fill(style.light).opacity(isHovered && isEnabled ? 1 : 0)
                         .allowsHitTesting(false)
-                        .animation(.easeOut(duration: 0.14), value: isHovered)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
                 }
                 .overlay {
                     if isFocused {

@@ -405,16 +405,22 @@ final class AppViewModelTests: XCTestCase {
     func testWhatWasDoneCanBeLookedUpAndIsNotTold() {
         let vm = AppViewModel(core: RecordingCore())
         vm.showPanel()
-        let step = { (summary: String) in Event.actionStarted(id: 1, action: .wait(ms: 1), summary: summary) }
+        func step(_ id: UInt64, _ summary: String, _ outcome: ActionOutcome?) {
+            vm.apply(.actionStarted(id: id, action: .type(text: ""), summary: summary))
+            if let outcome { vm.apply(.actionFinished(id: id, outcome: outcome)) }
+        }
         XCTAssertNil(vm.lastTask)
         vm.apply(.state(state: .executing))
-        for summary in ["Open Finder", "Click", "Click"] { vm.apply(step(summary)) }
+        step(1, "Open Finder", .done)
+        step(2, "Delete a", .refused(message: "no"))
+        step(3, "Click", .failed(message: "no"))
+        vm.apply(.actionStarted(id: 4, action: .wait(ms: 1), summary: "Wait"))
         vm.apply(.state(state: .humanControl))
         vm.apply(.state(state: .executing))
         vm.apply(.taskFinished(summary: "Sorted the downloads.", usage: Usage()))
         XCTAssertNil(vm.lastTask, "It is not over yet")
         vm.apply(.state(state: .listening))
-        XCTAssertEqual(vm.lastTask, ["Sorted the downloads.", "Open Finder", "Click"])
+        XCTAssertEqual(vm.lastTask, ["Sorted the downloads.", "Open Finder", "Delete a (not allowed)", "Click (failed)"])
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .executing))
@@ -425,9 +431,9 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.canShowLastAnswer)
         vm.showLastAnswer()
         XCTAssertNil(vm.desktopText, "It would lie over what the agent works on")
-        vm.apply(step(String(repeating: "x", count: 70)))
+        step(5, String(repeating: "x", count: 70), nil)
         vm.apply(.state(state: .idle))
-        XCTAssertEqual(vm.lastTask, [Strings.MenuBar.endedEarly, String(repeating: "x", count: 60) + "…"])
+        XCTAssertEqual(vm.lastTask, [Strings.MenuBar.endedEarly, String(repeating: "x", count: 60) + "… (interrupted)"])
     }
 
     func testFilesThatAreDroppedAreWrittenAsPaths() {
@@ -442,6 +448,7 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertEqual(found(" "), SettingsSection.allCases)
         XCTAssertEqual(found("shortcut"), [.general])
         XCTAssertEqual(found("password"), [.safety])
+        XCTAssertEqual(found("Add App"), [.privacy])
         XCTAssertTrue(found("microphone").contains(.voice))
         XCTAssertEqual(found("zzz"), [])
     }

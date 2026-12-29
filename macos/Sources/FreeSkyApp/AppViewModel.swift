@@ -180,7 +180,7 @@ public final class AppViewModel {
     public var lastActionOutcome: ActionOutcome?
     public var lastTaskSummary: String?
     /// What it did in that task, for whoever looks for it.
-    private var lastSteps: [String] = []
+    private var lastSteps: [(id: UInt64, text: String, outcome: ActionOutcome?)] = []
     public private(set) var desktopText: DesktopText?
     /// The writing on the desktop goes with the panel, and comes back with it.
     public var visibleDesktopText: DesktopText? { isPanelVisible ? desktopText : nil }
@@ -440,13 +440,18 @@ public final class AppViewModel {
             }
 
         // Its pointer shows what it does.
-        case .actionStarted(_, _, let summary):
+        case .actionStarted(let id, let action, let summary):
             lastActionOutcome = nil
-            let step = Self.shortened(summary, to: 60)
-            if step != lastSteps.last { lastSteps = (lastSteps + [step]).suffix(12) }
+            switch action {
+            case .click, .drag, .type, .keypress, .openApp:
+                lastSteps = (lastSteps + [(id, Self.shortened(summary, to: 60), nil)]).suffix(12)
+            // Nothing has become of the others.
+            case .move, .scroll, .wait, .highlight, .arrow, .annotate, .clearOverlays: break
+            }
 
-        case .actionFinished(_, let outcome):
+        case .actionFinished(let id, let outcome):
             lastActionOutcome = outcome
+            if let step = lastSteps.firstIndex(where: { $0.id == id }) { lastSteps[step].outcome = outcome }
 
         case .overlays(let items):
             overlays = items
@@ -798,7 +803,14 @@ public final class AppViewModel {
         case "": Strings.Bar.finished
         case let summary?: Self.shortened(summary, to: 90)
         }
-        return [end] + lastSteps
+        return [end] + lastSteps.map { step in
+            switch step.outcome {
+            case .done: step.text
+            case .failed: Strings.MenuBar.failed(step.text)
+            case .refused: Strings.MenuBar.refused(step.text)
+            case .cancelled, nil: Strings.MenuBar.interrupted(step.text)
+            }
+        }
     }
 
     private static func shortened(_ text: String, to longest: Int) -> String {

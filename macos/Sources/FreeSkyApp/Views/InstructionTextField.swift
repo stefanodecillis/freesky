@@ -18,6 +18,7 @@ struct InstructionTextField: View {
     /// An answer on the screen gets the keyboard.
     let onRead: () -> Void
     let onFiles: ([URL]) -> Void
+    let onFilesOver: (Bool) -> Void
     let onToggleVoice: () -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
@@ -52,6 +53,7 @@ struct InstructionTextField: View {
                     onEscape: onEscape,
                     onRead: onRead,
                     onFiles: onFiles,
+                    onFilesOver: onFilesOver,
                     onToggleVoice: onToggleVoice,
                     onDragChanged: onDragChanged,
                     onDragEnded: onDragEnded
@@ -77,6 +79,7 @@ private struct LiveInstructionTextView: NSViewRepresentable {
     /// An answer on the screen gets the keyboard.
     let onRead: () -> Void
     let onFiles: ([URL]) -> Void
+    let onFilesOver: (Bool) -> Void
     let onToggleVoice: () -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
@@ -146,6 +149,7 @@ private struct LiveInstructionTextView: NSViewRepresentable {
         textView.onEscape = { coordinator.parent.onEscape() }
         textView.onRead = { coordinator.parent.onRead() }
         textView.onFiles = { coordinator.parent.onFiles($0) }
+        textView.onFilesOver = { coordinator.parent.onFilesOver($0) }
         textView.onToggleVoice = { coordinator.parent.onToggleVoice() }
         textView.onDragChanged = { coordinator.parent.onDragChanged() }
         textView.onDragEnded = { coordinator.parent.onDragEnded() }
@@ -174,6 +178,7 @@ private final class FreeSkyNSTextView: NSTextView {
     var onEscape: (() -> Void)?
     var onRead: (() -> Void)?
     var onFiles: (([URL]) -> Void)?
+    var onFilesOver: ((Bool) -> Void)?
     var onToggleVoice: (() -> Void)?
     var onDragChanged: (() -> Void)?
     var onDragEnded: (() -> Void)?
@@ -260,7 +265,14 @@ private final class FreeSkyNSTextView: NSTextView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        files(sender).isEmpty ? super.draggingEntered(sender) : .copy
+        guard !files(sender).isEmpty else { return super.draggingEntered(sender) }
+        onFilesOver?(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        onFilesOver?(false)
+        super.draggingExited(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -270,6 +282,7 @@ private final class FreeSkyNSTextView: NSTextView {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let files = files(sender)
         guard !files.isEmpty else { return super.performDragOperation(sender) }
+        onFilesOver?(false)
         onFiles?(files)
         return true
     }
