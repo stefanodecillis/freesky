@@ -53,3 +53,17 @@ press "Forget"; sees "This cannot be undone."
 $atspi click-widget --window "$window" --name "Cancel"; sees "This cannot be undone." --gone
 sees "Prefers metric units"
 echo "PASS: one entry goes, and all of them only after a question"
+
+# Typing anywhere searches all pages.
+$atspi click-widget --window "$window" --name "Search the settings"; sleep 0.3
+wtype "login"; sees "Open FreeSky at login"; sees "Open or close FreeSky"
+echo "PASS: the settings can be searched"
+click_row() { read -r x y < <($atspi widget-extents --in-window --window "$window" --name "$1" |
+  python3 -c 'import json, sys; e = json.load(sys.stdin); print(e["x"] + 20, e["y"] + e["h"] // 2 + 25)'); python3 /src/tests/desktop/wl_click.py "$x" "$y"; sleep 0.5; }
+click_row "Open or close FreeSky"
+sees "Press the new keys."
+wtype k; sleep 0.3; sees "Press the new keys."
+wtype -M ctrl -M alt -k k -m alt -m ctrl
+sees "Press the new keys." --gone; sees "Ctrl+Alt+K"
+holds config.toml 'shortcut = "ctrl+alt+k"'
+echo "PASS: a shortcut is set by pressing it, and a letter alone is none"
