@@ -179,6 +179,8 @@ public final class AppViewModel {
     public var messages: [TranscriptItem] = []
     public var lastActionOutcome: ActionOutcome?
     public var lastTaskSummary: String?
+    /// What it did in that task, for whoever looks for it.
+    private var lastSteps: [String] = []
     public private(set) var desktopText: DesktopText?
     /// The writing on the desktop goes with the panel, and comes back with it.
     public var visibleDesktopText: DesktopText? { isPanelVisible ? desktopText : nil }
@@ -297,6 +299,8 @@ public final class AppViewModel {
     public var onKeyboardWanted: (() -> Void)?
     /// The question has to get them.
     public var onKeyboardWantedForConfirmation: (() -> Void)?
+    /// The keyboard has to go to the answer on the screen.
+    public var onReadAnswer: (() -> Void)?
     /// For VoiceOver: what comes up outside of what it is reading, and whether it cannot wait.
     public var onAnnounce: ((String, Bool) -> Void)?
     /// Whether something is drawn on the screen.
@@ -401,6 +405,7 @@ public final class AppViewModel {
         switch event {
         case .state(let newState):
             let previous = sessionState
+            if newState == .executing, !isTaskRunning { (lastTaskSummary, lastSteps) = (nil, []) }
             let taskEnded = isTaskRunning && newState == .listening
             sessionState = newState
             if taskEnded && !isPanelVisible {
@@ -435,8 +440,10 @@ public final class AppViewModel {
             }
 
         // Its pointer shows what it does.
-        case .actionStarted:
+        case .actionStarted(_, _, let summary):
             lastActionOutcome = nil
+            let step = Self.shortened(summary, to: 60)
+            if step != lastSteps.last { lastSteps = (lastSteps + [step]).suffix(12) }
 
         case .actionFinished(_, let outcome):
             lastActionOutcome = outcome
@@ -608,6 +615,14 @@ public final class AppViewModel {
 
     // MARK: - User Intents
 
+    /// The agent opens files by their path.
+    public func add(files: [URL]) {
+        let paths = files.filter(\.isFileURL).map { "\"\($0.path)\"" }
+        guard !paths.isEmpty else { return }
+        let words = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftText = ((words.isEmpty ? [] : [words]) + paths).joined(separator: " ") + " "
+    }
+
 
     /// For the shortcut, too. While a question waits, it first gives that the keyboard: there would be no
     /// other way to it for whoever has no pointer.
@@ -759,8 +774,11 @@ public final class AppViewModel {
         desktopText = nil
     }
 
+    /// While it works, a screen full of text would be in its way.
+    public var canShowLastAnswer: Bool { lastAnswer != nil && sessionState != .executing }
+
     public func showLastAnswer() {
-        guard let lastAnswer else { return }
+        guard let lastAnswer, canShowLastAnswer else { return }
         if !isPanelVisible { showPanel() }
         write(DesktopText(lastAnswer))
     }
@@ -768,15 +786,23 @@ public final class AppViewModel {
     public func copyLastAnswer() {
         guard let lastAnswer else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lastAnswer, forType: .string)
+        NSPasteboard.general.setString(DesktopText(lastAnswer).toCopy, forType: .string)
     }
 
-    /// How the last task ended, for whoever looks for it in the menu. Nobody is told on their own.
-    public var lastTask: String? {
-        guard let summary = lastTaskSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return nil }
-        let longest = 60
-        let short = summary.count > longest ? summary.prefix(longest).trimmingCharacters(in: .whitespaces) + "…" : summary
-        return Strings.MenuBar.lastTask(short)
+    /// How the last task ended and what was done in it, for whoever looks for it. Nobody is told on their own.
+    public var lastTask: [String]? {
+        let summary = lastTaskSummary.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !isTaskRunning, summary?.isEmpty == false || !lastSteps.isEmpty else { return nil }
+        let end = switch summary {
+        case nil: Strings.MenuBar.endedEarly
+        case "": Strings.Bar.finished
+        case let summary?: Self.shortened(summary, to: 90)
+        }
+        return [end] + lastSteps
+    }
+
+    private static func shortened(_ text: String, to longest: Int) -> String {
+        text.count > longest ? text.prefix(longest).trimmingCharacters(in: .whitespaces) + "…" : text
     }
 
     /// Whoever has the pointer on it, or the keyboard in it, is still reading.

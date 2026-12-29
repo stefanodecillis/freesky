@@ -12,6 +12,21 @@ private final class DesktopTextPanel: NSPanel {
         onCancel?()
     }
 
+    /// A long one can be read without a pointer.
+    override func keyDown(with event: NSEvent) {
+        func scroller(in view: NSView?) -> NSScrollView? {
+            (view as? NSScrollView) ?? view?.subviews.lazy.compactMap { scroller(in: $0) }.first
+        }
+        guard let scroll = scroller(in: contentView) else { return super.keyDown(with: event) }
+        switch event.keyCode {
+        case 121, 49: scroll.pageDown(nil)
+        case 116: scroll.pageUp(nil)
+        case 125: scroll.scrollLineDown(nil)
+        case 126: scroll.scrollLineUp(nil)
+        default: super.keyDown(with: event)
+        }
+    }
+
     override func becomeKey() {
         super.becomeKey()
         onKeyboard?(true)
@@ -113,6 +128,11 @@ public final class DesktopTextController {
             }
         }
         tracker.publishCurrentFrames()
+    }
+
+    /// For whoever has no pointer. It goes back when the answer is closed.
+    public func takeKeyboard() {
+        if let panel, panel.isVisible { panel.makeKey() }
     }
 
     private func reportReading() {

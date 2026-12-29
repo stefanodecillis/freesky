@@ -59,14 +59,20 @@ enum PanelMenu {
             add(viewModel.capturingMicrophone ? Strings.Panel.mute : Strings.Panel.unmute) { viewModel.toggleMicrophone() }
                 .show(general.muteShortcut)
         }
-        if viewModel.lastAnswer != nil {
+        if viewModel.canShowLastAnswer {
             add(Strings.Panel.showLastAnswer) { viewModel.showLastAnswer() }
+        }
+        if viewModel.lastAnswer != nil {
             add(Strings.Panel.copyLastAnswer) { viewModel.copyLastAnswer() }
         }
         if let lastTask = viewModel.lastTask {
-            let item = NSMenuItem(title: lastTask, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
+            let details = NSMenu()
+            details.autoenablesItems = false
+            for (number, line) in lastTask.enumerated() {
+                if number == 1 { details.addItem(.separator()) }
+                details.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
+            }
+            menu.addItem(withTitle: Strings.MenuBar.lastTask, action: nil, keyEquivalent: "").submenu = details
         }
         let places = NSMenu()
         for (title, corner) in [

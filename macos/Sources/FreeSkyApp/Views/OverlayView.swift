@@ -88,12 +88,14 @@ public struct OverlayView: View {
                     let badgeX = max(8, min(local.origin.x, displaySize.width - 140))
                     Text(label)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.onAccent)
+                        // Not on the accent colour, on many of which white is hard to read.
+                        .foregroundStyle(Color.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
                             Capsule()
-                                .fill(Color.ownersAccent)
+                                .fill(BarStyle.surface)
+                                .overlay(Capsule().strokeBorder(Color.ownersAccent, lineWidth: 1.5))
                         )
                         .shadow(color: Color.black.opacity(0.25), radius: 4, y: 2)
                         .offset(x: badgeX, y: badgeY)

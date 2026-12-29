@@ -8,14 +8,14 @@ use std::{
 };
 
 use freesky_api::Rect;
-use gtk4::{cairo, gdk, glib, pango, prelude::*};
+use gtk4::{cairo, gdk, glib, graphene, pango, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::{
     answer::{Block, blocks, shares},
     state::Canvas,
     strings, style,
-    ui::monitor_geometry,
+    ui::{monitor_geometry, shade::Shade},
 };
 
 /// So much around the text still belongs to it for the pointer: the button to close it is there.
@@ -36,13 +36,23 @@ const SIZES: [(&str, f64); 8] = [
     ("canvas-8", 24.0),
 ];
 /// In smaller letters it may take more than one line.
-const SMALLEST_FACT: f64 = 49.0;
+const SMALLEST_FACT: f64 = 29.0;
+/// So long the button says that it has copied.
+const COPIED: Duration = Duration::from_millis(1400);
 /// Between the columns of a table, and around code, in letters.
 const GAP: f64 = 1.2;
 const CODE: f64 = 0.72;
 const CODE_ROOM: f64 = 0.6;
 const DELAYS: [&str; 8] =
     ["canvas-d0", "canvas-d1", "canvas-d2", "canvas-d3", "canvas-d4", "canvas-d5", "canvas-d6", "canvas-d7"];
+
+/// One part of the bar, counted from the middle of the upper edge of the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub place: Rect,
+    /// How round its corners are, if it can be seen. What cannot, may still be clicked.
+    pub corners: Option<f32>,
+}
 
 /// What it needs to know of the rest of the screen.
 #[derive(Default)]
@@ -61,7 +71,8 @@ pub struct CanvasView {
     sheet: gtk4::Box,
     layer_shell: bool,
     around: RefCell<Around>,
-    bar: Cell<Option<Rect>>,
+    shade: Shade,
+    bar: RefCell<Vec<Part>>,
     shown: Rc<RefCell<Option<Canvas>>>,
     shown_at: Cell<Instant>,
 }
@@ -84,11 +95,11 @@ impl CanvasView {
             // It comes by itself, so it must not take the keyboard from what the user is doing. Sway would
             // give it the keyboard at once if it could have it at all.
             window.set_keyboard_mode(KeyboardMode::None);
-            // Over the panels of the desktop as well.
-            window.set_exclusive_zone(-1);
+            // The panels of the desktop stay as they are, and push it down as far as they do the bar.
+            window.set_exclusive_zone(0);
             [Edge::Top, Edge::Right, Edge::Bottom, Edge::Left].iter().for_each(|edge| window.set_anchor(*edge, true));
         }
-        let shade = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let shade = Shade::new();
         shade.add_css_class("canvas-shade");
         let sheet = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         sheet.add_css_class("freesky-canvas");
@@ -164,7 +175,8 @@ impl CanvasView {
             sheet,
             layer_shell,
             around: RefCell::default(),
-            bar: Cell::default(),
+            shade,
+            bar: RefCell::default(),
             shown: Rc::default(),
             shown_at: Cell::new(Instant::now()),
         });
@@ -177,7 +189,7 @@ impl CanvasView {
                 }
             }
         });
-        shade.add_controller(beside);
+        view.shade.add_controller(beside);
         let on_geometry_changed = Rc::new(on_geometry_changed);
         view.window.connect_map({
             let (changed, view) = (on_geometry_changed.clone(), Rc::downgrade(&view));
@@ -197,11 +209,24 @@ impl CanvasView {
         view
     }
 
-    /// Where FreeSky's bar is now.
-    pub fn leave_out(&self, bar: Option<Rect>) {
-        if self.bar.replace(bar) != bar {
+    /// What there is of FreeSky's bar now.
+    pub fn leave_out(&self, bar: Vec<Part>) {
+        if *self.bar.borrow() != bar {
+            self.bar.replace(bar);
             self.let_through();
         }
+    }
+
+    /// For whoever reads a long one without a pointer. It goes back when the answer is closed.
+    pub fn take_keyboard(&self) {
+        if !self.window.is_visible() {
+            return;
+        }
+        if self.layer_shell {
+            self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+        }
+        self.window.present();
+        self.sheet.child_focus(gtk4::DirectionType::TabForward);
     }
 
     /// The bar stays in reach, although this lies over it, and so does all of the screen if something is
@@ -218,13 +243,16 @@ impl CanvasView {
             cairo::Region::create_rectangle(&area(Rect::new(x, y, f64::from(text.width()), f64::from(text.height()))))
         } else {
             let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(0, 0, i32::MAX, i32::MAX));
-            if let (Some(bar), Some(monitor)) = (self.bar.get(), &around.monitor) {
-                // Wayland does not say how far a panel of the desktop has pushed the bar down.
-                const PUSHED: f64 = 60.0;
-                let screen = monitor_geometry(monitor);
-                let gate = Rect::new(bar.x - screen.x, 0.0, bar.w, bar.y - screen.y + bar.h + PUSHED);
-                let _ = region.subtract_rectangle(&area(gate));
+            // Both hang in the middle of the same edge.
+            let middle = f64::from(self.window.width()) / 2.0;
+            let mut seen = Vec::new();
+            for Part { place, corners } in &*self.bar.borrow() {
+                let place = Rect::new(place.x + middle, place.y, place.w, place.h);
+                let _ = region.subtract_rectangle(&area(place));
+                let (x, y, w, h) = (place.x as f32, place.y as f32, place.w as f32, place.h as f32);
+                seen.extend(corners.map(|radius| (graphene::Rect::new(x, y, w, h), radius)));
             }
+            self.shade.leave_out(seen);
             region
         };
         surface.set_input_region(Some(&region));
@@ -232,7 +260,9 @@ impl CanvasView {
 
     /// `working`: the next thing to happen may be a picture of the screen for the agent, so nothing may
     /// linger.
-    pub fn render(&self, canvas: Option<&Canvas>, around: Around, working: bool) {
+    ///
+    /// `true` if it has just come up over everything, the bar too.
+    pub fn render(&self, canvas: Option<&Canvas>, around: Around, working: bool) -> bool {
         if canvas.is_none() && working {
             self.window.set_visible(false);
         }
@@ -241,7 +271,7 @@ impl CanvasView {
                 let monitor = self.around.borrow().monitor.clone();
                 self.surround(Around { monitor, ..around });
             }
-            return;
+            return false;
         }
         *self.shown.borrow_mut() = canvas.cloned();
         let Some(canvas) = canvas else {
@@ -253,7 +283,7 @@ impl CanvasView {
                     window.set_visible(false);
                 }
             });
-            return;
+            return false;
         };
         self.window.remove_css_class("leaving");
         self.shown_at.set(Instant::now());
@@ -310,6 +340,7 @@ impl CanvasView {
         self.surround(Around { monitor, ..around });
         self.window.present();
         self.window.announce(&spoken(&blocks), gtk4::AccessibleAnnouncementPriority::Medium);
+        !self.layer_shell
     }
 
     fn surround(&self, around: Around) {
@@ -419,7 +450,7 @@ fn measure(window: &gtk4::Window, blocks: &[Block], size: f64, width: f64) -> (f
     let all: Vec<_> = blocks
         .iter()
         .map(|block| match block {
-            Block::Fact(text) => needs(text, 1.0, 0.0, true, 0.0),
+            Block::Fact(text) => needs(text, 1.0, 0.0, !text.contains("**"), 0.0),
             Block::Title(text) => needs(text, 1.22, 0.0, true, 0.55),
             Block::Point(_, text) => needs(text, 1.0, size * 1.6, false, 0.5),
             Block::Text(text) => needs(text, 1.0, 0.0, false, 0.5),
@@ -435,7 +466,7 @@ fn measure(window: &gtk4::Window, blocks: &[Block], size: f64, width: f64) -> (f
                 cells.fold(0.0, f64::max) + size * 0.4
             };
             let high: f64 = rows.iter().enumerate().map(high).sum();
-            (columns.iter().sum::<f64>() + GAP * size * (columns.len() - 1) as f64, high + size * 0.5)
+            (columns.iter().sum::<f64>() + GAP * size * columns.len().saturating_sub(1) as f64, high + size * 0.5)
         }
         Block::Code(code) => {
             // Letters of one width are wider than those of the text.
@@ -464,14 +495,37 @@ fn line(window: &gtk4::Window, block: &Block, letters: f64, wide: f64) -> gtk4::
         label
     };
     match block {
-        Block::Fact(text) => label(text, "canvas-fact").upcast(),
+        Block::Fact(text) => {
+            // If a part of it is meant to stand out, the rest must not.
+            label(text, if text.contains("**") { "canvas-words" } else { "canvas-fact" }).upcast()
+        }
         Block::Title(text) => label(text, "canvas-title").upcast(),
         Block::Text(text) => label(text, "canvas-text").upcast(),
         Block::Aside(text) => label(text, "canvas-aside").upcast(),
         Block::Code(code) => {
             let words = label("", "canvas-code");
             words.set_text(code);
-            words.upcast()
+            let copy = gtk4::Button::from_icon_name("edit-copy-symbolic");
+            copy.add_css_class("bar-corner");
+            copy.set_halign(gtk4::Align::End);
+            copy.set_valign(gtk4::Align::Start);
+            copy.set_tooltip_text(Some(strings::CANVAS_COPY));
+            copy.update_property(&[gtk4::accessible::Property::Label(strings::CANVAS_COPY)]);
+            let code = code.clone();
+            copy.connect_clicked(move |copy| {
+                copy.clipboard().set_text(&code);
+                copy.set_icon_name("object-select-symbolic");
+                copy.announce(strings::CANVAS_COPIED, gtk4::AccessibleAnnouncementPriority::Medium);
+                let copy = copy.downgrade();
+                glib::timeout_add_local_once(COPIED, move || {
+                    copy.upgrade().inspect(|copy| copy.set_icon_name("edit-copy-symbolic"));
+                });
+            });
+            let place = gtk4::Overlay::new();
+            place.add_css_class("canvas-code-place");
+            place.set_child(Some(&words));
+            place.add_overlay(&copy);
+            place.upcast()
         }
         Block::Point(number, text) => {
             let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);

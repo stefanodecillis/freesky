@@ -189,7 +189,12 @@ struct ConnectSheet: View {
             waiting(Strings.Connect.checking)
         case .failed(let message, let hint):
             VStack(spacing: 3) {
-                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                // The sign is red. The words have to be read.
+                Label {
+                    Text(message).fontWeight(.semibold)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                }
                 if let hint { Text(hint).foregroundStyle(.explanation) }
             }
             .multilineTextAlignment(.center)

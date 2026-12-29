@@ -79,9 +79,9 @@ pub const MENU_HIDE: &str = "Hide FreeSky";
 pub const MENU_STOP: &str = "Stop session";
 pub const MENU_LAST_ANSWER: &str = "Show last answer";
 pub const MENU_COPY_ANSWER: &str = "Copy last answer";
-pub fn last_task(summary: &str) -> String {
-    format!("Last task: {summary}")
-}
+pub const MENU_LAST_TASK: &str = "Last task";
+pub const TASK_ENDED_EARLY: &str = "It ended before it was done.";
+pub const FINISHED: &str = "FreeSky has finished";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
 pub const MENU_QUIT: &str = "Quit";
@@ -98,11 +98,13 @@ pub const NOT_CAPTURING: &str = "Nothing is recorded";
 // Confirmation card
 pub const CANVAS_TITLE: &str = "FreeSky canvas";
 pub const CANVAS_CLOSE: &str = "Close";
+pub const CANVAS_COPY: &str = "Copy";
+pub const CANVAS_COPIED: &str = "Copied";
 
 pub const CONFIRM_TITLE: &str = "Approval required";
 pub const CONFIRM_DENY: &str = "Don't allow";
 pub const CONFIRM_ALLOW_ONCE: &str = "Allow once";
-pub const CONFIRM_GUARD_HINT: &str = "Review the action before responding";
+pub const CONFIRM_BY_KEYS: &str = "Tab goes to the other button, Return presses it.";
 pub const CONFIRM_BY_VOICE: &str = "Say yes or no, or choose here.";
 pub const A11Y_CONFIRM_WINDOW: &str = "Action approval request";
 
@@ -138,6 +140,8 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
+pub const SETTINGS_SEARCH: &str = "Search the settings";
+pub const SETTINGS_NOTHING_FOUND: &str = "Nothing of that name.";
 pub const NAV_AI: &str = "AI";
 pub const NAV_GENERAL: &str = "General";
 pub const NAV_CONTROL: &str = "Tasks";
@@ -197,7 +201,7 @@ pub const OTHER_MODEL_USE: &str = "Use";
 pub const TEST: &str = "Test";
 pub const TESTING: &str = "Testing…";
 
-pub const SERVICE_CHATGPT: &str = "Use your plan. Sign in with your browser.";
+pub const SERVICE_CHATGPT: &str = "The quickest, if you have a plan. Sign in with your browser.";
 pub const SERVICE_CLAUDE: &str = "Needs an API key. Anthropic does not let other apps use a Claude subscription.";
 pub const SERVICE_GEMINI: &str = "Needs an API key. Google does not let other apps use a Gemini subscription.";
 pub const SERVICE_OPENAI: &str = "Needs an API key. You pay for what you use.";
@@ -619,6 +623,8 @@ pub const SHORTCUTS_STOP: &str = "Stop at once";
 pub const SHORTCUTS_MUTE: &str = "Mute or unmute while the bar is open";
 pub const SHORTCUTS_LAUNCH_AT_LOGIN: &str = "Open FreeSky at login";
 pub const SHORTCUTS_LAUNCH_AT_LOGIN_SUB: &str = "It waits in the background, so that the shortcut opens it at once";
+pub const SHORTCUTS_CHANGE: &str = "Change";
+pub const SHORTCUTS_PRESS: &str = "Press the new keys. Escape keeps the old ones.";
 pub const SHORTCUTS_WM_GROUP: &str = "Sway and Hyprland bindings";
 pub const SHORTCUTS_WM_DESC: &str =
     "Tiling compositors manage global shortcuts in their config file. Add these lines to bind FreeSky.";
@@ -653,17 +659,27 @@ pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "What should FreeSky do?";
 pub const ONBOARDING_EXAMPLES: &[&str] =
     &["Open Calculator", "Check what is on my screen", "Organise recent downloads"];
 
-/// `shortcut`: as it is in the settings, "super+alt+space".
-pub fn onboarding_try(shortcut: &str) -> String {
+/// "Super+Alt+Space" from "super+alt+space", as it stands in the settings.
+pub fn keys(shortcut: &str) -> String {
     let name = |key: &str| {
         let mut letters = key.chars();
         letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
     };
-    let keys: Vec<_> = shortcut.split('+').map(name).collect();
+    shortcut.split('+').map(name).collect::<Vec<_>>().join("+").replace('_', " ")
+}
+
+pub fn onboarding_try(shortcut: &str) -> String {
     if shortcut.is_empty() {
         return "Pick an example, or type something.".into();
     }
-    format!("Pick an example, or type something. Later, {} opens FreeSky.", keys.join("+"))
+    format!("Pick an example, or type something. Later, {} opens FreeSky.", keys(shortcut))
+}
+
+/// What has been typed so far, with the paths of the files that were dropped on it.
+pub fn with_files(text: &str, paths: &[std::path::PathBuf]) -> String {
+    let paths = paths.iter().map(|path| format!("\"{}\"", path.display()));
+    let words = Some(text.trim_end().to_string()).filter(|text| !text.is_empty());
+    words.into_iter().chain(paths).collect::<Vec<_>>().join(" ") + " "
 }
 
 pub fn onboarding_step_label(step: usize, total: usize) -> String {
@@ -761,6 +777,14 @@ mod tests {
     }
 
     #[test]
+    fn keys_and_files_are_written_as_people_read_them() {
+        assert_eq!(keys("super+alt+page_up"), "Super+Alt+Page up");
+        let paths = ["/home/ada/My notes.txt".into(), "/tmp/a".into()];
+        assert_eq!(with_files("Print ", &paths), "Print \"/home/ada/My notes.txt\" \"/tmp/a\" ");
+        assert_eq!(with_files("", &paths[1..]), "\"/tmp/a\" ");
+    }
+
+    #[test]
     fn everything_that_can_go_wrong_has_a_sentence() {
         let blank = Incident {
             kind: IncidentKind::Fault,
@@ -819,7 +843,9 @@ mod tests {
             CONFIRM_TITLE,
             CONFIRM_DENY,
             CONFIRM_ALLOW_ONCE,
-            CONFIRM_GUARD_HINT,
+            CONFIRM_BY_KEYS,
+            FINISHED,
+            TASK_ENDED_EARLY,
             SAFETY_ABOUT,
             SHORTCUTS_WM_DESC,
             INSTRUCTIONS_DESC,

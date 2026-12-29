@@ -56,10 +56,31 @@ $click 980 620
 for _ in $(seq 40); do [[ $(clicks) != "$before" ]] && break; sleep 0.05; done
 [[ $(clicks) != "$before" ]] || fail "what is pointed out cannot be clicked"
 echo "PASS: an answer that points something out leaves it bright and in reach"
-[[ -z ${FREESKY_SHOTS:-} ]] || grim "$FREESKY_SHOTS/where.png"
+
+"$bin" stop >/dev/null; sleep 0.3; "$bin" ask "Open Files and check budget"
+$atspi wait-text --window "$bar" --text "Stop the running task" --timeout 8; sleep 0.5
+# The right end of the small bar. It must not become the large one under a pointer that is on its way to Stop.
+$click 694 64
+$atspi wait-text --window "$bar" --text "Ask FreeSky" --timeout 4 || fail "Stop has moved away from the pointer"
+echo "PASS: Stop stays where it is for whoever comes to it"
+
+ask "Which command shows it?"; sees "max-depth"
+$atspi click-widget --window "$canvas" --name "Copy"; sleep 0.3
+$click 1100 700; gone || fail "the answer does not go"
+$click 640 96; sleep 0.2; wtype -M ctrl -k a -k v -m ctrl; sleep 0.3
+grep -qF "TEXT:du -h --max-depth=1 ~ | sort -h | tail" "$log" || fail "the command is not on the clipboard"
+echo "PASS: a command can be copied by itself"
+
+ask "How is the weather?"
+# Without asking for the windows meanwhile, see "GTK falls" in docs/linux.md.
+"$bin" toggle; sleep 0.6; "$bin" toggle; sleep 0.6
+wtype -k F6; sleep 0.4; wtype -k Escape
+gone || fail "the keyboard does not reach the answer"
+$atspi wait-window --name "$bar" --timeout 1 || fail "Escape has closed the bar as well"
+echo "PASS: the keyboard can go to the answer and close it"
 
 for one in "weather:fact:21 °C" "why is the train late:reason:The railway expects" "this week:list:dentist" \
-  "two plans:table:As many as you like" "which command:code:max-depth"; do
+  "two plans:table:As many as you like" "which command:code:max-depth" "where is it:where:Export"; do
   IFS=: read -r question name words <<<"$one"
   ask "$question"; sees "$words"
   [[ -z ${FREESKY_SHOTS:-} ]] || grim "$FREESKY_SHOTS/$name.png"

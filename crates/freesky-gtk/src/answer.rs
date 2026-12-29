@@ -46,7 +46,7 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
             rows.retain(|row| !row.iter().all(|cell| cell.contains("--") && cell.chars().all(|c| ":- ".contains(c))));
             let columns = rows.iter().map(Vec::len).max().unwrap_or_default();
             rows.iter_mut().for_each(|row| row.resize(columns, ""));
-            Block::Table(rows)
+            if rows.is_empty() { Block::Text(line) } else { Block::Table(rows) }
         } else if let Some((number, text)) = point(line) {
             Block::Point(number, text)
         } else if bare.len() < line.len() && !bare.is_empty() {
@@ -66,6 +66,14 @@ pub fn blocks(text: &str) -> Vec<Block<'_>> {
         return vec![Block::Fact(text)];
     }
     found
+}
+
+/// What goes to the clipboard: of a command only the command, without the marks around it.
+pub fn to_copy(text: &str) -> String {
+    match &blocks(text)[..] {
+        [Block::Code(code)] => code.clone(),
+        _ => text.into(),
+    }
 }
 
 fn point(line: &str) -> Option<(&str, &str)> {
@@ -152,6 +160,8 @@ mod tests {
             [Block::Text("Run this:"), Block::Code("if a; then\n  # b\n\n- c".into())]
         );
         assert_eq!(blocks("```\n```"), []);
+        assert_eq!(blocks("|---|---|"), [Block::Fact("|---|---|")], "Not a table without anything in it");
+        assert_eq!([to_copy("```\nls\n```"), to_copy("Run\n```\nls\n```")], ["ls", "Run\n```\nls\n```"]);
     }
 
     #[test]

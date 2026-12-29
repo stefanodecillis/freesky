@@ -98,7 +98,7 @@ final class MainMenuTests: XCTestCase {
         var text = ""
         let bar = InstructionTextField(
             text: Binding { text } set: { text = $0 }, hint: "", isFocusAllowed: true, onPress: {},
-            onSend: { told.sent += 1 }, onEscape: { told.escaped += 1 }, onToggleVoice: { told.toggled += 1 },
+            onSend: { told.sent += 1 }, onEscape: { told.escaped += 1 }, onRead: {}, onFiles: { _ in }, onToggleVoice: { told.toggled += 1 },
             onDragChanged: {}, onDragEnded: {}
         )
         let panel = FreeSkyNSPanel(

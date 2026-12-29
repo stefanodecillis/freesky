@@ -101,7 +101,8 @@ public enum Strings {
         public static let capturingBoth = "Capturing screen and microphone"
         public static let idleStatus = "Not capturing"
         public static let stopSession = "Stop session"
-        public static func lastTask(_ summary: String) -> String { "Last task: \(summary)" }
+        public static let lastTask = "Last Task"
+        public static let endedEarly = "It ended before it was done."
     }
 
     public enum Edit {
@@ -110,12 +111,15 @@ public enum Strings {
         public static let redo = "Redo"
         public static let cut = "Cut"
         public static let copy = "Copy"
+        public static let copied = "Copied"
         public static let paste = "Paste"
         public static let selectAll = "Select All"
     }
 
     public enum Settings {
         public static let windowTitle = "FreeSky Settings"
+        public static let search = "Search"
+        public static let nothingFound = "Nothing of that name"
         public static let lockedWhileWorking =
             "Cannot be changed while the agent is working. Press Stop first."
         public static let instructionsDetail =
@@ -161,7 +165,7 @@ public enum Strings {
         /// In the list.
         public static func detail(_ service: AIService) -> String {
             switch service {
-            case .chatGPT: "Use your ChatGPT plan. Sign in with your browser."
+            case .chatGPT: "The quickest, if you have a plan. Sign in with your browser."
             case .claude: "With an API key from Anthropic."
             case .gemini: "With an API key from Google, which has a free tier."
             case .openAI: "With an API key, paid for by use."
@@ -283,6 +287,7 @@ public enum Strings {
             ("⇧↩", "New line"),
             ("⌘D", "Microphone on or off"),
             ("⎋", "Take away an answer, then close the bar"),
+            ("F6", "Read an answer with the keyboard"),
         ]
     }
 

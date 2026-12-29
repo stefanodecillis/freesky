@@ -91,7 +91,7 @@ impl ConnectDialog {
         browser.append(&open_again);
         browser.append(&copy);
 
-        let message = text("", "error");
+        let message = text("", "heading");
         let hint = text("", "dim-label");
         let words = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         words.append(&message);

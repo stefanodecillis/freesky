@@ -99,8 +99,8 @@ button.bar-button.filled:hover { background-color: #e6e0fb; }
 button.bar-button.muted { color: rgba(255, 255, 255, 0.6); }
 
 button.bar-corner {
-    min-width: 22px;
-    min-height: 22px;
+    min-width: 24px;
+    min-height: 24px;
     padding: 0;
     border-radius: 999px;
     -gtk-icon-size: 10px;
@@ -113,7 +113,7 @@ button.bar-corner {
 }
 button.bar-corner:hover { background: rgb(96, 96, 104); }
 .bar-corner { opacity: 0; transition: opacity 160ms ease-out 80ms; }
-.bar-top:hover .bar-corner, .canvas-writing:hover .bar-corner, .bar-corner:focus-visible { opacity: 1; }
+.bar-top:hover .bar-corner, .canvas-writing:hover > .bar-corner, .canvas-code-place:hover .bar-corner, .bar-corner:focus-visible { opacity: 1; }
 .bar-top.closed .bar-corner { opacity: 0; }
 
 /* What there is to say, in a label below. */
@@ -156,7 +156,7 @@ button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
 button.freesky-capture-stop {
     margin: 3px 4px 3px 0;
     padding: 2px 10px;
-    min-height: 22px;
+    min-height: 24px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
@@ -190,14 +190,10 @@ button.freesky-capture-stop {
 .freesky-confirm-card button:hover { background: rgba(255, 255, 255, 0.22); }
 .freesky-confirm-card button.suggested-action { color: #1c1c20; background: #ffffff; border-color: #ffffff; }
 
-/* Written on the screen, which darkens for it. At its top is the bar, which stays as it is. */
-.canvas-shade {
-    background-image: linear-gradient(to bottom, rgba(10, 12, 17, 0.0) 6px, rgba(10, 12, 17, 0.13) 24px,
-        rgba(10, 12, 17, 0.41) 45px, rgba(10, 12, 17, 0.69) 66px, rgba(10, 12, 17, 0.82) 84px);
-    animation: canvas-in 240ms ease-out;
-}
+/* Written on the screen, which darkens for it. */
+.canvas-shade { animation: canvas-in 240ms ease-out; }
 /* What is pointed out on the screen has to be seen. */
-.bare .canvas-shade { background-image: none; }
+.bare .canvas-shade { opacity: 0; }
 /* The room is inside of what scrolls, which would cut off the shadows of the letters. */
 .canvas-lines { margin: 30px; }
 .freesky-canvas {
@@ -206,9 +202,10 @@ button.freesky-capture-stop {
     text-shadow: 0 0 3px rgba(0, 0, 0, 0.75), 0 2px 14px rgba(0, 0, 0, 0.65);
 }
 .bare .freesky-canvas {
-    border-radius: 40px;
-    background-color: rgba(10, 12, 17, 0.82);
-    box-shadow: 0 0 44px 10px rgba(10, 12, 17, 0.82);
+    border-radius: 24px;
+    background-color: rgba(10, 12, 17, 0.88);
+    /* So far out that it is still as dark where it begins, or the edge could be seen. */
+    box-shadow: 0 0 40px 24px rgba(10, 12, 17, 0.88);
 }
 .freesky-canvas label selection { background-color: rgba(167, 139, 250, 0.55); color: #ffffff; }
 .freesky-canvas.canvas-1 { font-size: 92px; }
@@ -232,10 +229,12 @@ button.freesky-capture-stop {
     font-family: monospace;
     font-size: 0.72em;
     padding: 0.8em;
-    margin-bottom: 0.7em;
     border-radius: 0.6em;
-    background-color: rgba(255, 255, 255, 0.10);
+    background-color: #1f222b;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
+.canvas-code-place { margin-bottom: 0.5em; }
+.canvas-code-place > button.bar-corner { margin: 6px; min-width: 32px; min-height: 32px; -gtk-icon-size: 16px; }
 .canvas-fact, .canvas-title, .canvas-text, .canvas-point, .canvas-aside, .canvas-table, .canvas-code { animation: canvas-in 260ms ease-out both; }
 .canvas-d1 { animation-delay: 50ms; }
 .canvas-d2 { animation-delay: 100ms; }
@@ -271,6 +270,13 @@ button.freesky-overlay-close:hover {
 
 /* What explains a setting has to be read as easily as its name: 4.5 to 1 and more. */
 .dim-label, .dimmed, row .subtitle, preferencesgroup .body { opacity: 0.8; }
+
+.freesky-keys {
+    padding: 3px 9px;
+    border-radius: 7px;
+    font-weight: 600;
+    background-color: color-mix(in srgb, var(--window-fg-color) 9%, transparent);
+}
 
 /* In line with the text around it */
 button.freesky-link { padding-left: 0; padding-right: 0; }

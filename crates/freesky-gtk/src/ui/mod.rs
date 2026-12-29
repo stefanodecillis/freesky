@@ -15,7 +15,9 @@ mod motion;
 pub mod onboarding;
 pub mod overlay;
 pub mod panel;
+mod recorder;
 pub mod settings;
+mod shade;
 pub mod telemetry;
 pub mod tray;
 

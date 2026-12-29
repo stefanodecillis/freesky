@@ -59,6 +59,9 @@ struct FloatingPanelView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
     @State private var isHovered = false
+    /// The pointer rests on the word of the small bar, or did, and is still at the bar.
+    @State private var isOpened = false
+    @State private var resting: Task<Void, Never>?
 
     init(
         viewModel: AppViewModel,
@@ -88,7 +91,10 @@ struct FloatingPanelView: View {
                 .opacity(isOpen ? 1 : 0)
                 // With the button at its corner, but not with the empty room beside the small one.
                 .padding(Self.reach)
-                .onPointer { isHovered = $0 }
+                .onPointer { isInside in
+                    isHovered = isInside
+                    if !isInside { close() }
+                }
                 .padding(-Self.reach)
             if let caption = bar.caption, isOpen {
                 captionLabel(caption)
@@ -99,16 +105,32 @@ struct FloatingPanelView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(Self.margin)
         .frame(width: Self.width, alignment: .top)
-        .onChange(of: isOpen) { if !isOpen { isHovered = false } }
+        .onChange(of: isOpen) { if !isOpen { isHovered = false; close() } }
         .animation(motion(.easeOut(duration: 0.18)), value: bar.caption)
         .environment(\.colorScheme, .dark)
         // The window may be higher than this for a moment. The pill stays at the top of it.
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    /// Whoever comes to its word needs all of it. Not whoever is on the way to its buttons, which would move
+    /// away from under the pointer.
+    private func rest(isInside: Bool) {
+        resting?.cancel()
+        guard isInside else { return }
+        resting = Task {
+            try? await Task.sleep(for: .seconds(0.22))
+            if !Task.isCancelled { isOpened = true }
+        }
+    }
+
+    private func close() {
+        resting?.cancel()
+        isOpened = false
+    }
+
     /// Whoever comes to it, or is typing, needs all of it.
     private var isSmall: Bool {
-        viewModel.bar.mode == .working && !isHovered && viewModel.draftText.isEmpty && !viewModel.canPanelKeepFocus
+        viewModel.bar.mode == .working && !isOpened && viewModel.draftText.isEmpty && !viewModel.canPanelKeepFocus
     }
 
     private var isAnimated: Bool { !reduceMotion && !isStaticPreviewRender }
@@ -137,6 +159,8 @@ struct FloatingPanelView: View {
                     onPress: { viewModel.startTyping() },
                     onSend: { viewModel.submitDraft() },
                     onEscape: { viewModel.escape() },
+                    onRead: { viewModel.onReadAnswer?() },
+                    onFiles: { viewModel.add(files: $0) },
                     onToggleVoice: { viewModel.toggleMicrophone() },
                     onDragChanged: { onDragChanged?() },
                     onDragEnded: { onDragEnded?() }
@@ -176,6 +200,10 @@ struct FloatingPanelView: View {
             lineWidth: 1.25
         ))
         .contentShape(shape)
+        .dropDestination(for: URL.self) { files, _ in
+            viewModel.add(files: files)
+            return files.contains(where: \.isFileURL)
+        }
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { _ in onDragChanged?() }
@@ -198,6 +226,7 @@ struct FloatingPanelView: View {
             .frame(height: height)
             .overlay(PassingShade())
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onPointer(rest)
             .transition(.swap(isAnimated: isAnimated))
             // For whoever has no pointer to come with.
             .accessibilityAddTraits(.isButton)

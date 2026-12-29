@@ -82,6 +82,10 @@ three processors busy meanwhile, `FREESKY_TEST_TRANSFORM=90` turns the display. 
 
 ## Things that are not obvious
 
+**GTK falls over a closing window.** GTK 4.18 answers a screen reader that asks for the list of windows from
+`gtkatspiroot.c`, and crashes if one of them closes at that very moment. It is rare, and not ours to repair. The
+desktop tests ask for that list many times a second, so they do not while windows come and go quickly.
+
 **Telling the user from ourselves.** Where `/dev/input` is readable, everything there is
 the user: we never create a kernel device. Being in the `input` group is the user's
 choice and we do not ask for it. Otherwise:

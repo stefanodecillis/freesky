@@ -55,7 +55,8 @@ public struct DesktopText: Equatable, Sendable {
                     rows.append(row)
                     next += 1
                 }
-                found.append(.table(Self.table(rows)))
+                let table = Self.table(rows)
+                found.append(table.isEmpty ? .text(line) : .table(table))
             } else if let point = Self.point(line) {
                 found.append(point)
             } else if line.hasPrefix("#"), !bare.isEmpty {
@@ -72,6 +73,11 @@ public struct DesktopText: Equatable, Sendable {
         }
         if found.count == 1, case .text(let only) = found[0], only.count <= Self.longestFact { return [.fact(only)] }
         return found
+    }
+
+    /// What goes to the clipboard: of a command only the command, without the marks around it.
+    var toCopy: String {
+        if blocks.count == 1, case .code(let code) = blocks[0] { code } else { text }
     }
 
     /// For whoever does not see it.

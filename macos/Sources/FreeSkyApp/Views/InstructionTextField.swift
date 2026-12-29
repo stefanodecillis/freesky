@@ -15,6 +15,9 @@ struct InstructionTextField: View {
     let onPress: () -> Void
     let onSend: () -> Void
     let onEscape: () -> Void
+    /// An answer on the screen gets the keyboard.
+    let onRead: () -> Void
+    let onFiles: ([URL]) -> Void
     let onToggleVoice: () -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
@@ -47,6 +50,8 @@ struct InstructionTextField: View {
                     onPress: onPress,
                     onSend: onSend,
                     onEscape: onEscape,
+                    onRead: onRead,
+                    onFiles: onFiles,
                     onToggleVoice: onToggleVoice,
                     onDragChanged: onDragChanged,
                     onDragEnded: onDragEnded
@@ -69,6 +74,9 @@ private struct LiveInstructionTextView: NSViewRepresentable {
     let onPress: () -> Void
     let onSend: () -> Void
     let onEscape: () -> Void
+    /// An answer on the screen gets the keyboard.
+    let onRead: () -> Void
+    let onFiles: ([URL]) -> Void
     let onToggleVoice: () -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
@@ -136,6 +144,8 @@ private struct LiveInstructionTextView: NSViewRepresentable {
         textView.onPress = { coordinator.parent.onPress() }
         textView.onSend = { coordinator.parent.onSend() }
         textView.onEscape = { coordinator.parent.onEscape() }
+        textView.onRead = { coordinator.parent.onRead() }
+        textView.onFiles = { coordinator.parent.onFiles($0) }
         textView.onToggleVoice = { coordinator.parent.onToggleVoice() }
         textView.onDragChanged = { coordinator.parent.onDragChanged() }
         textView.onDragEnded = { coordinator.parent.onDragEnded() }
@@ -162,6 +172,8 @@ private final class FreeSkyNSTextView: NSTextView {
     var onPress: (() -> Void)?
     var onSend: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onRead: (() -> Void)?
+    var onFiles: (([URL]) -> Void)?
     var onToggleVoice: (() -> Void)?
     var onDragChanged: (() -> Void)?
     var onDragEnded: (() -> Void)?
@@ -221,6 +233,11 @@ private final class FreeSkyNSTextView: NSTextView {
             return
         }
 
+        if event.keyCode == 97 { // F6, as in other apps with several parts
+            onRead?()
+            return
+        }
+
         if event.keyCode == 53 { // Escape
             onEscape?()
             return
@@ -236,6 +253,25 @@ private final class FreeSkyNSTextView: NSTextView {
         }
 
         super.keyDown(with: event)
+    }
+
+    private func files(_ sender: any NSDraggingInfo) -> [URL] {
+        sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        files(sender).isEmpty ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        files(sender).isEmpty ? super.draggingUpdated(sender) : .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = files(sender)
+        guard !files.isEmpty else { return super.performDragOperation(sender) }
+        onFiles?(files)
+        return true
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

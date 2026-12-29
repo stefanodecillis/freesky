@@ -247,6 +247,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         vm.onKeyboardWanted = { [weak panel] in panel?.takeKeyboard() }
         vm.onKeyboardWantedForConfirmation = { [weak confirmation] in confirmation?.takeKeyboard() }
         vm.onAnnounce = Announcement.say
+        vm.onReadAnswer = { [weak self] in self?.desktopTextController?.takeKeyboard() }
         vm.onRequestCornerChange = { [weak panel] corner in panel?.snapToCorner(corner, animated: true) }
         vm.onShortcutsChanged = { [weak self] general in self?.registerGlobalShortcuts(general) }
         vm.onOpenPage = { NSWorkspace.shared.open($0) }

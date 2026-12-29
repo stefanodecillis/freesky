@@ -15,6 +15,7 @@ use crate::{
     state::{BarMode, CaptionKind, PanelKeyboardPolicy, ViewState},
     strings, style,
     ui::{
+        canvas::Part,
         keyboard::Keyboard,
         meter::Meter,
         monitor_rect_for_window,
@@ -30,6 +31,8 @@ const MARGIN: i32 = 14;
 const LIFT: i32 = 40;
 /// Where the pill ends during a task in its usual height, counted from the top of the screen.
 pub const BAR_BOTTOM: i32 = MARGIN + LIFT + 40;
+/// Longer than it takes to cross the small bar on the way to a button.
+const RESTING: Duration = Duration::from_millis(220);
 /// The same as in the style sheet.
 const CLOSING: Duration = Duration::from_millis(180);
 
@@ -43,6 +46,8 @@ pub struct PanelCallbacks {
     pub on_escape: Box<dyn Fn()>,
     pub on_show_answer: Box<dyn Fn()>,
     pub on_copy_answer: Box<dyn Fn()>,
+    /// Gives an answer on the screen the keyboard.
+    pub on_read_answer: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
     pub on_quit: Box<dyn Fn()>,
@@ -105,10 +110,13 @@ pub struct PanelWindow {
     text_view: gtk4::TextView,
     hint: gtk4::Label,
     scroll: gtk4::ScrolledWindow,
+    /// The text field with the hint over it.
+    input: gtk4::Overlay,
     /// The pill and what is below it. The class `lifted` moves it down.
     body: gtk4::Box,
     motion: Rc<Motion>,
-    hovered: Cell<bool>,
+    /// The pointer rests on the words of the small bar, or did, and is still at the bar.
+    opened: Rc<Cell<bool>>,
     hint_text: Cell<&'static str>,
     status: RefCell<String>,
     /// Whether the user is heard, and heard out. There while the microphone is on.
@@ -358,9 +366,10 @@ impl PanelWindow {
             text_view,
             hint,
             scroll,
+            input,
             body,
             motion,
-            hovered: Cell::default(),
+            opened: Rc::default(),
             hint_text: Cell::new(strings::HINT_IDLE),
             status: RefCell::new(strings::STATUS_WORKING.into()),
             meter,
@@ -427,6 +436,10 @@ impl PanelWindow {
                     (cb.on_escape)();
                     return glib::Propagation::Stop;
                 }
+                if key == gdk::Key::F6 {
+                    (cb.on_read_answer)();
+                    return glib::Propagation::Stop;
+                }
                 let is_d = matches!(key, gdk::Key::d | gdk::Key::D);
                 if is_d && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                     (cb.on_toggle_mic)(!listening.get());
@@ -437,22 +450,45 @@ impl PanelWindow {
         });
         self.window.add_controller(keys);
 
-        // Whoever comes to the small pill finds the whole bar.
-        let pointer = gtk4::EventControllerMotion::new();
-        for is_inside in [true, false] {
+        // Whoever rests on the words of the small pill finds the whole bar. Not whoever is on the way to
+        // its buttons, which would move away from under the pointer.
+        let words = gtk4::EventControllerMotion::new();
+        words.connect_enter({
             let this = Rc::downgrade(self);
-            let changed = move || {
-                let Some(this) = this.upgrade() else { return };
-                this.hovered.set(is_inside);
-                this.arrange();
-            };
-            if is_inside {
-                pointer.connect_enter(move |_, _, _| changed());
-            } else {
-                pointer.connect_leave(move |_| changed());
+            move |words, _, _| {
+                let (this, words) = (this.clone(), words.clone());
+                glib::timeout_add_local_once(RESTING, move || {
+                    let Some(this) = this.upgrade().filter(|_| words.contains_pointer()) else { return };
+                    this.opened.set(true);
+                    this.arrange();
+                });
             }
-        }
+        });
+        self.input.add_controller(words);
+        let pointer = gtk4::EventControllerMotion::new();
+        pointer.connect_leave({
+            let this = Rc::downgrade(self);
+            move |_| {
+                let Some(this) = this.upgrade() else { return };
+                this.opened.set(false);
+                this.arrange();
+            }
+        });
         self.top.add_controller(pointer);
+
+        // The agent opens files by their path.
+        let files = gtk4::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        files.connect_drop({
+            let buffer = self.text_view.buffer();
+            move |_, dropped, _, _| {
+                let Ok(files) = dropped.get::<gdk::FileList>() else { return false };
+                let paths: Vec<_> = files.files().iter().filter_map(|file| file.path()).collect();
+                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+                buffer.set_text(&strings::with_files(&text, &paths));
+                !paths.is_empty()
+            }
+        });
+        self.pill.add_controller(files);
 
         // Closed by the compositor is put away, too.
         self.window.connect_close_request({
@@ -490,8 +526,32 @@ impl PanelWindow {
         });
     }
 
+    /// The same for whoever lies over the bar, counted from its middle.
+    pub fn outline(&self) -> Vec<Part> {
+        // Elsewhere nobody knows where it is.
+        if !self.open.get() || !self.layer_shell {
+            return Vec::new();
+        }
+        let middle = f64::from(self.window.width()) / 2.0;
+        let corners = |widget: &gtk4::Widget, height: f64| {
+            if *widget == *self.corner.upcast_ref::<gtk4::Widget>() {
+                return self.top.state_flags().contains(gtk4::StateFlags::PRELIGHT).then_some(height as f32 / 2.0);
+            }
+            Some(if *widget == *self.pill.upcast_ref::<gtk4::Widget>() { height as f32 / 2.0 } else { 13.0 })
+        };
+        let part = |(widget, r): (gtk4::Widget, Rect)| Part {
+            place: Rect::new(r.x - middle, r.y, r.w, r.h),
+            corners: corners(&widget, r.h.min(42.0)),
+        };
+        self.widgets().into_iter().map(part).collect()
+    }
+
     /// What there is to click, in the coordinates of the window.
     fn parts(&self) -> Vec<Rect> {
+        self.widgets().into_iter().map(|(_, place)| place).collect()
+    }
+
+    fn widgets(&self) -> Vec<(gtk4::Widget, Rect)> {
         let widgets: [&gtk4::Widget; 5] = [
             self.pill.upcast_ref(),
             self.corner.upcast_ref(),
@@ -507,7 +567,7 @@ impl PanelWindow {
         let rect = |b: gtk4::graphene::Rect| {
             Rect::new(f64::from(b.x()), f64::from(b.y()), f64::from(b.width()), f64::from(b.height()))
         };
-        widgets.into_iter().filter(shown).filter_map(place).map(rect).collect()
+        widgets.into_iter().filter(shown).filter_map(|widget| Some((widget.clone(), rect(place(widget)?)))).collect()
     }
 
     pub fn window(&self) -> &gtk4::ApplicationWindow {
@@ -603,7 +663,8 @@ impl PanelWindow {
         let what_it_does = if state.capturing_mic { strings::A11Y_MIC_STOP } else { strings::A11Y_MIC_START };
         self.mic.set_tooltip_text(Some(what_it_does));
         self.mic.update_property(&[gtk4::accessible::Property::Label(what_it_does)]);
-        self.about_answer.iter().for_each(|entry| entry.set_enabled(state.last_answer.is_some()));
+        self.about_answer[0].set_enabled(state.can_show_last_answer());
+        self.about_answer[1].set_enabled(state.last_answer.is_some());
 
         if let Some(caption) = &bar.caption {
             // It comes up outside of what a screen reader is reading.
@@ -654,7 +715,7 @@ impl PanelWindow {
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
         let is_small = self.mode.get() == BarMode::Working
             && self.last_policy.get() == PanelKeyboardPolicy::None
-            && !self.hovered.get()
+            && !self.opened.get()
             && text.is_empty();
         set_class(&self.pill, "small", is_small);
         self.scroll.set_visible(!is_small);

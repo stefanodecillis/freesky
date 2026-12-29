@@ -400,7 +400,50 @@ final class AppViewModelTests: XCTestCase {
             "! Which one?", "! No sound. Check it.", "Yes", "! Not all of it.", Strings.Bar.finished, Strings.Bar.paused,
         ])
         XCTAssertTrue(said.last?.hasPrefix("! Delete it?") == true)
-        XCTAssertEqual(vm.lastTask, Strings.MenuBar.lastTask("Sent it."))
+    }
+
+    func testWhatWasDoneCanBeLookedUpAndIsNotTold() {
+        let vm = AppViewModel(core: RecordingCore())
+        vm.showPanel()
+        let step = { (summary: String) in Event.actionStarted(id: 1, action: .wait(ms: 1), summary: summary) }
+        XCTAssertNil(vm.lastTask)
+        vm.apply(.state(state: .executing))
+        for summary in ["Open Finder", "Click", "Click"] { vm.apply(step(summary)) }
+        vm.apply(.state(state: .humanControl))
+        vm.apply(.state(state: .executing))
+        vm.apply(.taskFinished(summary: "Sorted the downloads.", usage: Usage()))
+        XCTAssertNil(vm.lastTask, "It is not over yet")
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(vm.lastTask, ["Sorted the downloads.", "Open Finder", "Click"])
+        XCTAssertNil(vm.bar.caption)
+
+        vm.apply(.state(state: .executing))
+        vm.apply(.taskFinished(summary: "", answer: "42", usage: Usage()))
+        vm.apply(.state(state: .listening))
+        XCTAssertTrue(vm.canShowLastAnswer)
+        vm.apply(.state(state: .executing))
+        XCTAssertFalse(vm.canShowLastAnswer)
+        vm.showLastAnswer()
+        XCTAssertNil(vm.desktopText, "It would lie over what the agent works on")
+        vm.apply(step(String(repeating: "x", count: 70)))
+        vm.apply(.state(state: .idle))
+        XCTAssertEqual(vm.lastTask, [Strings.MenuBar.endedEarly, String(repeating: "x", count: 60) + "…"])
+    }
+
+    func testFilesThatAreDroppedAreWrittenAsPaths() {
+        let vm = AppViewModel(core: RecordingCore())
+        vm.draftText = "Print "
+        vm.add(files: [URL(fileURLWithPath: "/Users/ada/My notes.txt"), URL(string: "https://example.org")!])
+        XCTAssertEqual(vm.draftText, "Print \"/Users/ada/My notes.txt\" ")
+    }
+
+    func testTheSettingsCanBeSearched() {
+        let found = { (words: String) in SettingsSection.allCases.filter { $0.has(words) } }
+        XCTAssertEqual(found(" "), SettingsSection.allCases)
+        XCTAssertEqual(found("shortcut"), [.general])
+        XCTAssertEqual(found("password"), [.safety])
+        XCTAssertTrue(found("microphone").contains(.voice))
+        XCTAssertEqual(found("zzz"), [])
     }
 
     func testUITextHasNoExclamationMarksEmojiOrExtraConfirmationClaims() {
@@ -845,6 +888,9 @@ final class AppViewModelTests: XCTestCase {
             .text("Run this:"), .code("if a; then\n  # b\n\n- c"),
         ])
         XCTAssertEqual(blocks("```\n```"), [])
+        XCTAssertEqual(blocks("|---|---|"), [.fact("|---|---|")], "Not a table without anything in it")
+        XCTAssertEqual(DesktopText("```\nls\n```").toCopy, "ls")
+        XCTAssertEqual(DesktopText("Run\n```\nls\n```").toCopy, "Run\n```\nls\n```")
         XCTAssertEqual(
             DesktopText("Plans:\n| Plan | Price |\n|---|---|\n| **Free** | 0 € |\n1. Go there.").spoken,
             "Plans.\nPlan, Price. Free, 0 €.\n1. Go there."

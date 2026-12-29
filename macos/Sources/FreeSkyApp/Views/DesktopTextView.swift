@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// An answer on the screen itself: the whole of it is what is written on, without a window or a box around
@@ -6,7 +7,8 @@ import SwiftUI
 struct DesktopTextView: View {
     /// The room around the text, for the dark to fade away if it does not take the whole screen.
     nonisolated static let haze: CGFloat = 90
-    nonisolated static let darkness = 0.82
+    /// Dark enough for what is behind it not to be read along with the answer.
+    nonisolated static let darkness = 0.9
 
     enum Place: Equatable {
         /// `isAtTheRight`: beside the bar at the left.
@@ -19,11 +21,16 @@ struct DesktopTextView: View {
     /// A click on nothing but the dark.
     let onBeside: () -> Void
 
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+
     var body: some View {
         switch place {
         case .wholeScreen(let margin, let isAtTheRight):
             ZStack(alignment: isAtTheRight ? .trailing : .leading) {
-                Haze.color.opacity(Self.darkness)
+                // Blurred, nothing can be read behind it, and more of the screen may shine through. Only the
+                // window server can do that, so a picture has to be darker.
+                if !isStaticPreviewRender { BlurredScreen().accessibilityHidden(true) }
+                Haze.color.opacity(isStaticPreviewRender ? Self.darkness : 0.78)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onBeside)
                     .accessibilityHidden(true)
@@ -132,7 +139,8 @@ struct DesktopWriting: View {
     private func line(_ block: DesktopText.Block, widestMark: String) -> some View {
         switch block {
         case .fact(let text):
-            words(text, size: size, weight: .bold)
+            // If a part of it is meant to stand out, the rest must not.
+            words(text, size: size, weight: text.contains("**") ? .regular : .bold)
         case .title(let text):
             words(text, size: size * 1.22, weight: .bold)
         case .point(let mark, let text):
@@ -164,7 +172,11 @@ struct DesktopWriting: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(size * 0.55)
-                .background(RoundedRectangle(cornerRadius: size * 0.4, style: .continuous).fill(Color.white.opacity(0.1)))
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: size * 0.4, style: .continuous)
+                    shape.fill(Color(red: 0.12, green: 0.133, blue: 0.17)).overlay(shape.strokeBorder(Color.white.opacity(0.12)))
+                }
+                .modifier(Copyable(code: code))
         }
     }
 
@@ -179,6 +191,57 @@ struct DesktopWriting: View {
     static func styled(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+/// Whatever is behind the window, out of focus.
+private struct BlurredScreen: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .fullScreenUI
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// A button to copy it, for whoever reaches for it, like the one to close.
+private struct Copyable: ViewModifier {
+    let code: String
+    @State private var isHovered = false
+    @State private var hasCopied = false
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        let isShown = isHovered || isFocused || hasCopied
+        content
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    hasCopied = true
+                } label: {
+                    Image(systemName: hasCopied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color(white: 0.27)))
+                }
+                .buttonStyle(.onDark(isFilled: false))
+                .focused($isFocused)
+                .help(Strings.Edit.copy)
+                .accessibilityLabel(hasCopied ? Strings.Edit.copied : Strings.Edit.copy)
+                .opacity(isShown ? 1 : 0.002)
+                .padding(6)
+            }
+            .onPointer { isHovered = $0 }
+            .task(id: hasCopied) {
+                guard hasCopied else { return }
+                try? await Task.sleep(for: .seconds(1.4))
+                hasCopied = false
+            }
     }
 }
 

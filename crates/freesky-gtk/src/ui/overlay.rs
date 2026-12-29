@@ -432,10 +432,11 @@ fn draw_pill_label(
     let _ = cr.fill();
 
     rounded_rect(cr, x, y, pw, ph, ph / 2.0);
-    cr.set_source_rgba(accent.0, accent.1, accent.2, 0.95);
+    // Not on the accent colour, on many of which white is hard to read. The dark of the bar.
+    cr.set_source_rgba(0.11, 0.11, 0.125, 0.96);
     let _ = cr.fill_preserve();
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.9);
-    cr.set_line_width(1.2);
+    cr.set_source_rgba(accent.0, accent.1, accent.2, 1.0);
+    cr.set_line_width(1.6);
     let _ = cr.stroke();
 
     cr.move_to(x + pad_x, y + pad_y);
