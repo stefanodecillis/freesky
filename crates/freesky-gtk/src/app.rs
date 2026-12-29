@@ -20,7 +20,7 @@ use crate::{
         canvas::{Around, CanvasView},
         confirmation::ConfirmationCard,
         indicator::CaptureIndicator,
-        layer_shell_supported,
+        keep_the_last_window_known, layer_shell_supported,
         onboarding::{OnboardingCallbacks, OnboardingWindow},
         overlay::OverlayManager,
         panel::{PanelCallbacks, PanelWindow},
@@ -582,6 +582,7 @@ fn init_runtime(
         )
     };
 
+    keep_the_last_window_known();
     let (tray, mut choices) = Tray::start();
     let rt = Rc::new(AppRuntime {
         backend: backend.clone(),

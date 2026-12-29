@@ -83,8 +83,8 @@ three processors busy meanwhile, `FREESKY_TEST_TRANSFORM=90` turns the display. 
 ## Things that are not obvious
 
 **GTK falls over a closing window.** A screen reader asks GTK for the windows one by one. If one has closed in the
-meantime, GTK 4.18 (`gtkatspiroot.c`) answers with the last window there is, and crashes if that has never been
-shown. So the one we make last is realised at once, although nobody sees it before the setup is opened.
+meantime, GTK 4.18 (`gtkatspiroot.c`) answers with the last window there is, and crashes if that is not
+in the accessibility tree. `ui::keep_the_last_window_known` keeps it there.
 
 **Telling the user from ourselves.** Where `/dev/input` is readable, everything there is
 the user: we never create a kernel device. Being in the `input` group is the user's
