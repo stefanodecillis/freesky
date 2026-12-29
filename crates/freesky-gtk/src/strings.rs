@@ -201,7 +201,7 @@ pub const OTHER_MODEL_USE: &str = "Use";
 pub const TEST: &str = "Test";
 pub const TESTING: &str = "Testing…";
 
-pub const SERVICE_CHATGPT: &str = "The quickest, if you have a plan. Sign in with your browser.";
+pub const SERVICE_CHATGPT: &str = "Quickest, if you have a plan. Sign in with your browser.";
 pub const SERVICE_CLAUDE: &str = "Needs an API key. Anthropic does not let other apps use a Claude subscription.";
 pub const SERVICE_GEMINI: &str = "Needs an API key. Google does not let other apps use a Gemini subscription.";
 pub const SERVICE_OPENAI: &str = "Needs an API key. You pay for what you use.";

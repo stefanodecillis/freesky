@@ -125,13 +125,13 @@ public struct OverlayView: View {
                 let midY = (localFrom.y + localTo.y) / 2
                 Text(label)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(palette.primaryText)
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
                         Capsule()
-                            .fill(palette.panelSurface)
-                            .overlay(Capsule().strokeBorder(Color.ownersAccent, lineWidth: 1.25))
+                            .fill(BarStyle.surface)
+                            .overlay(Capsule().strokeBorder(Color.ownersAccent, lineWidth: 1.5))
                     )
                     .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
                     .position(x: midX, y: midY - 14)

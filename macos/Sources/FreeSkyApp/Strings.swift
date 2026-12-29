@@ -165,7 +165,7 @@ public enum Strings {
         /// In the list.
         public static func detail(_ service: AIService) -> String {
             switch service {
-            case .chatGPT: "The quickest, if you have a plan. Sign in with your browser."
+            case .chatGPT: "Quickest, if you have a plan. Sign in with your browser."
             case .claude: "With an API key from Anthropic."
             case .gemini: "With an API key from Google, which has a free tier."
             case .openAI: "With an API key, paid for by use."
