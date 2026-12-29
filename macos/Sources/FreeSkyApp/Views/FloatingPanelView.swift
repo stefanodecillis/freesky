@@ -200,10 +200,7 @@ struct FloatingPanelView: View {
             lineWidth: 1.25
         ))
         .contentShape(shape)
-        .dropDestination(for: URL.self) { files, _ in
-            viewModel.add(files: files)
-            return files.contains(where: \.isFileURL)
-        }
+        .modifier(FileDrop { viewModel.add(files: $0) })
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { _ in onDragChanged?() }
@@ -322,5 +319,22 @@ struct FloatingPanelView: View {
         .frame(maxWidth: Self.pillWidth - 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bar-caption")
+    }
+}
+
+/// Not in a picture, which would show a yellow sign in its place.
+private struct FileDrop: ViewModifier {
+    let onFiles: ([URL]) -> Void
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+
+    func body(content: Content) -> some View {
+        if isStaticPreviewRender {
+            content
+        } else {
+            content.dropDestination(for: URL.self) { files, _ in
+                onFiles(files)
+                return files.contains(where: \.isFileURL)
+            }
+        }
     }
 }
