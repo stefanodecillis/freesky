@@ -58,7 +58,7 @@ start_freesky() {
 # so Wayland clients hold a real wl_keyboard, just like a desktop with a physical keyboard.
 wtype -s 180000 "" >/dev/null 2>&1 &
 VKB_PID=$!
-PIDS+=($VKB_PID)
+PIDS+=("$VKB_PID")
 for _ in $(seq 40); do
   [[ "$(swaymsg -t get_seats | jq '.[0].capabilities // 0')" -ge 2 ]] && break
   sleep 0.05
@@ -68,7 +68,7 @@ echo "=== [Sway] Part 1: Focus, click-through, CLI, takeover, confirmation guard
 rm -f /tmp/target.log
 $TARGET --log /tmp/target.log >/tmp/target-err.log 2>&1 &
 TARGET_PID=$!
-PIDS+=($TARGET_PID)
+PIDS+=("$TARGET_PID")
 for _ in $(seq 200); do
   if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "dev.freesky.TestTarget" and .focused? == true)' >/dev/null 2>&1; then
     break
@@ -203,7 +203,7 @@ echo "[PASS] Sway: the bar tells whether it still listens"
 $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
-"$BIN" mute | grep -q "The bar is closed" || { echo "FAIL: mute did not say that the bar is closed"; exit 1; }
+[[ $("$BIN" mute) == *"The bar is closed"* ]] || { echo "FAIL: mute did not say that the bar is closed"; exit 1; }
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 1
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --timeout 5
