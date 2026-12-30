@@ -12,6 +12,7 @@ final class AgentInputTests: XCTestCase {
             case key(UInt16, down: Bool, Int32)
             case text(String, Int32)
             case press(Point)
+            case showMenu(Point)
             case borrow(Point, BorrowedAction)
             case hold
             case release
@@ -31,6 +32,9 @@ final class AgentInputTests: XCTestCase {
         var pressWorks = true
         var onPress: (() -> Void)?
         var holdsButton = false
+        var opened: [HitWindow] = []
+        var offersMenu = true
+        var onMenuSearch: (() -> Void)?
         var calls: [Call] = []
 
         /// Without the passing pointer, which is tested on its own.
@@ -71,6 +75,17 @@ final class AgentInputTests: XCTestCase {
             calls.append(.press(point))
             onPress?()
             return pressWorks
+        }
+
+        func expectMenu() { opened = [] }
+        func openedWindows() -> [HitWindow] { opened }
+        func menuAction(at point: Point, in window: HitWindow) -> (() -> Bool)? {
+            onMenuSearch?()
+            guard offersMenu else { return nil }
+            return { [self] in
+                calls.append(.showMenu(point))
+                return true
+            }
         }
 
         func ownerHoldsButton() -> Bool { holdsButton }
@@ -325,6 +340,7 @@ final class AgentInputTests: XCTestCase {
         XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: 101)), .posted)
         XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: -2_147_483_603)), .posted)
         XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, hostPID: 71)), .pressed)
+        XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: 1000, isVeiledMenu: true)), .pressed)
         for layer in [20, 24, 25] {
             XCTAssertEqual(DeliveryRoute.choose(for: HitWindow(windowID: 1, pid: 2, layer: layer)), .pressed)
         }
@@ -417,6 +433,106 @@ final class AgentInputTests: XCTestCase {
         XCTAssertTrue(backend.postPointerMove(to: at, dragging: nil, modifiers: []))
         XCTAssertFalse(backend.postScroll(dx: 0, dy: 3))
         XCTAssertEqual(system.calls, [.press(at)])
+    }
+
+    // MARK: Menus
+
+    private func rightClick(_ backend: AgentInputBackend, modifiers: CGEventFlags = []) -> Bool {
+        let down = backend.postMouseButton(button: .right, down: true, at: at, clickCount: 1, modifiers: modifiers)
+        return backend.postMouseButton(button: .right, down: false, at: at, clickCount: 1, modifiers: modifiers) && down
+    }
+
+    func testAMenuThatDoesNotOpenForTheClickIsAskedForThroughAccessibility() {
+        let (backend, targets) = make()
+        system.window = HitWindow(windowID: 7, pid: 70)
+        XCTAssertTrue(rightClick(backend))
+        XCTAssertEqual(system.actions, [
+            .prepare(70, 7), .mouse(.down, 7, at, clicks: 1), .mouse(.up, 7, at, clicks: 1), .showMenu(at),
+        ])
+        XCTAssertEqual(clock.waited, AgentInputBackend.menuTime, accuracy: 0.03)
+        XCTAssertEqual(targets.current, AgentTarget(pid: 70, windowID: 7))
+
+        // The click was sent all the same.
+        system.calls = []
+        system.offersMenu = false
+        XCTAssertTrue(rightClick(backend))
+        XCTAssertFalse(system.calls.contains(.showMenu(at)))
+    }
+
+    func testAMenuThatOpensIsNotAskedForAgainBecauseThatWouldCloseIt() {
+        let (backend, _) = make()
+        system.window = HitWindow(windowID: 7, pid: 70)
+        // Its own, wherever it lies, or one that a service draws for it.
+        for menu in [HitWindow(windowID: 8, pid: 70, layer: 1000), HitWindow(windowID: 8, pid: 71, layer: 101)] {
+            clock.waited = 0
+            clock.onWait = { [system, clock] in if clock.waited > 0.1 { system.opened = [menu] } }
+            XCTAssertTrue(rightClick(backend))
+            XCTAssertFalse(system.calls.contains(.showMenu(at)))
+            XCTAssertLessThan(clock.waited, 0.2, "nobody waits longer than the menu takes")
+        }
+        // A slow application had not even seen the click when the time was up.
+        clock.onWait = nil
+        system.onMenuSearch = { [system] in system.opened = [HitWindow(windowID: 8, pid: 70, layer: 101)] }
+        XCTAssertTrue(rightClick(backend))
+        XCTAssertFalse(system.calls.contains(.showMenu(at)))
+        // What another application shows meanwhile is not this menu.
+        system.onMenuSearch = nil
+        clock.onWait = { [system] in system.opened = [HitWindow(windowID: 8, pid: 99, layer: 25)] }
+        XCTAssertTrue(rightClick(backend))
+        XCTAssertTrue(system.calls.contains(.showMenu(at)))
+    }
+
+    func testOnlyAPlainRightClickAsksForAMenuAndNotAfterAStop() {
+        let (backend, _) = make()
+        system.window = HitWindow(windowID: 7, pid: 70)
+        XCTAssertTrue(click(backend))
+        XCTAssertTrue(rightClick(backend, modifiers: .maskShift))
+        XCTAssertEqual(clock.waited, 0)
+        clock.onWait = { backend.interruptWait() }
+        XCTAssertTrue(rightClick(backend))
+        backend.cancelPress()
+        // Or something else came up at the place.
+        clock.onWait = { [system] in
+            system.onWindow = nil
+            system.window = HitWindow(windowID: 9, pid: 80)
+        }
+        XCTAssertTrue(rightClick(backend))
+        XCTAssertFalse(system.calls.contains(.showMenu(at)))
+    }
+
+    func testAnEntryOfAVeiledMenuIsPressedAndNeverClickedThrough() {
+        let (backend, targets) = make()
+        targets.set(AgentTarget(pid: 70, windowID: 7))
+        system.window = HitWindow(windowID: 8, pid: 70, layer: 1000, isVeiledMenu: true)
+        XCTAssertTrue(click(backend))
+        XCTAssertEqual(system.calls, [.press(at)], "no focus, which would close it, and no events")
+        XCTAssertEqual(targets.current, AgentTarget(pid: 70, windowID: 7))
+
+        system.pressWorks = false
+        XCTAssertFalse(click(backend), "a borrowed pointer would click what lies below")
+        XCTAssertTrue(backend.postPointerMove(to: at, dragging: nil, modifiers: []))
+        XCTAssertFalse(backend.postScroll(dx: 0, dy: 3))
+        XCTAssertEqual(system.calls, [.press(at), .press(at)])
+    }
+
+    func testEscapeReachesTheMenuOfTheDockAndOnlyWhileItIsOpen() {
+        let (backend, targets) = make()
+        let escape = AgentInputBackend.escapeKey
+        let press = {
+            backend.postKey(keyCode: escape, down: true, isModifier: false, modifiers: [])
+                && backend.postKey(keyCode: escape, down: false, isModifier: false, modifiers: [])
+        }
+        system.window = HitWindow(windowID: 25, pid: 30, layer: 20)
+        system.onPress = { [system] in system.opened = [HitWindow(windowID: 26, pid: 31, layer: 101)] }
+        XCTAssertTrue(rightClick(backend))
+        judge(50, targets)
+        XCTAssertTrue(press())
+        XCTAssertEqual(system.calls, [.press(at), .key(escape, down: true, 31), .key(escape, down: false, 31)])
+
+        system.opened = []
+        system.calls = []
+        XCTAssertTrue(press())
+        XCTAssertEqual(system.calls, [.prepare(50, nil), .key(escape, down: true, 50), .key(escape, down: false, 50)])
     }
 
     func testAfterTheDockTheWorkGoesOnInWhatCameForward() {

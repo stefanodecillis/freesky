@@ -685,14 +685,25 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
     /// Asked instead of the whole system what lies at a point: an application answers for its own
     /// windows, whatever of another one lies over them.
     private let hitApplication: (@Sendable () -> Int32?)?
+    /// A menu there that the system does not find.
+    private let veiledMenu: @Sendable (Point) -> VeiledMenu
 
-    init(keyboardPID: @escaping @Sendable () -> Int32?, hitApplication: (@Sendable () -> Int32?)? = nil) {
+    init(
+        keyboardPID: @escaping @Sendable () -> Int32?, hitApplication: (@Sendable () -> Int32?)? = nil,
+        veiledMenu: @escaping @Sendable (Point) -> VeiledMenu = { _ in .none }
+    ) {
         self.keyboardPID = keyboardPID
         self.hitApplication = hitApplication
+        self.veiledMenu = veiledMenu
     }
 
     func hitTest(at point: Point, timeout: TimeInterval) -> AXElementRef? {
         let start = ProcessInfo.processInfo.systemUptime
+        switch veiledMenu(point) {
+        case .none: break
+        case .unclear: return nil
+        case .entry(let entry, _): return AXElementRef(element: entry)
+        }
         let systemWide = hitApplication.map { AXUIElementCreateApplication($0() ?? -1) } ?? AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, Float(timeout))
         var hit: AXUIElement?
@@ -918,11 +929,14 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         self.frontmost = frontmost
         // The first question to the window server takes long.
         _ = MacAgentInputSystem.owner(at: .zero, ignoring: [])
-        reader = SystemAXNodeReader {
-            guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
-            targets.noteFocus(of: pid)
-            return pid
-        }
+        reader = SystemAXNodeReader(
+            keyboardPID: {
+                guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return nil }
+                targets.noteFocus(of: pid)
+                return pid
+            },
+            veiledMenu: { MacAgentInputSystem.veiledMenu(at: $0, ignoring: ignoredWindowRegistry.snapshot()) }
+        )
     }
 
     private func keyboardApp() -> (pid: pid_t, bundleID: String, name: String)? {

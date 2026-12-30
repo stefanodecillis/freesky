@@ -128,11 +128,12 @@ public final class FrontmostTracker: @unchecked Sendable {
 
 /// Sends events to single windows and processes. Compiled here; never invoked by unit tests.
 public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
-    private struct ListedWindow {
+    struct ListedWindow {
         let id: UInt32
         let pid: Int32
         let layer: Int
         let bounds: CGRect
+        let alpha: Double
     }
 
     private let server: WindowServer
@@ -146,6 +147,7 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
     private var eventNumber: Int64 = 0
     private let mouseHold = MouseHold()
     private var dragCount = 0
+    private var windowsBefore: Set<UInt32> = []
 
     /// `nil` when this macOS lacks what is needed.
     public init?(frontmost: FrontmostTracker, ignoredWindows: IgnoredWindowRegistry) {
@@ -175,6 +177,15 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
                 )
             }
         }
+        switch VeiledMenu.find(at: place, above: (hit.id, hit.pid), ignoring: ignored) {
+        case .none: break
+        case .unclear: return nil
+        case .entry(_, let menu):
+            return HitWindow(
+                windowID: menu.id, pid: menu.pid, layer: menu.layer,
+                origin: Point(x: menu.bounds.minX, y: menu.bounds.minY), isVeiledMenu: true
+            )
+        }
         let listed = Self.list(.optionIncludingWindow, relativeTo: hit.id).first
         return HitWindow(
             windowID: hit.id,
@@ -190,8 +201,21 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
     public static func owner(at point: Point, ignoring ignored: Set<UInt32>) -> (windowID: UInt32, pid: Int32)? {
         let place = CGPoint(x: point.x, y: point.y)
         guard let hit = WindowServer.shared?.window(at: place) else { return nil }
-        guard ignored.contains(hit.id) else { return (hit.id, hit.pid) }
+        guard ignored.contains(hit.id) else {
+            switch VeiledMenu.find(at: place, above: (hit.id, hit.pid), ignoring: ignored) {
+            case .none: return (hit.id, hit.pid)
+            case .unclear: return nil
+            case .entry(_, let menu): return (menu.id, menu.pid)
+            }
+        }
         return windowBelow(ignored, at: place).map { ($0.id, $0.pid) }
+    }
+
+    /// A menu there that the window server does not find.
+    static func veiledMenu(at point: Point, ignoring ignored: Set<UInt32>) -> VeiledMenu {
+        let place = CGPoint(x: point.x, y: point.y)
+        guard let hit = WindowServer.shared?.window(at: place), !ignored.contains(hit.id) else { return .none }
+        return VeiledMenu.find(at: place, above: (hit.id, hit.pid), ignoring: ignored)
     }
 
     private static func windowBelow(_ ignored: Set<UInt32>, at place: CGPoint) -> ListedWindow? {
@@ -210,7 +234,7 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         }?.pid
     }
 
-    private static func list(_ option: CGWindowListOption, relativeTo id: UInt32 = kCGNullWindowID) -> [ListedWindow] {
+    static func list(_ option: CGWindowListOption, relativeTo id: UInt32 = kCGNullWindowID) -> [ListedWindow] {
         let entries = CGWindowListCopyWindowInfo(option, id) as? [[String: Any]] ?? []
         return entries.compactMap { entry in
             guard let id = entry[kCGWindowNumber as String] as? UInt32,
@@ -219,7 +243,10 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
                   let bounds = CGRect(dictionaryRepresentation: frame) else {
                 return nil
             }
-            return ListedWindow(id: id, pid: pid, layer: entry[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds)
+            return ListedWindow(
+                id: id, pid: pid, layer: entry[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds,
+                alpha: entry[kCGWindowAlpha as String] as? Double ?? 1
+            )
         }
     }
 
@@ -390,6 +417,14 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
 
     public func press(at point: Point, button: MouseButton, in window: HitWindow) -> Bool {
         guard AXIsProcessTrusted(), button != .middle else { return false }
+        if window.isVeiledMenu {
+            guard button == .left,
+                  case .entry(let entry, let menu) = Self.veiledMenu(at: point, ignoring: ignoredWindows.snapshot()),
+                  menu.id == window.windowID else {
+                return false
+            }
+            return Self.perform(kAXPressAction, on: entry)
+        }
         let everything = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(everything, 0.5)
         var hit: AXUIElement?
@@ -413,10 +448,7 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
             var names: CFArray?
             AXUIElementCopyActionNames(candidate, &names)
             if (names as? [String])?.contains(action) == true {
-                AXUIElementSetMessagingTimeout(candidate, 0.5)
-                let result = AXUIElementPerformAction(candidate, action as CFString)
-                // A menu that opens does not answer before it closes.
-                return result == .success || result == .cannotComplete
+                return Self.perform(action, on: candidate)
             }
             guard button == .left else { continue }
             let role = Self.copy(candidate, kAXRoleAttribute) as? String
@@ -430,12 +462,60 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         return false
     }
 
+    private static func perform(_ action: String, on element: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        let result = AXUIElementPerformAction(element, action as CFString)
+        // A menu that opens does not answer before it closes.
+        return result == .success || result == .cannotComplete
+    }
+
+    public func expectMenu() {
+        let ids = Set(Self.list(.optionOnScreenOnly).map(\.id))
+        lock.withLock { windowsBefore = ids }
+    }
+
+    public func openedWindows() -> [HitWindow] {
+        let before = lock.withLock { windowsBefore }
+        // The system draws the pointer in a window of its own, far above all others.
+        return Self.list(.optionOnScreenOnly).filter {
+            !before.contains($0.id) && $0.pid != ownPID && $0.layer < Int(CGShieldingWindowLevel()) && $0.alpha > 0
+        }.map {
+            HitWindow(windowID: $0.id, pid: $0.pid, layer: $0.layer, origin: Point(x: $0.bounds.minX, y: $0.bounds.minY))
+        }
+    }
+
+    public func menuAction(at point: Point, in window: HitWindow) -> (() -> Bool)? {
+        guard AXIsProcessTrusted() else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.4
+        let app = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { return nil }
+        var next = hit, offering: AXUIElement?, steps = 0
+        while let element = next {
+            AXUIElementSetMessagingTimeout(element, 0.1)
+            let role = Self.copy(element, kAXRoleAttribute) as? String
+            if role == kAXWindowRole { break }
+            // Without having reached the window nobody knows whether this is a page.
+            guard let role, role != "AXWebArea", ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            if offering == nil, steps < 6 {
+                var names: CFArray?
+                AXUIElementCopyActionNames(element, &names)
+                if (names as? [String])?.contains(kAXShowMenuAction) == true { offering = element }
+            }
+            next = Self.element(element, kAXParentAttribute)
+            steps += 1
+        }
+        guard next != nil, let offering else { return nil }
+        return { Self.perform(kAXShowMenuAction, on: offering) }
+    }
+
     private static func child(of element: AXUIElement, at point: CGPoint) -> AXUIElement? {
         // What is drawn last lies on top.
         (copy(element, kAXChildrenAttribute) as? [AXUIElement])?.last { frame(of: $0)?.contains(point) == true }
     }
 
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    static func frame(of element: AXUIElement) -> CGRect? {
         guard let place = copy(element, kAXPositionAttribute), CFGetTypeID(place) == AXValueGetTypeID(),
               let extent = copy(element, kAXSizeAttribute), CFGetTypeID(extent) == AXValueGetTypeID() else {
             return nil
@@ -448,7 +528,7 @@ public final class MacAgentInputSystem: AgentInputSystem, @unchecked Sendable {
         return CGRect(origin: origin, size: size)
     }
 
-    private static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
