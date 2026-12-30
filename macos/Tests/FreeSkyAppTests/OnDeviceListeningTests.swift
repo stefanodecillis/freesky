@@ -226,4 +226,163 @@ final class OnDeviceListeningTests: XCTestCase {
         defer { quiet.orderOut(nil) }
         XCTAssertEqual(all(NSProgressIndicator.self, in: quiet.contentView).count, 0)
     }
+
+    // MARK: - The bar
+
+    func testTheBarSaysHowItGoesOnAfterSomebodyWantedToSpeak() {
+        func loading(_ done: UInt64, waiting: Bool = false) -> OnDeviceSetup {
+            .downloading(done: done, bytes: 1000, waiting: waiting)
+        }
+        let nobody = "Nothing is set up to listen to you."
+        let meanwhile = "You can type meanwhile."
+        let back = "It continues when the connection is back. You can type meanwhile."
+        let rows: [(OnDeviceSetup, ModelRef?, String, String, ListeningButton?)] = [
+            (absent, nil, nobody, "This Mac can do it, with one download of 279 MB.", .setUp),
+            (ready, nil, nobody, "This Mac can do it.", .setUp),
+            (absent, .onDevice, "Getting ready to listen.", meanwhile, nil),
+            (loading(9), .onDevice, "Getting ready to listen.", meanwhile, nil),
+            (loading(409), .onDevice, "Getting ready to listen: 40 %.", meanwhile, nil),
+            (loading(409, waiting: true), .onDevice, "Getting ready to listen: 40 %.", back, nil),
+            (ready, .onDevice, "FreeSky can listen now.", "Turn on the microphone and speak.", nil),
+            (
+                noRoom, .onDevice, "Listening could not be set up.",
+                "There is not enough room on this Mac. Free 400 MB, then try again.", .tryAgain
+            ),
+        ]
+        for (setup, chosen, text, detail, button) in rows {
+            let vm = model(setup, config(chosen))
+            XCTAssertNil(vm.bar.caption, "Never by itself: \(text)")
+            vm.apply(.onDeviceNeeded)
+            XCTAssertEqual(vm.bar.caption?.text, text)
+            XCTAssertEqual(vm.bar.caption?.detail, detail)
+            XCTAssertEqual(vm.bar.caption?.button, button, text)
+            XCTAssertEqual(vm.bar.caption?.isProblem, button == .tryAgain, "Only a failure is red: \(text)")
+            for state in [SessionState.executing, .humanControl, .awaitingConfirmation] {
+                vm.apply(.state(state: state))
+                vm.apply(.onDeviceNeeded)
+                XCTAssertEqual(vm.bar.caption?.text, text, "\(state)")
+                XCTAssertNil(vm.bar.caption?.button, "The core would refuse it")
+            }
+        }
+        let vm = model(.unsupported, config())
+        vm.apply(.onDeviceNeeded)
+        XCTAssertNil(vm.bar.caption)
+    }
+
+    func testTheBarSaysItUntilItIsOver() {
+        let live = ModelRef(provider: "chatgpt", model: "gpt-realtime-2.1")
+        var speaking = config(.onDevice)
+        speaking.live = live
+        let other = config(gemini)
+        let ends: [(String, @MainActor (AppViewModel) -> Void)] = [
+            ("closed", { $0.minimisePanel() }),
+            ("dismissed", { $0.dismissListening() }),
+            ("a task", { $0.apply(.state(state: .executing)) }),
+            ("the microphone", { $0.apply(.capturing(screen: true, microphone: true)) }),
+            ("another listener", { $0.apply(.configChanged(config: other)) }),
+            ("a voice model", { $0.apply(.configChanged(config: speaking)) }),
+        ]
+        for (name, end) in ends {
+            let vm = model(half, config(.onDevice))
+            vm.isPanelVisible = true
+            vm.apply(.onDeviceNeeded)
+            // These are not the end of it.
+            vm.apply(.capturing(screen: true, microphone: false))
+            vm.apply(.configChanged(config: config(.onDevice)))
+            vm.apply(.onDevice(setup: ready))
+            XCTAssertNotNil(vm.bar.caption, name)
+            end(vm)
+            XCTAssertNil(vm.bar.caption, name)
+        }
+    }
+
+    func testAProblemThatComesLaterIsShownFirst() {
+        let vm = model(half, config(.onDevice))
+        vm.apply(.state(state: .listening))
+        vm.apply(.problem(message: "Old", hint: nil))
+        vm.apply(.question(text: "Which one?"))
+        vm.apply(.onDeviceNeeded)
+        XCTAssertEqual(vm.bar.caption?.kind, .listening(.gettingReady), "Before an older problem and the agent's word")
+        vm.apply(.problem(message: "New", hint: nil))
+        XCTAssertEqual(vm.bar.caption?.text, "New")
+        vm.dismissProblem()
+        XCTAssertEqual(vm.bar.caption?.kind, .listening(.gettingReady))
+        vm.dismissListening()
+        XCTAssertEqual(vm.bar.caption?.text, "Which one?")
+    }
+
+    // MARK: - VoiceOver
+
+    func testNobodyIsToldOfEachPerCent() {
+        let vm = model(absent, config())
+        var said: [String] = []
+        vm.onAnnounce = { text, _ in said.append(text) }
+        vm.apply(.onDeviceNeeded)
+        XCTAssertEqual(said, ["Nothing is set up to listen to you. This Mac can do it, with one download of 279 MB."])
+        vm.apply(.configChanged(config: config(.onDevice)))
+        XCTAssertEqual(said.last, "Getting ready to listen. You can type meanwhile.")
+        let before = vm.bar.caption
+        for done in stride(from: UInt64(0), to: Self.bytes, by: 20_000_000) {
+            vm.apply(.onDevice(setup: .downloading(done: done, bytes: Self.bytes, waiting: done > 200_000_000)))
+        }
+        XCTAssertEqual(said.count, 2)
+        XCTAssertNotEqual(vm.bar.caption?.text, before?.text)
+        XCTAssertEqual(vm.bar.caption?.id, before?.id, "It does not come anew either")
+        vm.apply(.onDevice(setup: ready))
+        XCTAssertEqual(said.last, "FreeSky can listen now. Turn on the microphone and speak.")
+        XCTAssertNotEqual(vm.bar.caption?.id, before?.id)
+        XCTAssertEqual(said.count, 3)
+    }
+
+    func testAnOpenWindowTellsEachStageOnceAndPolitely() {
+        let windows: [(String, @MainActor (AppViewModel) -> Void)] = [
+            ("settings", { $0.areSettingsOpen = true }), ("setup", { $0.isSetupOpen = true }), ("none", { _ in }),
+        ]
+        for (name, open) in windows {
+            let vm = AppViewModel(core: Core())
+            var said: [String] = []
+            vm.onAnnounce = { text, isUrgent in
+                said.append(text)
+                XCTAssertFalse(isUrgent)
+            }
+            open(vm)
+            vm.apply(.onDevice(setup: absent))
+            vm.apply(.configChanged(config: config()))
+            XCTAssertEqual(said, [], "Nothing has happened yet")
+            vm.apply(.configChanged(config: config(.onDevice)))
+            for setup in [half, half, noRoom, noRoom, half, ready, ready] { vm.apply(.onDevice(setup: setup)) }
+            XCTAssertEqual(said, name == "none" ? [] : [
+                "Getting ready to listen.",
+                "Listening could not be set up. There is not enough room on this Mac. Free 400 MB, then try again.",
+                "Getting ready to listen.", "FreeSky can listen now.",
+            ], name)
+        }
+    }
+
+    func testWhatIsReadyFromBeforeIsNoNews() {
+        for isConfigFirst in [true, false] {
+            let vm = AppViewModel(core: Core())
+            var said: [String] = []
+            vm.onAnnounce = { text, _ in said.append(text) }
+            // The first setup opens with the first settings.
+            vm.onInitialConfigReceived = { _ in vm.isSetupOpen = true }
+            let events = [Event.configChanged(config: config(.onDevice)), .onDevice(setup: ready)]
+            for event in isConfigFirst ? events : events.reversed() { vm.apply(event) }
+            XCTAssertEqual(said, [])
+        }
+    }
+
+    func testTheSetupSaysWhetherItIsOpen() {
+        let vm = AppViewModel(core: Core())
+        let controller = FirstRunWindowController(viewModel: vm, tracker: OwnWindowTracker { _ in })
+        let window = OutsideWindow()
+        window.alphaValue = 0
+        controller.newWindow = { window }
+        controller.bringForward = { _ in }
+        controller.show()
+        XCTAssertTrue(vm.isSetupOpen)
+        window.close()
+        settle()
+        XCTAssertFalse(vm.isSetupOpen)
+    }
 }

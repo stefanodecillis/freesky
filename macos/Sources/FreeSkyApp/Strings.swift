@@ -306,6 +306,22 @@ public enum Strings {
             }
         }
 
+        // In the bar.
+        public static let nobody = "Nothing is set up to listen to you."
+        public static func canDoIt(download: UInt64?) -> String {
+            download.map { "This Mac can do it, with one download of \(size($0))." } ?? "This Mac can do it."
+        }
+        public static func gettingReady(percent: Int) -> String {
+            percent == 0 ? isGettingReady : "Getting ready to listen: \(percent) %."
+        }
+        public static let typeMeanwhile = "You can type meanwhile."
+        public static let typeWhileWaiting = "It continues when the connection is back. You can type meanwhile."
+        public static let canListen = "FreeSky can listen now."
+        public static let speakNow = "Turn on the microphone and speak."
+        public static let failed = "Listening could not be set up."
+        /// Also for VoiceOver.
+        public static let isGettingReady = "Getting ready to listen."
+
         // Among what is connected.
         public static let connected = "This Mac"
         public static func connectedDetail(_ bytes: UInt64) -> String { "Listens to you, \(size(bytes))" }

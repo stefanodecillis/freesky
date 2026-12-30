@@ -68,6 +68,35 @@ public struct ListeningRow: Equatable, Sendable {
     }
 }
 
+extension BarState.Caption {
+    /// For whoever wanted the microphone when nobody could listen.
+    init?(_ setup: OnDeviceSetup, config: Config, isTaskRunning: Bool) {
+        typealias Text = Strings.OnDevice
+        guard let stage = ListeningStage(setup, config: config) else { return nil }
+        kind = .listening(stage)
+        switch stage {
+        case .offered:
+            (text, detail) = (Text.nobody, Text.canDoIt(download: setup.isReady ? nil : setup.bytes))
+            button = .setUp
+        case .gettingReady:
+            var (percent, isWaiting) = (0, false)
+            if case .downloading(let done, let bytes, let waiting) = setup {
+                percent = Int(ListeningRow.Progress(done: done, bytes: bytes).part * 100)
+                isWaiting = waiting
+            }
+            (text, detail) = (Text.gettingReady(percent: percent), isWaiting ? Text.typeWhileWaiting : Text.typeMeanwhile)
+        case .ready:
+            (text, detail) = (Text.canListen, Text.speakNow)
+        case .failed:
+            text = Text.failed
+            detail = ListeningRow(setup, config: config, offersModels: false)?.line
+            button = .tryAgain
+        }
+        // The core would refuse it.
+        if isTaskRunning { button = nil }
+    }
+}
+
 extension Config {
     /// A voice model listens as well, if nothing else does.
     var somebodyListens: Bool { [transcriber, live].contains { $0?.model.isEmpty == false } }
