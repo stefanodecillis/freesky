@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod model;
 pub mod platform;
 pub mod protocol;
+pub mod speech;
 pub mod telemetry;
 
 pub use action::{Action, MouseButton, Risk};

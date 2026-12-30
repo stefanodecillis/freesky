@@ -51,7 +51,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test -p freesky-api -p freesky-core -p freesky-providers -p freesky-app -p freesky-ffi
+      - run: cargo test -p freesky-api -p freesky-core -p freesky-providers -p freesky-speech -p freesky-app -p freesky-ffi
       - run: cargo build --release -p freesky-ffi
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"

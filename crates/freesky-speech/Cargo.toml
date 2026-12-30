@@ -1,0 +1,25 @@
+[package]
+name = "freesky-speech"
+description = "Writes down what the user says, on their own computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+freesky-api.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
+rustix = { version = "1", features = ["fs"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util.workspace = true
+# Without its default, which is Metal: a processor is quick enough, and Metal compiles for seconds at first.
+transcribe-cpp = { version = "=0.6.0", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true
