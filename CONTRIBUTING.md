@@ -9,8 +9,8 @@
 
 `freesky-api`, `freesky-core` and `freesky-providers` also build with plain `cargo`.
 
-Pull requests are checked on Linux only. After a change in `macos/`, or in the crates it is built from,
-run the steps of the job `macos` in `.github/workflows/ci.yml` on a Mac.
+Every pull request is checked on Linux and on macOS, see `.github/workflows/ci.yml`. How a version is made is in
+`docs/releasing.md`.
 
 ## Rules
 
