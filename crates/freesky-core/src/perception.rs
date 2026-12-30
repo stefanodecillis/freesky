@@ -6,6 +6,7 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
+    ops::Range,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -365,13 +366,13 @@ impl Perception {
         futures_util::future::try_join_all(screens).await
     }
 
-    /// Whether this place still looks as it does in the picture the model has seen. Without a
-    /// picture of now, see [`Perception::is_current`], there is nothing to say.
-    pub fn is_unchanged(&self, seen: &Screen, at: Point) -> bool {
+    /// Where that is by now which the model has seen at this place. Without a picture of now, see
+    /// [`Perception::is_current`], there is nothing to say.
+    pub fn whereabouts(&self, seen: &Screen, at: Point) -> Whereabouts {
         let state = self.inner.state.lock().unwrap();
         let now = state.seen.get(&seen.display.id).cloned();
         drop(state);
-        now.is_none_or(|now| same_place(&seen.frame, &now, &seen.display, at))
+        now.map_or(Whereabouts::Same, |now| whereabouts(&seen.frame, &now, &seen.display, at))
     }
 
     pub async fn until_not_excluded(&self) {
@@ -573,55 +574,149 @@ pub(crate) fn differs(before: &[Screen], after: &[Screen]) -> bool {
         || before.iter().zip(after).any(|(a, b)| changed_tiles(&a.frame, &b.frame).is_none_or(|tiles| tiles.len() > 2))
 }
 
-/// Whether what was at this place in the older picture is still there. Asked before a click: a
-/// list may have been sorted anew, or a window may have come up. Compares shapes, not colours,
-/// so a row that is now selected or a button that became active is still the same.
-pub(crate) fn same_place(before: &Frame, now: &Frame, display: &DisplayInfo, at: Point) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Whereabouts {
+    Same,
+    /// It is a little further, for example because a line came in above it.
+    Moved(Point),
+    Gone,
+}
+
+/// Where that is by now which was at this place in the older picture. Asked before a click: a list
+/// may have been sorted anew, or a window may have come up. Compares shapes, not colours, so a row
+/// that is now selected or a button that became active is still the same.
+pub(crate) fn whereabouts(before: &Frame, now: &Frame, display: &DisplayInfo, at: Point) -> Whereabouts {
     /// A line of text around the point, in points of the desktop.
     const HALF: (f64, f64) = (60.0, 11.0);
-    /// Out of 255. Less is a shadow or a rounding.
-    const VISIBLE: f64 = 32.0;
+    /// How far it is looked for. Pages move up and down, hardly ever sideways.
+    const REACH: (f64, f64) = (6.0, 60.0);
+    /// What is alike enough at the same place, and what has to be found at another one.
+    const ALIKE: f64 = 0.8;
+    const FOUND: f64 = 0.9;
+    /// So much better than anywhere else, or it might be another row with nearly the same name.
+    const CLEARLY: f64 = 0.1;
     if (before.width, before.height, before.format) != (now.width, now.height, now.format) {
-        return false;
+        return Whereabouts::Gone;
     }
     if Arc::ptr_eq(&before.data, &now.data) {
-        return true;
+        return Whereabouts::Same;
     }
     let area = display.bounds;
-    let range = |at: f64, half: f64, start: f64, length: f64, pixels: u32| {
-        let scale = f64::from(pixels) / length;
+    let scale = (f64::from(before.width) / area.w, f64::from(before.height) / area.h);
+    let range = |at: f64, half: f64, start: f64, scale: f64, pixels: u32| {
         let edge = |v: f64| ((v - start) * scale).round().clamp(0.0, f64::from(pixels)) as usize;
         edge(at - half)..edge(at + half)
     };
-    let columns = range(at.x, HALF.0, area.x, area.w, before.width);
-    let rows = range(at.y, HALF.1, area.y, area.h, before.height);
-    let light = |frame: &Frame, x: usize, y: usize| {
-        let pixel = &frame.data[y * frame.stride as usize + x * 4..][..3];
-        // Red and blue weigh the same here, whatever their order.
-        (f64::from(pixel[0]) + 2.0 * f64::from(pixel[1]) + f64::from(pixel[2])) / 4.0
-    };
-    let (mut count, mut visible) = (0.0, 0.0);
-    let (mut a_sum, mut b_sum, mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for y in rows {
-        for x in columns.clone() {
-            let (a, b) = (light(before, x, y), light(now, x, y));
-            count += 1.0;
-            visible += f64::from((a - b).abs() > VISIBLE);
-            (a_sum, b_sum) = (a_sum + a, b_sum + b);
-            (aa, bb, ab) = (aa + a * a, bb + b * b, ab + a * b);
-        }
-    }
+    let columns = range(at.x, HALF.0, area.x, scale.0, before.width);
+    let rows = range(at.y, HALF.1, area.y, scale.1, before.height);
+    let around_x = range(at.x, HALF.0 + REACH.0, area.x, scale.0, before.width);
+    let around_y = range(at.y, HALF.1 + REACH.1, area.y, scale.1, before.height);
+    let home = (columns.start - around_x.start, rows.start - around_y.start);
+    let old = Part::of(before, columns, rows);
+    let new = Part::of(now, around_x, around_y);
+
+    let here = old.compare(&new, home, 1);
     // A caret or the pointer is no other thing.
-    if visible <= count * 0.03 {
-        return true;
+    if here.visible <= 0.03 {
+        return Whereabouts::Same;
     }
-    let spread = |sum: f64, squares: f64| (squares / count - (sum / count).powi(2)).max(0.0).sqrt();
-    let (a, b) = (spread(a_sum, aa), spread(b_sum, bb));
-    match (a > 4.0, b > 4.0) {
+    match (here.old_shapes, here.new_shapes) {
         // Only the colour of an empty area.
-        (false, false) => true,
-        (true, true) => ((ab / count - a_sum / count * b_sum / count) / (a * b)).abs() >= 0.8,
-        _ => false,
+        (false, false) => return Whereabouts::Same,
+        // Something came up where nothing was, and nothing cannot be looked for.
+        (false, true) => return Whereabouts::Gone,
+        _ => {}
+    }
+
+    // Every pixel is a place where it may be, but on a fine display not every one has to be compared.
+    let step = (scale.1.round() as usize).max(1);
+    let (last_x, last_y) = (new.width - old.width, new.height() - old.height());
+    let found: Vec<_> = (0..=last_y)
+        .flat_map(|y| (0..=last_x).map(move |x| (x, y)))
+        .map(|place| (old.compare(&new, place, step).likeness, place))
+        .collect();
+    let best_of = |a: (f64, (usize, usize)), b: (f64, (usize, usize))| if b.0 > a.0 { b } else { a };
+    let (best, place) = found.iter().copied().fold((0.0, home), best_of);
+    if here.likeness >= ALIKE && best < here.likeness + CLEARLY {
+        return Whereabouts::Same;
+    }
+    // Next to where it lies it is nearly as good a match.
+    let is_beside = |other: (usize, usize)| {
+        other.0.abs_diff(place.0) as f64 <= HALF.1 * scale.0
+            && other.1.abs_diff(place.1) as f64 <= HALF.1 / 2.0 * scale.1
+    };
+    let next = found.iter().filter(|(_, other)| !is_beside(*other)).fold(0.0, |most, (like, _)| f64::max(most, *like));
+    if best < FOUND || best < next + CLEARLY {
+        return Whereabouts::Gone;
+    }
+    // With pixels left out, the ones beside it may have won. Now all of them count.
+    let near = |at: usize, last: usize| at.saturating_sub(step)..=(at + step).min(last);
+    let (_, exact) = near(place.1, last_y)
+        .flat_map(|y| near(place.0, last_x).map(move |x| (x, y)))
+        .map(|place| (old.compare(&new, place, 1).likeness, place))
+        .fold((0.0, place), best_of);
+    let moved = |to: usize, from: usize, scale: f64| (to as f64 - from as f64) / scale;
+    Whereabouts::Moved(Point::new(at.x + moved(exact.0, home.0, scale.0), at.y + moved(exact.1, home.1, scale.1)))
+}
+
+/// How light the pixels of a part of a picture are.
+struct Part {
+    light: Vec<f32>,
+    width: usize,
+}
+
+struct Comparison {
+    /// The share of the pixels that a person would see differ.
+    visible: f64,
+    old_shapes: bool,
+    new_shapes: bool,
+    /// 1 for the same shapes, also if light and dark have changed places. 0 without any.
+    likeness: f64,
+}
+
+impl Part {
+    fn of(frame: &Frame, columns: Range<usize>, rows: Range<usize>) -> Self {
+        let width = columns.len();
+        let row = |y: usize| &frame.data[y * frame.stride as usize..][columns.start * 4..columns.end * 4];
+        // Red and blue weigh the same here, whatever their order.
+        let light = |p: &[u8; 4]| (f32::from(p[0]) + 2.0 * f32::from(p[1]) + f32::from(p[2])) / 4.0;
+        Self { light: rows.flat_map(|y| row(y).as_chunks::<4>().0).map(light).collect(), width }
+    }
+
+    fn height(&self) -> usize {
+        self.light.len().checked_div(self.width).unwrap_or(0)
+    }
+
+    /// Compares it with as large a part of `new` that begins at this place, by every `step`th pixel.
+    fn compare(&self, new: &Self, (x, y): (usize, usize), step: usize) -> Comparison {
+        /// Out of 255. Less is a shadow or a rounding.
+        const VISIBLE: f32 = 32.0;
+        let (mut count, mut visible) = (0.0, 0.0);
+        let (mut a_sum, mut b_sum, mut aa, mut bb, mut ab) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+        for (n, old) in self.light.chunks(self.width.max(1)).enumerate().step_by(step) {
+            let other = &new.light[(y + n) * new.width + x..][..self.width];
+            // Added up row by row, which loses nothing worth mentioning in this size.
+            let mut row = [0.0_f32; 6];
+            for (a, b) in old.iter().step_by(step).zip(other.iter().step_by(step)) {
+                row[0] += a;
+                row[1] += b;
+                row[2] += a * a;
+                row[3] += b * b;
+                row[4] += a * b;
+                row[5] += if (a - b).abs() > VISIBLE { 1.0 } else { 0.0 };
+            }
+            count += self.width.div_ceil(step) as f64;
+            (a_sum, b_sum) = (a_sum + f64::from(row[0]), b_sum + f64::from(row[1]));
+            (aa, bb, ab) = (aa + f64::from(row[2]), bb + f64::from(row[3]), ab + f64::from(row[4]));
+            visible += f64::from(row[5]);
+        }
+        let count = f64::max(count, 1.0);
+        let spread = |sum: f64, squares: f64| (squares / count - (sum / count).powi(2)).max(0.0).sqrt();
+        let (a, b) = (spread(a_sum, aa), spread(b_sum, bb));
+        let (old_shapes, new_shapes) = (a > 4.0, b > 4.0);
+        let together = ab / count - a_sum / count * b_sum / count;
+        let likeness = if old_shapes && new_shapes { (together / (a * b)).abs() } else { 0.0 };
+        Comparison { visible: visible / count, old_shapes, new_shapes, likeness }
     }
 }
 
@@ -786,7 +881,7 @@ mod tests {
             frame(400, 120, 0, move |x, y| [if ink(word, x, y) { pen } else { paper }; 3])
         };
         let at = Point::new(-100.0, 30.0);
-        let same = |a: &Frame, b: &Frame| same_place(a, b, &display, at);
+        let same = |a: &Frame, b: &Frame| whereabouts(a, b, &display, at) == Whereabouts::Same;
         let file = row(1, 250, 30);
         assert!(same(&file, &row(1, 250, 30)));
         assert!(same(&file, &row(1, 200, 20)), "the pointer is over it");
@@ -809,7 +904,55 @@ mod tests {
         });
         assert!(same(&file, &elsewhere), "what happens beside it does not matter");
         assert!(!same(&file, &frame(300, 120, 0, |_, _| [250; 3])), "the display has changed");
-        assert!(same_place(&file, &row(2, 250, 30), &display, Point::new(-200.0, 0.0)), "a corner of the screen");
+        let corner = whereabouts(&file, &row(2, 250, 30), &display, Point::new(-200.0, 0.0));
+        assert_eq!(corner, Whereabouts::Same, "a corner of the screen");
+    }
+
+    #[test]
+    fn what_has_moved_a_little_is_found_again() {
+        for scale in [1, 2] {
+            let bounds = Rect::new(100.0, -50.0, 300.0, 200.0);
+            let display = DisplayInfo { id: 1, name: String::new(), bounds, scale: scale.into(), primary: true };
+            // A list of files, 24 points each, with strokes of 2 points that differ from name to name.
+            // The click is between two pixels, where leaving some out may find the wrong one.
+            let list = |names: [u32; 8], dx: i64, dy: i64, selected: usize| {
+                frame(300 * scale, 200 * scale, 0, move |x, y| {
+                    let (x, y) = (i64::from(x / scale) - dx, i64::from(y / scale) - dy);
+                    let (row, name) = match usize::try_from(y.div_euclid(24)) {
+                        Ok(row) if row < 8 => (row, names[row]),
+                        _ => return [250; 3],
+                    };
+                    let (column, line) = ((x / 2) as u32, (y.rem_euclid(24) / 2) as u32);
+                    let ink = (20..200).contains(&x) && (3..9).contains(&line) && {
+                        let mixed = (column / 3 * 7919 + name * 104_729 + line * 31).wrapping_mul(2_654_435_761);
+                        mixed >> 29 < 3
+                    };
+                    [if ink == (row == selected) { 250 } else { 40 }; 3]
+                })
+            };
+            let names = [1, 2, 3, 4, 5, 6, 7, 8];
+            let (seen, at) = (list(names, 0, 0, 9), Point::new(200.5, 34.5));
+            let now = |now: &Frame| whereabouts(&seen, now, &display, at);
+            assert_eq!(now(&list(names, 0, 0, 9)), Whereabouts::Same);
+            assert_eq!(now(&list(names, 0, 0, 3)), Whereabouts::Same, "it is selected");
+            for (dx, dy, selected) in [(0, 1, 9), (-3, 5, 3), (0, -40, 9), (2, 0, 9), (0, -3, 3), (0, 24, 9)] {
+                let moved = Whereabouts::Moved(Point::new(at.x + dx as f64, at.y + dy as f64));
+                assert_eq!(now(&list(names, dx, dy, selected)), moved, "by {dx}, {dy}");
+                // The rest is the same on every display, and slow in a build for tests.
+                if scale > 1 && dy > 1 {
+                    break;
+                }
+            }
+            if scale > 1 {
+                continue;
+            }
+            let moved = |dy: f64| Whereabouts::Moved(Point::new(at.x, at.y + dy));
+            assert_eq!(now(&list([1, 2, 4, 3, 5, 6, 7, 8], 0, 0, 9)), moved(-24.0), "sorted anew");
+            assert_eq!(now(&list([1, 2, 3, 5, 6, 7, 8, 9], 0, 0, 9)), Whereabouts::Gone, "it was deleted");
+            assert_eq!(now(&list([4, 1, 2, 3, 5, 4, 6, 7], 0, 0, 9)), moved(48.0), "the other one is too far away");
+            assert_eq!(now(&list([1, 2, 4, 5, 4, 6, 7, 8], 0, 0, 9)), Whereabouts::Gone, "either of two");
+            assert_eq!(now(&frame(300 * scale, 200 * scale, 0, |_, _| [250; 3])), Whereabouts::Gone);
+        }
     }
 
     #[test]
@@ -868,5 +1011,11 @@ mod tests {
         time("encode at 1568", &|| assert!(encode(&a, 1568).is_some()));
         let laptop = frame(2880, 1800, 0, paint);
         time("encode a 2880x1800 display at 1568", &|| assert!(encode(&laptop, 1568).is_some()));
+        let bounds = Rect::new(0.0, 0.0, 2560.0, 1440.0);
+        let display = DisplayInfo { id: 1, name: String::new(), bounds, scale: 2.0, primary: true };
+        let other = frame(5120, 2880, 0, |x, y| paint(x + 77, y * 3));
+        time("look for what is gone", &|| {
+            assert_eq!(whereabouts(&a, &other, &display, Point::new(900.0, 700.0)), Whereabouts::Gone);
+        });
     }
 }

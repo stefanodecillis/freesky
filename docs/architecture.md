@@ -213,6 +213,16 @@ working in another application meanwhile.
   is still noticed, because after a click it has asked you for, it waits until you are done there.
 - **What does not take posted clicks** (the menu bar, the Dock, the open and save panels) is
   pressed through Accessibility.
+- **A right click may need a second way.** Some applications, Telegram among them, ask where the real
+  pointer is and not where the click was, so nothing opens for the agent. If no window has come up
+  300 ms after the click (in measurements a menu took 19 to 89 ms), Accessibility asks the
+  application for the menu. Never in a web page: that hears every click, and the menu it draws
+  itself opens no window (`openMenuIfNoneCame` in `AgentInputBackend.swift`).
+- **Such a menu lets clicks through** to what lies below as long as the real pointer is not over it.
+  `VeiledMenu` finds its entries through Accessibility, for the safety rules as well as for the
+  click, which presses the entry. If that fails, or it is not clear in time what lies there,
+  nothing is clicked.
+- **Escape closes a menu of the Dock** only when it is sent to the helper that draws the menu.
 - **Dragging files** is the exception: macOS lets the real pointer lead such a drag. While
   one runs, your pointer is held back for that moment, and a drag that is broken off goes
   back to where it began before it lets go.

@@ -10,17 +10,24 @@ public struct HitWindow: Equatable, Sendable {
     public let origin: Point
     /// The system service that draws the content (open and save panels). It takes no posted clicks.
     public let hostPID: Int32?
+    /// A menu that the application draws itself and that lets every click through while the real
+    /// pointer is not over it, as in Telegram. Only Accessibility reaches its entries.
+    public let isVeiledMenu: Bool
 
-    public init(windowID: UInt32, pid: Int32, layer: Int = 0, origin: Point = .zero, hostPID: Int32? = nil) {
+    public init(
+        windowID: UInt32, pid: Int32, layer: Int = 0, origin: Point = .zero, hostPID: Int32? = nil,
+        isVeiledMenu: Bool = false
+    ) {
         self.windowID = windowID
         self.pid = pid
         self.layer = layer
         self.origin = origin
         self.hostPID = hostPID
+        self.isVeiledMenu = isVeiledMenu
     }
 
     public static let popUpMenuLayer = 101
-    var isMenu: Bool { layer == Self.popUpMenuLayer }
+    var isMenu: Bool { layer == Self.popUpMenuLayer || isVeiledMenu }
 }
 
 public enum MousePhase: Equatable, Sendable {
@@ -61,6 +68,13 @@ public protocol AgentInputSystem: Sendable {
 
     /// Presses the control at the point through Accessibility, if it belongs to this window.
     func press(at point: Point, button: MouseButton, in window: HitWindow) -> Bool
+    /// Remembers which windows there are before a right click, for `openedWindows`.
+    func expectMenu()
+    /// What came up since `expectMenu` and is still there, without FreeSky's own windows.
+    func openedWindows() -> [HitWindow]
+    /// How Accessibility would open the menu of what lies at the point. `nil` if it cannot, and in
+    /// a web page: that hears every click itself and may draw its menu without a window.
+    func menuAction(at point: Point, in window: HitWindow) -> (() -> Bool)?
     func ownerHoldsButton() -> Bool
     /// Remembers the state before a press, for `fileDragBegan`.
     func expectDrag()
@@ -85,7 +99,7 @@ public enum DeliveryRoute: Equatable, Sendable {
     static let chromeLayers = 20...25
 
     public static func choose(for window: HitWindow) -> DeliveryRoute {
-        window.hostPID != nil || chromeLayers.contains(window.layer) ? .pressed : .posted
+        window.hostPID != nil || window.isVeiledMenu || chromeLayers.contains(window.layer) ? .pressed : .posted
     }
 }
 
@@ -101,6 +115,9 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     static let panelSettleTime: TimeInterval = 0.8
     /// So long it may take until an application has begun to drag files.
     static let dragBeginTime: TimeInterval = 0.25
+    /// So long a menu may take to open. If there is none by then, the application did not take the click.
+    static let menuTime: TimeInterval = 0.3
+    static let escapeKey: UInt16 = 53
     /// A press that moved further than this was meant as a drag.
     static let pressSlack: Double = 6
 
@@ -125,6 +142,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     private var pointer: Point = .zero
     private var lastHover: TimeInterval = -1
     private var press: Press?
+    /// The menus of the Dock belong to a helper of it, which no key would reach.
+    private var mayHaveDockMenu = false
     /// Who got the key down also gets the key up, whatever the target is by then.
     private var keyReceivers: [UInt16: Int32] = [:]
 
@@ -223,6 +242,8 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             targets.set(AgentTarget(pid: window.pid, windowID: window.windowID))
         }
         press = Press(button: button, window: window, route: route, at: point)
+        mayHaveDockMenu = false
+        if button == .right { system.expectMenu() }
         guard route == .posted else { return true }
 
         // Not for a menu, which would close, nor between the two clicks of a double click.
@@ -251,18 +272,46 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
                 }
             }
             defer { if press.holdingSince != nil { system.releaseMouse() } }
-            return system.sendMouse(
+            let sent = system.sendMouse(
                 .up, button: button, to: press.window, at: point, clickCount: clickCount, modifiers: modifiers
             )
+            if sent, button == .right, !press.dragged, !press.window.isMenu, clickCount <= 1, modifiers.isEmpty {
+                openMenuIfNoneCame(for: press)
+            }
+            return sent
         }
         guard !press.dragged, isStillThere(press) else { return false }
         if clickCount <= 1, modifiers.isEmpty, system.press(at: press.at, button: button, in: press.window) {
+            mayHaveDockMenu = button == .right && press.window.layer == 20
             return true
         }
+        // The real pointer would have to rest on such a menu first. Until then a click goes through it,
+        // to whatever lies below.
+        guard !press.window.isVeiledMenu else { return false }
         guard !system.ownerHoldsButton(), isStillThere(press) else { return false }
         return system.borrowPointer(
             at: press.at, for: .click(button, clickCount: clickCount, modifiers: modifiers)
         )
+    }
+
+    /// Some applications ask where the real pointer is, not where the click is, and open no menu for
+    /// the agent. Then Accessibility asks them for it.
+    private func openMenuIfNoneCame(for press: Press) {
+        var left = Self.menuTime
+        while left > 0 {
+            if hasOpenedMenu(for: press) || interruptLock.withLock({ interrupted }) { return }
+            pause(0.02)
+            left -= 0.02
+        }
+        guard isStillThere(press), let open = system.menuAction(at: press.at, in: press.window) else { return }
+        // To find that out the application had to answer, so by now it has seen the click as well. One
+        // that was only slow has its menu now, and a second one would close it.
+        guard !hasOpenedMenu(for: press), !interruptLock.withLock({ interrupted }) else { return }
+        _ = open()
+    }
+
+    private func hasOpenedMenu(for press: Press) -> Bool {
+        system.openedWindows().contains { $0.pid == press.window.pid || $0.isMenu }
     }
 
     /// Something may have come up over the window since the button went down.
@@ -280,7 +329,7 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             if DeliveryRoute.choose(for: window) == .posted {
                 return system.sendScroll(dx: dx, dy: dy, to: window, at: pointer)
             }
-            guard !system.ownerHoldsButton() else { return false }
+            guard !window.isVeiledMenu, !system.ownerHoldsButton() else { return false }
             return system.borrowPointer(at: pointer, for: .scroll(dx: dx, dy: dy))
         }
     }
@@ -288,15 +337,19 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
     public func postKey(keyCode: UInt16, down: Bool, isModifier: Bool, modifiers: CGEventFlags) -> Bool {
         lock.withLock {
             let receiver: Int32
+            var isForDockMenu = false
             if !down, let held = keyReceivers.removeValue(forKey: keyCode) {
                 receiver = held
+            } else if keyCode == Self.escapeKey, modifiers.isEmpty, let menu = dockMenu() {
+                receiver = menu
+                isForDockMenu = true
             } else {
                 if down, !isModifier, !settle() { return false }
                 guard let pid = keyboardReceiver() else { return false }
                 receiver = pid
             }
             if down { keyReceivers[keyCode] = receiver }
-            let inPanel = receiver != targets.current?.pid
+            let inPanel = !isForDockMenu && receiver != targets.current?.pid
             if down, !isModifier, inPanel || modifiers.contains(.maskCommand) {
                 settledAt = clock() + (inPanel ? Self.panelSettleTime : Self.settleTime)
                 // An earlier stop was about an earlier wait.
@@ -347,6 +400,14 @@ public final class AgentInputBackend: InputPostingBackend, @unchecked Sendable {
             if left <= 0, interruptLock.withLock({ interrupted }) { return false }
         }
         return true
+    }
+
+    /// Who draws the menu that a right click in the Dock has opened, while it is open.
+    private func dockMenu() -> Int32? {
+        guard mayHaveDockMenu else { return nil }
+        let menu = system.openedWindows().first { $0.isMenu && mayTouch($0) }
+        mayHaveDockMenu = menu != nil
+        return menu?.pid
     }
 
     private func keyboardReceiver() -> Int32? {

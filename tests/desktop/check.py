@@ -844,8 +844,59 @@ def check_names(probe, _):
         program.close()
 
 
+def check_context(probe, _):
+    """a right click opens a menu that stays open, and an entry can be chosen by a click and with keys"""
+    gtk3 = os.path.exists("/usr/lib/x86_64-linux-gnu/girepository-1.0/Gtk-3.0.typelib")
+    problems = []
+    for version in ("4", "3") if gtk3 else ("4",):
+        program = Program("context.py", *(["--gtk3"] if version == "3" else []))
+        try:
+            x, y = program.ready["at"]
+            used = lambda: [e["name"] for e in program.events() if e["event"] == "used"]  # noqa: E731
+            is_open = lambda: ([e["open"] for e in program.events() if e["event"] == "menu"] or [False])[-1]  # noqa: E731
+            for way in ("click", "keys", "escape"):
+                label = f"GTK {version}, {way}"
+                # Already where it will be, so that the pointer is no part of what changes.
+                probe(f"move {x} {y}")
+                time.sleep(0.6)
+                closed, _ = probe.picture()
+                count = len(used())
+                probe(f"click {x} {y} right")
+                # As long as a model thinks.
+                time.sleep(2.5)
+                if not is_open():
+                    problems.append(f"{label}: the menu is not open after 2.5 s")
+                    continue
+                opened, _ = probe.picture()
+                # Only around the pointer: some desktops change something elsewhere meanwhile.
+                left, top = x - 80, y - 10
+                box = ImageChops.difference(closed, opened).crop((left, top, x + 220, y + 200)).getbbox()
+                assert box, f"{label}: the menu is not in the picture"
+                box = (box[0] + left, box[1] + top, box[2] + left, box[3] + top)
+                if way == "click":
+                    # Three rows of one height: the middle is the second.
+                    probe(f"click {(box[0] + box[2]) // 2} {(box[1] + box[3]) // 2}")
+                elif way == "keys":
+                    # GTK 4 has the first entry chosen already, GTK 3 none.
+                    for key in ("down",) * (1 if version == "4" else 2) + ("enter",):
+                        probe(f"press {key}")
+                        time.sleep(0.15)
+                else:
+                    probe("press escape")
+                time.sleep(0.8)
+                got = used()[count:]
+                note(f"{label}: menu {box}, chosen {got}, open afterwards {is_open()}")
+                if got != ([] if way == "escape" else ["Beta"]) or is_open():
+                    problems.append(f"{label}: chosen {got}, open afterwards {is_open()}")
+                    probe("press escape")
+        finally:
+            program.close()
+    assert not problems, "; ".join(problems)
+
+
 SUITES |= {
     "popups": [check_popups],
+    "context": [check_context],
     "names": [check_names],
     "still": [check_still],
     "audio": [check_no_sound, check_speaker, check_microphone],
@@ -879,7 +930,7 @@ def main():
     if not {"audio"} >= set(sys.argv[1:]):
         agree()
         probe("capture 30")
-    target = Target() if not {"displays", "audio", "services", "popups", "names"} >= set(sys.argv[1:]) else None
+    target = Target() if not {"displays", "audio", "services", "popups", "names", "context"} >= set(sys.argv[1:]) else None
     time.sleep(0.5)
     busy = [sys.executable, "-c", "while True: pass"]
     load.extend(subprocess.Popen(busy) for _ in range(int(os.environ.get("FREESKY_TEST_LOAD", 0))))
