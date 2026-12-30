@@ -47,8 +47,8 @@ pub enum Trial {
 
 /// Starts the version that waits, and returns once it is clear how that went.
 ///
-/// `answers`: whether the process with this number is FreeSky and reacts. `is_possible`: whether any FreeSky could
-/// run at this moment. If not, the new one is not to blame.
+/// `answers`: whether the process with this number is FreeSky and reacts. `is_possible`: whether another FreeSky could
+/// begin at this moment. If not, the new one is not to blame.
 pub fn start(
     home: &Home,
     version: &Version,
@@ -66,17 +66,19 @@ pub fn start(
     };
     let Ok(mut child) = Command::new(home.program_of(version)).args(args).spawn() else { return refuse() };
     let begun = Instant::now();
-    let mut came: Option<Instant> = None;
+    let (mut came, mut has_answered) = (None::<Instant>, false);
     loop {
         sleep(LOOK_EVERY);
         match child.try_wait() {
             Ok(None) => {}
-            Ok(Some(status)) if status.success() => return Trial::Ended(0),
+            // Somebody has quit it.
+            Ok(Some(status)) if status.success() && has_answered => return Trial::Ended(0),
             // Such as a desktop that has ended.
             Ok(Some(status)) if !is_possible() => return Trial::Ended(status.code().unwrap_or(1)),
             Ok(Some(_)) | Err(_) => return refuse(),
         }
         if answers(child.id()) {
+            has_answered = true;
             let came = *came.get_or_insert_with(Instant::now);
             if came.elapsed() >= patience.to_stay {
                 return match home.settle(version) {
@@ -212,6 +214,9 @@ mod tests {
             assert_eq!(bench.start(|_| true, true), Trial::Failed, "{does}");
             bench.stays_at_the_old_one();
         }
+        let silent = waiting("exit 0");
+        assert_eq!(silent.start(|_| false, true), Trial::Failed, "it ends at once, and says that all is well");
+        silent.stays_at_the_old_one();
         let bench = waiting("exit 0");
         fs::write(bench.home.program_of(&version("0.1.1")), "not a program").unwrap();
         assert_eq!(bench.start(|_| true, true), Trial::Failed);
@@ -236,6 +241,9 @@ mod tests {
         let quit = waiting("sleep 0.3");
         assert_eq!(quit.start(|_| true, true), Trial::Ended(0), "the user has quit it");
         quit.still_waits();
+        let passed_on = waiting("exit 0");
+        assert_eq!(passed_on.start(|_| false, false), Trial::Ended(0), "another FreeSky does it");
+        passed_on.still_waits();
         let no_desktop = waiting("exit 7");
         assert_eq!(no_desktop.start(|_| false, false), Trial::Ended(7));
         no_desktop.still_waits();

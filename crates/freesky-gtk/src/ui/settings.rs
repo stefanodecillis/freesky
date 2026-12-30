@@ -29,6 +29,7 @@ use crate::{
         telemetry::{Change, UsageGroup},
         updates::{UpdateChoice, UpdateGroup},
     },
+    updates::command,
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -453,8 +454,8 @@ impl SettingsWindow {
         self.shortcut_stop_row.show(&state.config.general.stop_shortcut);
         self.shortcut_mute_row.show(&state.config.general.mute_shortcut);
         self.launch_at_login_row.set_active(state.config.general.launch_at_login);
-        self.sway_code_label.set_text(&sway_snippet(&state.config.general));
-        self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general));
+        self.sway_code_label.set_text(&sway_snippet(&state.config.general, command()));
+        self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general, command()));
 
         // Lab. What is on can always be switched off.
         let (possible, on) = (state.capabilities.inside_apps, state.config.lab.inside_apps);

@@ -397,6 +397,40 @@ async fn what_the_install_script_has_brought_only_needs_a_restart() {
     assert_eq!(versions(&bench.home), ["0.1.0", "0.1.1"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_that_was_left_comes_only_when_asked_for() {
+    let bench = bench().await;
+    fs::write(bench.home.root().join("left"), "0.1.1\n").unwrap();
+    bench.server.publish("stable", "0.1.1", program("0.1.1", ":"));
+    bench.updater.follow(AUTOMATIC);
+    bench.until(|status| matches!(status, Status::UpToDate { checked: Some(_) })).await;
+    sleep(PACE.every * 2).await;
+    assert_eq!(bench.server.asked_for(".gz").len(), 0);
+    assert!(matches!(bench.look().await, Status::Ready { .. }));
+    drop(bench);
+    let bench = self::bench().await;
+    fs::write(bench.home.root().join("left"), "0.1.1\n").unwrap();
+    bench.server.publish("stable", "0.1.2", program("0.1.2", ":"));
+    bench.updater.follow(AUTOMATIC);
+    bench.ready("0.1.2").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_is_just_being_renewed_alarms_nobody() {
+    let bench = bench().await;
+    bench.server.publish("stable", "0.1.1", program("0.1.1", ":"));
+    let path = "/stable/latest-linux.json.sig".to_string();
+    let right = bench.server.page.lock().unwrap().files.insert(path.clone(), sign(b"the one before", SEED)).unwrap();
+    bench.updater.follow(AUTOMATIC);
+    let begun = Instant::now();
+    while begun.elapsed() < PACE.every {
+        assert!(!matches!(*bench.updater.status().borrow(), Status::Failed { .. }));
+        sleep(PACE.pause / 2).await;
+    }
+    bench.server.page.lock().unwrap().files.insert(path, right);
+    bench.ready("0.1.1").await;
+}
+
 #[test]
 fn a_full_disk_is_told_apart() {
     assert_eq!(disk(&ErrorKind::StorageFull.into(), 7), Fault::NoRoom { needed: 7 });

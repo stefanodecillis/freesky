@@ -34,7 +34,7 @@ mod tests {
         let file = folder.join("dev.freesky.FreeSky.desktop");
         set(&folder, Path::new("/opt/my apps/100%/freesky"), true).unwrap();
         let entry = fs::read_to_string(&file).unwrap();
-        assert!(entry.contains("Exec=\"/opt/my apps/100%%/freesky\" --background\n"), "{entry}");
+        assert!(entry.contains("Exec=env \"/opt/my apps/100%%/freesky\" --background\n"), "{entry}");
         set(&folder, Path::new("/usr/bin/freesky"), false).unwrap();
         assert!(!file.exists());
         set(&folder, Path::new("/usr/bin/freesky"), false).unwrap();

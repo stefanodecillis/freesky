@@ -46,7 +46,7 @@ publish() { # VERSION [PROGRAM]
   tar -C "$work/new" -cf - freesky | gzip -1 > "$page/freesky-linux-$(uname -m).tar.gz"
   touch "$page"/freesky-linux-{x86_64,aarch64}.tar.gz
   for other in x86_64 aarch64; do [[ -s $page/freesky-linux-$other.tar.gz ]] || echo none > "$page/freesky-linux-$other.tar.gz"; done
-  FREESKY_VERSION=$1 FREESKY_DOWNLOADS=$address FREESKY_NOTES_URL=$address UPDATE_SIGNING_KEY=$seed \
+  FREESKY_VERSION=$1 FREESKY_CHANNEL=stable FREESKY_DOWNLOADS=$address FREESKY_NOTES_URL=$address UPDATE_SIGNING_KEY=$seed \
     FREESKY_PUBLIC_KEY=$public scripts/release/linux-feed.sh "$page" >/dev/null
 }
 rehearse() {
@@ -101,13 +101,33 @@ sees() { $atspi wait-text --window "FreeSky Settings" --text "$1" --timeout 15 "
 publish 0.1.0
 FREESKY_DOWNLOADS=http://127.0.0.1:8123/page FREESKY_PUBLIC_KEY=$public sh scripts/install.sh 2>"$log" || fail "not installed"
 [[ $("$freesky" --version) == "FreeSky 0.1.0" ]] || fail "0.1.0 does not start"
-publish 0.1.1
 rehearse "$freesky" --background >"$log" 2>&1 &
+for _ in $(seq 100); do [[ $(who) == 0.1.0 ]] && break; sleep 0.1; done
+# Installed again while it runs, once as it is and once after somebody has damaged it, so that the file that runs is gone.
+again() {
+  FREESKY_DOWNLOADS=http://127.0.0.1:8123/page FREESKY_PUBLIC_KEY=$public sh scripts/install.sh 2>"$work/again" || fail "not installed again: $(cat "$work/again")"
+  grep -q "FreeSky is running" "$work/again" || fail "it does not know that FreeSky runs"
+}
+again
+[[ $(who) == 0.1.0 ]] || fail "the running one was pulled away"
+cp "$data/versions/0.1.0/bin/freesky" "$work/damaged"
+echo damage >> "$work/damaged"
+mv "$work/damaged" "$data/versions/0.1.0/bin/freesky"
+again
+[[ $(who) == "0.1.0/bin/freesky (deleted)" ]] || fail "this test does not test what it should: $(who)"
+publish 0.1.1
 becomes 0.1.1
 is_quiet
 plain_icon
+# As the line for its configuration does it. This Sway has begun with another home.
+swaymsg "exec env HOME=$HOME sh -c '~/.local/bin/freesky settings'" >/dev/null || fail "Sway does not take the line"
+$atspi wait-window --name "FreeSky Settings" --timeout 15 >/dev/null || fail "a compositor cannot start it"
+python3 tests/desktop/wl_click.py 112 133
+sees 'exec ~/.local/bin/freesky toggle'
+swaymsg '[title="FreeSky Settings"] kill' >/dev/null
+$atspi wait-window --name "FreeSky Settings" --gone --timeout 5 >/dev/null
 [[ $(ls "$data/versions") == $'0.1.0\n0.1.1' ]] || fail "the old one is gone too early"
-echo "PASS: it updates itself without a click, and is just there afterwards"
+echo "PASS: it updates itself without a click, also after it was installed again, and is just there afterwards"
 
 rehearse "$freesky" ask "Think about it"
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 10 >/dev/null
@@ -172,16 +192,24 @@ is_quiet
 plain_icon
 echo "PASS: the icon in the tray gets a dot, and its menu restarts, during a task only after a question"
 
-# With the settings open it does not restart by itself, so that it is the click that does it.
 rehearse "$freesky" settings
 $atspi wait-window --name "FreeSky Settings" --timeout 15 >/dev/null
 publish 0.1.6
 dotted_icon 0.1.6
+python3 tests/desktop/wl_click.py 112 133
+sees "Open FreeSky at login"
+$atspi click-widget --window "FreeSky Settings" --name "Copy" >/dev/null
+sees "Copied"
+swaymsg '[title="FreeSky Settings"] kill' >/dev/null
+$atspi wait-window --name "FreeSky Settings" --gone --timeout 5 >/dev/null
+# Nobody uses it now, but what was copied would go with it.
+sleep 9
+[[ $(who) == 0.1.5 ]] || fail "it took away what was copied"
 tray_click "Restart to update"
 $atspi wait-text --text "$question" --timeout 0.5 >/dev/null 2>&1 && fail "it asks although nothing runs"
 becomes 0.1.6
 is_quiet
-echo "PASS: without a task one click is enough"
+echo "PASS: what was copied from it keeps it from restarting, and without a task one click is enough"
 
 pkill -f "$data/versions"
 for _ in $(seq 50); do [[ -z $(who) ]] && break; sleep 0.1; done

@@ -5,6 +5,7 @@
 //!                        current -> versions/0.1.0    has run well
 //!                        next -> versions/0.1.1       is complete, and has not been started yet
 //!                        refused                      the version that did not start here
+//!                        left                         the version that somebody has gone back from
 //! ~/.local/bin/freesky -> ~/.local/share/freesky/current/bin/freesky
 //! ```
 //!
@@ -24,6 +25,7 @@ const VERSIONS: &str = "versions";
 const CURRENT: &str = "current";
 const NEXT: &str = "next";
 const REFUSED: &str = "refused";
+const LEFT: &str = "left";
 const APP: &str = "dev.freesky.FreeSky";
 
 /// An installation that FreeSky may change.
@@ -131,8 +133,15 @@ impl Home {
         Version::parse(fs::read_to_string(self.root.join(REFUSED)).ok()?.trim()).ok()
     }
 
+    /// Written by `scripts/install.sh`, if it is told to install an older one.
+    pub(crate) fn left(&self) -> Option<Version> {
+        Version::parse(fs::read_to_string(self.root.join(LEFT)).ok()?.trim()).ok()
+    }
+
+    /// Also what was left may come again.
     pub(crate) fn forgive(&self) {
         let _ = fs::remove_file(self.root.join(REFUSED));
+        let _ = fs::remove_file(self.root.join(LEFT));
     }
 
     /// Removes every version but these. What else lies there is somebody else's.
@@ -183,11 +192,13 @@ fn with_program(entry: &str, program: &Path) -> String {
 
 /// As a desktop entry wants a path: inside quotes these four are special, and % everywhere.
 pub fn quoted(program: &Path) -> String {
-    let mut path = String::from('"');
-    for c in program.to_string_lossy().chars() {
+    let program = program.to_string_lossy();
+    // GLib looks for the program before it turns %% into %, and finds only this one.
+    let mut path = String::from(if program.contains('%') { "env \"" } else { "\"" });
+    for c in program.chars() {
         match c {
             // Once for the entry, and once more for the quotes.
-            '\\' => path.push_str("\\\\\\\\"),
+            '\\' => path.push_str(r"\\\\"),
             '"' | '`' | '$' => path.extend(['\\', '\\', c]),
             '%' => path.push_str("%%"),
             c => path.push(c),
@@ -320,7 +331,7 @@ pub(crate) mod tests {
         write_anew(&entry, b"old").unwrap();
         home.settle(&version("0.1.1")).unwrap();
         let root = data.display().to_string().replace('\\', r"\\\\").replace('$', r"\\$").replace('%', "%%");
-        let program = format!("\"{root}/freesky/current/bin/freesky\"");
+        let program = format!("env \"{root}/freesky/current/bin/freesky\"");
         assert_eq!(
             fs::read_to_string(entry).unwrap(),
             format!("Name=FreeSky 0.1.1\nExec={program} %U\nExec={program} stop\n")

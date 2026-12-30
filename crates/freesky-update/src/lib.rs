@@ -278,9 +278,11 @@ impl Work {
                     (checked, fault) = (Some(SystemTime::now()), None);
                     self.spread(self.pace.every)
                 }
-                Some(Err(Fault::Unreachable)) if !asked.get() => self.pace.retry,
+                // A page that is just being renewed looks like one that somebody has tampered with.
+                Some(Err(Fault::Unreachable | Fault::Signature)) if !asked.get() => self.pace.retry,
                 Some(Err(why)) => {
-                    let wait = if why == Fault::Unreachable { self.pace.retry } else { self.spread(self.pace.every) };
+                    let is_passing = matches!(why, Fault::Unreachable | Fault::Signature);
+                    let wait = if is_passing { self.pace.retry } else { self.spread(self.pace.every) };
                     fault = Some(why);
                     wait
                 }
@@ -330,6 +332,9 @@ impl Work {
             if self.waiting().is_none() || asked.get() {
                 self.told.send_replace(Status::Checking);
             }
+            if asked.get() && self.home.left().is_some() {
+                self.home.forgive();
+            }
             let Some(release) = self.ask(channel).await? else { return Ok(()) };
             if self.home.refused().as_ref() == Some(&release.version) {
                 if !asked.get() {
@@ -346,7 +351,9 @@ impl Work {
     }
 
     async fn ask(&self, channel: UpdateChannel) -> Result<Option<Release>, Fault> {
-        let newest = self.waiting().unwrap_or_else(|| self.running.clone());
+        // Whoever has gone back from a version waits for the next one.
+        let newest = [self.waiting(), self.home.left(), Some(self.running.clone())].into_iter().flatten();
+        let newest = newest.max_by(Version::cmp_precedence).expect("one runs");
         let (url, most) = (self.source.of(channel), MOST_FEED);
         let mut refusal = Refusal::Signature;
         // The two files are replaced one after the other, and somebody may come between.

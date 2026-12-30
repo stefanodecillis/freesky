@@ -3,10 +3,11 @@
 
 use std::{
     env, fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     os::unix::{net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -30,8 +31,11 @@ use crate::{
 /// The bus answers at once, and FreeSky as soon as it has drawn what it is drawing.
 const TO_ANSWER_MS: i32 = 2000;
 
+/// As it was at the start. Later the file may be gone, because the same version was installed again, and then the
+/// system no longer says where this program belongs.
 fn program() -> Option<PathBuf> {
-    env::current_exe().ok()
+    static PROGRAM: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PROGRAM.get_or_init(|| env::current_exe().ok()).clone()
 }
 
 /// What the tests put in the place of the real page. Only a build for trying something out looks for it.
@@ -58,9 +62,21 @@ pub fn version() -> String {
     rehearsal().and_then(|_| folder()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
 }
 
-/// `None` if this installation is not FreeSky's to change, and in every build for trying something out.
+/// `None` if this installation is not FreeSky's to change, and in every build for trying something out. Found out
+/// once, for the same reason as [`program`].
 pub fn home() -> Option<Home> {
-    (!cfg!(debug_assertions) || rehearsal().is_some()).then(|| Home::of(&glib::user_data_dir(), &program()?)).flatten()
+    static HOME: OnceLock<Option<Home>> = OnceLock::new();
+    let find = || {
+        let may_look = !cfg!(debug_assertions) || rehearsal().is_some();
+        may_look.then(|| Home::of(&glib::user_data_dir(), &program()?)).flatten()
+    };
+    HOME.get_or_init(find).clone()
+}
+
+/// How to start FreeSky from the configuration of a compositor. That runs a line in a shell, but often knows nothing
+/// of `~/.local/bin`.
+pub fn command() -> &'static str {
+    if home().is_some() { "~/.local/bin/freesky" } else { "freesky" }
 }
 
 /// Whether the system has put this program where it is, and not its builder.
@@ -69,16 +85,17 @@ pub fn is_packaged() -> bool {
 }
 
 /// What a desktop entry should start. The version that runs now may be gone next week.
-pub fn lasting_program() -> std::io::Result<PathBuf> {
-    home().map_or_else(env::current_exe, |home| Ok(home.program()))
+pub fn lasting_program() -> io::Result<PathBuf> {
+    let gone = || io::Error::new(ErrorKind::NotFound, "nobody knows where it is");
+    home().map(|home| home.program()).or_else(program).ok_or_else(gone)
 }
 
 pub fn quiet() -> Duration {
     rehearsal().map_or(QUIET, |rehearsal| rehearsal.quiet)
 }
 
-pub fn updater() -> std::io::Result<Updater> {
-    let running = Version::parse(&version()).map_err(std::io::Error::other)?;
+pub fn updater() -> io::Result<Updater> {
+    let running = Version::parse(&version()).map_err(io::Error::other)?;
     let (source, pace) = match rehearsal() {
         None => (Source::official(), Pace::default()),
         Some(rehearsal) => {
@@ -154,13 +171,15 @@ fn desktop_is_there() -> bool {
 /// what to end with. `None`: this one goes on, because nothing waits, FreeSky runs already, or the new one does
 /// not run here.
 pub fn start_newer() -> Option<glib::ExitCode> {
+    // Before anything can move it away.
+    let home = home();
     let args: Vec<_> = env::args_os().collect();
     let words: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
     let command = parse_args(&words).ok().filter(|command| !command.demo)?;
     if !matches!(command.action, CliAction::Open | CliAction::Toggle | CliAction::Ask(_) | CliAction::Settings) {
         return None;
     }
-    let (home, running) = (home()?, Version::parse(&version()).ok()?);
+    let (home, running) = (home?, Version::parse(&version()).ok()?);
     let next = home.next().filter(|next| next.cmp_precedence(&running).is_gt())?;
     let bus = bus()?;
     let begun = Instant::now();
@@ -175,7 +194,9 @@ pub fn start_newer() -> Option<glib::ExitCode> {
         return None;
     }
     let answers = |pid| owner(&bus) == Some(pid) && reacts(&bus);
-    match trial::start(&home, &next, &args[1..], Patience::default(), answers, desktop_is_there) {
+    // Where there is one already, a second one only passes on what it was asked for, and ends.
+    let is_possible = || desktop_is_there() && owner(&bus).is_none();
+    match trial::start(&home, &next, &args[1..], Patience::default(), answers, is_possible) {
         Trial::Passed => Some(glib::ExitCode::SUCCESS),
         Trial::Ended(code) => Some(glib::ExitCode::from(u8::try_from(code).unwrap_or(1))),
         Trial::Failed => {
