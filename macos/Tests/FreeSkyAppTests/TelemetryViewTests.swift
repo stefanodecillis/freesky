@@ -131,6 +131,19 @@ final class TelemetryViewTests: XCTestCase {
         XCTAssertNil(AppVersion.name(short: nil, build: "1798389987"))
     }
 
+    /// Without a version the core sends nothing.
+    func testOnlyABuildForThePublicSendsUsageData() {
+        let info = ["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1798389987"]
+        func told(release: Bool, public isForThePublic: Bool) -> String? {
+            AppVersion.told(isRelease: release, isForThePublic: isForThePublic, info: info)
+        }
+        XCTAssertEqual(told(release: true, public: true), "0.1.0+20261227")
+        XCTAssertNil(told(release: false, public: true), "to find a fault in")
+        XCTAssertNil(told(release: true, public: false), "of somebody's own")
+        XCTAssertNil(told(release: false, public: false))
+        XCTAssertNil(AppVersion.told(info: info), "The tests themselves")
+    }
+
     /// Without a version nothing goes to FreeSky's makers.
     func testOnlyABuildWithAVersionTellsItToTheCore() throws {
         final class Told: @unchecked Sendable {

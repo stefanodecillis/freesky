@@ -202,8 +202,8 @@ They count more than the settings, which then show them and cannot be changed.
 
 An app that is opened from the Finder or a menu does not see what you have set in a shell.
 
-Builds that are not meant for use send no usage data: debug builds on Linux, the tests, and the tools in this
-repository. Only `FREESKY_TELEMETRY` makes them do it.
+Builds that are not meant for use send no usage data: debug builds, every build for macOS that is not signed with a
+Developer ID, the tests, and the tools in this repository. Only `FREESKY_TELEMETRY` makes them do it.
 
 ## Adding something
 

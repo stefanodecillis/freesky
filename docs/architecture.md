@@ -443,7 +443,8 @@ and watches that no window comes, that nothing takes the keyboard, and that the 
 - **The page in the settings is told, not asked.** While it is open (`WatchDiagnostics`), the core asks for a report every
   two seconds and passes it on (`Event::Diagnostics`). `diagnostics.rs` keeps the last hour for it, in memory only.
 - **Who sends is decided by the application**, not by the crate: only one that says which version it is
-  (`Options::version`) sends usage data. The tests and the tools do not.
+  (`Options::version`) sends usage data. The tests, the tools and debug builds do not, and on macOS no build without a
+  Developer ID (`AppVersion.told`).
 - **Resources are read when the state changes, and once a minute.** What was used since belongs to the state that has
   just ended (`Monitor`). About the window server and the others, macOS answers only `ps`, so they are asked for every
   five seconds at most. If neither the file, nor a receiver, nor Full wants it, nothing is read at all.
