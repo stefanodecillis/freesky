@@ -35,7 +35,7 @@ clean_up() {
     # The updater in it has started, too, and macOS remembers both.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "${APP}" \
         "${APP}/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app" >/dev/null 2>&1 || true
-    rm -rf "${TMP:?}" "${CACHE:?}" "${HOME:?}/Library/HTTPStorages/${ID:?}"
+    rm -rf "${TMP:?}" "${CACHE:?}" "${HOME:?}/Library/HTTPStorages/${ID:?}" "${HOME:?}/Library/Preferences/${ID:?}.plist"
 }
 trap clean_up EXIT
 
