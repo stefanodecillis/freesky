@@ -28,6 +28,15 @@ struct UpdateSettings: View {
                     ForEach(UpdateChannel.allCases, id: \.self) { Text(Strings.Updates.name($0)).tag($0) }
                 }
             }
+            if updater.isAhead {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Strings.Updates.ahead)
+                        .font(.callout)
+                        .foregroundStyle(.explanation)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link(Strings.Updates.downloadStable, destination: Updater.stable)
+                }
+            }
             Link(Strings.Updates.whatsNew, destination: updater.notes)
         }
     }

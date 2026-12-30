@@ -25,15 +25,15 @@ final class UpdateRulesTests: XCTestCase {
 
     func testItLooksSoonAfterTheStartAndThenFourTimesADay() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        func isDue(_ after: TimeInterval, last: TimeInterval? = nil, failed: Bool = false) -> Bool {
-            UpdateRules.isCheckDue(now: start + after, started: start, last: last.map { (start + $0, failed) })
+        func isDue(_ after: TimeInterval, last: TimeInterval? = nil, offline: Bool = false) -> Bool {
+            UpdateRules.isCheckDue(now: start + after, started: start, last: last.map { (start + $0, offline) })
         }
         XCTAssertFalse(isDue(59))
         XCTAssertTrue(isDue(60))
         XCTAssertFalse(isDue(60 + 6 * 3600 - 1, last: 60))
         XCTAssertTrue(isDue(60 + 6 * 3600, last: 60))
-        XCTAssertFalse(isDue(60 + 3599, last: 60, failed: true))
-        XCTAssertTrue(isDue(60 + 3600, last: 60, failed: true))
+        XCTAssertFalse(isDue(60 + 3599, last: 60, offline: true))
+        XCTAssertTrue(isDue(60 + 3600, last: 60, offline: true))
         XCTAssertTrue(isDue(-100, last: 60) && isDue(-100), "The clock was put back")
     }
 

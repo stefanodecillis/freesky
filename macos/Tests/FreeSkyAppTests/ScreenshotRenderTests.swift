@@ -124,9 +124,13 @@ final class ScreenshotRenderTests: XCTestCase {
                 }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
             }
-            for (name, event) in [("ready", UpdateEvent.ready("0.1.2")), ("failed", .failed(.unreachable))] {
+            for (name, updater) in [
+                ("ready", makeUpdater(.ready("0.1.2"))), ("failed", makeUpdater(.failed(.unreachable))),
+                ("ahead", makeUpdater(.nothingNew, version: "0.1.2-nightly.20261230.1")),
+                ("move", makeUpdater(place: .passing)),
+            ] {
                 let window = SettingsWindowController.makeWindow(
-                    makeSettingsViewModel(section: .general, update: event), in: OutsideWindow(), forPicture: true
+                    makeSettingsViewModel(section: .general, updater: updater), in: OutsideWindow(), forPicture: true
                 )
                 try renderWindow(window, name: "settings-update-\(name)-\(suffix).png", scheme: scheme)
             }
@@ -526,14 +530,21 @@ final class ScreenshotRenderTests: XCTestCase {
     // MARK: - Fixtures
 
     /// As in the application that people download.
-    private func makeSettingsViewModel(section: SettingsSection, update: UpdateEvent = .nothingNew) -> AppViewModel {
+    private func makeUpdater(
+        _ event: UpdateEvent = .nothingNew, version: String = "0.1.0", place: UpdatePlace = .good
+    ) -> Updater {
         let file = NSTemporaryDirectory() + "freesky-tests-\(UUID().uuidString)", engine = SilentUpdateEngine()
         defer { try? FileManager.default.removeItem(atPath: file + ".plist") }
         let updater = Updater(
-            version: "0.1.0", engine: engine, memory: UpdateMemory(UserDefaults(suiteName: file)!),
-            now: { Date() - 2 * 60 * 60 }
+            version: version, engine: place == .good ? engine : nil, place: place,
+            memory: UpdateMemory(UserDefaults(suiteName: file)!), now: { Date() - 2 * 60 * 60 }
         )
-        engine.onEvent?(update)
+        engine.onEvent?(event)
+        return updater
+    }
+
+    private func makeSettingsViewModel(section: SettingsSection, updater: Updater? = nil) -> AppViewModel {
+        let updater = updater ?? makeUpdater()
         let config = Config(
             general: General(
                 shortcut: "ctrl+space",
@@ -648,6 +659,7 @@ class OutsideWindow: NSWindow {
 private final class SilentUpdateEngine: UpdateEngine {
     var onEvent: ((UpdateEvent) -> Void)?
     func check(_ channel: UpdateChannel, gets: Bool) {}
+    func letGo() {}
     func install() {}
 }
 

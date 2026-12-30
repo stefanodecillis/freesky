@@ -38,8 +38,8 @@ public enum UpdateRules {
     /// Whoever has just closed the bar may open it again.
     public static let quiet: TimeInterval = 5 * 60 / hurry
     public static let interval: TimeInterval = 6 * 60 * 60
-    /// Sooner, as nothing is known yet. Most often the network was away.
-    public static let intervalAfterFailure: TimeInterval = 60 * 60
+    /// While the network is away.
+    public static let intervalOffline: TimeInterval = 60 * 60
     /// The start has enough to do.
     public static let delayAfterStart: TimeInterval = 60 / hurry
 
@@ -48,14 +48,14 @@ public enum UpdateRules {
     }
 
     /// `last`: since this start. A clock that was put back counts as due, or it could take years.
-    public static func isCheckDue(now: Date, started: Date, last: (at: Date, failed: Bool)?) -> Bool {
+    public static func isCheckDue(now: Date, started: Date, last: (at: Date, soon: Bool)?) -> Bool {
         guard let last else { return now >= started + delayAfterStart || now < started }
-        return now >= last.at + (last.failed ? intervalAfterFailure : interval) || now < last.at
+        return now >= last.at + (last.soon ? intervalOffline : interval) || now < last.at
     }
 }
 
 public extension UpdateChannel {
-    /// Where the list of new versions is. The nightly one has a finished version too, when that is newer.
+    /// Where the list of new versions is. The nightly one has a stable version too, when that is newer.
     var feed: URL {
         let releases = "https://github.com/stefanodecillis/freesky/releases"
         return switch self {

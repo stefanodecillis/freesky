@@ -8,6 +8,7 @@ final class StatusBarTests: XCTestCase {
     private final class Engine: UpdateEngine {
         var onEvent: ((UpdateEvent) -> Void)?
         func check(_ channel: UpdateChannel, gets: Bool) {}
+        func letGo() {}
         func install() {}
     }
 

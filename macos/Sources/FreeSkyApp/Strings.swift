@@ -411,9 +411,11 @@ public enum Strings {
             case .ready(let version): "\(version) is ready. It is put in place when you quit FreeSky."
             case .needsNewerSystem(let version): "\(version) is available, but it needs a newer macOS."
             case .failed(.unreachable): "New versions cannot be reached at the moment."
-            case .failed(.notGenuine):
-                "What came does not carry the signature of FreeSky's makers, so it was not installed."
+            case .failed(.notGenuine): "The update could not be verified, so it was not installed."
+            case .failed(.noRoom): "There is not enough room on this Mac for the new version."
             case .failed(.notInstalled): "The new version could not be installed."
+            case .failed(.broken):
+                "The part of FreeSky that updates it does not start. Download FreeSky again to repair it."
             }
         }
         public static let checkNow = "Check Now"
@@ -425,10 +427,14 @@ public enum Strings {
         public static let versions = "Versions"
         public static func name(_ channel: UpdateChannel) -> String {
             switch channel {
-            case .stable: "Finished ones"
-            case .nightly: "Every night, may have faults"
+            case .stable: "Stable"
+            case .nightly: "Nightly, may have faults"
             }
         }
+        /// Below the choice, for whoever comes back from the nightly versions.
+        public static let ahead =
+            "This nightly version is newer than the last stable one. The next stable version will replace it."
+        public static let downloadStable = "Download the Last Stable Version"
         public static let whatsNew = "What's new"
         /// In the menu of the icon.
         public static let check = "Check for Updates..."

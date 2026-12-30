@@ -24,13 +24,16 @@ public enum UpdateFailure: Equatable, Sendable {
     case unreachable
     /// Its signature is not the one of FreeSky's makers.
     case notGenuine
+    case noRoom
     case notInstalled
+    /// What gets new versions does not even start.
+    case broken
 }
 
 public enum UpdateEvent: Equatable, Sendable {
     case nothingNew
     case found(String, notes: URL?)
-    case downloading(String, notes: URL?)
+    case downloading(String, isNightly: Bool = false, notes: URL?)
     case ready(String)
     case needsNewerSystem(String)
     case failed(UpdateFailure)
@@ -40,8 +43,10 @@ public enum UpdateEvent: Equatable, Sendable {
 @MainActor
 public protocol UpdateEngine: AnyObject {
     var onEvent: ((UpdateEvent) -> Void)? { get set }
-    /// `gets`: what is found is downloaded and made ready as well.
+    /// `gets`: what is found is downloaded and made ready as well. What was ready before is let go first.
     func check(_ channel: UpdateChannel, gets: Bool)
+    /// What is ready is not put in place any more, not even at the end.
+    func letGo()
     /// Puts in place what is ready, and starts FreeSky again.
     func install()
 }
@@ -49,9 +54,15 @@ public protocol UpdateEngine: AnyObject {
 /// What is kept from one start to the next.
 public struct UpdateMemory {
     private let defaults: UserDefaults
+    private let build: String
 
-    public init(_ defaults: UserDefaults = .standard) {
+    /// `build`: the number of the one that runs.
+    public init(
+        _ defaults: UserDefaults = .standard,
+        build: String = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+    ) {
         self.defaults = defaults
+        self.build = build
     }
 
     public var checked: Date? {
@@ -67,12 +78,14 @@ public struct UpdateMemory {
     /// Whoever starts FreeSky again after the update cannot tell it why.
     public func markRestart(_ time: Date?) {
         defaults.set(time, forKey: "updatesRestart")
+        defaults.set(time.map { _ in build }, forKey: "updatesRestartFrom")
     }
 
-    /// Whether this start is such a one. Only once, and not long after: if it went wrong, the next start is the
-    /// user's own.
+    /// Whether this start is such a one. Only once, not long after, and only if it is another build by now: if it went
+    /// wrong, the next start is the user's own.
     public func takeRestart(now: Date = Date()) -> Bool {
         defer { markRestart(nil) }
+        guard defaults.string(forKey: "updatesRestartFrom") != build else { return false }
         guard let marked = defaults.object(forKey: "updatesRestart") as? Date else { return false }
         return (0..<300).contains(now.timeIntervalSince(marked))
     }
@@ -83,6 +96,8 @@ public struct UpdateMemory {
 @Observable
 public final class Updater {
     public static let releases = Strings.About.sourcePage.appending(path: "releases")
+    /// For whoever wants to go back to it from a nightly version.
+    public static let stable = releases.appending(path: "latest/download/FreeSky.dmg")
 
     public private(set) var state: UpdateState
     public let version: String
@@ -95,26 +110,30 @@ public final class Updater {
     @ObservationIgnored private let uptime: () -> TimeInterval
     /// Asked at the last moment, too.
     @ObservationIgnored var use: () -> AppUse = { AppUse() }
+    /// No other FreeSky runs. Whoever uses that one would lose it, or have it replaced below them.
+    @ObservationIgnored private let isAlone: () -> Bool
     @ObservationIgnored private var unusedSince: TimeInterval
     @ObservationIgnored private let started: Date
-    @ObservationIgnored private var last: (at: Date, failed: Bool)?
-    @ObservationIgnored private var settings: Updates?
+    @ObservationIgnored private var last: (at: Date, soon: Bool)?
+    private var settings: Updates?
     /// What is under way was asked of the other channel.
     @ObservationIgnored private var isOutdated = false
+    /// What is under way or ready is a nightly version.
+    @ObservationIgnored private var isNightly = false
     /// It restarts on its own account, and lets it be when somebody comes.
     @ObservationIgnored private var isRestartingUnasked = false
-    /// It has let it be. The installer does not know, and starts FreeSky again after whatever ends it now.
-    @ObservationIgnored private var comesBack = false
 
     /// `engine`: nil where FreeSky never updates itself, because of its place or of who has built it.
     public init(
         version: String = AppVersion.short ?? "", engine: (any UpdateEngine)? = nil, place: UpdatePlace = .good,
-        memory: UpdateMemory = UpdateMemory(), now: @escaping () -> Date = { Date() },
+        memory: UpdateMemory = UpdateMemory(), isAlone: @escaping () -> Bool = { true },
+        now: @escaping () -> Date = { Date() },
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.version = version
         self.engine = engine
         self.memory = memory
+        self.isAlone = isAlone
         self.now = now
         self.uptime = uptime
         started = now()
@@ -126,6 +145,15 @@ public final class Updater {
     /// Whether the settings for it have any effect.
     public var isAble: Bool { engine != nil }
     public var isAutomatic: Bool { settings?.automatic ?? true }
+
+    /// A nightly version runs, but only stable ones are wanted. It stays until one of those is newer.
+    public var isAhead: Bool {
+        guard settings?.channel == .stable, version.contains("-nightly.") else { return false }
+        return switch state {
+        case .current, .checking, .failed: true
+        case .ownBuild, .misplaced, .found, .downloading, .ready, .needsNewerSystem: false
+        }
+    }
 
     public var readyVersion: String? {
         if case .ready(let version) = state { version } else { nil }
@@ -145,8 +173,13 @@ public final class Updater {
         guard isAble, let old, old != new else { return }
         let isOther = old.channel != new.channel
         guard canCheck else {
-            // What is ready stays so: it is newer than what runs, wherever it comes from.
-            if isOther, readyVersion == nil { isOutdated = true }
+            guard isOther else { return }
+            if readyVersion == nil {
+                isOutdated = true
+                if isUnwanted { state = .checking }
+            } else if isUnwanted {
+                replace()
+            }
             return
         }
         if new.automatic {
@@ -182,7 +215,7 @@ public final class Updater {
         if use.isAny { unusedSince = uptime() }
         guard isAble, let settings, settings.automatic else { return }
         if readyVersion != nil {
-            if UpdateRules.mayRestart(use, unusedFor: uptime() - unusedSince) { install(unasked: true) }
+            if UpdateRules.mayRestart(use, unusedFor: uptime() - unusedSince), isAlone() { install(unasked: true) }
         } else if canCheck, UpdateRules.isCheckDue(now: now(), started: started, last: last) {
             begin(gets: true)
         }
@@ -190,17 +223,29 @@ public final class Updater {
 
     /// Asked before the application ends. Between the decision and now somebody may have come.
     public func mayQuit() -> Bool {
-        guard isRestartingUnasked, use().isAny else {
-            if comesBack { memory.markRestart(now()) }
-            return true
-        }
-        (isRestartingUnasked, comesBack) = (false, true)
+        guard isRestartingUnasked, use().isAny else { return true }
+        isRestartingUnasked = false
         memory.markRestart(nil)
+        // The installer has its orders, and would start FreeSky again after whatever ends it later. So it has to go,
+        // and the new version is got once more.
+        replace()
         return false
     }
 
+    /// Whoever leaves the nightly versions gets no other one of them.
+    private var isUnwanted: Bool { isNightly && settings?.channel != .nightly }
+
+    /// What is ready is let go. Something else may take its place.
+    private func replace() {
+        isOutdated = false
+        guard !isAutomatic else { return begin(gets: true) }
+        engine?.letGo()
+        state = .current(checked: nil)
+        memory.checked = nil
+    }
+
     private func begin(gets: Bool) {
-        state = .checking
+        (state, isNightly, isOutdated) = (.checking, false, false)
         engine?.check(settings?.channel ?? .stable, gets: gets)
     }
 
@@ -212,9 +257,13 @@ public final class Updater {
 
     private func heard(_ event: UpdateEvent) {
         switch event {
-        case .downloading(let version, let page):
-            (state, notes) = (.downloading(version), page ?? Self.releases)
+        case .downloading(let version, let isNightly, let page):
+            self.isNightly = isNightly
+            // Until it is ready there is no way to stop it.
+            if !isUnwanted { (state, notes) = (.downloading(version), page ?? Self.releases) }
             return
+        case .ready where isUnwanted:
+            return replace()
         case .ready(let version):
             state = .ready(version)
         case .nothingNew:
@@ -228,16 +277,10 @@ public final class Updater {
             memory.markRestart(nil)
         }
         isRestartingUnasked = false
-        if case .failed = event { last = (now(), true) } else { last = (now(), false) }
+        // What came and could not be used would be downloaded again every hour.
+        last = (now(), event == .failed(.unreachable))
         if case .current(let checked) = state { memory.checked = checked } else { memory.checked = nil }
-        if isOutdated {
-            isOutdated = false
-            // Of the other channel nothing is known yet.
-            if readyVersion == nil {
-                state = .current(checked: nil)
-                memory.checked = nil
-                if isAutomatic { begin(gets: true) }
-            }
-        }
+        // Of the other channel nothing is known yet.
+        if isOutdated, readyVersion == nil { replace() }
     }
 }
