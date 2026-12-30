@@ -386,6 +386,38 @@ any case after a while (`touched` in `session.rs`). If the agent has asked for t
 answer, and it goes on once the hand rests. Linux does not tell where the user has clicked, so there the
 mark waits for the next request or its time.
 
+## New versions of itself, on macOS
+
+[Sparkle](https://sparkle-project.org) looks, downloads and installs. When it does so is FreeSky's own decision, and
+what there is to see is in its own settings and menu.
+
+- **When** is in `UpdateRules`, plain functions with tests: a minute after the start and then every six hours, or after an
+  hour if that failed. What was found is downloaded at once. FreeSky restarts for it only if nobody has used it for five
+  minutes: no task running, paused or asking, the bar closed and nothing typed in it, no window of FreeSky open, no
+  connecting, no download for listening. `AppUse` holds all of that, and is asked once more when the application is about
+  to end. If the user quits before, the new version is put in place then.
+- **After such a restart nothing opens**, neither the bar nor the microphone, whatever the settings say. Whoever starts
+  FreeSky again after an update cannot tell it why, so it leaves itself a note before (`UpdateMemory`). The note counts
+  once and for five minutes.
+- **No password, ever.** `SparkleEngine` uses only the way that Sparkle has for updates nobody watches. That one never
+  asks, and what Sparkle would like to ask about is refused. Before that `UpdatePlace` tries whether FreeSky can be replaced
+  where it is. If not, because it runs from its disk image or belongs to another user, the settings say so, and nothing
+  is looked for. Opened from the disk image or from Downloads, it offers once to move to the Applications folder.
+- **Only what FreeSky's makers have signed.** The list of versions and the archive both carry an ed25519 signature, and
+  the public key is in `Info.plist`. The list has to be the one of this very application, and there is no time after which
+  FreeSky would do without a signature. A stable and a nightly list are at GitHub (`UpdateChannel.feed`). What is newer is
+  decided by `CFBundleVersion`, the time of the build, so changing from nightly to stable waits for the next stable one.
+- **Nothing is told.** The request says "FreeSky" and nothing else: no version, no profile of the computer.
+- **A build of your own never looks.** It has to be signed with a Developer ID, whose it is does not matter
+  (`BuildSignature`). Otherwise a new version would take the work of whoever has built it away from them.
+
+macOS ties permissions and the entries in the keychain to the bundle id and the team in the signature, not to the build.
+So an update keeps them, as long as both stay the same.
+
+`scripts/try-macos-update.sh` does a real update on a Mac, from one build to the next, in half a minute and without
+anybody: with a name, keys, settings and a list of its own. It tries a list and an archive that somebody has changed, too,
+and watches that no window comes, that nothing takes the keyboard, and that the microphone stays off.
+
 ## What is measured
 
 [telemetry.md](telemetry.md) lists everything, for people who want to know what leaves. How it is built:

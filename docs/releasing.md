@@ -59,3 +59,48 @@ FreeSky downloads to listen on the computer itself. Do not delete them. The ten 
   public half. Keep a copy in a safe place outside GitHub.
 - Without the certificate a stable or nightly version fails, and nothing is published. A preview builds without it.
 - `gh variable set PAUSE_NIGHTLY -b true` stops the nightly versions, `gh variable delete PAUSE_NIGHTLY` starts them again.
+
+## The part for macOS
+
+`scripts/release/macos.sh OUTDIR` makes `FreeSky.dmg`, `FreeSky-macos.zip` and `appcast.xml`: one application for Apple
+silicon and Intel, signed from the inside out, checked by Apple, with the ticket attached. Before it hands anything over it
+checks it as a Mac would. The certificate goes into a keychain of its own, which is gone at the end.
+
+### The certificate and the key, once
+
+1. **Certificate.** In Keychain Access: Certificate Assistant, *Request a Certificate From a Certificate Authority*, saved
+   to disk. At [developer.apple.com](https://developer.apple.com/account/resources/certificates) the account holder makes a
+   *Developer ID Application* certificate from it. Open it, then export it together with its key as .p12 with a password.
+   One certificate is enough for all applications of a developer, so use the one you have.
+2. **Key for Apple's check.** At [appstoreconnect.apple.com](https://appstoreconnect.apple.com/access/integrations/api),
+   Users and Access, Integrations, *Team Keys*, a key with the role Developer. The .p8 can be downloaded only once.
+3. Put both into the environment `release`:
+
+       base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE --env release
+       gh secret set MACOS_CERTIFICATE_PASSWORD --env release
+       gh secret set APPLE_API_KEY --env release < AuthKey_XXXXXXXXXX.p8
+       gh secret set APPLE_API_KEY_ID --env release
+       gh secret set APPLE_API_ISSUER --env release
+
+The team is read from the certificate and stands nowhere else.
+
+### Try it without signing
+
+    FREESKY_ALLOW_UNSIGNED=1 scripts/release/macos.sh out
+
+needs Xcode 26, Rust with `rustup`, and CMake. There is no `appcast.xml`, and the application never updates itself. On
+another Mac it opens only after *Open Anyway* in System Settings, Privacy & Security. Some of the secrets without the others
+is an error. Whether an update works is tried with `scripts/try-macos-update.sh`.
+
+From the environment it takes, besides the secrets: `FREESKY_VERSION` (else from `Cargo.toml`), `FREESKY_BUILD_NUMBER` (the
+time in seconds, decides what is newer), `FREESKY_CHANNEL`, `FREESKY_DOWNLOADS` (where the files will be) and
+`FREESKY_NOTES_URL` (what "What's new" opens).
+
+### Renew
+
+- **The certificate runs out after five years.** What is signed already goes on working, because the signature says when it
+  was made. Make a new one in the same team and replace `MACOS_CERTIFICATE` and its password. Updates, permissions and the
+  keychain go by the team, so nobody notices. With another team everybody has to give the permissions again.
+- **A key of App Store Connect** can be revoked and replaced at any time. Nothing that is out depends on it.
+- **`UPDATE_SIGNING_KEY`** belongs to the public key in `macos/build-app.sh`, and the script stops if they do not fit. An
+  installed FreeSky takes nothing signed with another one: everybody would have to download `FreeSky.dmg` once by hand.
