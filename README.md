@@ -105,7 +105,7 @@ On Linux it needs Wayland, GTK 4.18, libadwaita 1.7, PipeWire and librsvg, so De
 anything newer. The install script says what is missing.
 
 **FreeSky updates itself** while you are not using it. In Settings, General you can switch that off, or choose the
-version of every night.
+nightly versions, which may have faults.
 
 To build it from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
