@@ -15,6 +15,7 @@ import os, sys
 asked = " ".join(sys.argv[1:])
 with open(os.environ["ASKED"], "a") as log: log.write(asked + "\\n")
 if asked.startswith("release list"):
+    if "-nightly[.]" in asked and os.environ["FAILS"] == "clean-up": sys.exit(1)
     print("" if "-nightly[.]" in asked else os.environ["OUT"].replace(" ", "\\n"))
 elif asked.startswith("release view nightly"): sys.exit("nightly" not in os.environ["OUT"].split())
 elif asked.startswith("release view"):
@@ -89,6 +90,12 @@ class Publish(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("v0.1.0 is out, but", done.stdout)
         self.assertIn("--draft=false", asked)
+
+    def test_a_version_that_is_out_does_not_fail_because_of_the_clean_up(self):
+        done, asked = self.publish(fails="clean-up")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::warning::The old nightly versions", done.stdout)
+        self.assertIn("release upload nightly", asked)
 
 
 if __name__ == "__main__":

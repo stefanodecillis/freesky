@@ -43,4 +43,5 @@ else
 fi
 gh release list --limit 1000 --json tagName,isPrerelease,createdAt \
   --jq "[.[] | select(.isPrerelease and (.tagName | test(\"-nightly[.]\")))] | sort_by(.createdAt) | reverse | .[$kept_nightlies:][].tagName" |
-  while read -r old; do gh release delete "$old" --cleanup-tag --yes || echo "::warning::$old could not be deleted."; done
+  while read -r old; do gh release delete "$old" --cleanup-tag --yes || echo "::warning::$old could not be deleted."; done ||
+  echo "::warning::The old nightly versions could not be looked up."
