@@ -65,8 +65,11 @@ with_curl() {
 
 with_wget() {
   # GNU's says nothing about what went wrong if it is told to be quiet, and BusyBox knows only that.
-  case $(wget --version 2>/dev/null) in *GNU*) quiet=-nv ;; *) quiet=-q ;; esac
-  exec wget "$quiet" -T 30 -O "$2" "$1" 2>"$work/trouble"
+  # GNU's also tries twenty times by itself, for half an hour. BusyBox does not, and knows no word for it.
+  case $(wget --version 2>/dev/null) in
+    *GNU*) exec wget -nv -t 1 -T 30 -O "$2" "$1" 2>"$work/trouble" ;;
+    *) exec wget -q -T 30 -O "$2" "$1" 2>"$work/trouble" ;;
+  esac
 }
 
 # get ADDRESS FILE. 44 if there is nothing at the address, 28 if the disk is full.
@@ -422,6 +425,7 @@ install_on_linux() {
   if has update-desktop-database; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
 
   say "${good}FreeSky $version is installed.$plain"
+  can_verify || say "Its hash was right. Its signature was not checked, because that needs OpenSSL 3."
   echo >&2
   if [ -n "$missing" ]; then
     say "FreeSky needs some more packages: $strong$(how_to_get "$missing")$plain"
@@ -537,8 +541,9 @@ install_on_macos() {
   find_app
   quit_on_macos
   mkdir -p "${app%/*}"
+  # What a script that was killed has left behind. It may be another user's, and then it stays.
+  rm -rf "${app%/*}"/.FreeSky-?????? 2>/dev/null || true
   # Both beside the old one, so that only names change in the end.
-  rm -rf "${app%/*}"/.FreeSky-??????
   staging=$(mktemp -d "${app%/*}/.FreeSky-XXXXXX") || fail "$not_allowed"
   ditto "$work/app/FreeSky.app" "$staging/FreeSky.app" || fail "FreeSky could not be put into ${app%/*}. Is the disk full?"
   if [ -e "$app" ]; then mv "$app" "$staging/old.app" 2>/dev/null || fail "$not_allowed"; fi
