@@ -287,6 +287,7 @@ final class InputAndTakeoverTests: XCTestCase {
         }
 
         // 1. Launch without Accessibility -> waitingForPermission -> grant Accessibility -> retries and runs.
+        // Until then nothing is tried: macOS would put a dialog of its own on the screen, also right after an update.
         let monitor = FakeTakeoverMonitor()
         let coordinator = TakeoverCoordinator(
             monitor: monitor,
@@ -294,15 +295,15 @@ final class InputAndTakeoverTests: XCTestCase {
             onEmergencyStop: {}
         )
         XCTAssertEqual(coordinator.ensureRunning(inputControlGranted: false), .waitingForPermission)
-        XCTAssertEqual(monitor.startAttempts, 1)
+        XCTAssertEqual(monitor.startAttempts, 0)
 
         monitor.shouldFail = false
         XCTAssertEqual(coordinator.ensureRunning(inputControlGranted: true), .running)
-        XCTAssertEqual(monitor.startAttempts, 2)
+        XCTAssertEqual(monitor.startAttempts, 1)
 
         // Already running: does not restart tap.
         XCTAssertEqual(coordinator.ensureRunning(inputControlGranted: true), .running)
-        XCTAssertEqual(monitor.startAttempts, 2)
+        XCTAssertEqual(monitor.startAttempts, 1)
 
         coordinator.stop()
         XCTAssertEqual(coordinator.state, .idle)

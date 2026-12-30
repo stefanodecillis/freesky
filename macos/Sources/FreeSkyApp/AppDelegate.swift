@@ -322,8 +322,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Attempt to start takeover monitoring at launch; if Accessibility is not granted yet,
-        // it retries automatically when Accessibility becomes granted and before every activate.
+        // Start takeover monitoring at launch; if Accessibility is not granted yet, it is tried
+        // when Accessibility becomes granted and before every activate.
         _ = coordinator.ensureRunning(inputControlGranted: checkInputGranted())
 
         vm.startListeningToCore()
