@@ -41,10 +41,7 @@ impl Source {
 
 /// What has changed in a version.
 pub fn notes_of(version: &Version) -> String {
-    match version.pre.is_empty() {
-        true => format!("{RELEASES}/tag/v{version}"),
-        false => format!("{RELEASES}/tag/nightly"),
-    }
+    format!("{RELEASES}/tag/v{version}")
 }
 
 /// One version, for this computer.
@@ -219,6 +216,9 @@ pub(crate) mod tests {
         assert_eq!(source.of(UpdateChannel::Stable), format!("{releases}/latest/download/latest-linux.json"));
         assert_eq!(source.of(UpdateChannel::Nightly), format!("{releases}/download/nightly/latest-linux.json"));
         assert_eq!(notes_of(&Version::new(0, 1, 2)), format!("{releases}/tag/v0.1.2"));
-        assert_eq!(notes_of(&"0.1.3-nightly.20261231.12".parse().unwrap()), format!("{releases}/tag/nightly"));
+        assert_eq!(
+            notes_of(&"0.1.3-nightly.20261231.12".parse().unwrap()),
+            format!("{releases}/tag/v0.1.3-nightly.20261231.12")
+        );
     }
 }

@@ -91,6 +91,7 @@ impl Home {
     /// It has run well. Another one may have been fetched meanwhile, and goes on waiting.
     pub(crate) fn settle(&self, version: &Version) -> io::Result<()> {
         self.point(CURRENT, version)?;
+        self.forgive();
         if self.next().as_ref() == Some(version) {
             self.drop_next();
         }
@@ -256,8 +257,9 @@ pub(crate) mod tests {
         home.refuse(&version("0.1.2")).unwrap();
         assert_eq!((home.current(), home.next()), (Some(version("0.1.1")), None));
         assert_eq!((home.refused(), versions(&home)), (Some(version("0.1.2")), vec!["0.1.1".to_string()]));
-        home.forgive();
-        assert_eq!(home.refused(), None);
+        add(dir.path(), "0.1.3", "exit 0");
+        home.settle(&version("0.1.3")).unwrap();
+        assert_eq!(home.refused(), None, "that is over");
     }
 
     #[test]
