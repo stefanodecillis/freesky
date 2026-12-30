@@ -25,6 +25,17 @@ pub mod updates;
 use freesky_api::Rect;
 use gtk4::{gdk, gio, prelude::*};
 
+/// In the user's browser.
+pub fn open_page(from: &impl IsA<gtk4::Widget>, address: &str) {
+    let window = from.root().and_downcast::<gtk4::Window>();
+    let shown = address.to_string();
+    gtk4::UriLauncher::new(address).launch(window.as_ref(), gio::Cancellable::NONE, move |opened| {
+        if let Err(error) = opened {
+            eprintln!("freesky: {shown} did not open: {error}");
+        }
+    });
+}
+
 /// Checks once whether the active Wayland compositor supports `wlr-layer-shell`.
 pub fn layer_shell_supported() -> bool {
     gtk4_layer_shell::is_supported()

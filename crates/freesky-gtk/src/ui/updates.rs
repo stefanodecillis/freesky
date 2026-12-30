@@ -10,10 +10,10 @@ use freesky_api::{
     config::{UpdateChannel, Updates},
 };
 use freesky_update::{Status, Version, notes_of};
-use gtk4::{gio, prelude::*};
+use gtk4::prelude::*;
 use libadwaita::prelude::*;
 
-use crate::{state::ViewState, strings, updates};
+use crate::{state::ViewState, strings, ui::open_page, updates};
 
 const CHANNELS: [UpdateChannel; 2] = [UpdateChannel::Stable, UpdateChannel::Nightly];
 
@@ -48,14 +48,7 @@ impl UpdateGroup {
         link.add_css_class("flat");
         link.connect_clicked({
             let notes = notes.clone();
-            move |link| {
-                let window = link.root().and_downcast::<gtk4::Window>();
-                gtk4::UriLauncher::new(&notes.borrow()).launch(window.as_ref(), gio::Cancellable::NONE, |opened| {
-                    if let Err(error) = opened {
-                        eprintln!("freesky: the page about the new version did not open: {error}");
-                    }
-                });
-            }
+            move |link| open_page(link, &notes.borrow())
         });
         group.set_header_suffix(Some(&link));
 

@@ -285,7 +285,7 @@ running() {
 install_on_linux() {
   set_places
   read_system
-  too_old="$system is too old for FreeSky. It needs GTK 4.16, libadwaita 1.7 and glibc 2.39, as in Debian 13, Ubuntu 25.04, Fedora 42 or newer."
+  too_old="$system is too old for FreeSky. It needs GTK 4.18, libadwaita 1.7 and glibc 2.39, as in Debian 13, Ubuntu 25.04, Fedora 42 or newer."
   hint=
   if [ -n "$is_too_old" ]; then fail "$too_old"; fi
   refuse_what_cannot_work

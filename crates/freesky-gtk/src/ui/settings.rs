@@ -24,6 +24,7 @@ use crate::{
         diagnostics::DiagnosticsPage,
         memory::MemoryPage,
         motion::Motion,
+        open_page,
         recorder::{ShortcutRow, is_kept_by_gnome},
         telemetry::{Change, UsageGroup},
         updates::{UpdateChoice, UpdateGroup},
@@ -175,6 +176,7 @@ impl SettingsWindow {
         ) = build_safety_page(&config, &syncing, &callbacks);
         let (shortcut_toggle_row, shortcut_stop_row, shortcut_mute_row, sway_code_label, hyprland_code_label) =
             add_shortcuts(&general_page, &config, &callbacks);
+        general_page.add(&build_about());
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
         let (lab_page, inside_row) = build_lab_page(&config, &syncing, &callbacks);
 
@@ -207,6 +209,8 @@ impl SettingsWindow {
         let sidebar_list = gtk4::ListBox::new();
         sidebar_list.add_css_class("navigation-sidebar");
         sidebar_list.set_selection_mode(gtk4::SelectionMode::Single);
+        // Tab goes on to the page, and not through all the others first.
+        sidebar_list.set_tab_behavior(gtk4::ListTabBehavior::Item);
 
         for (id, label, icon_name) in nav_items {
             let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
@@ -638,6 +642,22 @@ fn build_general_page(
     group.add(&choices);
     page.add(&group);
     (page, buttons, launch_row)
+}
+
+fn build_about() -> libadwaita::PreferencesGroup {
+    let group = libadwaita::PreferencesGroup::builder().title(strings::ABOUT).build();
+    for (title, address) in strings::ABOUT_PAGES {
+        let row = libadwaita::ActionRow::builder()
+            .title(title)
+            .activatable(true)
+            .tooltip_text(address)
+            .accessible_role(gtk4::AccessibleRole::Link)
+            .build();
+        row.add_suffix(&gtk4::Image::from_icon_name("adw-external-link-symbolic"));
+        row.connect_activated(move |row| open_page(row, address));
+        group.add(&row);
+    }
+    group
 }
 
 fn build_control_page(

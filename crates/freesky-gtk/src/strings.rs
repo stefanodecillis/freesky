@@ -205,6 +205,26 @@ pub const UPDATES_CHANNELS: [&str; 2] = ["Finished ones", "Every night, may have
 pub const NOT_OURS: &str = "This is a build of your own. It does not update itself.";
 pub const PACKAGED: &str = "This FreeSky came as a package. It is updated together with your system.";
 
+// What the makers of FreeSky have written about it
+pub const TERMS_PAGE: &str = "https://freesky.dev/terms/";
+pub const PRIVACY_PAGE: &str = "https://freesky.dev/privacy/";
+pub const SOURCE_PAGE: &str = "https://github.com/stefanodecillis/freesky";
+pub const ABOUT: &str = "About";
+/// What they are called, and where they are.
+pub const ABOUT_PAGES: [(&str, &str); 3] = [
+    ("Terms of use", TERMS_PAGE),
+    ("Privacy policy", PRIVACY_PAGE),
+    ("Source code on GitHub (MIT licence)", SOURCE_PAGE),
+];
+
+/// In the first setup, with links in it.
+pub fn terms_apply() -> String {
+    format!(
+        "By using FreeSky you accept the <a href=\"{TERMS_PAGE}\">terms of use</a>. The \
+         <a href=\"{PRIVACY_PAGE}\">privacy policy</a> says what leaves your computer."
+    )
+}
+
 pub fn app_version(version: &str) -> String {
     format!("{APP_NAME} {version}")
 }

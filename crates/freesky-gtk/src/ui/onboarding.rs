@@ -105,6 +105,14 @@ impl OnboardingWindow {
         // The list goes on below, and must not look cut off.
         step1.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
 
+        let terms =
+            gtk4::Label::builder().label(strings::terms_apply()).use_markup(true).wrap(true).xalign(0.0).build();
+        terms.add_css_class("caption");
+        terms.add_css_class("dim-label");
+        terms.set_margin_start(STEP_MARGIN);
+        terms.set_margin_end(STEP_MARGIN);
+        step1.append(&terms);
+
         let nav1 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         nav1.set_halign(gtk4::Align::End);
         let skip1 = gtk4::Button::with_label(strings::ONBOARDING_SKIP);
