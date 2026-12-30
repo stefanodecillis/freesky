@@ -9,6 +9,8 @@ if command -v apk >/dev/null; then
 else
   id ada >/dev/null 2>&1 || useradd -M -d /home/ada ada
 fi
+# To be Ada. A bare Fedora has no such tool.
+command -v runuser >/dev/null || dnf install -y -q util-linux >/dev/null
 mkdir -p "$HOME"
 data=$HOME/.local/share
 out=/tmp/out
@@ -345,8 +347,9 @@ case $mode in
     command -v tar >/dev/null && command -v gzip >/dev/null || prepare tar gzip
     shell="sh"
     if ! install good; then
-      sed -n 's/^  \(.*\)$/PASS: refused: \1/p' $out | grep FreeSky | tail -1
-      exit 0
+      # It may only be a system on which FreeSky cannot run.
+      sed -n 's/^  \(.* is too old for FreeSky\. .*\|FreeSky does not run on .*\)$/PASS: refused: \1/p' $out | grep .
+      exit
     fi
     packages=$(sed -n 's/.*FreeSky needs some more packages: sudo [a-z-]* [a-zS-]* //p' $out)
     if [ -n "$packages" ] && grep "are missing" $out; then exit 1; fi

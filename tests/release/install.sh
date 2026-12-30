@@ -66,7 +66,7 @@ run() { # SYSTEM MODE, prints everything only if it fails
   local log
   log=$work/$(tr -c '[:alnum:]\n' _ <<< "$1-$2").log
   if docker run --rm --tmpfs /small:size=8m,mode=777 --network "$net" --cpus 1 -e PUBLIC="$public" -e VERSION="$version" -v "$PWD/scripts:/scripts:ro" \
-    -v "$PWD/tests/release:/test:ro" "$1" sh /test/install_inside.sh "$2" > "$log" 2>&1; then
+    -v "$PWD/tests/release:/test:ro" "$1" sh /test/install_inside.sh "$2" > "$log" 2>&1 && grep -q '^PASS' "$log"; then
     grep '^PASS' "$log" | sed "s|^PASS|PASS $1, $2|"
   else
     cat "$log"
