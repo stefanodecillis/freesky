@@ -6,7 +6,13 @@
 #   appcast.xml         tells every FreeSky that is installed about it
 #
 # Without the variables for signing it makes a build for trying it out, and says so.
+#
+# The logs of a release are public, and so is all of OUTDIR. What GitHub hides in a log is the exact value of a secret,
+# not what is made from it. So no secret is in a command line, programs get them through a pipe or from the folder that
+# is gone at the end, and those that may repeat them have no say. tests/release/test_macos_secrets.py looks after that.
 set -euo pipefail
+# Also when somebody starts it with "bash -x".
+set +xv
 # Everybody on a Mac may start what is in here. The secrets are only in a folder that nobody else can open.
 umask 022
 
@@ -15,6 +21,7 @@ ROOT="$(cd "${HERE}/../.." && pwd)"
 [[ $# -eq 1 ]] || { echo "Usage: $(basename "$0") OUTDIR" >&2; exit 2; }
 mkdir -p "$1"
 OUT="$(cd "$1" && pwd)"
+RESULTS=(FreeSky.dmg FreeSky-macos.zip appcast.xml)
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "$*" >&2; exit 1; }
@@ -41,11 +48,16 @@ case ${#missing[@]} in
     *) fail "These are missing for signing: ${missing[*]}. Set all of them, or none for a build to try out." ;;
 esac
 
+# Of an earlier run nothing stays, or an old list would come with a new build. Anything else would be published, too.
+for name in "${RESULTS[@]}"; do rm -f "${OUT:?}/${name:?}"; done
+held="$(ls -A "${OUT}")"
+[[ -z "${held}" ]] || fail "There is something else in ${OUT}: ${held//$'\n'/, }"
+
 CHANNEL="${FREESKY_CHANNEL:-stable}"
 [[ "${CHANNEL}" =~ ^(stable|nightly|preview)$ ]] || fail "FREESKY_CHANNEL has to be stable, nightly or preview."
 if [[ ${SIGNED} == 1 ]]; then
     : "${FREESKY_DOWNLOADS:?where the files will be}" "${FREESKY_NOTES_URL:?the page that says what is new}"
-    PUBLIC_KEY="$(swift "${HERE}/public-key.swift" <<<"${UPDATE_SIGNING_KEY}")"
+    PUBLIC_KEY="$(printf '%s\n' "${UPDATE_SIGNING_KEY}" | swift "${HERE}/public-key.swift")"
     grep -qxF "UPDATE_KEY=\"${PUBLIC_KEY}\"" "${ROOT}/macos/build-app.sh" \
         || fail "UPDATE_SIGNING_KEY does not belong to the key in macos/build-app.sh. Nobody could install this version."
 fi
@@ -53,21 +65,35 @@ export FREESKY_BUILD_NUMBER="${FREESKY_BUILD_NUMBER:-$(date +%s)}"
 # Nothing that is only for tests gets into it.
 unset FREESKY_TESTING FREESKY_TEST_UPDATES FREESKY_NO_RUST_CORE CODESIGN_IDENTITY CODESIGN_KEYCHAIN
 
-TMP="$(mktemp -d)"
+# Nobody else can open it.
+TMP="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/freesky.XXXXXXXX")"
 APP="${TMP}/FreeSky.app"
 VOLUME="${TMP}/volume/FreeSky"
 KEYCHAIN="${TMP}/release.keychain-db"
 KEYCHAINS=()
 clean_up() {
-    [[ ! -d "${VOLUME}" ]] || hdiutil detach -quiet -force "${VOLUME}" 2>/dev/null || true
+    # The secrets first: whoever stops a run does not wait for long.
+    rm -f "${TMP:?}/certificate.p12" "${TMP:?}/api-key.p8"
     if [[ -f "${KEYCHAIN}" ]]; then
         # Those of whoever runs this by hand, as they were.
         security list-keychains -d user -s ${KEYCHAINS[@]+"${KEYCHAINS[@]}"} || true
         security delete-keychain "${KEYCHAIN}" || true
     fi
+    [[ ! -d "${VOLUME}" ]] || hdiutil detach -quiet -force "${VOLUME}" 2>/dev/null || true
     rm -rf "${TMP:?}"
 }
 trap clean_up EXIT
+
+# A command for `security` with a password in it: it reads this one from a pipe.
+secretly() {
+    local word line="$1"
+    shift
+    for word in "$@"; do
+        word="${word//\\/\\\\}"
+        line+=" \"${word//\"/\\\"}\""
+    done
+    printf '%s\n' "${line}" | security -i >/dev/null 2>&1
+}
 
 # Puts the certificate into a keychain of its own, and finds out whom it belongs to.
 open_keychain() {
@@ -77,15 +103,17 @@ open_keychain() {
         KEYCHAINS+=("${line%\"*}")
     done < <(security list-keychains -d user)
     password="$(openssl rand -hex 24)"
-    security create-keychain -p "${password}" "${KEYCHAIN}"
+    secretly create-keychain -p "${password}" "${KEYCHAIN}" || fail "There is no room for a keychain."
     security set-keychain-settings -lut 21600 "${KEYCHAIN}"
-    security unlock-keychain -p "${password}" "${KEYCHAIN}"
-    base64 --decode <<<"${MACOS_CERTIFICATE}" > "${TMP}/certificate.p12" || fail "MACOS_CERTIFICATE is not base64."
-    security import "${TMP}/certificate.p12" -f pkcs12 -k "${KEYCHAIN}" -P "${MACOS_CERTIFICATE_PASSWORD}" \
-        -T /usr/bin/codesign >/dev/null || fail "The certificate cannot be opened. Is MACOS_CERTIFICATE_PASSWORD right?"
+    secretly unlock-keychain -p "${password}" "${KEYCHAIN}" || fail "The new keychain does not open."
+    printf '%s\n' "${MACOS_CERTIFICATE}" | base64 --decode > "${TMP}/certificate.p12" 2>/dev/null \
+        || fail "MACOS_CERTIFICATE is not base64."
+    secretly import "${TMP}/certificate.p12" -f pkcs12 -k "${KEYCHAIN}" -P "${MACOS_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign \
+        || fail "The certificate in MACOS_CERTIFICATE cannot be opened. Is MACOS_CERTIFICATE_PASSWORD right?"
     rm "${TMP}/certificate.p12"
     # Else macOS would ask at the screen whether codesign may use it.
-    security set-key-partition-list -S apple-tool:,apple: -s -k "${password}" "${KEYCHAIN}" >/dev/null
+    secretly set-key-partition-list -S apple-tool:,apple: -s -k "${password}" "${KEYCHAIN}" \
+        || fail "codesign cannot be allowed to use the certificate."
     # codesign looks for the certificate of Apple between ours and the root only in these.
     security list-keychains -d user -s "${KEYCHAIN}" ${KEYCHAINS[@]+"${KEYCHAINS[@]}"}
     if ! security find-identity -v -p codesigning "${KEYCHAIN}" | grep -q '"Developer ID Application: '; then
@@ -187,14 +215,13 @@ if [[ ${SIGNED} == 1 ]]; then
     xcrun stapler validate -q "${DMG}"
     spctl --assess --type open --context context:primary-signature --verbose=2 "${DMG}"
     say "Writing the list of versions"
-    "${HERE}/appcast.sh" "${APP}" "${ZIP}" "${TMP}/appcast.xml" <<<"${UPDATE_SIGNING_KEY}"
+    "${HERE}/appcast.sh" "${APP}" "${ZIP}" "${TMP}/appcast.xml" < <(printf '%s\n' "${UPDATE_SIGNING_KEY}")
 fi
 
-# Of an earlier run nothing stays, or an old list would come with a new build.
-rm -f "${OUT:?}"/{FreeSky.dmg,FreeSky-macos.zip,appcast.xml}
-for file in "${DMG}" "${ZIP}" "${TMP}/appcast.xml"; do
-    if [[ -f "${file}" ]]; then install -m 644 "${file}" "${OUT}/"; fi
-done
+[[ ${SIGNED} == 1 ]] || RESULTS=(FreeSky.dmg FreeSky-macos.zip)
+for name in "${RESULTS[@]}"; do install -m 644 "${TMP}/${name}" "${OUT}/"; done
+held="$(ls -A "${OUT}" | sort)"
+[[ "${held}" == "$(printf '%s\n' "${RESULTS[@]}" | sort)" ]] || fail "Not what people should get is in ${OUT}: ${held//$'\n'/, }"
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "${APP}/Contents/Info.plist")"
 say "FreeSky ${VERSION} (${FREESKY_BUILD_NUMBER}, ${CHANNEL}) is in ${OUT}"
 if [[ ${SIGNED} == 0 ]]; then

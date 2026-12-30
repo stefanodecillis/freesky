@@ -2,6 +2,7 @@
 # Writes the signed list of versions that FreeSky for macOS looks into: appcast.sh APP ZIP OUT
 # ZIP has APP in it and will be at FREESKY_DOWNLOADS. The private key comes on the standard input.
 set -euo pipefail
+set +xv
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$1" ZIP="$2" OUT="$3"
@@ -13,8 +14,11 @@ KEY="$(cat)"
 about() { plutil -extract "$1" raw -o - "${APP}/Contents/Info.plist"; }
 text() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' <<<"$1"; }
 
+# What it says is not passed on when it fails: it would name a key that it cannot read.
+sign() { printf '%s\n' "${KEY}" | "${SIGN}" --ed-key-file - "$@" 2>/dev/null; }
+
 # Both the signature and the length.
-SIGNATURE="$("${SIGN}" --ed-key-file - "${ZIP}" <<<"${KEY}")"
+SIGNATURE="$(sign "${ZIP}")" || { echo "$(basename "${ZIP}") cannot be signed for the updater." >&2; exit 1; }
 VERSION="$(text "$(about CFBundleShortVersionString)")"
 NOTES="$(text "${FREESKY_NOTES_URL}")"
 cat > "${OUT}" <<EOF
@@ -36,5 +40,4 @@ cat > "${OUT}" <<EOF
 </rss>
 EOF
 xmllint --noout "${OUT}"
-"${SIGN}" --ed-key-file - "${OUT}" <<<"${KEY}" >/dev/null
-"${SIGN}" --verify --ed-key-file - "${OUT}" <<<"${KEY}" >/dev/null
+sign "${OUT}" >/dev/null && sign --verify "${OUT}" >/dev/null || { echo "The list of versions cannot be signed." >&2; exit 1; }

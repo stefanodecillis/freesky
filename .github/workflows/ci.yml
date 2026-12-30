@@ -142,6 +142,8 @@ jobs:
       - run: swift test -Xswiftc -warnings-as-errors
         working-directory: macos
       - run: ./macos/build-app.sh
+      - name: No secret gets out of the release script
+        run: python3 -m unittest tests/release/test_macos_secrets.py
 
   # The one check that the rules for main ask for, whatever the jobs above are called.
   all:

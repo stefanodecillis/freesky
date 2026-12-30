@@ -84,6 +84,13 @@ checks it as a Mac would. The certificate goes into a keychain of its own, which
 
 The team is read from the certificate and stands nowhere else.
 
+The logs of a release are public. The script therefore shows no secret, and nothing that is made from one: they are in no
+command line and in no environment of the programs it starts, and what has to be a file is in a folder that only the
+account can open and that is gone at the end, also after a failure or an abort. Only the id of Apple's key and its issuer
+are arguments of `notarytool`, which takes them in no other way; they open nothing without the key. The folder with the
+results may hold nothing else, before and after. `python3 -m unittest tests/release/test_macos_secrets.py` tries all of that on a Mac with
+made-up secrets. Run it after every change of the script.
+
 ### Try it without signing
 
     FREESKY_ALLOW_UNSIGNED=1 scripts/release/macos.sh out
