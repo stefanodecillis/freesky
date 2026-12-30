@@ -297,6 +297,7 @@ fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
             }
         }
         None if is_here => about_here(state),
+        None if purpose == Purpose::Listening && chosen.is_none() => strings::VOICE_LISTENS.into(),
         None => strings::purpose_about(purpose).into(),
         Some(None) => strings::TESTING.into(),
         Some(Some(TestResult { error: Some(error), .. })) => error.clone(),
@@ -489,10 +490,12 @@ mod tests {
         s.config.providers.push(freesky_providers::service("gemini").unwrap());
         lists(&mut s, "gemini", vec![model("ear", "Ear", &[Purpose::Listening], &[])]);
         assert_eq!(View::of(&s).listening.about, strings::LISTENING_NOT_CHOSEN);
-        for purpose in [Purpose::Listening, Purpose::Voice] {
+        for (purpose, about) in
+            [(Purpose::Listening, strings::purpose_about(Purpose::Listening)), (Purpose::Voice, strings::VOICE_LISTENS)]
+        {
             let mut s = s.clone();
             choose(&mut s.config, purpose, Some(("gemini".into(), "ear".into())));
-            assert_eq!(View::of(&s).listening.about, strings::purpose_about(Purpose::Listening));
+            assert_eq!(View::of(&s).listening.about, about);
         }
     }
 
@@ -615,6 +618,10 @@ mod tests {
         // The settings come back with every change of anything.
         s.apply_event(Event::ConfigChanged { config: Box::new(s.config.clone()) }, 0);
         assert_eq!(View::of(&s).listening.about, "No.");
+        // It was about the file that was there before.
+        s.apply_event(Event::OnDevice { setup: downloading(85, false) }, 0);
+        s.apply_event(Event::OnDevice { setup: READY }, 0);
+        assert!(View::of(&s).listening.about.starts_with("Writes down what you say, on this computer."));
     }
 
     #[test]

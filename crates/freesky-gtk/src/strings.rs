@@ -273,6 +273,8 @@ pub fn purpose_about(purpose: Purpose) -> &'static str {
 pub const LISTENING_NOT_CONNECTED: &str = "You can type your tasks. To speak them, also connect Gemini or OpenAI";
 pub const LISTENING_NOT_CHOSEN: &str = "You can type your tasks. To speak them, choose a model here";
 
+/// Nothing is chosen here, but the microphone has a listener all the same.
+pub const VOICE_LISTENS: &str = "The voice model hears you, as nothing is chosen here";
 pub const THIS_COMPUTER: &str = "This computer";
 pub const SET_UP: &str = "Set up";
 pub const GETTING_READY: &str = "Getting ready to listen";
@@ -1012,6 +1014,7 @@ mod tests {
             browser_help("openrouter"),
             LISTENING_NOT_CONNECTED,
             LISTENING_NOT_CHOSEN,
+            VOICE_LISTENS,
             TURN_ON,
             NOBODY_LISTENS,
             NO_SETUP,

@@ -1039,6 +1039,8 @@ impl Session {
             return self.refuse_while_working();
         }
         let listened_here = self.listens_here();
+        // Whoever has let nobody but this computer hear them.
+        let heard_only_here = listened_here && voice::live_listens(&self.shared).is_none();
         *self.shared.config.write().unwrap() = Arc::new(config.clone());
         self.shared.events.0.telemetry.configure(&config);
         // Not with every change of anything, or a download that has failed would begin again.
@@ -1066,7 +1068,8 @@ impl Session {
         if speech(&old) != speech(&config)
             && let Some(voice) = self.voice.take()
         {
-            let listening = voice.microphone_on();
+            // Without another choice a voice model would go on listening, and the recording would leave the computer.
+            let listening = voice.microphone_on() && !(heard_only_here && config.transcriber.is_none());
             drop(voice);
             if listening && (config.live.is_some() || config.transcriber.is_some()) {
                 self.set_microphone(true);

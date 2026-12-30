@@ -142,8 +142,8 @@ public struct ModelMenu: Equatable, Sendable {
 
     /// What it is for, or what is missing.
     public func detail(_ purpose: Purpose) -> String {
-        purpose == .listening && !somebodyListens
-            ? Strings.Models.nobodyListens(isOffered: !groups.isEmpty) : Strings.Models.detail(purpose)
+        guard purpose == .listening, chosen == nil else { return Strings.Models.detail(purpose) }
+        return somebodyListens ? Strings.Models.voiceListens : Strings.Models.nobodyListens(isOffered: !groups.isEmpty)
     }
 
     /// What it is called never depends on how far it is.

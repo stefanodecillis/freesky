@@ -186,7 +186,11 @@ impl Task {
     }
 
     fn stands_in(&self, until: &str, transcriber: &ModelRef) -> String {
-        let who = self.shared.called(&transcriber.provider);
+        let mut who = self.shared.called(&transcriber.provider);
+        if transcriber.is_on_device() {
+            // In the middle of a sentence.
+            who = who.replacen('T', "t", 1);
+        }
         format!("{until} {who} writes down what you say, and the answers appear on the screen.").trim_start().into()
     }
 

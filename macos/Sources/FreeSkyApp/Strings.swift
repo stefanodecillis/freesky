@@ -237,6 +237,8 @@ public enum Strings {
             case .voice: "Answers you aloud."
             }
         }
+        /// Nothing is chosen for listening, but the microphone has a listener all the same.
+        public static let voiceListens = "The voice model hears you, as nothing is chosen here."
         /// Typing works without it, so nothing else would say why the microphone does not.
         public static func nobodyListens(isOffered: Bool) -> String {
             isOffered

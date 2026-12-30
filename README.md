@@ -206,7 +206,7 @@ limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thin
 
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with
 the microphone on, your speech goes to the provider of the transcription model, or of the
-voice model if replies are spoken. If your own computer listens, the recording stays there, and only the words go to
+voice model if replies are spoken or nothing else is chosen for listening. If your own computer listens, the recording stays there, and only the words go to
 the agent model. With a local model, none of that leaves. FreeSky has no server.
 Pictures, sound and conversations are never written to disk, and forgotten
 five minutes after you have closed FreeSky. If you switch the memory on, its entries lie in a file on your

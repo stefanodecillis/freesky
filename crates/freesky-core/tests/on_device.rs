@@ -124,6 +124,38 @@ async fn one_command_chooses_it_and_one_removes_it() {
     rig.eventually("removed", |rig| rig.here.orders.lock().unwrap().contains(&"remove")).await;
 }
 
+/// A voice model is set along with every provider that has one, whether replies are spoken or not.
+#[tokio::test(start_paused = true)]
+async fn no_provider_goes_on_listening_when_this_computer_no_longer_does() {
+    let quiet = Config { live: provider_model("voice"), ..chosen() };
+    let none = Command::SetConfig { config: Box::new(Config { transcriber: None, ..quiet.clone() }) };
+    for command in [Command::RemoveOnDevice, none] {
+        let mut rig = Rig::listening_here(quiet.clone(), READY, []);
+        rig.core.send(Command::Activate);
+        rig.core.send(Command::SetMicrophone { on: true });
+        microphone(&rig).await;
+        rig.audio.microphone.lock().unwrap().take();
+        rig.core.send(command);
+        rig.until("the settings", |e| {
+            matches!(e, Event::ConfigChanged { config } if config.transcriber.is_none()).then_some(())
+        })
+        .await;
+        assert!(!somebody_listened(&rig).await, "nobody has asked for that");
+    }
+
+    // The one that was listening goes on.
+    let mut rig = Rig::listening_here(with_voice(), READY, []);
+    rig.core.send(Command::Activate);
+    rig.core.send(Command::SetMicrophone { on: true });
+    rig.eventually("a conversation", |rig| rig.models.live.lock().unwrap().take().is_some()).await;
+    rig.core.send(Command::RemoveOnDevice);
+    rig.until("the settings", |e| {
+        matches!(e, Event::ConfigChanged { config } if config.transcriber.is_none()).then_some(())
+    })
+    .await;
+    rig.eventually("the conversation goes on", |rig| rig.models.live.lock().unwrap().is_some()).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn removing_it_leaves_another_choice_alone() {
     let mut rig = Rig::listening_here(Config { transcriber: provider_model("ears"), ..config() }, READY, []);
@@ -286,7 +318,7 @@ async fn it_steps_in_for_a_voice_model_only_when_it_is_ready() {
         rig.core.send(Command::SetMicrophone { on: true });
         let hint = |e: &Event| if let Event::Problem { hint, .. } = e { Some(hint.clone().unwrap()) } else { None };
         let hint = rig.until("a problem", hint).await;
-        assert_eq!(hint.contains("computer writes down what you say"), steps_in, "{hint}");
+        assert_eq!(hint.contains("Until then, this computer writes down what you say"), steps_in, "{hint}");
         sleep(Duration::from_secs(2)).await;
         assert_eq!(rig.here.orders().contains(&"listen"), steps_in);
         assert_eq!(hints(&mut rig), 1, "the reason is not replaced by another: {:?}", rig.seen);
