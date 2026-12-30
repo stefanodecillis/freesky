@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Makes what people get for macOS. What it takes from the environment is in docs/releasing.md.
 #
-#   macos.sh --build ARCHIVE            builds the application, and signs nothing
-#   macos.sh --finish ARCHIVE OUTDIR    signs it, has Apple check it, and builds nothing
-#   macos.sh OUTDIR                     both at once, for trying it out: without the variables for signing
+#   macos.sh build DIR          builds the application into an archive in DIR, and signs nothing
+#   macos.sh sign DIR OUTDIR    signs it, has Apple check it, and builds nothing
+#   macos.sh OUTDIR             both at once, for trying it out: without the variables for signing
 #
 # In OUTDIR are at the end
 #
@@ -26,16 +26,23 @@ umask 022
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
-BUILDS=1 ARCHIVE="" OUT=""
+BUILDS=1 BETWEEN="" OUT=""
 case "$#:${1:-}" in
-    2:--build) ARCHIVE="$2" ;;
-    3:--finish) BUILDS=0 ARCHIVE="$2" OUT="$3" ;;
-    1:[!-]*) OUT="$1" ;;
-    *) echo "Usage: $(basename "$0") OUTDIR | --build ARCHIVE | --finish ARCHIVE OUTDIR" >&2; exit 2 ;;
+    2:build) BETWEEN="$2" ;;
+    3:sign) BUILDS=0 BETWEEN="$2" OUT="$3" ;;
+    1:build | 1:sign | 1:-* | 1:) BUILDS="" ;;
+    1:*) OUT="$1" ;;
+    *) BUILDS="" ;;
 esac
+[[ -n "${BUILDS}" ]] || { echo "Usage: $(basename "$0") build DIR | sign DIR OUTDIR | OUTDIR" >&2; exit 2; }
+ARCHIVE="${BETWEEN}/FreeSky-unsigned.zip"
 RESULTS=(FreeSky.dmg FreeSky-macos.zip appcast.xml)
 # The SHA-256 of "Developer ID Certification Authority", G2, valid until 17 September 2031.
 APPLE_CERTIFICATE=f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
+# By this FreeSky knows that it is a build for everybody, and only then it updates itself. It is the one of BuildSignature
+# in macos/Sources/FreeSkyKit/Platform/UpdatePlace.swift.
+FOR_THE_PUBLIC="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "$*" >&2; exit 1; }
@@ -58,7 +65,7 @@ for name in "${SECRETS[@]}"; do
 done
 # To take them back would not help: how a program was started can be read until it ends.
 [[ ${BUILDS} == 0 || ${#given[@]} == 0 ]] || fail "Nothing is built where the secrets are: every program that takes part \
-could read ${given[*]}. Run --build without them, then --finish."
+could read ${given[*]}. Run build without them, then sign."
 case ${#missing[@]} in
     0) SIGNED=1 ;;
     "${#SECRETS[@]}") SIGNED=0 ;;
@@ -81,7 +88,11 @@ fi
 
 # Nobody else can open it.
 TMP="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/freesky.XXXXXXXX")"
-APP="${TMP}/FreeSky.app"
+# What comes from the build.
+BUILT="${TMP}/built"
+mkdir "${BUILT}"
+APP="${BUILT}/FreeSky.app"
+BACKGROUND="${BUILT}/window.tiff"
 VOLUME="${TMP}/volume/FreeSky"
 KEYCHAIN="${TMP}/release.keychain-db"
 KEYCHAINS=()
@@ -174,6 +185,8 @@ check_app() {
         fail "FreeSky needs a library that is not in it."
     fi
     [[ ${SIGNED} == 1 ]] || return 0
+    codesign --verify -R="${FOR_THE_PUBLIC}" "$1" \
+        || fail "FreeSky would take itself for a build of somebody's own, and never update itself."
     local part parts="$1/Contents/Frameworks/Sparkle.framework/Versions/Current"
     # The parts of the updater trust each other by the team, and FreeSky itself looks at it before it updates.
     for part in "${parts}" "${parts}"/{Autoupdate,Updater.app,XPCServices/Installer.xpc,XPCServices/Downloader.xpc}; do
@@ -183,8 +196,8 @@ check_app() {
     spctl --assess --type execute --verbose=2 "$1"
 }
 
-# No marks of this computer on the files.
-pack() { rm -f "$1"; ditto -c -k --norsrc --noextattr --noacl --keepParent "${APP}" "$1"; }
+# Into the archive $1, with links and modes, but without marks of this computer on the files.
+pack() { rm -f "$1"; ditto -c -k --norsrc --noextattr --noacl "${@:2}" "$1"; }
 
 build() {
     # Nothing that is only for tests gets into it.
@@ -198,14 +211,19 @@ build() {
     export CFLAGS="-ffile-prefix-map=${cargo}=cargo -ffile-prefix-map=${ROOT}=freesky"
     export CXXFLAGS="${CFLAGS}"
     "${ROOT}/macos/build-app.sh" --universal --output "${APP}"
+    local scale
+    for scale in 1 2; do swift "${HERE}/dmg-background.swift" "${TMP}/${scale}.png" "${scale}"; done
+    tiffutil -cathidpicheck "${TMP}/1.png" "${TMP}/2.png" -out "${BACKGROUND}" >/dev/null 2>&1
 }
 
 # Takes what was built, perhaps on another computer. It is only read: nothing of it runs here.
 unpack() {
-    mkdir "${TMP}/built"
-    ditto -x -k "${ARCHIVE}" "${TMP}/built"
-    [[ "$(ls -A "${TMP}/built")" == FreeSky.app ]] || fail "There is something else than FreeSky in ${ARCHIVE}."
-    mv "${TMP}/built/FreeSky.app" "${APP}"
+    [[ -f "${ARCHIVE}" ]] || fail "There is no ${ARCHIVE}."
+    ditto -x -k "${ARCHIVE}" "${BUILT}"
+    local held
+    held="$(ls -A "${BUILT}")"
+    [[ "${held}" == $'FreeSky.app\nwindow.tiff' && -d "${APP}" && ! -L "${APP}" && -f "${BACKGROUND}" && ! -L "${BACKGROUND}" ]] \
+        || fail "Not what a build leaves is in ${ARCHIVE}: ${held//$'\n'/, }"
     [[ "$(about CFBundleVersion)" == "${FREESKY_BUILD_NUMBER:-$(about CFBundleVersion)}" ]] \
         || fail "${ARCHIVE} is build $(about CFBundleVersion), and this should be ${FREESKY_BUILD_NUMBER}."
 }
@@ -213,9 +231,8 @@ about() { plutil -extract "$1" raw -o - "${APP}/Contents/Info.plist"; }
 
 if [[ ${BUILDS} == 1 ]]; then build; else unpack; fi
 if [[ -z "${OUT}" ]]; then
-    pack "${TMP}/built.zip"
-    mkdir -p "$(dirname "${ARCHIVE}")"
-    install -m 644 "${TMP}/built.zip" "${ARCHIVE}"
+    mkdir -p "${BETWEEN}"
+    pack "${ARCHIVE}" "${BUILT}"
     say "FreeSky $(about CFBundleShortVersionString) ($(about CFBundleVersion)) is in ${ARCHIVE}, not signed yet"
     exit
 fi
@@ -233,11 +250,11 @@ if [[ ${SIGNED} == 1 ]]; then
     close_keychain
 fi
 ZIP="${TMP}/FreeSky-macos.zip"
-pack "${ZIP}"
+pack "${ZIP}" --keepParent "${APP}"
 if [[ ${SIGNED} == 1 ]]; then
     notarize "${ZIP}"
     staple "${APP}"
-    pack "${ZIP}"
+    pack "${ZIP}" --keepParent "${APP}"
 fi
 say "Checking the application as it comes out of the archive"
 mkdir "${TMP}/unpacked"
@@ -249,8 +266,7 @@ DMG="${TMP}/FreeSky.dmg"
 mkdir -p "${TMP}/image/.background" "${VOLUME}"
 ditto --norsrc --noextattr --noacl "${APP}" "${TMP}/image/FreeSky.app"
 ln -s /Applications "${TMP}/image/Applications"
-for scale in 1 2; do swift "${HERE}/dmg-background.swift" "${TMP}/${scale}.png" "${scale}"; done
-tiffutil -cathidpicheck "${TMP}/1.png" "${TMP}/2.png" -out "${TMP}/image/.background/window.tiff" >/dev/null 2>&1
+cp "${BACKGROUND}" "${TMP}/image/.background/window.tiff"
 again hdiutil create -quiet -ov -volname FreeSky -fs HFS+ -format UDRW -srcfolder "${TMP}/image" "${TMP}/writable.dmg" \
     || fail "The disk image cannot be made."
 hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "${VOLUME}" "${TMP}/writable.dmg"

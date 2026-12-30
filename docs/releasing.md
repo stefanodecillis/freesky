@@ -65,17 +65,17 @@ FreeSky downloads to listen on the computer itself. Do not delete them. The ten 
 Intel, signed from the inside out, checked by Apple, with the ticket attached. Before it hands anything over it checks it as
 a Mac would. It works in two halves:
 
-    scripts/release/macos.sh --build FreeSky-unsigned.zip         # without any secret
-    scripts/release/macos.sh --finish FreeSky-unsigned.zip out    # with all of them
+    scripts/release/macos.sh build unsigned       # without any secret
+    scripts/release/macos.sh sign unsigned out    # with all of them
 
 **The two never meet.** Everything that FreeSky is made of has a say while it is built: a build script of any dependency is a
 program that runs with the rights of the account. It could sign with a keychain that is open, read a key from the disk, and
 read the secrets of the script that has started it, because macOS shows every program what the others of the account were
-started with. So `--build` refuses to run where a secret is set, and `--finish` builds nothing and starts nothing of what
-was built. A build script may also leave a program behind that waits for the secrets. That is why the workflow runs the two
-in jobs of their own, on two computers, and hands over only the archive.
+started with. So `build` refuses to run where a secret is set, and `sign` builds nothing and starts nothing of what was
+built. A build script may also leave a program behind that waits for the secrets. That is why the workflow runs the two in
+jobs of their own, on two computers, and hands over only the archive in `unsigned`.
 
-`--finish` opens a keychain of its own only while something is signed, and writes the key for Apple only while Apple looks.
+`sign` opens a keychain of its own only while something is signed, and writes the key for Apple only while Apple looks.
 Sparkle's program for signing the list of versions is fetched anew and compared with the hash that SwiftPM knows.
 
 ### The certificate and the key, once
@@ -115,7 +115,7 @@ another Mac it opens only after *Open Anyway* in System Settings, Privacy & Secu
 is an error. Whether an update works is tried with `scripts/try-macos-update.sh`.
 
 From the environment it takes, besides the secrets: `FREESKY_VERSION` (else from `Cargo.toml`), `FREESKY_BUILD_NUMBER` (the
-time in seconds, decides what is newer, and `--finish` takes no other), `FREESKY_CHANNEL`, `FREESKY_DOWNLOADS` (where the files will be) and
+time in seconds, decides what is newer, and `sign` takes no other), `FREESKY_CHANNEL`, `FREESKY_DOWNLOADS` (where the files will be) and
 `FREESKY_NOTES_URL` (what "What's new" opens).
 
 ### Renew

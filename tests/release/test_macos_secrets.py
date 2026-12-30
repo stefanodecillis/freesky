@@ -9,6 +9,7 @@ import contextlib
 import os
 import pathlib
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -54,6 +55,11 @@ exec /usr/bin/security "$@"
     "codesign": NOTE + """
 case "$*" in
     -dv*) echo TeamIdentifier=SOMETEAM >&2 ;;
+    *-R=*)
+        note verify
+        # What Apple has signed for itself does not fit. Anything else than "3" would be a rule that cannot be read.
+        /usr/bin/codesign "${{@:1:$#-1}}" /bin/ls 2>/dev/null
+        [[ $? == 3 && ! -e "{root}/not for the public" ]] ;;
     *--verify*) note verify ;;
     *) note sign ;;
 esac
@@ -115,8 +121,12 @@ class NothingGetsOut(unittest.TestCase):
             plistlib.dump({"CFBundleIdentifier": "dev.freesky.FreeSky", "CFBundleShortVersionString": "0.1.0",
                            "CFBundleVersion": "1798389987", "LSMinimumSystemVersion": "14.0",
                            "SUPublicEDKey": cls.public}, file)
-        cls.archive = cls.made / "built.zip"
-        subprocess.run(["ditto", "-c", "-k", "--keepParent", cls.made / "FreeSky.app", cls.archive], check=True)
+        # As a build leaves it.
+        (cls.made / "between").mkdir()
+        (cls.made / "content").mkdir()
+        shutil.copytree(cls.made / "FreeSky.app", cls.made / "content/FreeSky.app")
+        (cls.made / "content/window.tiff").write_bytes(b"a picture")
+        subprocess.run(["ditto", "-c", "-k", cls.made / "content", cls.made / "between/FreeSky-unsigned.zip"], check=True)
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -142,7 +152,7 @@ class NothingGetsOut(unittest.TestCase):
         self.addCleanup(self.log.close)
         return subprocess.Popen(
             [*(how or ["/bin/bash"]), self.root / "scripts/release/macos.sh",
-             *(what or ["--finish", self.archive, self.root / "out"])],
+             *(what or ["sign", self.made / "between", self.root / "out"])],
             env=environment, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
             # Whoever runs the tests in the background has it ignored.
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
@@ -191,11 +201,12 @@ class NothingGetsOut(unittest.TestCase):
 
     def test_from_the_build_to_the_list_of_versions(self):
         """Each secret is there only while it is needed, and none while anything of others runs."""
-        built = self.root / "FreeSky.zip"
-        self.check(self.start(what=["--build", built]), "not signed yet", fails=False)
+        between = self.root / "between"
+        self.check(self.start(what=["build", between]), "not signed yet", fails=False)
+        self.assertEqual(os.listdir(between), ["FreeSky-unsigned.zip"])
         self.assertEqual(self.notes(), ["build:"])
         (self.root / "notes").unlink()
-        process = self.start(what=["--finish", built, self.root / "out"], FREESKY_BUILD_NUMBER="1798389987", **self.all())
+        process = self.start(what=["sign", between, self.root / "out"], FREESKY_BUILD_NUMBER="1798389987", **self.all())
         self.check(process, "FreeSky 0.1.0 (1798389987, stable) is in", fails=False,
                    out=["FreeSky.dmg", "FreeSky-macos.zip", "appcast.xml"])
         self.assertEqual(self.notes(), [
@@ -206,16 +217,39 @@ class NothingGetsOut(unittest.TestCase):
 
     def test_nothing_is_built_where_the_secrets_are(self):
         """Taking them out of its environment does not help: every program can read how the others were started."""
-        for what in (["--build", self.root / "FreeSky.zip"], [self.root / "out"]):
+        for what in (["build", self.root / "between"], [self.root / "out"]):
             for name, value in self.all().items():
                 self.check(self.start(what=what, **{name: value}), f"could read {name}.")
         self.assertFalse((self.root / "notes").exists())
-        self.assertFalse((self.root / "FreeSky.zip").exists())
+        self.assertFalse((self.root / "between").exists())
 
     def test_a_build_that_fails(self):
         (self.root / "fails").touch()
-        self.check(self.start(what=["--build", self.root / "FreeSky.zip"]), "building")
-        self.assertFalse((self.root / "FreeSky.zip").exists())
+        self.check(self.start(what=["build", self.root / "between"]), "building")
+        self.assertFalse((self.root / "between").exists())
+
+    def test_something_else_than_a_build(self):
+        between = self.root / "between"
+        between.mkdir()
+        self.check(self.start(what=["sign", between, self.root / "out"], **self.all()), "There is no ")
+        content = self.root / "content"
+        shutil.copytree(self.made / "content", content)
+        for spoil in (lambda: (content / "more").touch(),
+                      lambda: ((content / "more").unlink(), (content / "window.tiff").unlink(),
+                               (content / "window.tiff").symlink_to("/etc/passwd"))):
+            spoil()
+            subprocess.run(["ditto", "-c", "-k", content, between / "FreeSky-unsigned.zip"], check=True)
+            self.check(self.start(what=["sign", between, self.root / "out"], **self.all()), "Not what a build leaves is in")
+        self.assertFalse((self.root / "notes").exists())
+
+    def test_a_signature_that_freesky_would_not_take_for_its_own(self):
+        """No version would ever update itself, and no trial of an update would show it: those do without."""
+        (self.root / "not for the public").touch()
+        self.check(self.start(), "never update itself")
+        swift = (REPO / "macos/Sources/FreeSkyKit/Platform/UpdatePlace.swift").read_text()
+        words = "".join(re.findall('"(.*)"', re.search(r'let rule = (.*(?:\n +\+ .*)*)', swift)[1]))
+        script = (RELEASE / "macos.sh").read_text().replace("\\\n", "")
+        self.assertEqual(re.search('FOR_THE_PUBLIC="(.*)"', script)[1], words)
 
     def test_another_build_than_the_one_of_this_run(self):
         self.check(self.start(FREESKY_BUILD_NUMBER="1798389988"), "is build 1798389987, and this should be 1798389988.")
