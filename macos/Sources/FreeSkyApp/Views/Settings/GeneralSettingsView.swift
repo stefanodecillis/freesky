@@ -52,6 +52,11 @@ struct GeneralSettingsView: View {
                     LabeledContent(row.does) { Text(row.keys).foregroundStyle(.explanation) }
                 }
             }
+            Section(Strings.About.heading) {
+                Link(Strings.About.terms, destination: Strings.About.termsPage)
+                Link(Strings.About.privacy, destination: Strings.About.privacyPage)
+                Link(Strings.About.source, destination: Strings.About.sourcePage)
+            }
         }
         .onAppear { viewModel.refreshLoginItem() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

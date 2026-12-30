@@ -82,7 +82,7 @@ public struct UpdateMemory {
 @MainActor
 @Observable
 public final class Updater {
-    public static let releases = URL(string: "https://github.com/stefanodecillis/freesky/releases")!
+    public static let releases = Strings.About.sourcePage.appending(path: "releases")
 
     public private(set) var state: UpdateState
     public let version: String

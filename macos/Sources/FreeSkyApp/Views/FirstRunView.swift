@@ -38,7 +38,9 @@ public struct FirstRunView: View {
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
-            buttons.padding(.horizontal, 24).padding(.vertical, 16)
+            buttons.padding(.horizontal, 24).padding(.top, 16)
+            // Its place stays on the other pages, so that the button to go on is always where it was.
+            VStack { if step == .ai { terms } }.frame(height: 14).padding(.vertical, 10)
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .sheet(item: $asking) { ConnectSheet(viewModel: viewModel, request: $0) }
@@ -145,6 +147,20 @@ public struct FirstRunView: View {
             }
         }
         .controlSize(.large)
+    }
+
+    private var terms: some View {
+        let words = Strings.FirstRun.terms
+        return HStack(spacing: 0) {
+            // VoiceOver reads it in one go, and then has the links by their names.
+            Text(words.before).foregroundStyle(.explanation)
+                .accessibilityLabel(words.before + words.terms + words.between + words.privacy + words.after)
+            Link(words.terms, destination: Strings.About.termsPage).accessibilityLabel(Strings.About.terms)
+            Text(words.between).foregroundStyle(.explanation).accessibilityHidden(true)
+            Link(words.privacy, destination: Strings.About.privacyPage).accessibilityLabel(Strings.About.privacy)
+            Text(words.after).foregroundStyle(.explanation).accessibilityHidden(true)
+        }
+        .font(.subheadline)
     }
 
     private func next(_ to: FirstRunStep) -> some View {
