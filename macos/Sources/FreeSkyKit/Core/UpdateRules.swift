@@ -16,9 +16,6 @@ public struct AppUse: Equatable, Sendable {
 
     public init() {}
 
-    /// Running, paused or waiting for an answer.
-    public var isTask: Bool { session != .idle && session != .listening }
-
     public var isAny: Bool {
         session != .idle || isAsking || isCapturing || isBarOpen || hasDraft || isSettingsOpen || isSetupOpen
             || isConnecting || isDownloading

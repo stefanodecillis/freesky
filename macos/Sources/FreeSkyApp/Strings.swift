@@ -434,6 +434,11 @@ public enum Strings {
         public static let check = "Check for Updates..."
         public static let restart = "Restart to Update"
         public static func found(_ version: String) -> String { "\(version) Is Available..." }
+        /// Of the icon itself, which has a dot then.
+        public static func iconReady(_ version: String) -> String { "\(appName), \(version) is ready" }
+        public static let restartDuringTask = "FreeSky is working. Restart now?"
+        public static let restartAnyway = "Restart"
+        public static let later = "Later"
 
         public static let moveTitle = "Move FreeSky to the Applications folder?"
         public static let moveDetail = "It can only update itself from there."

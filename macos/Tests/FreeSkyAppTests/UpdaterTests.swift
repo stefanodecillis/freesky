@@ -97,21 +97,62 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(memory.takeRestart(now: start + time), "It is started again all the same, and must not listen then")
     }
 
-    func testRestartNowDoesItUnlessATaskRuns() {
+    func testTheUserGetsItAtOnceAndIsAskedOnlyWhenATaskWouldEnd() {
         let (vm, updater) = make()
-        updater.restart()
-        XCTAssertEqual(engine.restarts, 0)
+        var questions: [() -> Void] = []
+        vm.onAskToRestart = { questions.append($0) }
+        vm.restartToUpdate()
+        XCTAssertEqual(engine.restarts, 0, "There is nothing yet")
         engine.onEvent?(.ready("0.1.2"))
         vm.isSettingsWindowThere = true
         for state in [SessionState.executing, .humanControl, .awaitingConfirmation] {
             vm.apply(.state(state: state))
-            updater.restart()
-            XCTAssertEqual(engine.restarts, 0)
+            vm.restartToUpdate()
         }
-        vm.apply(.state(state: .listening))
-        updater.restart()
+        XCTAssertEqual(questions.count, 3)
+        XCTAssertEqual(engine.restarts, 0, "Not before the answer, and never after \"Later\"")
+        questions[2]()
         XCTAssertEqual(engine.restarts, 1)
-        XCTAssertTrue(updater.mayQuit(), "The user has asked for it, with the settings open")
+        XCTAssertTrue(updater.mayQuit(), "The user has asked for it, with a task and the settings open")
+        XCTAssertTrue(memory.takeRestart(now: start + time + 5), "It comes back without the bar and the microphone")
+
+        vm.apply(.state(state: .listening))
+        vm.restartToUpdate()
+        XCTAssertEqual(questions.count, 3)
+        XCTAssertEqual(engine.restarts, 2)
+        // It took a while to answer, and by then it could not be installed any more.
+        engine.onEvent?(.failed(.notInstalled))
+        questions[0]()
+        XCTAssertEqual(engine.restarts, 2)
+    }
+
+    /// Nothing is pressed or typed any more while the new version takes over.
+    func testTheTaskIsStoppedBeforeTheRestart() {
+        final class Core: FreeSkyCore, @unchecked Sendable {
+            let events = AsyncStream<Event> { $0.finish() }
+            var commands: [Command] = []
+            func send(_ command: Command) -> Bool { commands.append(command); return true }
+            func emergencyStop() {}
+            func pushFrame(_ frame: CapturedFrame) {}
+            func pushAudio(_ samples: [Int16]) {}
+            func reportHumanActivity(_ activity: HumanActivity) {}
+            func shutdown() {}
+        }
+        let core = Core()
+        let vm = AppViewModel(core: core, updater: Updater(version: "0.1.0", engine: engine, memory: memory))
+        engine.onEvent?(.ready("0.1.2"))
+        for (state, commands) in [(SessionState.executing, [Command.stop]), (.listening, [])] {
+            vm.apply(.state(state: .executing))
+            vm.onAskToRestart = { answer in
+                // The task may have ended by itself while the question was there.
+                vm.apply(.state(state: state))
+                core.commands = []
+                answer()
+            }
+            vm.restartToUpdate()
+            XCTAssertEqual(core.commands, commands)
+        }
+        XCTAssertEqual(engine.restarts, 2)
     }
 
     func testWithoutTheAutomaticNothingHappensUnasked() {
@@ -215,8 +256,11 @@ final class UpdaterTests: XCTestCase {
         engine.onEvent?(.found("0.1.2", notes: nil))
         XCTAssertTrue(choose("0.1.2 Is Available..."))
         engine.onEvent?(.ready("0.1.2"))
+        var questions = 0
+        vm.onAskToRestart = { _ in questions += 1 }
         vm.apply(.state(state: .executing))
-        XCTAssertFalse(choose("Restart to Update"))
+        XCTAssertTrue(choose("Restart to Update"))
+        XCTAssertEqual([questions, engine.restarts], [1, 0])
         vm.apply(.state(state: .idle))
         XCTAssertTrue(choose("Restart to Update"))
         XCTAssertEqual(engine.restarts, 1)

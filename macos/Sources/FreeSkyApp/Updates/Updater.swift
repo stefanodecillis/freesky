@@ -166,10 +166,9 @@ public final class Updater {
         if canCheck { begin(gets: true) }
     }
 
-    /// The user wants it now.
+    /// The user wants it now, whatever that ends.
     public func restart() {
-        guard readyVersion != nil, !use().isTask else { return }
-        install(unasked: false)
+        if readyVersion != nil { install(unasked: false) }
     }
 
     /// Something of it has changed, so that short use counts as well.

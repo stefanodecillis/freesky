@@ -397,6 +397,11 @@ what there is to see is in its own settings and menu.
   minutes: no task running, paused or asking, the bar closed and nothing typed in it, no window of FreeSky open, no
   connecting, no download for listening. `AppUse` holds all of that, and is asked once more when the application is about
   to end. If the user quits before, the new version is put in place then.
+- **Whoever does not want to wait** sees a dot on the icon in the menu bar as soon as a new version is ready, and has
+  "Restart to Update" at the top of its menu. That restarts at once. Only a task is not ended without a question, and it
+  goes on until the answer.
+
+  ![The icon as usual, with a new version ready, and with its menu open](screenshots/macos/menu-bar-update.png)
 - **After such a restart nothing opens**, neither the bar nor the microphone, whatever the settings say. Whoever starts
   FreeSky again after an update cannot tell it why, so it leaves itself a note before (`UpdateMemory`). The note counts
   once and for five minutes.

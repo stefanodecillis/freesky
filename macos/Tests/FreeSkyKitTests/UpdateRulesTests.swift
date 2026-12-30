@@ -21,7 +21,6 @@ final class UpdateRulesTests: XCTestCase {
         for use in uses {
             XCTAssertFalse(UpdateRules.mayRestart(use, unusedFor: 100_000), "\(use)")
         }
-        XCTAssertEqual(uses.filter(\.isTask).count, 3)
     }
 
     func testItLooksSoonAfterTheStartAndThenFourTimesADay() {

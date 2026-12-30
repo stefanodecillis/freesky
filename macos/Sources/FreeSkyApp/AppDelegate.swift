@@ -303,6 +303,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         vm.onStayAwake = { [wakefulness] on in wakefulness.keep(on) }
         screenLock = ScreenLock { [weak vm] in vm?.screenWasLocked() }
+        vm.onAskToRestart = { [weak windowTracker] restart in
+            guard let windowTracker else { return }
+            Question.ask(Question.make(
+                Strings.Updates.restartDuringTask, yes: Strings.Updates.restartAnyway, no: Strings.Updates.later
+            ), tracker: windowTracker, onYes: restart)
+        }
         vm.onQuit = {
             NSApp.terminate(nil)
         }

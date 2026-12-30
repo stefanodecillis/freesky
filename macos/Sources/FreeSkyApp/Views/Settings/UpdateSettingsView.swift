@@ -38,7 +38,7 @@ struct UpdateSettings: View {
         case .checking, .downloading:
             ProgressView().controlSize(.small)
         case .ready:
-            Button(Strings.Updates.restartNow) { updater.restart() }.disabled(viewModel.isTaskRunning)
+            Button(Strings.Updates.restartNow) { viewModel.restartToUpdate() }.disabled(viewModel.isTaskRunning)
         case .found:
             Button(Strings.Updates.download) { updater.get() }
         case .failed:

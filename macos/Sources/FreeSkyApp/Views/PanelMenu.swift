@@ -32,6 +32,11 @@ enum PanelMenu {
             return item
         }
 
+        // First, because the dot on the icon is about it.
+        if viewModel.updater.readyVersion != nil {
+            add(Strings.Updates.restart) { viewModel.restartToUpdate() }
+            menu.addItem(.separator())
+        }
         let recorded = switch (viewModel.capturingScreen, viewModel.capturingMicrophone) {
         case (true, true): Strings.MenuBar.capturingBoth
         case (true, false): Strings.MenuBar.capturingScreen
@@ -88,10 +93,8 @@ enum PanelMenu {
         add(Strings.Panel.openSettings, key: ",") { viewModel.onShowSettings?() }
         add(Strings.Panel.openFirstRun) { viewModel.onShowFirstRun?() }
         switch viewModel.updater.state {
-        // There is nothing it could do.
-        case .ownBuild: break
-        case .ready:
-            add(Strings.Updates.restart) { viewModel.updater.restart() }.isEnabled = !viewModel.isTaskRunning
+        // There is nothing it could do, or it is at the top.
+        case .ownBuild, .ready: break
         case .found(let version):
             add(Strings.Updates.found(version)) { viewModel.showUpdates() }
         default:

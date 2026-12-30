@@ -108,6 +108,8 @@ final class ScreenshotRenderTests: XCTestCase {
                 }
             }
 
+            if scheme == .light { try renderMenuBar() }
+
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
             try renderOverlay(name: "overlay-\(suffix).png", scheme: scheme)
 
@@ -352,6 +354,34 @@ final class ScreenshotRenderTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
             window.setContentSize(sheet.fittingSize)
         }
+    }
+
+    /// The icon as usual, with a new version ready, and the same with its menu open: large, and as large as it is.
+    private func renderMenuBar() throws {
+        func icons(_ scheme: ColorScheme, enlarged: CGFloat) -> some View {
+            let ink = scheme == .dark ? Color.white : .black
+            return HStack(spacing: 14 * enlarged) {
+                ForEach(0..<3) { place in
+                    Image(nsImage: StatusBarController.icon(hasDot: place > 0))
+                        .resizable()
+                        .frame(width: 19 * enlarged, height: 19 * enlarged)
+                        .foregroundStyle(ink.opacity(0.9))
+                        .frame(width: 31 * enlarged, height: 24 * enlarged)
+                        .background(ink.opacity(place == 2 ? 0.16 : 0), in: Capsule(style: .circular))
+                }
+            }
+        }
+        let both = HStack(spacing: 0) {
+            ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
+                VStack(spacing: 20) {
+                    icons(scheme, enlarged: 5)
+                    icons(scheme, enlarged: 1)
+                }
+                .padding(24)
+                .background(scheme == .dark ? Color(white: 0.15) : Color(white: 0.93))
+            }
+        }
+        try renderDirect(both, name: "menu-bar-update.png", scheme: .light)
     }
 
     /// As it is on the screen, though outside of it. Glass is missing, which only the window server
