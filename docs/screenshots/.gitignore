@@ -1,0 +1,3 @@
+# The tests draw many pictures here. Only those that a document shows are kept (git add -f): every new version of a
+# picture stays in the history for good. tests/docs says whether one is missing or left over.
+*.png
