@@ -1,4 +1,4 @@
-// Written by scripts/icons.py from assets/icons.
+// Written by scripts/icons.py from assets/icons. The licence of the marks of services is there, too.
 
 enum IconArt {
     static let ai = #"""

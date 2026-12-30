@@ -11,5 +11,5 @@ and leaves out what follows without a word. It also ignores `fill-opacity` where
 `<svg>`: write `opacity` there. A test on macOS compares how much of each icon is drawn.
 
 `claude`, `gemini`, `lmstudio`, `ollama`, `openai` and `openrouter` are the marks of these services, as
-drawn by [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, © LobeHub). They belong to their owners
+drawn by [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, © LobeHub, see [the licence](LICENSE-lobe-icons.txt)). They belong to their owners
 and stand here only to tell the services apart. FreeSky is not connected with any of them.

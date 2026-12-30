@@ -50,7 +50,7 @@ def swift():
     with tempfile.TemporaryDirectory() as directory:
         covered = [(icon.stem, draw(icon.read_text(), pathlib.Path(directory, "icon.png"), 192)) for icon in icons]
     parts = "\n".join(f'        "{name}": {part:.4f},' for name, part in covered)
-    return (f"// Written by scripts/icons.py from assets/icons.\n\nenum IconArt {{\n{cases}\n\n"
+    return (f"// Written by scripts/icons.py from assets/icons. The licence of the marks of services is there, too.\n\nenum IconArt {{\n{cases}\n\n"
             "    /// How much of its square each one covers, for the test whether macOS draws all of it.\n"
             f"    static let covers: [String: Double] = [\n{parts}\n    ]\n}}\n")
 
