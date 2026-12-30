@@ -117,10 +117,16 @@ final class ScreenshotRenderTests: XCTestCase {
                     makeSettingsViewModel(section: section), in: OutsideWindow(), forPicture: true
                 )
                 // These are longer than the window, and all of them is worth seeing.
-                if let height: CGFloat = [.general: 850, .privacy: 780, .diagnostics: 1519][section] {
+                if let height: CGFloat = [.general: 1110, .privacy: 780, .diagnostics: 1519][section] {
                     window.setContentSize(CGSize(width: SettingsView.size.width, height: height))
                 }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
+            }
+            for (name, event) in [("ready", UpdateEvent.ready("0.1.2")), ("failed", .failed(.unreachable))] {
+                let window = SettingsWindowController.makeWindow(
+                    makeSettingsViewModel(section: .general, update: event), in: OutsideWindow(), forPicture: true
+                )
+                try renderWindow(window, name: "settings-update-\(name)-\(suffix).png", scheme: scheme)
             }
             for (name, setup) in [
                 ("downloading", OnDeviceSetup.downloading(done: 85_000_000, bytes: DemoCore.download, waiting: false)),
@@ -489,7 +495,15 @@ final class ScreenshotRenderTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    private func makeSettingsViewModel(section: SettingsSection) -> AppViewModel {
+    /// As in the application that people download.
+    private func makeSettingsViewModel(section: SettingsSection, update: UpdateEvent = .nothingNew) -> AppViewModel {
+        let file = NSTemporaryDirectory() + "freesky-tests-\(UUID().uuidString)", engine = SilentUpdateEngine()
+        defer { try? FileManager.default.removeItem(atPath: file + ".plist") }
+        let updater = Updater(
+            version: "0.1.0", engine: engine, memory: UpdateMemory(UserDefaults(suiteName: file)!),
+            now: { Date() - 2 * 60 * 60 }
+        )
+        engine.onEvent?(update)
         let config = Config(
             general: General(
                 shortcut: "ctrl+space",
@@ -513,7 +527,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 Provider(id: "ollama", style: .openaiChat, baseUrl: "http://localhost:11434/v1", keyless: true),
             ]
         )
-        let vm = AppViewModel(core: SilentCore(), loginItem: FakeLoginItem())
+        let vm = AppViewModel(core: SilentCore(), loginItem: FakeLoginItem(), updater: updater)
         vm.apply(.configChanged(config: config))
         for provider in config.providers { vm.apply(.keyStatus(provider: provider.id, present: true)) }
         vm.apply(.models(provider: "my-server", models: DemoCore.models, error: nil))
@@ -598,6 +612,13 @@ class OutsideWindow: NSWindow {
     override var canBecomeMain: Bool { false }
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
+}
+
+@MainActor
+private final class SilentUpdateEngine: UpdateEngine {
+    var onEvent: ((UpdateEvent) -> Void)?
+    func check(_ channel: UpdateChannel, gets: Bool) {}
+    func install() {}
 }
 
 /// Answers nothing, so that a picture shows what the test has put there.
