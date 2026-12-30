@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::{
     backend::{Backend, EventStream, Press, build_runtime, receiver_to_stream},
-    strings,
+    strings, updates,
 };
 
 /// Finding out about the desktop takes a moment, and the window does not wait for it.
@@ -140,6 +140,11 @@ impl Shared {
                 // Settings that say setup is done, so that the panel opens and shows why.
                 let mut config = Config::default();
                 config.general.onboarded = true;
+                // A new version may be able to work here, but only if the user wants one.
+                match updates::settings() {
+                    Ok(updates) => config.updates = updates,
+                    Err(_) => config.updates.automatic = false,
+                }
                 let _ = self.events.send(Event::ConfigChanged { config: Box::new(config) });
                 self.unavailable(&error);
                 *self.link() = Link::Failed(error);

@@ -2,6 +2,8 @@
 //!
 //! Style rule: plain, short, specific. No exclamation marks, no "Oops", no emoji.
 
+use std::{path::Path, time::Duration};
+
 use freesky_api::{
     Risk,
     config::{ActionSpeed, Decision, ModelSpeed, UsageLevel, WorkingAnimation},
@@ -9,8 +11,9 @@ use freesky_api::{
     platform::{Permission, PermissionStatus},
     protocol::Hearing,
     speech::{OnDevice, SetupFault},
-    telemetry::{ActionKind, Fault, Held, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Who},
+    telemetry::{self, ActionKind, Held, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Who},
 };
+use freesky_update::{Fault, Status};
 
 pub const APP_NAME: &str = "FreeSky";
 pub const APP_ID: &str = "dev.freesky.FreeSky";
@@ -25,6 +28,7 @@ Commands:
   mute           Turn the microphone off, or on again, while the bar is open
   ask <TEXT>     Open the bar and run an instruction
   settings       Open settings
+  update         Look for a new version, and use it
 
 Options:
   --demo         Run with the built-in scripted demo core
@@ -94,6 +98,8 @@ pub fn step_interrupted(step: &str) -> String {
 pub const FINISHED: &str = "FreeSky has finished";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
+pub const MENU_CHECK_UPDATES: &str = "Check for updates";
+pub const MENU_RESTART: &str = "Restart to update";
 pub const MENU_QUIT: &str = "Quit";
 
 pub const GNOME_OVERLAY_NOTICE: &str =
@@ -186,6 +192,108 @@ pub const INSIDE_PICTURE: &str = "The window it is about";
 // Settings -> General
 pub const ANIMATION: &str = "While it works";
 pub const ANIMATION_ABOUT: &str = "Moves above the bar for as long as FreeSky works.";
+
+pub const UPDATES: &str = "Updates";
+pub const UPDATES_NOTES: &str = "What's new";
+pub const UPDATES_CHECK: &str = "Check now";
+pub const UPDATES_RESTART: &str = "Restart now";
+pub const UPDATES_AUTOMATIC: &str = "Update automatically";
+pub const UPDATES_AUTOMATIC_SUB: &str = "FreeSky gets new versions by itself, and restarts while you are not using it";
+pub const UPDATES_VERSIONS: &str = "Versions";
+/// In the order of [`UpdateChannel`].
+pub const UPDATES_CHANNELS: [&str; 2] = ["Finished ones", "Every night, may have faults"];
+pub const NOT_OURS: &str = "This is a build of your own. It does not update itself.";
+pub const PACKAGED: &str = "This FreeSky came as a package. It is updated together with your system.";
+
+pub fn app_version(version: &str) -> String {
+    format!("{APP_NAME} {version}")
+}
+
+pub fn downloading(version: &str) -> String {
+    format!("Downloading {version}")
+}
+
+pub fn does_not_start(version: &str, running: &str) -> String {
+    format!("{version} does not start on this computer, so FreeSky stays at {running}.")
+}
+
+pub fn restart_failed(why: &str) -> String {
+    format!("FreeSky could not start again: {why}. Start it from the applications menu.")
+}
+
+pub fn updates_unavailable(why: &str) -> String {
+    format!("FreeSky cannot look for new versions: {why}.")
+}
+
+pub fn settings_unreadable(file: &Path, why: &str) -> String {
+    format!("The settings in {} could not be read: {why}. Correct or remove the file, then try again.", file.display())
+}
+
+fn ago(since: Duration) -> String {
+    let many = |count: u64, what: &str| format!("{count} {what}{} ago", if count == 1 { "" } else { "s" });
+    match since.as_secs() / 60 {
+        0 => "just now".into(),
+        minutes @ 1..60 => many(minutes, "minute"),
+        minutes @ 60..2880 => many(minutes / 60, "hour"),
+        minutes => many(minutes / 1440, "day"),
+    }
+}
+
+fn update_fault(why: &Fault, running: &str) -> String {
+    match why {
+        Fault::Unreachable => "FreeSky could not look for a new version. Check your connection.".into(),
+        Fault::NothingThere => "There are no versions of this kind at the moment.".into(),
+        Fault::Signature => "The new version is not signed by FreeSky's makers, so it was not installed.".into(),
+        Fault::Unreadable => {
+            "This FreeSky is too old to update itself. Install the new version from freesky.dev.".into()
+        }
+        Fault::NoBuild => "There is no new version for this kind of computer.".into(),
+        Fault::Damaged => "The new version arrived damaged, so it was not installed.".into(),
+        Fault::NoRoom { needed } => {
+            let needed = needed.div_ceil(1_000_000);
+            format!("There is not enough room on this computer. Free {needed} MB, then try again.")
+        }
+        Fault::Disk => "FreeSky could not save the new version on this computer.".into(),
+        Fault::DoesNotStart { version } => does_not_start(version, running),
+    }
+}
+
+/// `automatic`: nobody has to do anything.
+pub fn update_status(status: &Status, running: &str, packaged: bool, automatic: bool) -> String {
+    match status {
+        Status::NotOurs if packaged => PACKAGED.into(),
+        Status::NotOurs => NOT_OURS.into(),
+        Status::UpToDate { checked: None } => "Nobody has looked for a new version yet".into(),
+        // If the clock was set back, it was a moment ago.
+        Status::UpToDate { checked: Some(at) } => {
+            format!("Up to date, checked {}", ago(at.elapsed().unwrap_or_default()))
+        }
+        Status::Checking => "Looking for a new version…".into(),
+        Status::Downloading { version, waiting: true, .. } => {
+            format!("The download of {version} is interrupted. It continues when the connection is back.")
+        }
+        Status::Downloading { version, done: 0, .. } => downloading(version),
+        Status::Downloading { version, done, bytes, .. } => {
+            format!("{}: {}", downloading(version), done_of(*done, *bytes))
+        }
+        Status::Ready { version, .. } if automatic => {
+            format!("{version} is ready. It is put in place when you are not using FreeSky.")
+        }
+        Status::Ready { version, .. } => format!("{version} is ready. FreeSky begins with it the next time it starts."),
+        Status::Failed { why } => update_fault(why, running),
+    }
+}
+
+/// What `freesky update` says in the end, and whether that is good news. `restarts`: at once.
+pub fn update_in_terminal(status: &Status, packaged: bool, restarts: bool) -> (String, bool) {
+    let running = crate::updates::version();
+    match status {
+        Status::UpToDate { .. } => (format!("{} is up to date.", app_version(&running)), true),
+        Status::Ready { version, .. } if restarts => (format!("{version} is ready. FreeSky restarts now."), true),
+        Status::Ready { .. } => (update_status(status, &running, packaged, false), true),
+        _ => (update_status(status, &running, packaged, false), false),
+    }
+}
 
 pub fn animation_name(animation: WorkingAnimation) -> &'static str {
     match animation {
@@ -606,7 +714,8 @@ fn part_name(part: Part) -> &'static str {
     }
 }
 
-fn fault_name(fault: Fault) -> &'static str {
+fn fault_name(fault: telemetry::Fault) -> &'static str {
+    use telemetry::Fault;
     match fault {
         Fault::KeyRejected => "the key was rejected",
         Fault::ModelMissing => "the model is not available",
@@ -890,6 +999,8 @@ pub const SHORTCUTS_UNAVAILABLE_HINT: &str =
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
 
     fn contains_emoji(s: &str) -> bool {
@@ -916,7 +1027,46 @@ mod tests {
     }
 
     #[test]
+    fn an_update_says_what_happens_and_what_can_be_done() {
+        let at = |minutes: u64| Status::UpToDate {
+            checked: Some(SystemTime::now() - Duration::from_secs(minutes * 60 + 5)),
+        };
+        let says = |status: &Status, automatic| update_status(status, "0.1.1", false, automatic);
+        assert_eq!(
+            [0, 1, 59, 60, 130, 2880, 9000].map(|minutes| says(&at(minutes), true).replace("Up to date, checked ", "")),
+            ["just now", "1 minute ago", "59 minutes ago", "1 hour ago", "2 hours ago", "2 days ago", "6 days ago"]
+        );
+        assert_eq!(
+            says(&Status::UpToDate { checked: Some(SystemTime::now() + Duration::from_secs(900)) }, true),
+            "Up to date, checked just now"
+        );
+        let load = |done, waiting| Status::Downloading { version: "0.1.2".into(), done, bytes: 31_000_000, waiting };
+        assert_eq!(says(&load(0, false), true), "Downloading 0.1.2");
+        assert_eq!(says(&load(12_000_000, false), true), "Downloading 0.1.2: 12 of 31 MB");
+        let ready = Status::Ready { version: "0.1.2".into(), notes: String::new() };
+        assert_eq!(says(&ready, true), "0.1.2 is ready. It is put in place when you are not using FreeSky.");
+        assert_eq!(says(&ready, false), "0.1.2 is ready. FreeSky begins with it the next time it starts.");
+        assert_eq!(says(&Status::NotOurs, true), "This is a build of your own. It does not update itself.");
+        let faults = [
+            Fault::Unreachable,
+            Fault::NothingThere,
+            Fault::Signature,
+            Fault::Unreadable,
+            Fault::NoBuild,
+            Fault::Damaged,
+            Fault::NoRoom { needed: 7 },
+            Fault::Disk,
+            Fault::DoesNotStart { version: "0.1.2".into() },
+        ];
+        for why in faults {
+            let text = says(&Status::Failed { why }, true);
+            assert!(text.ends_with('.') && !text.contains('!') && !contains_emoji(&text), "{text}");
+        }
+    }
+
+    #[test]
     fn everything_that_can_go_wrong_has_a_sentence() {
+        use telemetry::Fault;
         let blank = Incident {
             kind: IncidentKind::Fault,
             held: None,
@@ -952,6 +1102,9 @@ mod tests {
     fn ui_strings_follow_tone_rules() {
         let samples = [
             APP_NAME,
+            UPDATES_AUTOMATIC_SUB,
+            NOT_OURS,
+            PACKAGED,
             CLI_NOT_RUNNING,
             CLI_BAR_CLOSED,
             CLI_ASK_MISSING_TEXT,

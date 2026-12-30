@@ -11,7 +11,7 @@ use ksni::{
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use crate::{state::ViewState, strings, style};
+use crate::{state::ViewState, strings, style, ui::updates::UpdateChoice};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayChoice {
@@ -21,6 +21,8 @@ pub enum TrayChoice {
     CopyAnswer,
     Settings,
     FirstRun,
+    Look,
+    Restart,
     Quit,
 }
 
@@ -33,6 +35,8 @@ struct View {
     can_copy: bool,
     /// How it ended, and what was done.
     last_task: Option<Vec<String>>,
+    /// What can be done about a new version.
+    update: Option<UpdateChoice>,
 }
 
 struct Item {
@@ -71,7 +75,7 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let View { bar_open, active, has_answer, can_copy, last_task } = self.view.clone();
+        let View { bar_open, active, has_answer, can_copy, last_task, update } = self.view.clone();
         let mut items =
             vec![self.entry(if bar_open { strings::MENU_HIDE } else { strings::MENU_SHOW }, TrayChoice::Toggle)];
         if active {
@@ -97,6 +101,10 @@ impl ksni::Tray for Item {
         items.push(MenuItem::Separator);
         items.push(self.entry(strings::MENU_SETTINGS, TrayChoice::Settings));
         items.push(self.entry(strings::MENU_FIRST_RUN, TrayChoice::FirstRun));
+        items.extend(update.map(|choice| match choice {
+            UpdateChoice::Look => self.entry(strings::MENU_CHECK_UPDATES, TrayChoice::Look),
+            UpdateChoice::Restart => self.entry(strings::MENU_RESTART, TrayChoice::Restart),
+        }));
         items.push(MenuItem::Separator);
         items.push(self.entry(strings::MENU_QUIT, TrayChoice::Quit));
         items
@@ -136,6 +144,7 @@ impl Tray {
             has_answer: state.can_show_last_answer(),
             can_copy: state.last_answer.is_some(),
             last_task: state.last_task(),
+            update: state.update_choice(),
         };
         if self.shown.replace(view.clone()) != view {
             let _ = self.views.send(view);
@@ -167,11 +176,15 @@ mod tests {
             has_answer: true,
             can_copy: true,
             last_task: Some(vec!["Sent a_b.".into(), "Click".into()]),
+            update: Some(UpdateChoice::Look),
         };
         assert_eq!(
             labels(&item)[..5],
             ["Hide FreeSky", "Stop session", "Show last answer", "Copy last answer", "Last task"]
         );
+        assert_eq!(labels(&item)[7..], ["Check for updates", "Quit"]);
+        item.view.update = Some(UpdateChoice::Restart);
+        assert_eq!(labels(&item)[7..], ["Restart to update", "Quit"]);
         let details = item.menu().into_iter().find_map(|entry| match entry {
             MenuItem::Submenu(entry) => Some(entry.submenu.len()),
             _ => None,

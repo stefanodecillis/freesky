@@ -15,3 +15,4 @@ pub mod state;
 pub mod strings;
 pub mod style;
 pub mod ui;
+pub mod updates;

@@ -20,6 +20,7 @@ pub mod settings;
 mod shade;
 pub mod telemetry;
 pub mod tray;
+pub mod updates;
 
 use freesky_api::Rect;
 use gtk4::{gdk, gio, prelude::*};

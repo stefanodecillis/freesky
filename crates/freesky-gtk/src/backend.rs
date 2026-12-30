@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use freesky_api::{
@@ -16,6 +16,7 @@ use freesky_api::{
     speech::{OnDevice, SetupFault},
     telemetry::{ActionKind, Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Timed, Timing, Who},
 };
+use freesky_update::Status;
 use futures_util::stream::{self, BoxStream};
 use tokio::{sync::mpsc, task::JoinHandle};
 
@@ -91,6 +92,18 @@ pub struct DemoBackend {
     cmd_tx: mpsc::UnboundedSender<Command>,
     events_rx: Mutex<Option<mpsc::UnboundedReceiver<Event>>>,
     runtime: Option<tokio::runtime::Runtime>,
+}
+
+/// `FREESKY_DEMO_UPDATE` says how far the next version is: "own", "downloading", "ready" or "failed".
+pub fn demo_updates() -> Status {
+    let version = "0.2.0".to_string();
+    match std::env::var("FREESKY_DEMO_UPDATE").as_deref() {
+        Ok("own") => Status::NotOurs,
+        Ok("downloading") => Status::Downloading { version, done: 12_000_000, bytes: 31_000_000, waiting: false },
+        Ok("ready") => Status::Ready { version, notes: "https://example.org/".into() },
+        Ok("failed") => Status::Failed { why: freesky_update::Fault::DoesNotStart { version } },
+        _ => Status::UpToDate { checked: Some(SystemTime::now() - Duration::from_secs(2 * 3600)) },
+    }
 }
 
 /// An hour with a task in it, and ten minutes in which something ran on.

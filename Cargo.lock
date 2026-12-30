@@ -944,6 +944,7 @@ dependencies = [
  "freesky-linux",
  "freesky-motion",
  "freesky-providers",
+ "freesky-update",
  "futures-util",
  "gio",
  "gtk4",

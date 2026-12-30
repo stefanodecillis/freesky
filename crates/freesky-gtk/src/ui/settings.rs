@@ -9,7 +9,7 @@ use std::{
 
 use freesky_api::{
     Command, Config, SessionState,
-    config::{ActionSpeed, Decision, General, ModelSpeed, Telemetry, WorkingAnimation},
+    config::{ActionSpeed, Decision, General, ModelSpeed, Telemetry, Updates, WorkingAnimation},
 };
 use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
@@ -26,6 +26,7 @@ use crate::{
         motion::Motion,
         recorder::{ShortcutRow, is_kept_by_gnome},
         telemetry::{Change, UsageGroup},
+        updates::{UpdateChoice, UpdateGroup},
     },
 };
 
@@ -39,11 +40,13 @@ pub struct SettingsCallbacks {
     pub on_config_changed: Box<dyn Fn(Config)>,
     /// From the page about AI.
     pub on_command: Rc<dyn Fn(Command)>,
+    pub on_update: Rc<dyn Fn(UpdateChoice)>,
     pub on_geometry_changed: Box<dyn Fn()>,
 }
 
 pub struct SettingsWindow {
     window: libadwaita::Window,
+    pages: gtk4::ListBox,
     config: Rc<RefCell<Config>>,
     last_rendered_config: RefCell<Option<Config>>,
     times_configured: Cell<u32>,
@@ -52,6 +55,7 @@ pub struct SettingsWindow {
 
     ai: Rc<AiGroups>,
     memory: Rc<MemoryPage>,
+    updates: UpdateGroup,
 
     // Appearance page
     animations: Vec<(WorkingAnimation, gtk4::ToggleButton)>,
@@ -123,7 +127,17 @@ impl SettingsWindow {
         let ai = AiGroups::new(callbacks.on_command.clone());
         let ai_page = libadwaita::PreferencesPage::new();
         ai.groups().into_iter().for_each(|group| ai_page.add(group));
-        let (general_page, animations, launch_at_login_row) = build_general_page(&config, &syncing, &callbacks);
+        let change_updates = {
+            let (config, callbacks) = (config.clone(), callbacks.clone());
+            move |change: &dyn Fn(&mut Updates)| {
+                let mut next = config.borrow().clone();
+                change(&mut next.updates);
+                (callbacks.on_config_changed)(next);
+            }
+        };
+        let updates = UpdateGroup::new(Rc::new(change_updates), callbacks.on_update.clone());
+        let (general_page, animations, launch_at_login_row) =
+            build_general_page(&config, &syncing, &callbacks, &updates);
         let (
             control_page,
             action_speed_row,
@@ -285,6 +299,7 @@ impl SettingsWindow {
 
         Rc::new(Self {
             window,
+            pages: sidebar_list,
             guarded: vec![
                 safety_page.upcast(),
                 instructions_page.upcast(),
@@ -300,6 +315,7 @@ impl SettingsWindow {
             callbacks,
             ai,
             memory,
+            updates,
             animations,
             action_speed_row,
             model_speed_row,
@@ -338,6 +354,13 @@ impl SettingsWindow {
         self.window.present();
     }
 
+    /// Where the updates are.
+    pub fn present_general(&self) {
+        let row = (0..).map_while(|n| self.pages.row_at_index(n)).find(|row| row.widget_name() == "general");
+        self.pages.select_row(row.as_ref());
+        self.present();
+    }
+
     pub fn is_visible(&self) -> bool {
         self.window.is_visible()
     }
@@ -348,6 +371,7 @@ impl SettingsWindow {
         self.memory.render(state);
         self.usage.render(state);
         self.diagnostics.render(state);
+        self.updates.render(state);
 
         let is_locked = state.session == SessionState::Executing;
         self.locked.set_revealed(is_locked);
@@ -537,6 +561,7 @@ fn build_general_page(
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
+    updates: &UpdateGroup,
 ) -> (libadwaita::PreferencesPage, Vec<(WorkingAnimation, gtk4::ToggleButton)>, libadwaita::SwitchRow) {
     let page = libadwaita::PreferencesPage::new();
     let launch_row = libadwaita::SwitchRow::builder()
@@ -557,6 +582,7 @@ fn build_general_page(
     let start = libadwaita::PreferencesGroup::new();
     start.add(&launch_row);
     page.add(&start);
+    page.add(&updates.group);
     let group =
         libadwaita::PreferencesGroup::builder().title(strings::ANIMATION).description(strings::ANIMATION_ABOUT).build();
     let choices = gtk4::FlowBox::builder()

@@ -20,6 +20,7 @@ use crate::{
         meter::Meter,
         monitor_rect_for_window,
         motion::{Motion, SIDE},
+        updates::UpdateChoice,
     },
 };
 
@@ -50,6 +51,7 @@ pub struct PanelCallbacks {
     pub on_read_answer: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
+    pub on_update: Rc<dyn Fn(UpdateChoice)>,
     pub on_quit: Box<dyn Fn()>,
     pub on_dismiss_note: Box<dyn Fn(u64)>,
     pub on_dismiss_gnome_notice: Box<dyn Fn()>,
@@ -143,6 +145,7 @@ pub struct PanelWindow {
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
     about_answer: [gio::SimpleAction; 2],
+    about_updates: [(UpdateChoice, gio::SimpleAction); 2],
     last_task: gio::Menu,
     last_task_shown: RefCell<Option<Vec<String>>>,
     mode: Rc<Cell<BarMode>>,
@@ -288,6 +291,22 @@ impl PanelWindow {
         entries.append_section(None, &last_task);
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
+        let about_updates = [
+            ("look-for-updates", strings::MENU_CHECK_UPDATES, UpdateChoice::Look),
+            ("restart-to-update", strings::MENU_RESTART, UpdateChoice::Restart),
+        ];
+        let about_updates = about_updates.map(|(name, label, choice)| {
+            let action = gio::SimpleAction::new(name, None);
+            let cb = callbacks.clone();
+            action.connect_activate(move |_, _| (cb.on_update)(choice));
+            action.set_enabled(false);
+            window.add_action(&action);
+            // Only one of them is there at a time, if any.
+            let item = gio::MenuItem::new(Some(label), Some(&format!("win.{name}")));
+            item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+            entries.append_item(&item);
+            (choice, action)
+        });
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
         text_view.set_extra_menu(Some(&entries));
 
@@ -407,6 +426,7 @@ impl PanelWindow {
             gnome_notes,
             noted: RefCell::default(),
             about_answer: [show_answer, copy_answer],
+            about_updates,
             last_task,
             last_task_shown: RefCell::default(),
             mode,
@@ -702,6 +722,8 @@ impl PanelWindow {
             }
             self.last_task_shown.replace(last_task);
         }
+        let choice = state.update_choice();
+        self.about_updates.iter().for_each(|(about, action)| action.set_enabled(choice == Some(*about)));
         self.about_answer[0].set_enabled(state.can_show_last_answer());
         self.about_answer[1].set_enabled(state.last_answer.is_some());
 

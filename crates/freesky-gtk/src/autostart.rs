@@ -4,6 +4,8 @@ use std::{fs, io, path::Path};
 
 use freesky_api::platform::APP_ID;
 
+use crate::updates::quoted;
+
 /// `folder` is normally `~/.config/autostart`.
 pub fn set(folder: &Path, program: &Path, on: bool) -> io::Result<()> {
     let file = folder.join(format!("{APP_ID}.desktop"));
@@ -13,16 +15,8 @@ pub fn set(folder: &Path, program: &Path, on: bool) -> io::Result<()> {
             _ => Ok(()),
         };
     }
-    // Inside quotes the specification reserves these four, and % everywhere.
-    let mut path = String::new();
-    for c in program.to_string_lossy().chars() {
-        match c {
-            '"' | '`' | '$' | '\\' => path.extend(['\\', '\\', c]),
-            '%' => path.push_str("%%"),
-            c => path.push(c),
-        }
-    }
-    let entry = format!("[Desktop Entry]\nType=Application\nName=FreeSky\nExec=\"{path}\" --background\n");
+    let program = quoted(program);
+    let entry = format!("[Desktop Entry]\nType=Application\nName=FreeSky\nExec={program} --background\n");
     if fs::read_to_string(&file).is_ok_and(|current| current == entry) {
         return Ok(());
     }
