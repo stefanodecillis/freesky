@@ -2,6 +2,23 @@
 
 `docs/architecture.md` explains the design. Read it first.
 
+## Build it
+
+On Linux, in the container that holds everything it needs. It is Debian 13, so the result runs there and on newer systems:
+
+    scripts/dev.sh cargo build --release -p freesky-gtk
+    target/release/freesky
+
+On macOS, with Xcode 26, Rust and CMake installed:
+
+    ./macos/build-app.sh
+    open macos/.build/FreeSky.app
+
+`CODESIGN_IDENTITY` names a certificate of yours. Without one macOS asks for the permissions again after each build. A
+build of your own does not update itself.
+
+## Test it
+
     scripts/dev.sh cargo test                              # everything, in the container
     scripts/dev.sh tests/desktop/sway.sh <command>         # inside a headless Sway session
     scripts/dev.sh --image gnome tests/desktop/gnome.sh …  # GNOME

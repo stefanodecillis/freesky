@@ -90,21 +90,26 @@ does not work from inside. "In the background" or "on my screen" decides it for 
 
 ## Install
 
-There are no packages yet. On Linux, build it from source in the container that holds
-everything it needs:
+    curl -fsSL https://freesky.dev/install.sh | sh
 
-    git clone <this repository> freesky && cd freesky
-    scripts/dev.sh cargo build --release -p freesky-gtk
-    install -Dm755 target/release/freesky ~/.local/bin/freesky
-    install -Dm644 crates/freesky-gtk/data/dev.freesky.FreeSky.desktop \
-      ~/.local/share/applications/dev.freesky.FreeSky.desktop
-    cp -r crates/freesky-gtk/data/icons ~/.local/share/
+Works on macOS and Linux, asks for no password, and can be run again at any time. Or download it yourself:
 
-It needs GTK 4.16, libadwaita 1.7, gtk4-layer-shell, PipeWire and librsvg at run time, and
-is built on Debian 13, so it runs there and on newer systems. On macOS, with Xcode, Rust and CMake installed: `./macos/build-app.sh`, then open
-`macos/.build/FreeSky.app`.
+| | |
+|---|---|
+| **macOS 14 or newer** | [FreeSky.dmg](https://github.com/stefanodecillis/freesky/releases/latest/download/FreeSky.dmg) |
+| **Linux**, x86_64 | [freesky-linux-x86_64.tar.gz](https://github.com/stefanodecillis/freesky/releases/latest/download/freesky-linux-x86_64.tar.gz) |
+| **Linux**, arm64 | [freesky-linux-aarch64.tar.gz](https://github.com/stefanodecillis/freesky/releases/latest/download/freesky-linux-aarch64.tar.gz) |
 
-`freesky --demo` (on macOS, `open macos/.build/FreeSky.app --args --demo`) shows the
+All versions, with everything that has changed in them, are on the [page of the releases](https://github.com/stefanodecillis/freesky/releases).
+On Linux it needs Wayland, GTK 4.16, libadwaita 1.7, PipeWire and librsvg, so Debian 13, Ubuntu 25.04, Fedora 42 or
+anything newer. The install script says what is missing.
+
+**FreeSky updates itself** while you are not using it. In Settings, General you can switch that off, or choose the
+version of every night.
+
+To build it from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+`freesky --demo` (on macOS, `open -a FreeSky --args --demo`) shows the
 interface without a key and without touching anything.
 
 ## Use
@@ -207,7 +212,8 @@ limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thin
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with
 the microphone on, your speech goes to the provider of the transcription model, or of the
 voice model if replies are spoken or nothing else is chosen for listening. If your own computer listens, the recording stays there, and only the words go to
-the agent model. With a local model, none of that leaves. FreeSky has no server.
+the agent model. With a local model, none of that leaves. FreeSky has no server. To update itself it asks GitHub a few times a day which
+version is the newest, and says nothing about you or your computer there.
 Pictures, sound and conversations are never written to disk, and forgotten
 five minutes after you have closed FreeSky. If you switch the memory on, its entries lie in a file on your
 computer that is not encrypted, and go to the provider of the agent model with every task. The screen is captured only while FreeSky works,
