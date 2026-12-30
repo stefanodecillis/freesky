@@ -213,9 +213,12 @@ const ACCESS_MADE_LAST: &str = "erstellen|erzeugen|generieren|anfordern";
 const KEY_MADE: &str = "create key|create a key|create new key|create a new key|generate key|generate a key|\
     generate new key|generate a new key|generate the key|create the key";
 
-/// With one of these it is another kind of token or certificate: a colour in a design, a limit, a diploma. Or none.
-const NO_ACCESS: &str = "design|color|colour|limit|limits|count|template|gift|award|course|completion|attendance|birth|\
-    without|senza|sin|sans|ohne|sem";
+/// Right beside it, one of these makes it another kind of token or certificate: a colour in a design, a limit, a diploma.
+const OTHER_PAPERS: &str =
+    "design|color|colour|limit|limits|count|template|gift|award|course|completion|attendance|birth";
+
+/// Before it, one of these says that there is none. "SSH key without passphrase" is one.
+const WITHOUT: &str = "without|senza|sin|sans|ohne|sem";
 
 /// Buttons whose name does not tell what they do. What the model says about the step counts then, too.
 const VAGUE: &str = "continue|confirm|generate|create|next|finish|done|ok|okay|yes|proceed|apply|continua|conferma|genera|\
@@ -639,13 +642,18 @@ fn makes_access(words: &[String]) -> bool {
     let words: Vec<String> = words.iter().flat_map(|word| word.split('-')).map(String::from).collect();
     let any = |words: &[String], list: &str| words.iter().any(|word| listed(list, word));
     let is_made_last = words.last().is_some_and(|last| listed(ACCESS_MADE_LAST, last));
-    let is_made = (0..words.len()).any(|at| {
+    (0..words.len()).any(|at| {
         let (before, from) = words.split_at(at);
+        // "Certificate of attendance"
+        let after = &from[if from.get(1).is_some_and(|word| word == "of") { 2 } else { 1 }..];
+        let is_other = [before.last(), after.first()].into_iter().flatten().any(|word| listed(OTHER_PAPERS, word));
         let is_key = begins(from, ACCESS_KEYS);
-        (is_key || begins(from, ACCESS_PAPERS)) && (is_made_last || any(before, ACCESS_MADE))
+        let is_made = (is_key || begins(from, ACCESS_PAPERS) && !is_other)
+            && (is_made_last || any(before, ACCESS_MADE))
             || is_key && any(before, ACCESS_ADDED)
-    });
-    (is_made || has_phrase(&words, KEY_MADE)) && !any(&words, NO_ACCESS)
+            || begins(from, KEY_MADE);
+        is_made && !any(before, WITHOUT)
+    })
 }
 
 fn exact(table: &[(Risk, &str)], whole: &str) -> Option<Risk> {
@@ -838,6 +846,11 @@ mod tests {
             "Generating the API key",
             "Finish creating the personal access token",
             "Submit the form to request a certificate",
+            "Generate SSH key without passphrase",
+            "Create API key without expiration",
+            "Create an API key with a spending limit",
+            "Create token from template",
+            "Create a key without a name",
         ] {
             assert_eq!(click("Continue", why), Risk::Security, "{why}");
         }
@@ -845,6 +858,9 @@ mod tests {
             "Create a new design token",
             "Set the token limit for new chats",
             "Go on without a new API key",
+            "Continue without creating a token",
+            "Create a certificate of attendance",
+            "Create a new gift certificate",
             "Pay attention to the next page",
         ] {
             assert!(click("Continue", why) < Risk::Security, "{why}");
