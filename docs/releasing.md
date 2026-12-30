@@ -21,11 +21,12 @@ nightly is called after the version it leads to, so the finished one is always n
 3. Actions, Release, *Run workflow*, `stable`. Or `gh workflow run release.yml -f channel=stable`.
 4. Raise the version again when the next change is merged. Until then the nightlies count on by themselves.
 
-A tag `v0.1.1` that somebody pushes does the same as step 3, if `Cargo.toml` agrees.
+A tag `v0.1.1` that somebody pushes does the same as step 3, if `Cargo.toml` agrees and the commit is in `main`.
 
 The workflow runs all checks on that very commit, builds for both systems, signs, has Apple check the application, and
-only then shows the release, with every file at once. If a part fails, nothing is public: repair it and start the workflow
-again. A version that is out is never replaced. If it is bad, make the next one.
+only then shows the release, with every file at once. If a part fails before that, nothing is public: repair it and start
+the workflow again. A version that is out is never replaced. If it is bad, make the next one. An older one that is finished
+late, or repaired, does not take the place of a newer one.
 
 ## What is on the page of a release
 

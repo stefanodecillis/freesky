@@ -9,8 +9,8 @@ NOW = 1798700000  # 31 December 2026
 MAIN = "refs/heads/main"
 
 
-def made(event="workflow_dispatch", ref=MAIN, channel="nightly", version="0.1.0", tags=(), commits=1):
-    return plan.plan(event, ref, channel, "12", version, list(tags), lambda tag: commits, NOW)
+def made(event="workflow_dispatch", ref=MAIN, channel="nightly", version="0.1.0", tags=(), commits=1, **more):
+    return plan.plan(event, ref, channel, "12", version, list(tags), lambda tag: commits, NOW, **more)
 
 
 class Plan(unittest.TestCase):
@@ -36,6 +36,24 @@ class Plan(unittest.TestCase):
         with self.assertRaisesRegex(plan.Refused, "Cargo.toml says 0.1.0"):
             made(event="push", ref="refs/tags/v0.2.0")
         self.assertEqual(made(event="push", ref="refs/tags/v0.1.0", tags=["v0.1.0"])["tag"], "v0.1.0")
+
+    def test_a_tag_counts_only_for_what_has_been_merged_and_only_once(self):
+        tag = {"event": "push", "ref": "refs/tags/v0.1.0", "tags": ["v0.1.0"]}
+        with self.assertRaisesRegex(plan.Refused, "not in main"):
+            made(**tag, on_main=False)
+        with self.assertRaisesRegex(plan.Refused, "out already"):
+            made(**tag, is_out=lambda tag: tag == "v0.1.0")
+        with self.assertRaisesRegex(plan.Refused, "out already"):
+            made(channel="stable", everywhere=["v0.1.0"])
+        self.assertEqual(made(everywhere=["v0.1.0"])["version"], "0.1.1-nightly.20261231.12")
+
+    def test_an_older_version_never_takes_the_place_of_a_newer_one(self):
+        out = ["v0.1.0", "v0.2.0", "v0.2.1-nightly.20261230.9", "nightly", "speech-granite-5.0-470m"]
+        self.assertEqual(plan.newest("v0.2.1", out), {"latest": "true", "nightly": "true"})
+        self.assertEqual(plan.newest("v0.1.1", out), {"latest": "false", "nightly": "false"})
+        self.assertEqual(plan.newest("v0.2.1-nightly.20261230.8", out), {"latest": "false", "nightly": "false"})
+        self.assertEqual(plan.newest("v0.2.1-nightly.20261231.10", out), {"latest": "false", "nightly": "true"})
+        self.assertEqual(plan.newest("v0.1.0", []), {"latest": "true", "nightly": "true"})
 
     def test_no_nightly_without_a_change(self):
         tags = ["v0.1.0-nightly.20261230.9"]

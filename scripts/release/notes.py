@@ -4,12 +4,14 @@
     notes.py --repo OWNER/NAME --version 0.1.0 --channel stable --previous v0.0.9 [--commit HEAD]
 
 What is new comes from CHANGELOG.md. Pull requests and commits come from git and GitHub (`gh`), so nothing is missing.
+Titles and subjects are written by anybody who takes part, so they stay plain text here.
 """
 
 import argparse
 import json
 import re
 import subprocess
+import unicodedata
 
 # GitHub refuses more than 125,000 characters.
 LIMIT = 120_000
@@ -30,43 +32,54 @@ FreeSky updates itself. To check a download by hand: `gh attestation verify Free
 
 def changelog(text, title):
     """The part of CHANGELOG.md below `## title`, or nothing."""
-    for part in re.split(r"^## ", text, flags=re.M)[1:]:
+    for part in re.split(r"^## ", text.replace("\r\n", "\n"), flags=re.M)[1:]:
         heading, _, body = part.partition("\n")
-        if heading.split(" ")[0] == title:
+        if heading.strip().split(" ")[0] == title:
             return body.strip()
     return ""
 
 
-def group(commits):
-    """First-parent commits as (number of the pull request or None, title, [(sha, subject)])."""
+def group(commits, pull_of):
+    """First-parent commits as (pull request or None, [(sha, subject)]).
+
+    `pull_of(number, sha)` is the pull request that this very commit has merged, or None: a subject can name any number."""
     groups = []
     for commit in commits:
         merged, squashed = MERGED.match(commit["subject"]), SQUASHED.match(commit["subject"])
-        if merged:
-            groups.append((int(merged[1]), None, commit["inside"]))
-        elif squashed:
-            groups.append((int(squashed[2]), squashed[1], [(commit["sha"], squashed[1])]))
+        number = int(merged[1]) if merged else int(squashed[2]) if squashed else None
+        pull = pull_of(number, commit["sha"]) if number else None
+        if pull and merged:
+            groups.append((pull, commit["inside"]))
+        elif pull:
+            groups.append((pull, [(commit["sha"], squashed[1])]))
         elif groups and groups[-1][0] is None:
-            groups[-1][2].extend(commit["inside"] or [(commit["sha"], commit["subject"])])
+            groups[-1][1].extend(commit["inside"] or [(commit["sha"], commit["subject"])])
         else:
-            groups.append((None, None, list(commit["inside"]) or [(commit["sha"], commit["subject"])]))
+            groups.append((None, list(commit["inside"]) or [(commit["sha"], commit["subject"])]))
     return groups
 
 
 def escape(text):
-    """Commit subjects are plain text: no accidental HTML, mention or link."""
-    text = re.sub(r"([\\`*_\[\]<>|])", r"\\\1", text)
+    """Plain text: no HTML, mention or link, and nothing that turns the direction of the letters around."""
+    text = "".join(c for c in text if c == " " or not unicodedata.category(c).startswith(("C", "Z")) or c == "\u00a0")
+    text = re.sub(r"([\\`*_~\[\]<>|&])", r"\\\1", text)
+    # An invisible joint: GitHub sees no address, name or number any more.
+    text = re.sub(r"(?i)(://|www(?=\.))", "\\1\u2060", text)
     return re.sub(r"([@#])(?=\w)", "\\1\u2060", text)
 
 
-def write(repo, version, channel, previous, tag, new, groups, pulls):
+def by(pull):
+    return f" by @{pull['author']}" if re.fullmatch(r"[A-Za-z0-9-]+(\[bot\])?", pull["author"] or "") else ""
+
+
+def write(repo, version, channel, previous, tag, new, groups):
     address = f"https://github.com/{repo}"
     install = "curl -fsSL https://freesky.dev/install.sh | sh"
     if channel == "nightly":
         install = "curl -fsSL https://freesky.dev/install.sh | FREESKY_CHANNEL=nightly sh"
-    count = sum(len(commits) for _, _, commits in groups)
-    listed = [(number, pulls[number]) for number, _, _ in groups if number]
-    people = sorted({pull["author"] for _, pull in listed if pull["author"] and not pull["author"].endswith("[bot]")}, key=str.lower)
+    count = sum(len(commits) for _, commits in groups)
+    listed = [pull for pull, _ in groups if pull]
+    people = sorted({pull["author"] for pull in listed if by(pull) and not pull["author"].endswith("[bot]")}, key=str.lower)
 
     head = f"**{count} commit{'s' * (count != 1)}**"
     if listed:
@@ -79,20 +92,22 @@ def write(repo, version, channel, previous, tag, new, groups, pulls):
     if new:
         parts.append(f"## What is new\n\n{new}")
     parts.append(DOWNLOADS.format(files=f"{address}/releases/download/{tag}", install=install, repo=repo))
+    before = list(parts)
     if listed:
-        lines = [f"- {escape(pull['title'])} by @{pull['author']} in #{number}" for number, pull in listed]
+        lines = [f"- {escape(pull['title'])}{by(pull)} in #{pull['number']}" for pull in listed]
         parts.append("## Pull requests\n\n" + "\n".join(lines))
     compared = f"{address}/compare/{previous}...{tag}" if previous else f"{address}/commits/{tag}"
     link = f"[All changes since {previous}]({compared})" if previous else f"[The whole history]({compared})"
 
     blocks = []
-    for number, _, commits in groups:
-        title = f"**{escape(pulls[number]['title'])}** (#{number})" if number else "**Without a pull request**"
+    for pull, commits in groups:
+        title = f"**{escape(pull['title'])}** (#{pull['number']})" if pull else "**Without a pull request**"
         rows = "\n".join(f"- [`{sha[:7]}`]({address}/commit/{sha}) {escape(subject)}" for sha, subject in commits)
         blocks.append(f"{title}\n\n{rows}")
     everything = f"<details>\n<summary>Every commit</summary>\n\n" + "\n\n".join(blocks) + "\n\n</details>"
-    text = "\n\n".join([*parts, everything, link])
-    return (text if len(text) <= LIMIT else "\n\n".join([*parts, link])) + "\n"
+    # What does not fit is behind the link.
+    texts = ["\n\n".join(chosen) for chosen in ([*parts, everything, link], [*parts, link], [*before, link])]
+    return next((text for text in texts if len(text) <= LIMIT), f"{texts[-1][:LIMIT - len(link) - 2]}\n\n{link}") + "\n"
 
 
 def run(*command):
@@ -100,8 +115,9 @@ def run(*command):
 
 
 def log(*arguments):
-    lines = run("git", "log", "--format=%H%x00%P%x00%s", *arguments).splitlines()
-    return [line.split("\0") for line in lines]
+    # Not by lines: a subject can have signs in it that count as the end of one.
+    records = run("git", "log", "-z", "--format=%H%x1f%P%x1f%s", *arguments).split("\0")
+    return [record.split("\x1f", 2) for record in records if record]
 
 
 def read_commits(previous, commit):
@@ -113,6 +129,18 @@ def read_commits(previous, commit):
     return found
 
 
+def ask_github(repo, number, sha):
+    """The pull request with this number, if it was merged by this commit. A subject can also name an issue, or the pull
+    request of a stranger that nobody has merged."""
+    found = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}"], capture_output=True, text=True)
+    if found.returncode and "HTTP 404" not in found.stderr:
+        raise RuntimeError(f"GitHub does not say what #{number} is: {found.stderr.strip()[-200:]}")
+    pull = json.loads(found.stdout) if not found.returncode else {}
+    if not pull.get("merged_at") or pull.get("merge_commit_sha") != sha:
+        return None
+    return {"number": number, "title": pull["title"], "author": (pull["user"] or {}).get("login", "")}
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("repo", "version", "channel"):
@@ -120,14 +148,10 @@ def main():
     parser.add_argument("--previous", default="")
     parser.add_argument("--commit", default="HEAD")
     chosen = parser.parse_args()
-    groups = group(read_commits(chosen.previous, chosen.commit))
-    pulls = {}
-    for number in {number for number, _, _ in groups if number}:
-        pull = json.loads(run("gh", "api", f"repos/{chosen.repo}/pulls/{number}"))
-        pulls[number] = {"title": pull["title"], "author": (pull["user"] or {}).get("login", "")}
+    groups = group(read_commits(chosen.previous, chosen.commit), lambda number, sha: ask_github(chosen.repo, number, sha))
     with open("CHANGELOG.md", encoding="utf-8") as file:
         new = changelog(file.read(), "Next" if chosen.channel == "nightly" else chosen.version)
-    print(write(chosen.repo, chosen.version, chosen.channel, chosen.previous, f"v{chosen.version}", new, groups, pulls), end="")
+    print(write(chosen.repo, chosen.version, chosen.channel, chosen.previous, f"v{chosen.version}", new, groups), end="")
 
 
 if __name__ == "__main__":
