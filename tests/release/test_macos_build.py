@@ -3,12 +3,14 @@
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "macos/build-app.sh"
 
 
+@unittest.skipUnless(sys.platform == "darwin", "needs the tools of macOS")
 class OnlyWhatWasLookedAt(unittest.TestCase):
     def test_nothing_newer_gets_in(self):
         for options in ([], ["--universal"]):
