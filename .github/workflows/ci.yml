@@ -139,8 +139,12 @@ jobs:
           restore-keys: macos-
       - run: cargo test --locked -p freesky-api -p freesky-core -p freesky-providers -p freesky-speech -p freesky-app -p freesky-ffi
       - run: cargo build --locked --release -p freesky-ffi
-      - run: swift test -Xswiftc -warnings-as-errors
+      - run: swift test --disable-keychain -Xswiftc -warnings-as-errors
         working-directory: macos
+        # A test that waits for somebody at the screen would do so for an hour, and without the variable say nothing.
+        timeout-minutes: 20
+        env:
+          NSUnbufferedIO: "YES"
       - run: ./macos/build-app.sh
       - name: No secret gets out of the release script
         run: python3 -m unittest tests/release/test_macos_secrets.py
