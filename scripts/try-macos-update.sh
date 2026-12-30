@@ -25,9 +25,12 @@ quit() {
 }
 clean_up() {
     quit
-    [[ -z "${watcher}" ]] || kill "${watcher}" 2>/dev/null || true
-    [[ -z "${listener}" ]] || kill "${listener}" 2>/dev/null || true
-    [[ -z "${server}" ]] || kill "${server}" 2>/dev/null || true
+    local helper
+    for helper in ${watcher} ${listener} ${server}; do
+        kill "${helper}" 2>/dev/null || true
+        # Else bash tells about it.
+        wait "${helper}" 2>/dev/null || true
+    done
     defaults delete "${ID}" >/dev/null 2>&1 || true
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "${APP}" \
         >/dev/null 2>&1 || true
