@@ -7,7 +7,7 @@ It takes them from the sources that Cargo has fetched, with what is built from C
 brings no licence is an error unless it stands below."""
 import collections, json, pathlib, re, subprocess, sys
 
-NAMES = re.compile(r"^(un)?(licen[cs]e|copying|copyright|notice)([-._].*)?$", re.IGNORECASE)
+NAMES = re.compile(r"^(un|third[-_]?party[-_]?)?(licen[cs]es?|copying|copyright|notices?)([-._].*)?$", re.IGNORECASE)
 CODE = {".rs", ".py", ".c", ".h", ".go", ".sh", ".toml", ".json"}
 
 

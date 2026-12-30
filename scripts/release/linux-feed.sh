@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Writes DIR/latest-linux.json for the archives in DIR, and its signature: linux-feed.sh DIR
 #   FREESKY_VERSION     0.1.1
+#   FREESKY_CHANNEL     stable or nightly
 #   FREESKY_DOWNLOADS   where the archives will lie: https://github.com/…/releases/download/v0.1.1
 #   FREESKY_NOTES_URL   the page that says what is new
 #   UPDATE_SIGNING_KEY  32 bytes in base64, which only FreeSky's makers have
@@ -8,8 +9,13 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "${1:?"Where are the archives?"}"
-: "${FREESKY_VERSION:?}" "${FREESKY_DOWNLOADS:?}" "${FREESKY_NOTES_URL:?}" "${UPDATE_SIGNING_KEY:?}"
+: "${FREESKY_VERSION:?}" "${FREESKY_CHANNEL:?}" "${FREESKY_DOWNLOADS:?}" "${FREESKY_NOTES_URL:?}" "${UPDATE_SIGNING_KEY:?}"
 public=${FREESKY_PUBLIC_KEY:-$(sed -n 's/^const PUBLIC_KEY: &str = "\(.*\)";$/\1/p' "$root/crates/freesky-update/src/feed.rs")}
+case $FREESKY_CHANNEL:$FREESKY_VERSION in
+  stable:*-*) echo "$FREESKY_VERSION is no stable version." >&2; exit 1 ;;
+  stable:* | nightly:*-nightly.*) ;;
+  *) echo "$FREESKY_VERSION does not belong to the channel $FREESKY_CHANNEL." >&2; exit 1 ;;
+esac
 # Nothing has to be escaped in the text below.
 for word in "$FREESKY_VERSION" "$FREESKY_DOWNLOADS" "$FREESKY_NOTES_URL"; do
   [[ $word =~ ^[A-Za-z0-9.:/_+-]+$ ]] || { echo "\"$word\" does not belong in a feed." >&2; exit 1; }
@@ -24,7 +30,8 @@ for arch in x86_64 aarch64; do
   files+=("\"$arch\":{\"url\":\"$FREESKY_DOWNLOADS/$archive\",\"sha256\":\"${hash%% *}\",\"size\":$(stat -c %s "$archive")}")
 done
 # scripts/install.sh reads this with sed: the order and the missing spaces matter.
-printf '{"version":"%s","notes":"%s","files":{%s,%s}}\n' "$FREESKY_VERSION" "$FREESKY_NOTES_URL" "${files[@]}" > latest-linux.json
+printf '{"version":"%s","channel":"%s","notes":"%s","files":{%s,%s}}\n' \
+  "$FREESKY_VERSION" "$FREESKY_CHANNEL" "$FREESKY_NOTES_URL" "${files[@]}" > latest-linux.json
 
 umask 077
 keys=$(mktemp -d)
