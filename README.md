@@ -277,7 +277,7 @@ real model real tasks.
 
 Listening on your own computer is the work of others: [Granite Speech](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc)
 by IBM (Apache 2.0), in a [smaller form](https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF) made by
-vladers and downloaded from Hugging Face, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT).
+vladers, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT).
 
 MIT licence. FreeSky is an independent project and is not affiliated with any of the services it can be
 connected to. Their

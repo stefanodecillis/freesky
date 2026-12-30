@@ -42,7 +42,8 @@ The names carry no version, so `releases/latest/download/FreeSky.dmg` is always 
 pull request and every commit since the version before (`scripts/release/notes.py`). GitHub keeps a proof of where each file
 was built: `gh attestation verify FreeSky.dmg -R stefanodecillis/freesky`.
 
-The release called `nightly` holds only the feeds of the nightly channel. Do not delete it. The ten newest nightlies are kept.
+The release called `nightly` holds only the feeds of the nightly channel, and `speech-granite-5.0-470m` the file that
+FreeSky downloads to listen on the computer itself. Do not delete them. The ten newest nightlies are kept.
 
 ## Set up once
 

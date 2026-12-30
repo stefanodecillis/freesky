@@ -363,7 +363,7 @@ impl Work {
         }
         let mut response = request.send().await.map_err(|_| Halt::Lost)?;
         match response.status() {
-            // The first is what Hugging Face answers for a page that is gone.
+            // The first is what some answer for a page that is gone.
             StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND | StatusCode::GONE => {
                 return Err(Halt::Fault(SetupFault::Gone));
             }
