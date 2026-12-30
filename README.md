@@ -232,7 +232,8 @@ of the first setup:
   why it failed, which model did it and how fast that answered. Nothing is sent before you have finished the setup.
 - **Full**: also what FreeSky costs your computer and what kind of computer that is, where the time goes, and what goes wrong.
 
-It is numbers, words from fixed lists and the names of public models, linked by a random number that Off deletes. It never
+It is numbers, words from fixed lists and the names of public models. Minimal keeps nothing on your computer that would tell
+it from others; Full links its events by a random number that goes when you choose less. It never
 contains what you say, type or see, nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
 names every single field.
 

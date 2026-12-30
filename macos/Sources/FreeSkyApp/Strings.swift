@@ -500,7 +500,7 @@ public enum Strings {
             switch level {
             case .off: "Nothing is sent."
             case .minimal: "How tasks end, with which model, and how fast it answers."
-            case .full: "Also what FreeSky costs your Mac, where the time goes, and what goes wrong."
+            case .full: "Also what FreeSky costs your Mac, where the time goes and what goes wrong, linked by a random number."
             }
         }
         public static let setByEnvironment = "Set by the environment FreeSky was started in."

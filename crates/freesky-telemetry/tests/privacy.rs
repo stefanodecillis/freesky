@@ -200,7 +200,7 @@ async fn off_is_off_and_forgets_who_it_was() {
         };
         Recorder::start(options)
     };
-    let mut config = private(UsageLevel::Minimal, "");
+    let mut config = private(UsageLevel::Full, "");
     config.telemetry.keep = false;
     let recorder = start();
     recorder.configure(&config);
@@ -218,10 +218,63 @@ async fn off_is_off_and_forgets_who_it_was() {
     assert_eq!(server.received_requests().await.unwrap().len(), 1, "Not even that it was switched off");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "Neither the number nor measurements are left");
 
-    config.telemetry.usage = UsageLevel::Minimal;
+    config.telemetry.usage = UsageLevel::Full;
     again.configure(&config);
     again.close().await;
     assert_ne!(fs::read_to_string(dir.path().join("usage-id")).unwrap(), id, "Nobody can join the two");
+}
+
+#[tokio::test]
+async fn minimal_leaves_nothing_on_the_computer_that_tells_it_from_others() {
+    let server = receiver().await;
+    let dir = tempfile::tempdir().unwrap();
+    // From a version that kept one at Minimal, too, or from Full.
+    fs::write(dir.path().join("usage-id"), "8f1f7a0e-4a3b-4c57-9d51-0c4a1f0b7c11").unwrap();
+    let mut config = private(UsageLevel::Minimal, "");
+    config.telemetry.keep = false;
+    for _ in 0..2 {
+        let recorder = Recorder::start(Options {
+            dir: dir.path().into(),
+            version: Some("0.1.0".into()),
+            platform: Desktop::new() as Arc<dyn Platform>,
+            environment: environment(&server),
+        });
+        recorder.configure(&config);
+        recorder.close().await;
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+    let sent = events(&server.received_requests().await.unwrap());
+    let ids: Vec<_> = sent.iter().map(|event| event["distinct_id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "Nobody can join two starts");
+    assert!(!ids.contains(&"8f1f7a0e-4a3b-4c57-9d51-0c4a1f0b7c11"));
+}
+
+#[tokio::test]
+async fn whoever_chooses_full_gets_a_number_of_their_own_and_less_takes_it_away() {
+    let server = receiver().await;
+    let dir = tempfile::tempdir().unwrap();
+    let recorder = Recorder::start(Options {
+        dir: dir.path().into(),
+        version: Some("0.1.0".into()),
+        platform: Desktop::new() as Arc<dyn Platform>,
+        environment: environment(&server),
+    });
+    let mut config = private(UsageLevel::Minimal, "");
+    config.telemetry.keep = false;
+    let mut choose = async |level| {
+        config.telemetry.usage = level;
+        recorder.configure(&config);
+        recorder.close().await;
+        fs::read_to_string(dir.path().join("usage-id")).ok()
+    };
+    assert_eq!(choose(UsageLevel::Minimal).await, None);
+    let full = choose(UsageLevel::Full).await.expect("Full keeps it");
+    assert_eq!(choose(UsageLevel::Minimal).await, None);
+    let sent = events(&server.received_requests().await.unwrap());
+    let of = |level: &str| sent.iter().filter(|event| event["properties"]["usage_level"] == level).collect::<Vec<_>>();
+    assert!(!of("minimal").is_empty() && of("minimal").iter().all(|event| event["distinct_id"] != full.as_str()));
+    assert!(!of("full").is_empty() && of("full").iter().all(|event| event["distinct_id"] == full.as_str()));
 }
 
 #[tokio::test]

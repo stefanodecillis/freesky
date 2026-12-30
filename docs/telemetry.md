@@ -20,9 +20,10 @@ the word in everything that leaves. It also fails if something is sent that this
 
 ## Usage data
 
-- **Off** sends nothing, not even that you chose it. What was waiting is thrown away, and so is the random number.
-- **Minimal** says how tasks end, which model did them, and how fast it answered.
+- **Off** sends nothing, not even that you chose it. What was waiting is thrown away.
+- **Minimal** says how tasks end, which model did them, and how fast it answered. It keeps nothing on your computer.
 - **Full** adds what FreeSky costs the computer and what kind of computer that is, where the time goes, and what goes wrong.
+  It links all that by [a random number](#the-random-number) which stays on your computer.
 
 Nothing is sent before you have finished the first setup, which shows the choice. (Whoever had set FreeSky up before
 there was this choice begins with Minimal after the update. Until 30 December 2026 Minimal did not say which model in
@@ -35,9 +36,17 @@ as Off.
 `app_version`, `os_type`, `os_version` (macOS, the first number only), `arch`, `desktop` (Linux: sway, hyprland, gnome,
 kde, cosmic, niri, wayfire or other), `usage_level`, the time, and a random number.
 
-The random number tells one copy of FreeSky from another, so that ten tasks of one person are not taken for ten
-people. It is made up on your computer, in the file `usage-id` beside the settings, and says nothing about you or it.
-Off deletes it, and switching usage data on again makes up a new one. It does link the events of one copy with each other.
+### The random number
+
+It tells one copy of FreeSky from another, so that ten tasks of one person are not taken for ten people. It is made up on
+your computer and says nothing about you or it.
+
+- At **Minimal** it exists only in the memory of the running program. A new one is made up at each start, and after 24
+  hours. So the events of one day can be counted together, and nobody can join them with those of another day.
+- At **Full**, which you have to choose, it stays the same, in the file `usage-id` beside the settings. So it links all
+  events of one copy. Choosing less deletes it, and choosing Full again makes up a new one.
+
+(Until version 0.1.0 it stayed the same at Minimal, too. An old one is deleted.)
 
 PostHog is told not to make a profile (`process_person_profile`) and not to look up a place (`$geoip_disable`). Like every
 server, it sees the address a request comes from. `$ip` is always sent as 0.0.0.0, because PostHog would otherwise store

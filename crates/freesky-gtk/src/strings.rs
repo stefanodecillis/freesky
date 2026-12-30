@@ -476,7 +476,9 @@ pub fn usage_level_about(level: UsageLevel) -> &'static str {
     match level {
         UsageLevel::Off => "Nothing is sent",
         UsageLevel::Minimal => "How tasks end, with which model, and how fast it answers",
-        UsageLevel::Full => "Also what FreeSky costs your computer, where the time goes, and what goes wrong",
+        UsageLevel::Full => {
+            "Also what FreeSky costs your computer, where the time goes and what goes wrong, linked by a random number"
+        }
     }
 }
 

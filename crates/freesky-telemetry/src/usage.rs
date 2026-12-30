@@ -43,6 +43,8 @@ const SEND_LIMIT: Duration = Duration::from_secs(10);
 const CLOSE_LIMIT: Duration = Duration::from_millis(800);
 const FIRST_RETRY: Duration = Duration::from_secs(30);
 const LONGEST_RETRY: Duration = Duration::from_secs(1800);
+/// So long the events of a copy belong together if the user has not chosen [`Full`].
+const PASSING: Duration = Duration::from_secs(24 * 3600);
 const MOST_WAITING: usize = 200;
 const MOST_AT_ONCE: usize = 50;
 
@@ -276,15 +278,16 @@ pub(crate) enum Msg {
     Close(oneshot::Sender<()>),
 }
 
-/// Sends, and forgets what it could not send. Nothing of this is ever written to disk, except for the id.
+/// Sends, and forgets what it could not send. Nothing of this is ever written to disk, except for the id at [`Full`].
 pub(crate) struct Sender {
     client: reqwest::Client,
     host: String,
     copy: Copy,
     dir: PathBuf,
     level: UsageLevel,
-    /// A random number that tells this copy of FreeSky from others. Off throws it away.
-    id: Option<Uuid>,
+    /// A random number that tells this copy of FreeSky from others, and since when. Only at [`Full`], which somebody
+    /// has to choose, it is kept in a file. Otherwise nothing about it is stored on the computer, and it soon passes.
+    id: Option<(Uuid, Instant)>,
     waiting: VecDeque<Waiting>,
     failures: u32,
     due: Option<Instant>,
@@ -333,16 +336,32 @@ impl Sender {
     }
 
     fn set_level(&mut self, level: UsageLevel) {
-        self.level = level;
+        let before = std::mem::replace(&mut self.level, level);
         let waiting = std::mem::take(&mut self.waiting);
         self.waiting = waiting
             .into_iter()
             .filter_map(|waiting| Some(Waiting { event: waiting.event.cut(level)?, ..waiting }))
             .collect();
-        if level == UsageLevel::Off {
-            (self.id, self.due, self.failures) = (None, None, 0);
+        if level != before {
+            self.id = None;
+        }
+        if level != Full {
             let _ = fs::remove_file(self.dir.join(ID_FILE));
         }
+        if level == UsageLevel::Off {
+            (self.due, self.failures) = (None, 0);
+        }
+    }
+
+    /// `None` if there is no place to keep it: each start would look like another copy.
+    fn id(&mut self) -> Option<Uuid> {
+        let id = match self.id {
+            Some((id, since)) if self.level == Full || since.elapsed() < PASSING => return Some(id),
+            _ if self.level == Full => kept_id(&self.dir, ID_FILE).ok()?,
+            _ => Uuid::new_v4(),
+        };
+        self.id = Some((id, Instant::now()));
+        Some(id)
     }
 
     async fn send(&mut self, inbox: &mut mpsc::UnboundedReceiver<Msg>) {
@@ -350,12 +369,7 @@ impl Sender {
         if self.waiting.is_empty() || self.level == UsageLevel::Off {
             return;
         }
-        let Some(id) = self.id.or_else(|| kept_id(&self.dir, ID_FILE).ok()) else {
-            // Without a place to keep it, each start would look like another person.
-            self.waiting.clear();
-            return;
-        };
-        self.id = Some(id);
+        let Some(id) = self.id() else { return self.waiting.clear() };
         while !self.waiting.is_empty() && self.level != UsageLevel::Off {
             let batch: Vec<_> = self.waiting.iter().take(MOST_AT_ONCE).collect();
             let sent: Vec<Uuid> = batch.iter().map(|waiting| waiting.id).collect();
