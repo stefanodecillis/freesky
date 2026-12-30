@@ -102,7 +102,7 @@ says() {
     until [[ -n "${line}" ]]; do
         [[ ${SECONDS} -lt ${end} ]] || { log_of "${old}"; fail "It has not said: $1"; }
         sleep 0.2
-        line="$(log_of "${old}" | tail -n "+$((heard + 1))" | grep -nF -m1 "$1" || true)"
+        line="$(grep -nF -m1 "$1" < <(log_of "${old}" | tail -n "+$((heard + 1))") || true)"
     done
     heard=$((heard + ${line%%:*}))
     echo "It says: ${line#*\] }"
