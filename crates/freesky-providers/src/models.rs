@@ -549,6 +549,11 @@ mod tests {
         let names: Vec<_> = models.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
         assert_eq!(names, [("gpt-6.2-sol", "GPT-6.2 Sol"), ("gpt-6.1-terra", "GPT-6.1 Terra")]);
         assert_eq!(models[0].recommended, [Purpose::Tasks]);
+        // As a plan listed them in December 2026. The first is the slowest, and nothing in it can listen.
+        let plan = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna"];
+        let plan = in_order(plan.map(|id| Listed { id: id.into(), ..Listed::default() }).into(), true);
+        let best = |purpose| best_for(&plan, purpose).map(|model| model.id.as_str());
+        assert_eq!((best(Purpose::Tasks), best(Purpose::Listening)), (Some("gpt-6.1-terra"), None));
         // OpenRouter says more, and that counts.
         let blind = json!({"data": [{"id": "x/blind", "name": "X: Blind", "architecture": {"input_modalities": ["text"]}},
             {"id": "x/eyes", "name": "X: Eyes", "architecture": {"input_modalities": ["text", "image"]}, "supported_parameters": ["tools"]}]});

@@ -280,6 +280,10 @@ fn plan_error(code: &str) -> Option<ModelError> {
         "subscription_sharing_user_not_eligible" => {
             ModelError::NoCredit("this ChatGPT account cannot use its plan in other applications".into())
         }
+        // Comes with the status of a wrong key, but signing in again changes nothing.
+        "subscription_sharing_route_not_supported" | "subscription_sharing_unsupported_capability" => {
+            ModelError::BadRequest("your ChatGPT plan does not include this in other applications".into())
+        }
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
             ModelError::Server("ChatGPT could not look up your plan just now".into())
         }
@@ -425,6 +429,13 @@ mod tests {
         );
         assert!(!err2.to_string().contains("sk-test-99999"));
         assert!(err2.to_string().contains("[redacted]"));
+    }
+
+    #[test]
+    fn what_a_plan_does_not_include_is_no_ended_sign_in() {
+        let body = r#"{"error":{"code":"subscription_sharing_route_not_supported","message":"No."}}"#;
+        let error = map_http_error(StatusCode::FORBIDDEN, &HeaderMap::new(), body, "whisper-1", None);
+        assert!(matches!(&error, ModelError::BadRequest(why) if why.contains("ChatGPT plan")), "{error}");
     }
 
     #[test]
