@@ -98,9 +98,11 @@ time in seconds, decides what is newer), `FREESKY_CHANNEL`, `FREESKY_DOWNLOADS` 
 
 ### Renew
 
-- **The certificate runs out after five years.** What is signed already goes on working, because the signature says when it
-  was made. Make a new one in the same team and replace `MACOS_CERTIFICATE` and its password. Updates, permissions and the
-  keychain go by the team, so nobody notices. With another team everybody has to give the permissions again.
+- **The certificate is valid until 29 January 2028.** From then on nothing new can be signed, but what was signed before
+  goes on working and can still be downloaded: the signature says when it was made. Some weeks earlier, make a new one
+  as above, in the same team, and replace `MACOS_CERTIFICATE` and its password. Updates, permissions and the keychain go
+  by the team, so nobody notices. Never revoke the old one because of that: what it has signed could no longer be
+  installed.
 - **A key of App Store Connect** can be revoked and replaced at any time. Nothing that is out depends on it.
 - **`UPDATE_SIGNING_KEY`** belongs to the public key in `macos/build-app.sh`, and the script stops if they do not fit. An
   installed FreeSky takes nothing signed with another one: everybody would have to download `FreeSky.dmg` once by hand.
