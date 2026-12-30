@@ -77,6 +77,8 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(detail([tasks, ear]), Strings.Models.nobodyListens(isOffered: true))
         config.transcriber = ModelRef(provider: "chatgpt", model: "e")
         XCTAssertEqual(detail([tasks, ear]), Strings.Models.detail(.listening))
+        (config.live, config.transcriber) = (config.transcriber, nil)
+        XCTAssertEqual(detail([tasks, ear]), Strings.Models.detail(.listening), "a voice model listens as well")
     }
 
     func testConnectingOpensTheBrowserAndCanBeGivenUp() {

@@ -25,9 +25,9 @@ press "Continue"; sleep 0.6; sees "Connect an AI"
 echo "PASS: there is no going on without a model"
 
 press "Continue with ChatGPT: ChatGPT"
-window="Connect ChatGPT"; sees "Does the page show an error?"
+window="Connect ChatGPT"; sees "Does the page show an error"
 doors() { grep -c ' 0A ' /proc/net/tcp; }
-before=$(doors); press "Try again"; sleep 1; sees "Does the page show an error?"
+before=$(doors); press "Try again"; sleep 1; sees "Does the page show an error"
 [[ $(doors) == "$before" ]] || fail "the attempt before is still waiting"
 press "Cancel"; window="Set up FreeSky"; $atspi wait-window --name "Connect ChatGPT" --gone --timeout 5
 echo "PASS: whoever sees an error in the browser can try again"

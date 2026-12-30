@@ -217,7 +217,11 @@ fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
     let test = chosen.and_then(|model| state.tests.get(&(model.provider.clone(), model.model.clone())));
     let about = match test {
         // Typing works without it, so nothing else would say why the microphone does not.
-        None if purpose == Purpose::Listening && chosen.is_none() => {
+        // A voice model listens as well, if nothing else does.
+        None if purpose == Purpose::Listening
+            && chosen.is_none()
+            && self::chosen(&state.config, Purpose::Voice).is_none() =>
+        {
             let offered = choices.iter().any(|choice| matches!(choice.entry, Entry::Model(..)));
             if offered { strings::LISTENING_NOT_CHOSEN } else { strings::LISTENING_NOT_CONNECTED }.into()
         }
@@ -404,8 +408,11 @@ mod tests {
         s.config.providers.push(freesky_providers::service("gemini").unwrap());
         lists(&mut s, "gemini", vec![model("ear", "Ear", &[Purpose::Listening], &[])]);
         assert_eq!(View::of(&s).listening.about, strings::LISTENING_NOT_CHOSEN);
-        choose(&mut s.config, Purpose::Listening, Some(("gemini".into(), "ear".into())));
-        assert_eq!(View::of(&s).listening.about, strings::purpose_about(Purpose::Listening));
+        for purpose in [Purpose::Listening, Purpose::Voice] {
+            let mut s = s.clone();
+            choose(&mut s.config, purpose, Some(("gemini".into(), "ear".into())));
+            assert_eq!(View::of(&s).listening.about, strings::purpose_about(Purpose::Listening));
+        }
     }
 
     #[test]

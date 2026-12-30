@@ -203,7 +203,7 @@ public enum Strings {
         /// What the browser shows never reaches us when it is an error.
         public static func browserHelp(_ service: AIService) -> String {
             service == .chatGPT
-                ? "Does the page show an error? A work or school account may need its administrator to allow FreeSky. Then try again, or sign in with another account."
+                ? "Does the page show an error, or is it gone? Try again, or sign in with another account. A work or school account may need its administrator to allow FreeSky first."
                 : "Does the page show an error, or is it gone? Try again."
         }
         public static let checking = "Checking"

@@ -244,8 +244,8 @@ pub const IN_THE_BROWSER: &str = "Continue in your browser. FreeSky waits here u
 pub fn browser_help(service: &str) -> &'static str {
     match service {
         freesky_providers::CHATGPT => {
-            "Does the page show an error? A work or school account may need its administrator to allow FreeSky. \
-             Then try again, or sign in with another account."
+            "Does the page show an error, or is it gone? Try again, or sign in with another account. A work or \
+             school account may need its administrator to allow FreeSky first."
         }
         _ => "Does the page show an error, or is it gone? Try again.",
     }

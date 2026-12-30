@@ -112,7 +112,8 @@ struct ConnectSheet: View {
         .onAppear {
             address = request.address
             switch service.way {
-            case .signIn, .local: start()
+            // Not again if it is under way or done. Only the owner's click opens another page.
+            case .signIn, .local: if viewModel.connectStep == nil { start() }
             case .key: focus = .key
             case .address: focus = address.isEmpty ? .address : .key
             }
@@ -150,8 +151,9 @@ struct ConnectSheet: View {
                 .foregroundStyle(.explanation)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            if isDone && viewModel.config.transcriber == nil {
-                Text(Strings.Models.nobodyListens(isOffered: false))
+            let listening = ModelMenu(.listening, config: viewModel.config, lists: viewModel.modelLists)
+            if isDone && !listening.somebodyListens {
+                Text(listening.detail(.listening))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
