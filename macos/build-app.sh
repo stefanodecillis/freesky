@@ -86,11 +86,12 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 if [[ "${SKIP_RUST}" != "1" ]]; then
     if command -v cargo >/dev/null 2>&1; then
         echo "Building Rust core static library (freesky-ffi)..."
+        # Exactly the versions in Cargo.lock, and below those in Package.resolved: what was looked at is what gets in.
         if [[ "${UNIVERSAL}" == "1" ]]; then
-            (cd "${REPO_ROOT}" && cargo build --release -p freesky-ffi \
+            (cd "${REPO_ROOT}" && cargo build --locked --release -p freesky-ffi \
                 --target aarch64-apple-darwin --target x86_64-apple-darwin)
         else
-            (cd "${REPO_ROOT}" && cargo build --release -p freesky-ffi)
+            (cd "${REPO_ROOT}" && cargo build --locked --release -p freesky-ffi)
         fi
     elif [[ "${UNIVERSAL}" == "0" && -f "${REPO_ROOT}/target/release/libfreesky_ffi.a" ]]; then
         echo "cargo not found; using existing target/release/libfreesky_ffi.a."
@@ -108,7 +109,7 @@ trap 'rm -rf "${BUILD_TMP}"' EXIT
 
 build_app() {
     # Sparkle can be fetched by everybody. SwiftPM would look for a login in the keychain first, and macOS would ask.
-    local options=(--disable-keychain -c "${CONFIGURATION}" "$@")
+    local options=(--disable-keychain --only-use-versions-from-resolved-file -c "${CONFIGURATION}" "$@")
     cd "${SCRIPT_DIR}"
     swift build "${options[@]}" --product FreeSkyApp -Xswiftc -warnings-as-errors
     BIN_DIR="$(swift build "${options[@]}" --show-bin-path)"
