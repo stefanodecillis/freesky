@@ -219,7 +219,7 @@ async fn after_an_input_the_model_never_gets_a_pre_reaction_picture() {
     assert!(!rig.desktop.capturing.load(SeqCst));
 
     // A clock tick changes the screen while capture is paused (same shapes, different shade so
-    // same_place still allows the click, but changed_tiles would differ from turn 1's frame).
+    // whereabouts still allows the click, but changed_tiles would differ from turn 1's frame).
     rig.desktop.paint();
     let desktop = rig.desktop.clone();
     tokio::spawn(async move {

@@ -250,6 +250,25 @@ async fn a_click_is_held_back_where_something_else_has_come() {
     assert_eq!(rig.desktop.clicks().len(), 2, "another shade is no other thing");
 }
 
+/// A message that comes in moves the ones before it while the model is still thinking.
+#[tokio::test(start_paused = true)]
+async fn a_click_follows_what_has_moved_a_little() {
+    let mut rig = Rig::new([vec![click(100, 100), click(300, 200)], vec![finish()]]);
+    rig.desktop.scrolls.store(30, SeqCst);
+    rig.begin("open both");
+    rig.finished().await;
+    // The first click moved the page, and the second one was meant for what lies further down now.
+    assert_eq!(rig.desktop.clicks(), [Point::new(100.0, 100.0), Point::new(300.0, 230.0)]);
+    assert!(!rig.told().contains("Something else is at that place"));
+
+    let mut rig = Rig::new([vec![click(100, 100), click(300, 200)], vec![finish()]]);
+    rig.desktop.scrolls.store(200, SeqCst);
+    rig.begin("open both");
+    rig.finished().await;
+    assert_eq!(rig.desktop.clicks().len(), 1, "it is too far away to be sure");
+    assert!(rig.told().contains("Something else is at that place"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_pause_lasts_until_resume() {
     let mut rig = Rig::new([vec![Say::Hang], vec![finish()]]);

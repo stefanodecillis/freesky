@@ -36,7 +36,7 @@ use crate::{
     gate::{Closure, Ticket},
     history::History,
     memory::{self, Change, Proposal},
-    perception::{self, NoScreen, Perception, Screen, Watch},
+    perception::{self, NoScreen, Perception, Screen, Watch, Whereabouts},
     safety::{self, Situation},
     session::Msg,
     store::Trouble,
@@ -885,12 +885,15 @@ impl Run {
         if let Err(outcome) = self.sees(screens).await {
             return (outcome, String::new());
         }
-        if let Some(at) = self.has_moved(&action, screens, acted).await {
-            *self.moved.lock().unwrap() = Some(at);
-            let message = "Something else is at that place by now than in your screenshot, so nothing was done. Look at \
-                           the new screenshot first.";
-            return (ActionOutcome::Failed { message: message.into() }, String::new());
-        }
+        let action = match self.follow(action, screens, acted).await {
+            Ok(action) => action,
+            Err(at) => {
+                *self.moved.lock().unwrap() = Some(at);
+                let message = "Something else is at that place by now than in your screenshot, so nothing was done. \
+                               Look at the new screenshot first.";
+                return (ActionOutcome::Failed { message: message.into() }, String::new());
+            }
+        };
         let seen = match self.judge(&action, why, declared, None, halt).await {
             Ok(seen) => seen,
             Err(verdict) => return verdict.outcome(acted),
@@ -935,29 +938,36 @@ impl Run {
         (ActionOutcome::Done, detail)
     }
 
-    /// The end of a click or drag where the screen no longer shows what the model saw there.
-    async fn has_moved(&self, action: &Action, screens: &[Screen], acted: &Acted) -> Option<Point> {
+    /// The same click or drag on what the model saw there, which may have moved a little since. The
+    /// error is the end where it is no longer to be found.
+    async fn follow(&self, mut action: Action, screens: &[Screen], acted: &Acted) -> Result<Action, Point> {
         /// A place in a new picture is never given to the pixel.
         const NEAR: f64 = 40.0;
-        if !matches!(action, Action::Click { .. } | Action::Drag { .. }) {
-            return None;
-        }
+        let ends = match &mut action {
+            Action::Click { at, .. } => vec![at],
+            Action::Drag { from, to } => vec![from, to],
+            _ => return Ok(action),
+        };
         // What an earlier step of this reply did has to show first.
         if let Some(since) = acted.input_at {
             tokio::select! {
                 biased;
-                () = self.cancel.cancelled() => return None,
+                () = self.cancel.cancelled() => return Ok(action),
                 () = self.perception.settle(since, true) => {}
             }
         }
-        let (from, to) = points(action);
-        [from, to].into_iter().flatten().find(|at| {
+        for at in ends {
             if self.moved.lock().unwrap().take_if(|known| known.distance(*at) <= NEAR).is_some() {
-                return false;
+                continue;
             }
-            let screen = screens.iter().find(|screen| screen.display.bounds.contains(*at));
-            screen.is_some_and(|screen| !self.perception.is_unchanged(screen, *at))
-        })
+            let Some(screen) = screens.iter().find(|screen| screen.display.bounds.contains(*at)) else { continue };
+            match self.perception.whereabouts(screen, *at) {
+                Whereabouts::Same => {}
+                Whereabouts::Moved(to) => *at = to,
+                Whereabouts::Gone => return Err(*at),
+            }
+        }
+        Ok(action)
     }
 
     async fn perform(&self, action: Action, screens: &[Screen], acted: &Acted) -> ActionOutcome {
