@@ -191,9 +191,14 @@ const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|a
     proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
 /// Whoever has one of these gets in without a password.
-const ACCESS_THINGS: &str = "api key|api keys|token|access key|secret key|ssh key|deploy key|signing key|client secret|\
-    app password|certificate|chiave api|chiave ssh|certificato|clave api|clave ssh|certificado|cle api|cle ssh|certificat|\
-    api-schlussel|ssh-schlussel|zertifikat|chave api|chave ssh";
+const ACCESS_THINGS: &str = "api key|api keys|token|tokens|access key|access keys|secret key|secret keys|private key|\
+    private keys|ssh key|ssh keys|deploy key|signing key|account key|client secret|client secrets|webhook secret|passkey|\
+    app password|certificate|certificates|chiave api|chiave ssh|certificato|clave api|clave ssh|certificado|cle api|\
+    cle ssh|certificat|api schlussel|ssh schlussel|zertifikat|chave api|chave ssh";
+
+/// With one of these it is another kind of token or certificate: a colour in a design, a limit, a diploma. Or none.
+const NO_ACCESS: &str = "design|color|colour|limit|limits|count|template|gift|award|course|completion|attendance|birth|\
+    without|senza|sin|sans|ohne|sem";
 
 const ACCESS_MADE: &str = "create|generate|regenerate|issue|new|add|roll|rotate|crea|genera|rigenera|emetti|nuovo|nuova|\
     aggiungi|crear|generar|nuevo|nueva|anadir|creer|generer|nouveau|nouvelle|ajouter|erstellen|erzeugen|neuer|neues|neuen|\
@@ -302,7 +307,13 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
             risk
         }
         Action::Keypress { keys } => {
-            let blind = now.focused.is_none() && keys.iter().any(|k| k == "enter");
+            // Space presses a button as well, but types a space where nothing tells what has the keyboard.
+            let is_vague = |e: &Element| !listed(FIELD_ROLES, &e.role) && listed(VAGUE, &words(&e.name).join(" "));
+            let blind = match (&now.focused, keys.as_slice()) {
+                (None, keys) => keys.iter().any(|key| key == "enter"),
+                (Some(on), [key]) => (key == "enter" || key == "space") && is_vague(on),
+                _ => false,
+            };
             unseen_command =
                 shell(now) == Some(true) && runs_the_line(keys) && (now.line.unseen || commands::hides(&now.line.text));
             let stated = if blind { why.and_then(commits) } else { None };
@@ -584,10 +595,6 @@ fn commits(name: &str) -> Option<Risk> {
     if has_phrase(&words, SECURITY_THINGS) && begins(&words, SECURITY_OFF) {
         found = found.max(Some(Risk::Security));
     }
-    let makes = begins(&words, ACCESS_MADE) || words.last().is_some_and(|last| listed(ACCESS_MADE, last));
-    if has_phrase(&words, ACCESS_THINGS) && makes {
-        found = found.max(Some(Risk::Security));
-    }
     // Phrases such as "confirm and pay" contain the word we split at.
     found = found.max(clause(&words));
     for part in words.split(|w| listed(CONJUNCTIONS, w)) {
@@ -610,7 +617,15 @@ fn clause(words: &[String]) -> Option<Risk> {
     }
     let first = COMMITS.iter().filter(|(_, list)| begins(words, list)).map(|(risk, _)| *risk).max();
     let last = COMMITS_LAST.iter().filter(|(_, list)| listed(list, last)).map(|(risk, _)| *risk).max();
-    first.max(last)
+    let lets_in = makes_access(words).then_some(Risk::Security);
+    first.max(last).max(lets_in)
+}
+
+/// "Create API key", also as "Click Continue to create a new API-key", and "Zertifikat erstellen".
+fn makes_access(words: &[String]) -> bool {
+    let words: Vec<String> = words.iter().flat_map(|word| word.split('-')).map(String::from).collect();
+    let any = |list: &str| words.iter().any(|word| listed(list, word));
+    has_phrase(&words, ACCESS_THINGS) && any(ACCESS_MADE) && !any(NO_ACCESS)
 }
 
 fn exact(table: &[(Risk, &str)], whole: &str) -> Option<Risk> {
@@ -792,6 +807,33 @@ mod tests {
             assess(&action, Some(why), &now).risk
         };
         assert_eq!(click("Continue", "Create the one Developer ID certificate"), Risk::Security);
+        for why in [
+            "Click Continue to create a new API key",
+            "Proceed to generate token",
+            "Click Generate to issue a client certificate",
+            "Save and add SSH-key",
+            "Creating a new private key",
+        ] {
+            assert_eq!(click("Continue", why), Risk::Security, "{why}");
+        }
+        for why in ["Create a new design token", "Set the token limit for new chats", "Go on without a new API key"] {
+            assert!(click("Continue", why) < Risk::Security, "{why}");
+        }
+        for name in ["Create API key help", "New token settings", "Cancel new certificate"] {
+            assert!(click(name, "") < Risk::Security, "{name}");
+        }
+        let press = |key: &str, role: &str, name: &str| {
+            let now = Situation { focused: element(role, name), ..Situation::default() };
+            assess(&Action::Keypress { keys: vec![key.into()] }, Some("Generate the API key"), &now).risk
+        };
+        assert_eq!(
+            (press("enter", "button", "Continue"), press("space", "button", "Generate")),
+            (Risk::Security, Risk::Security)
+        );
+        assert!(
+            press("space", "text_field", "Continue") < Risk::Security
+                && press("space", "button", "Show details") < Risk::Security
+        );
         assert_eq!(click("Generate", "Generate a new API key"), Risk::Security);
         assert_eq!(click("OK", "Delete the old folder"), Risk::Delete);
         assert_eq!(click("Continue", "Go on to the next page"), Risk::Navigate);

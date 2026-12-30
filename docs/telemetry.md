@@ -33,7 +33,7 @@ as Off.
 
 ### With every event
 
-`app_version`, `os_type`, `os_version` (macOS, the first number only), `arch`, `desktop` (Linux: sway, hyprland, gnome,
+`app_version` (such as 0.1.0 or 0.1.1-nightly.20261231.12), `os_type`, `os_version` (macOS, the first number only), `arch`, `desktop` (Linux: sway, hyprland, gnome,
 kde, cosmic, niri, wayfire or other), `usage_level`, the time, and a random number.
 
 ### The random number

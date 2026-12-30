@@ -250,12 +250,18 @@ pub(crate) struct Copy {
     pub system: Attributes,
 }
 
-/// "0.1.0" or "0.1.0+20261228", the day of the build. Whoever builds FreeSky themselves may call it anything.
+/// "0.1.0", "0.1.1-nightly.20261231.12", and both with the day of the build, "+20261228". Whoever builds FreeSky themselves may call it anything.
 pub(crate) fn plain_version(version: &str) -> Option<String> {
     let (number, day) = version.split_once('+').map_or((version, None), |(number, day)| (number, Some(day)));
     let digits = |part: &str| (1..=4).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
     let is_day = |day: &str| day.len() == 8 && day.bytes().all(|b| b.is_ascii_digit());
-    let fine = number.split('.').count() == 3 && number.split('.').all(digits) && day.is_none_or(is_day);
+    let (number, night) = number.split_once('-').map_or((number, None), |(number, night)| (number, Some(night)));
+    let is_night = |night: &str| {
+        let parts: Vec<_> = night.split('.').collect();
+        matches!(parts[..], ["nightly", day, run] if is_day(day) && (1..=6).contains(&run.len()) && run.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let is_number = number.split('.').count() == 3 && number.split('.').all(digits);
+    let fine = is_number && night.is_none_or(is_night) && day.is_none_or(is_day);
     fine.then(|| version.to_string())
 }
 
@@ -287,7 +293,7 @@ pub(crate) struct Sender {
     level: UsageLevel,
     /// A random number that tells this copy of FreeSky from others, and since when. Only at [`Full`], which somebody
     /// has to choose, it is kept in a file. Otherwise nothing about it is stored on the computer, and it soon passes.
-    id: Option<(Uuid, Instant)>,
+    id: Option<(Uuid, Moment)>,
     waiting: VecDeque<Waiting>,
     failures: u32,
     due: Option<Instant>,
@@ -356,11 +362,11 @@ impl Sender {
     /// `None` if there is no place to keep it: each start would look like another copy.
     fn id(&mut self) -> Option<Uuid> {
         let id = match self.id {
-            Some((id, since)) if self.level == Full || since.elapsed() < PASSING => return Some(id),
+            Some((id, since)) if self.level == Full || !since.is_over(PASSING) => return Some(id),
             _ if self.level == Full => kept_id(&self.dir, ID_FILE).ok()?,
             _ => Uuid::new_v4(),
         };
-        self.id = Some((id, Instant::now()));
+        self.id = Some((id, Moment::now()));
         Some(id)
     }
 
@@ -499,13 +505,42 @@ pub(crate) fn kept_id(dir: &Path, name: &str) -> io::Result<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
+
+    #[test]
+    fn a_number_passes_after_a_day_also_if_the_computer_has_slept() {
+        let copy = Copy { version: None, system: vec![] };
+        let mut sender = Sender::new(reqwest::Client::new(), String::new(), copy, PathBuf::from("/nowhere"));
+        sender.level = Minimal;
+        let first = sender.id();
+        assert_eq!(sender.id(), first);
+        // The clock that never jumps has hardly moved.
+        sender.id.as_mut().unwrap().1.wall = SystemTime::now() - PASSING;
+        let second = sender.id();
+        assert_ne!(second, first);
+        sender.id.as_mut().unwrap().1.wall = SystemTime::now() + PASSING;
+        assert_ne!(sender.id(), second, "A clock that was set back does not keep it for years");
+    }
 
     #[test]
     fn a_version_has_room_for_nothing_but_a_version() {
-        for fine in ["0.1.0", "12.0.3", "0.1.0+20261228"] {
+        for fine in
+            ["0.1.0", "12.0.3", "0.1.0+20261228", "0.1.1-nightly.20261231.12", "0.1.1-nightly.20261231.7+20261231"]
+        {
             assert_eq!(plain_version(fine).as_deref(), Some(fine));
         }
-        for not in ["", "0.1", "0.1.0-anna", "0.1.0+anna", "0.1.0+2026122", "1.0.99999", "Anna's"] {
+        for not in [
+            "",
+            "0.1",
+            "0.1.0-anna",
+            "0.1.0-nightly.anna.1",
+            "0.1.0-nightly.20261231",
+            "0.1.0-nightly.20261231.1.anna",
+            "0.1.0+anna",
+            "0.1.0+2026122",
+            "1.0.99999",
+            "Anna's",
+        ] {
             assert_eq!(plain_version(not), None, "{not}");
         }
     }
