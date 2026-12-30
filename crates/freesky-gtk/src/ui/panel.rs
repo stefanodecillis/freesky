@@ -54,6 +54,8 @@ pub struct PanelCallbacks {
     pub on_dismiss_note: Box<dyn Fn(u64)>,
     pub on_dismiss_gnome_notice: Box<dyn Fn()>,
     pub on_dismiss_problem: Box<dyn Fn()>,
+    /// This computer is to listen.
+    pub on_listen_here: Box<dyn Fn()>,
     pub on_draft_changed: Box<dyn Fn(String)>,
     pub on_geometry_changed: Box<dyn Fn()>,
 }
@@ -135,6 +137,8 @@ pub struct PanelWindow {
     caption_box: gtk4::Box,
     caption_text: gtk4::Label,
     caption_detail: gtk4::Label,
+    caption_button: gtk4::Button,
+    caption_subject: RefCell<String>,
     gnome_notice: gtk4::Box,
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
@@ -305,6 +309,13 @@ impl PanelWindow {
         words.set_hexpand(true);
         words.append(&caption_text);
         words.append(&caption_detail);
+        let caption_button = gtk4::Button::new();
+        caption_button.add_css_class("bar-caption-button");
+        caption_button.set_valign(gtk4::Align::Center);
+        caption_button.connect_clicked({
+            let cb = callbacks.clone();
+            move |_| (cb.on_listen_here)()
+        });
         let caption_close = gtk4::Button::from_icon_name("window-close-symbolic");
         caption_close.add_css_class("bar-caption-close");
         caption_close.set_valign(gtk4::Align::Start);
@@ -317,6 +328,7 @@ impl PanelWindow {
         caption_box.add_css_class("bar-caption");
         caption_box.set_halign(gtk4::Align::Center);
         caption_box.append(&words);
+        caption_box.append(&caption_button);
         caption_box.append(&caption_close);
         let caption = gtk4::Revealer::builder()
             .transition_type(gtk4::RevealerTransitionType::Crossfade)
@@ -389,6 +401,8 @@ impl PanelWindow {
             caption_box,
             caption_text,
             caption_detail,
+            caption_button,
+            caption_subject: RefCell::default(),
             gnome_notice,
             gnome_notes,
             noted: RefCell::default(),
@@ -692,8 +706,9 @@ impl PanelWindow {
         self.about_answer[1].set_enabled(state.last_answer.is_some());
 
         if let Some(caption) = &bar.caption {
-            // It comes up outside of what a screen reader is reading.
-            if self.caption_text.text() != caption.text || !self.caption.reveals_child() {
+            // It comes up outside of what a screen reader is reading. Not each per cent of a download is news.
+            let is_new = self.caption_subject.replace(caption.subject.clone()) != caption.subject;
+            if is_new || !self.caption.reveals_child() {
                 let words = [Some(caption.text.as_str()), caption.detail.as_deref()];
                 let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
                 self.window.announce(&words, gtk4::AccessibleAnnouncementPriority::High);
@@ -701,6 +716,8 @@ impl PanelWindow {
             self.caption_text.set_text(&caption.text);
             self.caption_detail.set_text(caption.detail.as_deref().unwrap_or_default());
             self.caption_detail.set_visible(caption.detail.is_some());
+            self.caption_button.set_label(caption.button.unwrap_or_default());
+            self.caption_button.set_visible(caption.button.is_some());
             set_class(&self.caption_box, "problem", caption.kind == CaptionKind::Problem);
         }
         self.caption.set_reveal_child(bar.caption.is_some() && self.open.get());

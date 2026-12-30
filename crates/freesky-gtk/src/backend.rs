@@ -13,6 +13,7 @@ use freesky_api::{
     model::{ModelInfo, Purpose, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ActionOutcome, ConnectStep, Connection, Hearing, MemoryEntry, OverlayItem, OverlayShape, Speaker},
+    speech::{OnDevice, SetupFault},
     telemetry::{ActionKind, Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Timed, Timing, Who},
 };
 use futures_util::stream::{self, BoxStream};
@@ -171,6 +172,15 @@ impl DemoBackend {
         config.agent = ModelRef { provider: "anthropic".into(), model: "claude-sonnet-5-6".into(), coordinates: None };
 
         config.memory.enabled = true;
+        // Somebody who has nothing but a ChatGPT plan. It cannot listen, so this is about the download.
+        let only_a_plan = std::env::var_os("FREESKY_DEMO_DOWNLOAD").is_some();
+        if only_a_plan {
+            config.providers = freesky_providers::service(freesky_providers::CHATGPT).into_iter().collect();
+            let model = freesky_providers::best_for(&DemoState::offers(freesky_providers::CHATGPT), Purpose::Tasks)
+                .map(|model| model.id.clone());
+            ai::choose(&mut config, Purpose::Tasks, model.map(|model| (freesky_providers::CHATGPT.into(), model)));
+            config.general.onboarded = std::env::var_os("FREESKY_DEMO_FIRST").is_none();
+        }
 
         let caps = detect_capabilities(layer_shell_supported);
         let _ = ev_tx.send(Event::Capabilities { capabilities: caps });
@@ -184,6 +194,7 @@ impl DemoBackend {
         }
         let _ = ev_tx.send(Event::State { state: SessionState::Idle });
         let _ = ev_tx.send(Event::Memory { entries: demo_memory(), refused: None });
+        let _ = ev_tx.send(Event::OnDevice { setup: OnDevice::Absent { bytes: DEMO_DOWNLOAD } });
 
         runtime.spawn(async move {
             let (done, mut connected) = mpsc::unbounded_channel();
@@ -232,6 +243,8 @@ struct DemoState {
     mic_task: Option<JoinHandle<()>>,
     pending_confirm: Option<PendingDemoConfirm>,
     connecting: Option<JoinHandle<()>>,
+    on_device: Arc<Mutex<OnDevice>>,
+    download: Option<JoinHandle<()>>,
     /// Takes what [`Self::connect`] has connected.
     done: mpsc::UnboundedSender<Provider>,
     overlays: Arc<Mutex<Vec<OverlayItem>>>,
@@ -239,6 +252,8 @@ struct DemoState {
     capturing_screen: bool,
     capturing_mic: bool,
 }
+
+const DEMO_DOWNLOAD: u64 = 279_170_720;
 
 struct PendingDemoConfirm {
     id: u64,
@@ -249,6 +264,7 @@ impl DemoState {
     fn new(config: Config, ev_tx: mpsc::UnboundedSender<Event>, done: mpsc::UnboundedSender<Provider>) -> Self {
         let mut keys = BTreeMap::new();
         keys.insert("anthropic".into(), true);
+        keys.insert(freesky_providers::CHATGPT.into(), true);
         Self {
             config,
             memory: demo_memory(),
@@ -259,6 +275,8 @@ impl DemoState {
             mic_task: None,
             pending_confirm: None,
             connecting: None,
+            on_device: Arc::new(Mutex::new(OnDevice::Absent { bytes: DEMO_DOWNLOAD })),
+            download: None,
             done,
             overlays: Arc::new(Mutex::new(Vec::new())),
             own_windows: Vec::new(),
@@ -305,6 +323,53 @@ impl DemoState {
                 let _ = done.send(provider);
             }
         }));
+    }
+
+    /// Nothing is downloaded. `FREESKY_DEMO_DOWNLOAD` says how it goes: "stays" stops in the middle, "breaks" loses
+    /// the connection there, "full" finds no room on the disk. Otherwise it takes four seconds.
+    fn download(&mut self) {
+        let (events, state) = (self.ev_tx.clone(), self.on_device.clone());
+        let how = std::env::var("FREESKY_DEMO_DOWNLOAD").unwrap_or_default();
+        let bytes = DEMO_DOWNLOAD;
+        self.download = Some(tokio::spawn(async move {
+            let is = |setup| {
+                *state.lock().expect("on-device lock") = setup;
+                let _ = events.send(Event::OnDevice { setup });
+            };
+            if how == "full" {
+                return is(OnDevice::Failed { why: SetupFault::NoRoom, needed: 379_000_000, bytes });
+            }
+            for part in 0..20 {
+                let halfway = part == 8 && ["stays", "breaks"].contains(&how.as_str());
+                is(OnDevice::Downloading { done: bytes / 20 * part, bytes, waiting: halfway && how == "breaks" });
+                if halfway {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            is(OnDevice::Ready { bytes });
+        }));
+    }
+
+    fn stop_download(&mut self, remove: bool) {
+        self.download.take().inspect(JoinHandle::abort);
+        let mut state = self.on_device.lock().expect("on-device lock");
+        if remove || !state.is_ready() {
+            *state = OnDevice::Absent { bytes: DEMO_DOWNLOAD };
+            self.emit(Event::OnDevice { setup: *state });
+        }
+    }
+
+    /// As the core does it.
+    fn configure(&mut self, config: Config) {
+        let before = ai::listens_here(&self.config);
+        self.config = config;
+        match (before, ai::listens_here(&self.config)) {
+            (false, true) if !self.on_device.lock().expect("on-device lock").is_ready() => self.download(),
+            (true, false) => self.stop_download(false),
+            _ => {}
+        }
+        self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
     }
 
     /// `true` if an attempt was under way.
@@ -545,7 +610,13 @@ impl DemoState {
                 }
             }
             Command::SetMicrophone { on } => {
-                if on {
+                // In the demo somebody listens unless this is about how nobody does.
+                let is_about_that = std::env::var_os("FREESKY_DEMO_DOWNLOAD").is_some();
+                let ready = self.on_device.lock().expect("on-device lock").is_ready();
+                let nobody = if ai::listens_here(&self.config) { !ready } else { self.config.transcriber.is_none() };
+                if on && nobody && (is_about_that || ai::listens_here(&self.config)) {
+                    self.emit(Event::OnDeviceNeeded);
+                } else if on {
                     self.stop_mic();
                     self.capturing_mic = true;
                     self.emit_capturing();
@@ -577,9 +648,16 @@ impl DemoState {
                     }
                 }
             }
-            Command::SetConfig { config } => {
-                self.config = *config;
-                self.emit(Event::ConfigChanged { config: Box::new(self.config.clone()) });
+            Command::SetConfig { config } => self.configure(*config),
+            Command::ListenOnDevice if ai::listens_here(&self.config) => self.download(),
+            Command::ListenOnDevice => {
+                self.configure(Config { transcriber: Some(ModelRef::on_device()), ..self.config.clone() });
+            }
+            Command::RemoveOnDevice => {
+                if ai::listens_here(&self.config) {
+                    self.configure(Config { transcriber: None, ..self.config.clone() });
+                }
+                self.stop_download(true);
             }
             Command::SetKey { provider, key } => {
                 let present = key.as_ref().is_some_and(|k| !k.trim().is_empty());
@@ -593,6 +671,7 @@ impl DemoState {
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(700)).await;
                     let error = match provider_cfg {
+                        None if provider == ModelRef::ON_DEVICE => None,
                         None => Some("Provider is not configured.".into()),
                         Some(p) if p.base_url.trim().is_empty() => Some("Enter a base URL for this provider.".into()),
                         Some(p) if !p.keyless && p.key_env.is_none() && !has_key => {

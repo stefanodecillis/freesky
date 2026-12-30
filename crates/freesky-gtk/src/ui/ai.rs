@@ -6,12 +6,12 @@ use std::{
     rc::Rc,
 };
 
-use freesky_api::{Command, Config, model::Purpose};
+use freesky_api::{Command, Config, model::Purpose, speech::OnDevice};
 use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
 
 use crate::{
-    ai::{self, Choice, ConnectedRow, Entry, SERVICES, Target, View},
+    ai::{self, Choice, ConnectedRow, Entry, RowButton, SERVICES, Target, View},
     state::ViewState,
     strings,
     ui::{connect::ConnectDialog, mark::mark},
@@ -22,7 +22,11 @@ const PURPOSES: [Purpose; 3] = [Purpose::Tasks, Purpose::Listening, Purpose::Voi
 struct ModelRow {
     purpose: Purpose,
     row: libadwaita::ComboRow,
-    test: gtk4::Button,
+    button: gtk4::Button,
+    does: Cell<RowButton>,
+    /// Below the row, while something is downloaded for it.
+    progress: gtk4::ProgressBar,
+    progress_row: libadwaita::PreferencesRow,
     choices: RefCell<Vec<Choice>>,
     selected: Cell<u32>,
 }
@@ -38,6 +42,8 @@ pub struct AiGroups {
     config: RefCell<Config>,
     shown: RefCell<Option<View>>,
     times_configured: Cell<u32>,
+    /// What a screen reader has been told about listening on this computer.
+    said: RefCell<Option<String>>,
     /// The rows are being changed by us and not by the user.
     syncing: Cell<bool>,
     dialog: RefCell<Option<Rc<ConnectDialog>>>,
@@ -48,7 +54,10 @@ impl AiGroups {
     pub fn new(send: Rc<dyn Fn(Command)>) -> Rc<Self> {
         let models = libadwaita::PreferencesGroup::builder().title(strings::AI_MODELS).build();
         let model_rows: Vec<_> = PURPOSES.into_iter().map(ModelRow::new).collect();
-        model_rows.iter().for_each(|row| models.add(&row.row));
+        for row in &model_rows {
+            models.add(&row.row);
+            models.add(&row.progress_row);
+        }
 
         let connect = libadwaita::PreferencesGroup::builder().title(strings::AI_CONNECT).build();
         let (server, server_button) =
@@ -75,6 +84,7 @@ impl AiGroups {
             config: RefCell::default(),
             shown: RefCell::default(),
             times_configured: Cell::new(0),
+            said: RefCell::default(),
             syncing: Cell::new(false),
             dialog: RefCell::default(),
             send,
@@ -105,19 +115,19 @@ impl AiGroups {
             return;
         }
         *self.config.borrow_mut() = state.config.clone();
+        self.tell(state);
 
         self.syncing.set(true);
         let rows = [Some(&view.tasks), Some(&view.listening), view.voice.as_ref()];
         for (widgets, row) in self.model_rows.iter().zip(rows) {
             widgets.row.set_visible(row.is_some());
+            widgets.progress_row.set_visible(row.is_some_and(|row| row.progress.is_some()));
             if let Some(row) = row {
                 widgets.show(row);
             }
         }
         self.syncing.set(false);
-        let nothing = view.connected.is_empty();
-        // Before that there is nothing to choose from.
-        self.models.set_visible(!nothing);
+        self.models.set_visible(view.has_models);
 
         if self.shown.borrow().as_ref().is_none_or(|shown| shown.connected != view.connected) {
             self.connected_rows.borrow_mut().drain(..).for_each(|row| self.connected.remove(&row));
@@ -126,12 +136,29 @@ impl AiGroups {
                 self.connected.add(&row);
                 self.connected_rows.borrow_mut().push(row);
             }
-            self.connected.set_visible(!nothing);
+            self.connected.set_visible(!view.connected.is_empty());
         }
         for (id, row) in &self.service_rows {
             row.set_visible(view.to_connect.contains(id));
         }
         *self.shown.borrow_mut() = Some(view);
+    }
+
+    /// Whoever sees this page sees how far listening on this computer is. The others hear of each stage once.
+    fn tell(&self, state: &ViewState) {
+        let news = ai::listens_here(&state.config).then(|| match state.on_device {
+            OnDevice::Ready { .. } => strings::CAN_LISTEN.into(),
+            OnDevice::Failed { .. } => ai::about_here(state),
+            _ => strings::GETTING_READY.to_string(),
+        });
+        if self.said.replace(news.clone()) == news || self.shown.borrow().is_none() {
+            return;
+        }
+        // The group itself cannot say anything.
+        let row = self.model_rows.iter().find(|row| row.purpose == Purpose::Listening && row.button.is_mapped());
+        if let Some((row, news)) = row.zip(news) {
+            row.button.announce(&news, gtk4::AccessibleAnnouncementPriority::Medium);
+        }
     }
 
     fn listen(self: &Rc<Self>, n: usize, row: &ModelRow) {
@@ -156,10 +183,15 @@ impl AiGroups {
                 }
             }
         });
-        row.test.connect_clicked({
+        row.button.connect_clicked({
             let this = Rc::downgrade(self);
             move |_| {
                 let Some(this) = this.upgrade() else { return };
+                match this.model_rows[n].does.get() {
+                    RowButton::Test => {}
+                    RowButton::SetUp | RowButton::TryAgain => return (this.send)(Command::ListenOnDevice),
+                    RowButton::Cancel => return this.choose(purpose, None),
+                }
                 let model = ai::chosen(&this.config.borrow(), purpose).cloned();
                 if let Some(model) = model {
                     (this.send)(Command::TestProvider { provider: model.provider, model: model.model });
@@ -259,6 +291,10 @@ impl AiGroups {
             let label = if signs_in { strings::SIGN_IN } else { strings::NEW_KEY };
             self.add_button(&row, label, move |this| this.open(target.clone()));
         }
+        if connected.is_here() {
+            self.add_button(&row, strings::REMOVE, |this| this.ask_to_remove());
+            return row;
+        }
         let (id, name) = (connected.id.clone(), connected.name.clone());
         self.add_button(&row, strings::DISCONNECT, move |this| this.ask_to_disconnect(&id, &name));
         row
@@ -273,16 +309,26 @@ impl AiGroups {
         });
     }
 
-    fn ask_to_disconnect(self: &Rc<Self>, id: &str, name: &str) {
-        let dialog =
-            libadwaita::AlertDialog::new(Some(&strings::disconnect_title(name)), Some(strings::DISCONNECT_ABOUT));
-        dialog.add_responses(&[("cancel", strings::CANCEL), ("disconnect", strings::DISCONNECT)]);
-        dialog.set_response_appearance("disconnect", libadwaita::ResponseAppearance::Destructive);
+    fn ask_to_disconnect(&self, id: &str, name: &str) {
+        let command = Command::Disconnect { provider: id.into() };
+        self.ask(&strings::disconnect_title(name), strings::DISCONNECT_ABOUT, strings::DISCONNECT, command);
+    }
+
+    fn ask_to_remove(&self) {
+        let (title, about) = (strings::REMOVE_DOWNLOAD, strings::REMOVE_DOWNLOAD_ABOUT);
+        self.ask(title, about, strings::REMOVE, Command::RemoveOnDevice);
+    }
+
+    /// Before something goes.
+    fn ask(&self, title: &str, about: &str, yes: &str, command: Command) {
+        let dialog = libadwaita::AlertDialog::new(Some(title), Some(about));
+        dialog.add_responses(&[("cancel", strings::CANCEL), ("yes", yes)]);
+        dialog.set_response_appearance("yes", libadwaita::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
-        dialog.connect_response(Some("disconnect"), {
-            let (send, provider) = (self.send.clone(), id.to_string());
-            move |_, _| send(Command::Disconnect { provider: provider.clone() })
+        dialog.connect_response(Some("yes"), {
+            let send = self.send.clone();
+            move |_, _| send(command.clone())
         });
         dialog.present(Some(&self.connected));
     }
@@ -302,8 +348,23 @@ impl ModelRow {
             .build();
         row.set_factory(Some(&names(None)));
         row.set_list_factory(Some(&names(Some(&row))));
-        let test = button_in(&row, strings::TEST);
-        Self { purpose, row, test, choices: RefCell::default(), selected: Cell::new(0) }
+        let button = button_in(&row, strings::TEST);
+        let progress = gtk4::ProgressBar::builder().margin_start(12).margin_end(12).build();
+        progress.set_margin_top(10);
+        progress.set_margin_bottom(10);
+        progress.update_property(&[gtk4::accessible::Property::Label(strings::GETTING_READY)]);
+        let progress_row = libadwaita::PreferencesRow::builder().activatable(false).focusable(false).build();
+        progress_row.set_child(Some(&progress));
+        Self {
+            purpose,
+            row,
+            button,
+            does: Cell::new(RowButton::Test),
+            progress,
+            progress_row,
+            choices: RefCell::default(),
+            selected: Cell::new(0),
+        }
     }
 
     fn show(&self, view: &ai::ModelRow) {
@@ -316,7 +377,22 @@ impl ModelRow {
         self.selected.set(view.selected as u32);
         self.row.set_selected(view.selected as u32);
         self.row.set_subtitle(&view.about);
-        self.test.set_sensitive(view.can_test);
+        if self.does.replace(view.button) != view.button {
+            let label = match view.button {
+                RowButton::Test => strings::TEST,
+                RowButton::SetUp => strings::SET_UP,
+                RowButton::Cancel => strings::CANCEL,
+                RowButton::TryAgain => strings::TRY_AGAIN,
+            };
+            self.button.set_label(label);
+            name_button(&self.button, label, &self.row);
+        }
+        self.button.set_sensitive(view.can_press);
+        if let Some((done, bytes)) = view.progress {
+            self.progress.set_fraction(done as f64 / bytes.max(1) as f64);
+            let value = strings::done_of(done, bytes);
+            self.progress.update_property(&[gtk4::accessible::Property::ValueText(&value)]);
+        }
     }
 }
 

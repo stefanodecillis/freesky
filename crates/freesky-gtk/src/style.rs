@@ -142,6 +142,16 @@ button.bar-caption-close {
     -gtk-icon-size: 10px;
 }
 button.bar-caption-close:hover { background: rgba(255, 255, 255, 0.16); }
+button.bar-caption-button {
+    min-height: 24px;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 0.818rem;
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.18);
+    box-shadow: none;
+}
+button.bar-caption-button:hover { background: rgba(255, 255, 255, 0.28); }
 
 /* While the bar is put away and something is still being recorded */
 .freesky-capture-pill {
@@ -306,6 +316,7 @@ button.freesky-link { padding-left: 0; padding-right: 0; }
 button.bar-button:focus-visible,
 button.bar-corner:focus-visible,
 button.bar-caption-close:focus-visible,
+button.bar-caption-button:focus-visible,
 .freesky-confirm-card button:focus-visible,
 .freesky-capture-pill button:focus-visible,
 button.freesky-overlay-close:focus-visible {
