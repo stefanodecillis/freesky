@@ -15,8 +15,10 @@ public struct BarState: Equatable, Sendable {
 
     public struct Caption: Equatable, Sendable {
         /// Whatever else there is to tell, the bar itself says or nobody has to know.
-        public enum Kind: Sendable {
+        public enum Kind: Equatable, Sendable {
             case problem
+            /// The owner wanted the microphone when nobody could listen.
+            case listening(ListeningStage)
             /// What the agent needs to know, or why it could not do what it was asked for.
             case word
         }
@@ -24,6 +26,14 @@ public struct BarState: Equatable, Sendable {
         public let kind: Kind
         public let text: String
         public var detail: String?
+        public var button: ListeningButton?
+
+        /// It is the same one while the download moves on, and comes only once.
+        public var id: String {
+            if case .listening(let stage) = kind { "\(stage)" } else { text }
+        }
+
+        public var isProblem: Bool { kind == .problem || kind == .listening(.failed) }
     }
 
     /// What the round button at the right does. The microphone has a button of its own.
@@ -81,6 +91,9 @@ extension AppViewModel {
     private func caption(_ mode: BarState.Mode) -> BarState.Caption? {
         if let problem {
             return .init(kind: .problem, text: problem.message, detail: problem.hint)
+        }
+        if isListeningWanted, let caption = BarState.Caption(onDevice, config: config, isTaskRunning: isTaskRunning) {
+            return caption
         }
         if let hotKeyWarning {
             return .init(kind: .problem, text: hotKeyWarning)

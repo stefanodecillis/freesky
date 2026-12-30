@@ -31,7 +31,7 @@ struct ServicesSection: View {
         if viewModel.config.providers.isEmpty {
             Section {
                 ForEach(services) { service in
-                    ServiceRow(service: service, title: service.name, detail: Strings.Connect.detail(service)) {
+                    ServiceRow(look: service.look, title: service.name, detail: Strings.Connect.detail(service)) {
                         if service == .chatGPT {
                             button(service).leadingButton()
                         } else {
@@ -69,14 +69,14 @@ struct ServicesSection: View {
 
 /// With the buttons halfway up. `LabeledContent` puts them beside the first line.
 struct ServiceRow<Buttons: View>: View {
-    let service: AIService
+    let look: IconTile.Look
     let title: String
     let detail: String
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
         HStack(spacing: 10) {
-            IconTile(look: service.look, size: 30)
+            IconTile(look: look, size: 30)
             RowLabel(title, detail)
             Spacer(minLength: 8)
             buttons
@@ -91,6 +91,8 @@ struct ConnectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var address = ""
+    /// Here, and not some time before. The sheet goes on telling how it goes.
+    @State private var hasSetUpListening = false
     @FocusState private var focus: Field?
 
     private enum Field { case key, address }
@@ -151,17 +153,26 @@ struct ConnectSheet: View {
                 .foregroundStyle(.explanation)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            let listening = ModelMenu(.listening, config: viewModel.config, lists: viewModel.modelLists)
-            if isDone && !listening.somebodyListens {
-                Text(listening.detail(.listening))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if let page = service.keyPage {
                 Link(Strings.Connect.getKey, destination: page)
             } else if isDone {
                 Link(Strings.Connect.manageUsage, destination: Strings.Connect.usagePage)
             }
+            if isDone && (!viewModel.config.somebodyListens || hasSetUpListening) {
+                VStack(spacing: 8) { listening }.padding(.top, 10)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var listening: some View {
+        let here = viewModel.listeningRow
+        Text(here?.line ?? viewModel.modelMenu(.listening).detail(.listening))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        if let progress = here?.progress { DownloadBar(progress: progress) }
+        if let button = here?.button {
+            ListeningSetupButton(viewModel: viewModel, button: button) { hasSetUpListening = true }
         }
     }
 

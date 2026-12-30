@@ -100,7 +100,7 @@ struct FloatingPanelView: View {
                 .padding(-Self.reach)
             if let caption = bar.caption, isOpen {
                 captionLabel(caption)
-                    .id(caption.text)
+                    .id(caption.id)
                     .transition(.swap(from: -6, isAnimated: isAnimated))
             }
         }
@@ -108,7 +108,7 @@ struct FloatingPanelView: View {
         .padding(Self.margin)
         .frame(width: Self.width, alignment: .top)
         .onChange(of: isOpen) { if !isOpen { isHovered = false; close() } }
-        .animation(motion(.easeOut(duration: 0.18)), value: bar.caption)
+        .animation(motion(.easeOut(duration: 0.18)), value: bar.caption?.id)
         .environment(\.colorScheme, .dark)
         // The window may be higher than this for a moment. The pill stays at the top of it.
         .frame(maxHeight: .infinity, alignment: .top)
@@ -295,12 +295,14 @@ struct FloatingPanelView: View {
                         .foregroundStyle(Color.white.opacity(0.72))
                         .lineLimit(5)
                 }
+                if let button = caption.button { captionButton(button).padding(.vertical, 4) }
             }
             .fixedSize(horizontal: false, vertical: true)
             Button {
-                if caption.kind == .word {
-                    viewModel.dismissWord()
-                } else {
+                switch caption.kind {
+                case .word: viewModel.dismissWord()
+                case .listening: viewModel.dismissListening()
+                case .problem:
                     viewModel.dismissProblem()
                     viewModel.hotKeyWarning = nil
                 }
@@ -318,11 +320,25 @@ struct FloatingPanelView: View {
         .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(BarStyle.surface))
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(caption.kind == .problem ? BarStyle.red.opacity(0.9) : Color.white.opacity(0.14), lineWidth: 1)
+                .strokeBorder(caption.isProblem ? BarStyle.red.opacity(0.9) : Color.white.opacity(0.14), lineWidth: 1)
         )
         .frame(maxWidth: Self.pillWidth - 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bar-caption")
+    }
+
+    private func captionButton(_ button: ListeningButton) -> some View {
+        let title = Strings.OnDevice.title(button)
+        return Button { viewModel.press(button) } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(BarStyle.ink)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.white))
+        }
+        .buttonStyle(.onDark(isFilled: true, reach: 3))
+        .accessibilityLabel(Strings.OnDevice.label(title))
     }
 }
 

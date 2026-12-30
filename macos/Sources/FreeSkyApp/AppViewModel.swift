@@ -236,6 +236,12 @@ public final class AppViewModel {
     public private(set) var modelLists: [String: ModelList] = [:]
     /// How far the present attempt to connect a provider is, until it has succeeded or is given up.
     public private(set) var connectStep: ConnectStep?
+    /// How far listening on this Mac itself is.
+    public private(set) var onDevice: OnDeviceSetup = .unsupported
+    /// The owner wanted the microphone when nobody could listen, and the bar tells them how that goes on.
+    public private(set) var isListeningWanted = false
+    /// What VoiceOver knows of it.
+    private var toldStage: ListeningStage?
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     /// The application the agent works inside, behind what the user does. `nil`: on the whole screen.
@@ -282,6 +288,9 @@ public final class AppViewModel {
     public var areSettingsOpen = false {
         didSet { watchDiagnostics() }
     }
+
+    /// The window of the first setup can be seen.
+    public var isSetupOpen = false
 
     public var onShowSettings: (() -> Void)?
     public var onShowFirstRun: (() -> Void)?
@@ -408,7 +417,10 @@ public final class AppViewModel {
         case .state(let newState):
             let previous = sessionState
             // What is known of the one before stays until this one has done something.
-            if newState == .executing, !isTaskRunning { isNewTask = true }
+            if newState == .executing, !isTaskRunning {
+                isNewTask = true
+                isListeningWanted = false
+            }
             let taskEnded = isTaskRunning && newState == .listening
             sessionState = newState
             if taskEnded && !isPanelVisible {
@@ -483,6 +495,7 @@ public final class AppViewModel {
         case .capturing(let screen, let microphone):
             capturingScreen = screen
             capturingMicrophone = microphone
+            if microphone { isListeningWanted = false }
 
         case .microphoneLevel(let level):
             microphoneLevel = level
@@ -546,6 +559,7 @@ public final class AppViewModel {
                 lastConfirmedConfig = newConfig
                 config = newConfig
                 configRevision &+= 1
+                tellListening()
                 onInitialConfigReceived?(newConfig)
             } else {
                 let previousConfirmed = lastConfirmedConfig
@@ -560,6 +574,14 @@ public final class AppViewModel {
                 if previousConfirmed?.privacy.excludedApps != newConfig.privacy.excludedApps {
                     onExcludedAppsChanged?(newConfig.privacy.excludedApps)
                 }
+                let isOther = { (new: ModelRef?, old: ModelRef?) in
+                    new != old && new?.model.isEmpty == false && new?.isOnDevice == false
+                }
+                if isOther(newConfig.transcriber, previousConfirmed?.transcriber)
+                    || isOther(newConfig.live, previousConfirmed?.live) {
+                    isListeningWanted = false
+                }
+                tellListening()
             }
 
         case .keyStatus(let provider, let present):
@@ -577,6 +599,19 @@ public final class AppViewModel {
 
         case .transcribed:
             break
+
+        case .onDevice(let setup):
+            if setup.isReady, !onDevice.isReady {
+                // A test from before was about another download.
+                providerTests[Self.testKey(provider: ModelRef.onDevice.provider, model: ModelRef.onDevice.model)] = nil
+            }
+            onDevice = setup
+            tellListening()
+
+        case .onDeviceNeeded:
+            problem = nil
+            isListeningWanted = true
+            tellListening(isAsked: true)
 
         case .stayAwake(let on):
             onStayAwake?(on)
@@ -664,6 +699,7 @@ public final class AppViewModel {
         isPanelVisible = false
         // Whoever puts FreeSky away has read it.
         if word?.isQuestion == false { dismissWord() }
+        isListeningWanted = false
         // Nobody expects something they have closed to go on listening. A task that runs may
         // finish, but it does so without the microphone, and the session ends with it.
         if isTaskRunning {
@@ -976,6 +1012,39 @@ public final class AppViewModel {
             case .tasks: config.agent = model ?? ModelRef()
             case .voice: config.live = model
             case .listening: config.transcriber = model
+            }
+        }
+    }
+
+    /// Chooses this Mac for listening, if it is not chosen, and begins or tries again.
+    public func listenOnDevice() {
+        _ = core.send(.listenOnDevice)
+    }
+
+    public func removeOnDevice() {
+        _ = core.send(.removeOnDevice)
+    }
+
+    public func dismissListening() {
+        isListeningWanted = false
+    }
+
+    /// For VoiceOver: each stage once, and nothing of the download in between. In the bar whatever is below
+    /// it, in an open window what is new there. `isAsked`: the owner has just tried to speak.
+    private func tellListening(isAsked: Bool = false) {
+        let stage = ListeningStage(onDevice, config: config)
+        // At the start everything is new, and nothing is news.
+        let isNews = toldStage != nil && stage != toldStage
+        toldStage = stage
+        guard isNews || isAsked, let stage else { return }
+        if let caption = bar.caption, caption.kind == .listening(stage) {
+            onAnnounce?([caption.text, caption.detail].compactMap(\.self).joined(separator: " "), isAsked)
+        } else if areSettingsOpen || isSetupOpen {
+            switch stage {
+            case .offered: break
+            case .gettingReady: onAnnounce?(Strings.OnDevice.isGettingReady, false)
+            case .ready: onAnnounce?(Strings.OnDevice.canListen, false)
+            case .failed: onAnnounce?("\(Strings.OnDevice.failed) \(listeningRow?.line ?? "")", false)
             }
         }
     }

@@ -13,7 +13,7 @@
 #[cfg(target_os = "linux")]
 #[tokio::main]
 async fn main() {
-    use std::{sync::Arc, time::Duration};
+    use std::{path::PathBuf, sync::Arc, time::Duration};
 
     use freesky_api::{
         Action, Command, Event, MouseButton, SessionState,
@@ -48,7 +48,8 @@ async fn main() {
     };
     say(json!({"capabilities": platform.capabilities()}));
     let (audio, keys) = (Arc::new(LinuxAudio::default()), Arc::new(Keyring));
-    let (core, mut events) = freesky_app::start(platform.clone(), audio, keys, directory.into(), None);
+    let directory = PathBuf::from(directory);
+    let (core, mut events) = freesky_app::start(platform.clone(), audio, keys, directory.clone(), directory, None);
     core.send(Command::Activate);
     if listen {
         core.send(Command::SetMicrophone { on: true });

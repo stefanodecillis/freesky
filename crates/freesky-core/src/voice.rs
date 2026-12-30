@@ -148,26 +148,17 @@ impl Task {
     }
 
     async fn converse(&mut self, mut notes: mpsc::UnboundedReceiver<Note>) -> Result<(), Trouble> {
-        let config = self.shared.config();
-        // Whoever cannot speak cannot start a conversation either.
-        let only_listens = !config.voice.replies_aloud && config.transcriber.is_some();
-        let Some(model) = config.live.as_ref().filter(|_| !only_listens) else {
-            return self.transcribe(notes, None).await;
-        };
-        let resting = self.shared.voice_rests.lock().unwrap().clone();
-        if config.transcriber.is_some() && resting.is_some_and(|(of, until)| of == *model && Instant::now() < until) {
-            return self.transcribe(notes, None).await;
-        }
+        let Some(model) = &live_listens(&self.shared) else { return self.transcribe(notes, None).await };
         let provider = self.shared.provider(model, "for the conversation")?;
-        let key = match (self.shared.key(&provider).await, &config.transcriber) {
-            (Ok(key), _) => key,
+        let key = match self.shared.key(&provider).await {
+            Ok(key) => key,
             // The credential store may have asked the user, who said no or was not there.
-            (Err((message, hint)), Some(stand_in)) => {
+            Err((message, hint)) => {
+                let Some(stand_in) = self.stand_in() else { return Err((message, hint)) };
                 let until = format!("{} Until then,", hint.unwrap_or_default());
-                self.shared.events.problem((message, Some(self.stands_in(&until, stand_in))));
+                self.shared.events.problem((message, Some(self.stands_in(&until, &stand_in))));
                 return self.transcribe(notes, None).await;
             }
-            (Err(trouble), None) => return Err(trouble),
         };
         let failed = |e| self.shared.trouble(&e, &provider.id);
         let live = self.shared.models.live(&provider, model, key.as_deref()).map_err(failed)?;
@@ -176,7 +167,7 @@ impl Task {
             Err(Broken::Microphone(trouble)) => return Err(trouble),
             Err(Broken::Model(error, sounds)) => (error, sounds),
         };
-        let Some(stand_in) = &config.transcriber else { return Err(self.shared.trouble(&error, &provider.id)) };
+        let Some(stand_in) = self.stand_in() else { return Err(self.shared.trouble(&error, &provider.id)) };
         let wait = used_up(&error);
         let rest = wait.or(matches!(error, ModelError::NoCredit(_)).then_some(NO_CREDIT_REST));
         *self.shared.voice_rests.lock().unwrap() = rest.map(|rest| (model.clone(), Instant::now() + rest));
@@ -185,12 +176,21 @@ impl Task {
             Some(wait) => format!("It can be used again in {}. Until then,", in_words(wait)),
             None => format!("{} Until then,", hint.unwrap_or_default()),
         };
-        self.shared.events.problem((message, Some(self.stands_in(&until, stand_in))));
+        self.shared.events.problem((message, Some(self.stands_in(&until, &stand_in))));
         self.transcribe(notes, Some(sounds)).await
     }
 
+    /// Who goes on listening if the voice model cannot.
+    fn stand_in(&self) -> Option<ModelRef> {
+        self.shared.config().transcriber.clone().filter(|_| self.shared.can_write_down())
+    }
+
     fn stands_in(&self, until: &str, transcriber: &ModelRef) -> String {
-        let who = self.shared.called(&transcriber.provider);
+        let mut who = self.shared.called(&transcriber.provider);
+        if transcriber.is_on_device() {
+            // In the middle of a sentence.
+            who = who.replacen('T', "t", 1);
+        }
         format!("{until} {who} writes down what you say, and the answers appear on the screen.").trim_start().into()
     }
 
@@ -386,13 +386,15 @@ impl Task {
     ) -> Result<(), Trouble> {
         let config = self.shared.config();
         let Some(model) = &config.transcriber else { return Ok(()) };
-        let provider = self.shared.provider(model, "for speech")?;
-        let key = self.shared.key(&provider).await?;
-        let transcriber = self
-            .shared
-            .models
-            .transcriber(&provider, model, key.as_deref())
-            .map_err(|e| self.shared.trouble(&e, &provider.id))?;
+        let transcriber = match self.shared.transcriber(model).await {
+            Ok(transcriber) => transcriber,
+            // What it needs turned out to be damaged, and is gone.
+            Err(_) if !self.shared.can_write_down() => {
+                self.shared.events.emit(Event::OnDeviceNeeded);
+                return Ok(());
+            }
+            Err(trouble) => return Err(trouble),
+        };
         let Sounds { mut receiver, rate, waiting } = sounds.unwrap_or_else(|| Sounds {
             receiver: self.microphone.open(&self.shared, TRANSCRIBE_RATE),
             rate: TRANSCRIBE_RATE,
@@ -464,7 +466,7 @@ impl Task {
                             self.shared.events.fault(Part::Speech, fault);
                         }
                         said.clear();
-                        self.shared.events.problem(self.shared.trouble(&error, &provider.id));
+                        self.shared.events.problem(self.shared.trouble(&error, &model.provider));
                     }
                 }
                 // Whoever went on speaking in the meantime had not finished.
@@ -481,6 +483,17 @@ impl Task {
             () = understand => Ok(()),
         }
     }
+}
+
+/// The voice model, if that is who hears the user first.
+pub(crate) fn live_listens(shared: &Shared) -> Option<ModelRef> {
+    let config = shared.config();
+    // Whoever cannot speak cannot start a conversation either.
+    let only_listens = !config.voice.replies_aloud && config.transcriber.is_some();
+    let model = config.live.as_ref().filter(|_| !only_listens)?;
+    let resting = shared.voice_rests.lock().unwrap().clone();
+    let rests = resting.is_some_and(|(of, until)| of == *model && Instant::now() < until);
+    (!rests || config.transcriber.is_none()).then(|| model.clone())
 }
 
 /// Why a voice model no longer listens.

@@ -4,6 +4,7 @@ use freesky_api::{
     Config,
     config::{ModelRef, Provider},
     model::{ModelInfo, Purpose},
+    speech::OnDevice,
 };
 use freesky_providers::CHATGPT;
 
@@ -164,13 +165,26 @@ pub struct Choice {
     pub label: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowButton {
+    Test,
+    /// Makes this computer listen.
+    SetUp,
+    /// Gives that up.
+    Cancel,
+    TryAgain,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRow {
     pub choices: Vec<Choice>,
     pub selected: usize,
     pub about: String,
-    /// There is a model, and it is not being tested already.
-    pub can_test: bool,
+    pub button: RowButton,
+    /// Without a model there is nothing to test, and a test that is under way is enough.
+    pub can_press: bool,
+    /// So many bytes of so many.
+    pub progress: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,9 +200,18 @@ pub struct ConnectedRow {
     pub renew: Option<Target>,
 }
 
+impl ConnectedRow {
+    /// This computer itself, which has something to remove but nothing to disconnect.
+    pub fn is_here(&self) -> bool {
+        self.id == ModelRef::ON_DEVICE
+    }
+}
+
 /// Everything on the page about AI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
+    /// Before anything is connected there is nothing to choose from.
+    pub has_models: bool,
     pub tasks: ModelRow,
     pub listening: ModelRow,
     pub voice: Option<ModelRow>,
@@ -201,19 +224,59 @@ impl View {
     pub fn of(state: &ViewState) -> Self {
         let providers = &state.config.providers;
         let is_new = |service: &&Service| !providers.iter().any(|provider| service.is(provider));
+        let here = if let OnDevice::Ready { bytes } = state.on_device { Some(here(bytes)) } else { None };
         Self {
+            has_models: !providers.is_empty() || listens_here(&state.config),
             tasks: model_row(state, Purpose::Tasks),
             listening: model_row(state, Purpose::Listening),
             voice: state.config.voice.replies_aloud.then(|| model_row(state, Purpose::Voice)),
-            connected: providers.iter().map(|provider| connected_row(state, provider)).collect(),
+            connected: providers.iter().map(|provider| connected_row(state, provider)).chain(here).collect(),
             to_connect: SERVICES.iter().filter(is_new).map(|service| service.id).collect(),
         }
     }
 }
 
+fn here(bytes: u64) -> ConnectedRow {
+    ConnectedRow {
+        id: ModelRef::ON_DEVICE.into(),
+        service: Some(ModelRef::ON_DEVICE),
+        name: strings::THIS_COMPUTER.into(),
+        about: strings::here_connected(bytes),
+        failed: false,
+        renew: None,
+    }
+}
+
+pub fn listens_here(config: &Config) -> bool {
+    config.transcriber.as_ref().is_some_and(ModelRef::is_on_device)
+}
+
+/// What there is to say about this computer once it is to listen. A voice model hears the user first.
+pub fn about_here(state: &ViewState) -> String {
+    let stands_in = state.config.voice.replies_aloud && chosen(&state.config, Purpose::Voice).is_some();
+    strings::listens_here(state.on_device, stands_in)
+}
+
+/// Until it can listen, nothing else counts.
+fn row_of_here(state: &ViewState, choices: Vec<Choice>, selected: usize) -> Option<ModelRow> {
+    let about = about_here(state);
+    let (button, progress) = match state.on_device {
+        OnDevice::Ready { .. } => return None,
+        OnDevice::Failed { .. } => (RowButton::TryAgain, None),
+        OnDevice::Downloading { done, bytes, .. } => (RowButton::Cancel, Some((done, bytes))),
+        OnDevice::Absent { .. } | OnDevice::Unsupported => (RowButton::Cancel, None),
+    };
+    Some(ModelRow { choices, selected, about, button, can_press: true, progress })
+}
+
 fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
     let (choices, selected) = choices(state, purpose);
+    let is_here = purpose == Purpose::Listening && listens_here(&state.config);
+    if is_here && let Some(row) = row_of_here(state, choices.clone(), selected) {
+        return row;
+    }
     let chosen = chosen(&state.config, purpose);
+    let mut button = RowButton::Test;
     let test = chosen.and_then(|model| state.tests.get(&(model.provider.clone(), model.model.clone())));
     let about = match test {
         // Typing works without it, so nothing else would say why the microphone does not.
@@ -222,15 +285,26 @@ fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
             && chosen.is_none()
             && self::chosen(&state.config, Purpose::Voice).is_none() =>
         {
-            let offered = choices.iter().any(|choice| matches!(choice.entry, Entry::Model(..)));
-            if offered { strings::LISTENING_NOT_CHOSEN } else { strings::LISTENING_NOT_CONNECTED }.into()
+            let is_model = |entry: &Entry| matches!(entry, Entry::Model(from, _) if from != ModelRef::ON_DEVICE);
+            let offered = choices.iter().any(|choice| is_model(&choice.entry));
+            match state.on_device {
+                OnDevice::Unsupported if offered => strings::LISTENING_NOT_CHOSEN.into(),
+                OnDevice::Unsupported => strings::LISTENING_NOT_CONNECTED.into(),
+                setup => {
+                    button = RowButton::SetUp;
+                    strings::listen_here(setup, offered)
+                }
+            }
         }
+        None if is_here => about_here(state),
+        None if purpose == Purpose::Listening && chosen.is_none() => strings::VOICE_LISTENS.into(),
         None => strings::purpose_about(purpose).into(),
         Some(None) => strings::TESTING.into(),
         Some(Some(TestResult { error: Some(error), .. })) => error.clone(),
         Some(Some(TestResult { error: None, latency_ms })) => strings::test_passed(*latency_ms),
     };
-    ModelRow { choices, selected, about, can_test: chosen.is_some() && test != Some(&None) }
+    let can_press = button != RowButton::Test || (chosen.is_some() && test != Some(&None));
+    ModelRow { choices, selected, about, button, can_press, progress: None }
 }
 
 /// The models for this purpose, the recommended ones first, and which of the entries is chosen.
@@ -255,7 +329,13 @@ fn choices(state: &ViewState, purpose: Purpose) -> (Vec<Choice>, usize) {
     } else if chosen.is_none() {
         choices.push(Choice { entry: Entry::Nothing, label: strings::NOT_CHOSEN.into() });
     }
-    let is_listed = |chosen: &&ModelRef| fit.iter().any(|(p, m)| p.id == chosen.provider && m.id == chosen.model);
+    if purpose == Purpose::Listening && state.on_device != OnDevice::Unsupported {
+        let ModelRef { provider, model, .. } = ModelRef::on_device();
+        choices.push(Choice { entry: Entry::Model(provider, model), label: strings::ON_THIS_COMPUTER.into() });
+    }
+    let is_listed = |chosen: &&ModelRef| {
+        chosen.is_on_device() || fit.iter().any(|(p, m)| p.id == chosen.provider && m.id == chosen.model)
+    };
     if let Some(model) = chosen.filter(|model| !is_listed(model)) {
         let provider = providers.iter().find(|provider| provider.id == model.provider);
         let label = match provider {
@@ -275,6 +355,8 @@ fn choices(state: &ViewState, purpose: Purpose) -> (Vec<Choice>, usize) {
         choices.push(Choice { entry: Entry::Other, label: strings::OTHER_MODEL.into() });
     }
     let is_chosen = |choice: &Choice| match (&choice.entry, chosen) {
+        // There is only one, whatever it is called.
+        (Entry::Model(provider, _), Some(chosen)) if chosen.is_on_device() => provider == ModelRef::ON_DEVICE,
         (Entry::Model(provider, model), Some(chosen)) => *provider == chosen.provider && *model == chosen.model,
         (Entry::Nothing, None) => true,
         _ => false,
@@ -316,7 +398,7 @@ fn connected_row(state: &ViewState, provider: &Provider) -> ConnectedRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freesky_api::{Command, Event, config::ApiStyle, model::CoordinateSpace};
+    use freesky_api::{Command, Event, config::ApiStyle, model::CoordinateSpace, speech::SetupFault};
 
     fn state(services: &[&str]) -> ViewState {
         let mut state = ViewState::new(true, false);
@@ -383,7 +465,7 @@ mod tests {
     fn what_is_chosen_stays_when_no_list_has_it() {
         let mut s = state(&["anthropic"]);
         let row = View::of(&s).tasks;
-        assert_eq!((labels(&row), row.selected, row.can_test), (vec!["Not chosen yet", "Other…"], 0, false));
+        assert_eq!((labels(&row), row.selected, row.can_press), (vec!["Not chosen yet", "Other…"], 0, false));
 
         s.config.agent =
             ModelRef { provider: "anthropic".into(), model: "claude-sonnet-5-6".into(), coordinates: None };
@@ -408,11 +490,158 @@ mod tests {
         s.config.providers.push(freesky_providers::service("gemini").unwrap());
         lists(&mut s, "gemini", vec![model("ear", "Ear", &[Purpose::Listening], &[])]);
         assert_eq!(View::of(&s).listening.about, strings::LISTENING_NOT_CHOSEN);
-        for purpose in [Purpose::Listening, Purpose::Voice] {
+        for (purpose, about) in
+            [(Purpose::Listening, strings::purpose_about(Purpose::Listening)), (Purpose::Voice, strings::VOICE_LISTENS)]
+        {
             let mut s = s.clone();
             choose(&mut s.config, purpose, Some(("gemini".into(), "ear".into())));
-            assert_eq!(View::of(&s).listening.about, strings::purpose_about(Purpose::Listening));
+            assert_eq!(View::of(&s).listening.about, about);
         }
+    }
+
+    const ABSENT: OnDevice = OnDevice::Absent { bytes: 279_170_720 };
+    const READY: OnDevice = OnDevice::Ready { bytes: 279_170_720 };
+
+    fn downloading(done: u64, waiting: bool) -> OnDevice {
+        OnDevice::Downloading { done: done * 1_000_000, bytes: 279_170_720, waiting }
+    }
+
+    #[test]
+    fn whoever_can_only_type_is_offered_this_computer_first() {
+        let mut s = state(&["chatgpt"]);
+        lists(&mut s, "chatgpt", vec![model("a", "A", TASKS, TASKS)]);
+        s.on_device = ABSENT;
+        let row = View::of(&s).listening;
+        assert_eq!((labels(&row), row.selected), (vec!["None", "On this computer", "Other…"], 0));
+        assert_eq!((row.button, row.can_press), (RowButton::SetUp, true));
+        assert_eq!(
+            row.about,
+            "You can type your tasks. To speak them, let this computer listen. It is free, needs one download of 279 MB, \
+             and understands English, Italian, French, German, Spanish, Portuguese and Japanese."
+        );
+        assert!(!labels(&View::of(&s).tasks).contains(&"On this computer"), "it only listens");
+
+        s.config.providers.push(freesky_providers::service("gemini").unwrap());
+        lists(&mut s, "gemini", vec![model("ear", "Ear", &[Purpose::Listening], &[])]);
+        assert!(View::of(&s).listening.about.ends_with("Japanese. Or choose a model here."));
+        s.on_device = READY;
+        let row = View::of(&s).listening;
+        assert_eq!(
+            row.about, "You can type your tasks. To speak them, let this computer listen. Or choose a model here.",
+            "nothing has to be downloaded"
+        );
+        assert_eq!(row.button, RowButton::SetUp);
+
+        // Somebody listens already.
+        choose(&mut s.config, Purpose::Listening, Some(("gemini".into(), "ear".into())));
+        let row = View::of(&s).listening;
+        assert_eq!((row.about.as_str(), row.button), ("Writes down what you say", RowButton::Test));
+    }
+
+    #[test]
+    fn a_row_says_how_far_listening_on_this_computer_is() {
+        let mut s = state(&["chatgpt"]);
+        s.config.transcriber = Some(ModelRef::on_device());
+        let failed = |why| OnDevice::Failed { why, needed: 379_200_000, bytes: 279_170_720 };
+        let ready = "Writes down what you say, on this computer. The recording does not leave it.";
+        for (setup, about, button, progress) in [
+            (ABSENT, "Getting ready to listen. You can go on meanwhile.", RowButton::Cancel, false),
+            (downloading(0, false), "Getting ready to listen. You can go on meanwhile.", RowButton::Cancel, true),
+            (
+                downloading(85, false),
+                "Getting ready to listen: 85 of 279 MB. You can go on meanwhile.",
+                RowButton::Cancel,
+                true,
+            ),
+            (
+                downloading(85, true),
+                "The download is interrupted at 85 of 279 MB. It continues when the connection is back.",
+                RowButton::Cancel,
+                true,
+            ),
+            (
+                downloading(0, true),
+                "There is no connection. The download begins when it is back.",
+                RowButton::Cancel,
+                true,
+            ),
+            (
+                failed(SetupFault::NoRoom),
+                "There is not enough room on this computer. Free 380 MB, then try again.",
+                RowButton::TryAgain,
+                false,
+            ),
+            (
+                failed(SetupFault::Disk),
+                "FreeSky could not save the download on this computer.",
+                RowButton::TryAgain,
+                false,
+            ),
+            (
+                failed(SetupFault::Damaged),
+                "The download arrived damaged. Try again, or connect Gemini or OpenAI to speak.",
+                RowButton::TryAgain,
+                false,
+            ),
+            (
+                failed(SetupFault::Gone),
+                "The download is not available any more. Update FreeSky, or connect Gemini or OpenAI to speak.",
+                RowButton::TryAgain,
+                false,
+            ),
+            (READY, ready, RowButton::Test, false),
+        ] {
+            s.on_device = setup;
+            let row = View::of(&s).listening;
+            assert_eq!((row.about.as_str(), row.button, row.can_press), (about, button, true));
+            assert_eq!(row.progress.is_some(), progress, "{setup:?}");
+            assert_eq!((labels(&row), row.selected), (vec!["None", "On this computer", "Other…"], 1), "{setup:?}");
+        }
+
+        // A model that speaks hears the user first, and the recording goes to its provider.
+        s.config.voice.replies_aloud = true;
+        assert_eq!(View::of(&s).listening.about, ready);
+        s.config.live = Some(ModelRef { provider: "openai".into(), model: "voice".into(), coordinates: None });
+        assert_eq!(View::of(&s).listening.about, "Steps in when the voice model cannot listen");
+    }
+
+    #[test]
+    fn a_test_of_this_computer_counts_once_it_can_listen() {
+        let mut s = state(&["chatgpt"]);
+        s.config.transcriber = Some(ModelRef::on_device());
+        let ModelRef { provider, model, .. } = ModelRef::on_device();
+        s.tests.insert((provider, model), Some(TestResult { error: Some("No.".into()), latency_ms: 0 }));
+        s.on_device = downloading(85, false);
+        assert!(View::of(&s).listening.about.starts_with("Getting ready"));
+        s.on_device = READY;
+        assert_eq!(View::of(&s).listening.about, "No.");
+        // The settings come back with every change of anything.
+        s.apply_event(Event::ConfigChanged { config: Box::new(s.config.clone()) }, 0);
+        assert_eq!(View::of(&s).listening.about, "No.");
+        // It was about the file that was there before.
+        s.apply_event(Event::OnDevice { setup: downloading(85, false) }, 0);
+        s.apply_event(Event::OnDevice { setup: READY }, 0);
+        assert!(View::of(&s).listening.about.starts_with("Writes down what you say, on this computer."));
+    }
+
+    #[test]
+    fn what_was_downloaded_can_be_removed_and_a_download_given_up_without_any_service() {
+        let mut s = state(&[]);
+        s.on_device = ABSENT;
+        let view = View::of(&s);
+        assert!(!view.has_models && view.connected.is_empty(), "there is nothing to do with what was said");
+        s.config.transcriber = Some(ModelRef::on_device());
+        s.on_device = downloading(85, false);
+        let view = View::of(&s);
+        assert!(view.has_models && view.connected.is_empty() && view.listening.button == RowButton::Cancel);
+        assert_eq!(labels(&view.listening), ["None", "On this computer"]);
+        s.config.transcriber = None;
+        s.on_device = READY;
+        let view = View::of(&s);
+        assert!(!view.has_models);
+        let [here] = &view.connected[..] else { panic!("{:?}", view.connected) };
+        assert_eq!((here.name.as_str(), here.about.as_str()), ("This computer", "Listens to you, 279 MB"));
+        assert!(here.is_here() && !here.failed && here.renew.is_none());
     }
 
     #[test]
@@ -478,7 +707,7 @@ mod tests {
         s.config.agent = ModelRef { provider: "openai".into(), model: "a".into(), coordinates: None };
         s.sent(&Command::TestProvider { provider: "openai".into(), model: "a".into() });
         let row = View::of(&s).tasks;
-        assert_eq!((row.about.as_str(), row.can_test), (strings::TESTING, false));
+        assert_eq!((row.about.as_str(), row.can_press), (strings::TESTING, false));
         for (error, about) in [(Some("It cannot see."), "It cannot see."), (None, "It works, and answered in 1.2 s.")] {
             let result = TestResult { error: error.map(String::from), latency_ms: 1240 };
             s.tests.insert(("openai".into(), "a".into()), Some(result));

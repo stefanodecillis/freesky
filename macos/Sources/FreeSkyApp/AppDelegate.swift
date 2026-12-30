@@ -389,6 +389,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = vm.configRevision
             _ = vm.isTyping
             _ = vm.word
+            _ = vm.bar.caption
             _ = vm.draftText
             _ = vm.insideApp
             _ = vm.insidePicture

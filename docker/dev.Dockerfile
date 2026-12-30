@@ -5,7 +5,7 @@
 FROM debian:trixie-slim AS base
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git build-essential pkg-config clang libclang-dev mold \
+      ca-certificates curl git build-essential cmake pkg-config clang libclang-dev mold \
       libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev \
       libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libxkbcommon-dev libwayland-dev libdbus-1-dev \
       dbus dbus-x11 dbus-user-session at-spi2-core \

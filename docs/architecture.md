@@ -11,14 +11,15 @@ moment you stop it.
 | `freesky-api` | Types and traits. The contract. | nothing of ours |
 | `freesky-core` | Sessions, the agent loop, safety, execution, settings | api |
 | `freesky-providers` | Model adapters | api |
+| `freesky-speech` | Writes down speech on the computer itself, and downloads what that needs | api |
 | `freesky-motion` | Draws the animations for a working agent | api |
 | `freesky-telemetry` | Measures, and passes on what the user allows | api |
 | `freesky-linux` | Capture, input, accessibility, shortcuts, audio, key storage | api |
 | `freesky-gtk` | The Linux application, `freesky` | all of the above |
-| `freesky-ffi` | C interface for the Swift application | api, core, providers, motion, telemetry |
+| `freesky-ffi` | C interface for the Swift application | api, core, providers, speech, motion, telemetry |
 | `macos/` | The macOS application: AppKit, SwiftUI and the macOS platform layer | ffi |
 
-Core, providers, platforms and telemetry never depend on each other. If two of them need to
+Core, providers, platforms, speech and telemetry never depend on each other. If two of them need to
 share something, it belongs in `freesky-api`.
 
 ## Two models, two jobs
@@ -160,6 +161,42 @@ reply and every transcription in it fails, so that an open session proves nothin
 a voice until the pause that ends it, then `understanding` until the words are written down. Both bars
 draw it beside the microphone, with `MicrophoneLevel` for the height, which arrives 12 times a second and
 redraws nothing else. With a live model the same comes from its own messages about speech.
+
+## Listening on the computer itself
+
+`config.transcriber` can be `ModelRef::on_device()`. That is no provider: it has no address and no key, and it is in no
+list of them. `freesky-speech` does the work behind the trait `OnDeviceSpeech` (`speech.rs` in the api).
+
+**The recognition** is IBM's Granite Speech 5.0 with 470 million parameters, cut to 279 MB, run by transcribe.cpp on the
+processor, the same on Linux and macOS. Compared on 30 December 2026, each with the smallest file that is any good:
+
+| Model | Download | Wrong words, English and Italian requests by phone | Of 14 people each saying "stop", "yes", "no" | Noises that became words |
+|---|---|---|---|---|
+| Granite Speech 5.0 | 279 MB | 6 %, 11 % | 42 of 42 right | 3 of 55 |
+| Parakeet v3 | 485 MB | 10 %, 10 % | 29 of 42 ("Стоп") | 13 of 55 |
+| Whisper small | 194 MB | 11 %, 20 % | not tried | 12 of 26 ("Thank you for watching.") |
+| Cohere Transcribe 2 Nano | 335 MB | 10 %, 6 % | not tried | 4 of 44, and a sentence from silence |
+
+These are small samples (10 and 12 requests, noises from ESC-50). What decided is the last column: here a sentence can
+start a task. Granite answers noise with a mark of its own, and what is left of laughter and snoring, `words.rs` drops.
+Of 40 short sentences by Italians it wrote 37 without a mistake. A lone word is its weak side: "Sì" becomes "See" or "し".
+Neither counts as a yes, because that would approve a step. Larger files of the same model were no better in Italian.
+
+A sentence takes 0.1 to 0.4 s on an M1 and 0.4 to 0.8 s on a desktop processor of 2018, with four threads. The file is
+mapped, so that the system can take the memory back; it is let go of with the conversation. Metal would be quicker, but
+compiles for eight seconds at its first start. Apple's own recognition needs macOS 26, or a second permission, and in both
+cases to be told the language.
+
+**The download** (`install.rs`) begins when the user chooses it, or at the start if it is not complete, and at no other
+time. One task owns the folder and takes one order at a time. A part goes on where it was; its hash tells whether it is
+the right file, and only then does it get its name. A lost connection, a busy server and the page with which a hotel greets its guests are
+waited for, longer each time. Only what the user can do something about is a failure. Giving it up or choosing
+something else removes the part, so nothing unseen stays on the disk; a complete file stays until it is removed. Giving
+it up also brings back whoever listened before, as long as FreeSky has not been closed since.
+
+**Until it is ready, nobody listens.** The microphone stays off, and no provider hears the user instead, because the recording
+would leave the computer. `OnDeviceNeeded` tells the windows that somebody has wanted to speak; only then does the bar say how
+far it is. It does not turn the microphone on when it is done: minutes may have passed.
 
 ## The gate
 
@@ -378,6 +415,7 @@ mark waits for the next request or its time.
 
 - The screen is captured only during a task, and only when a picture is needed. The indicator
   is lit whenever something is captured.
+- If the computer itself listens, audio does not leave the process.
 - Frames, audio and transcripts are never written to disk. A closed session can
   be taken up again for five minutes; then what was said and answered in it is forgotten. If the user has
   switched the memory on, single facts they have mentioned are kept in a file only they can read, and go to the

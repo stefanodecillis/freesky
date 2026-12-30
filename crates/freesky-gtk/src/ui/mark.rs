@@ -1,6 +1,7 @@
 //! The marks of the services on their tiles, as in the macOS application. The drawings are in
 //! `assets/icons`.
 
+use freesky_api::config::ModelRef;
 use freesky_providers::CHATGPT;
 use gtk4::{gdk, glib};
 
@@ -11,7 +12,7 @@ struct Tile {
     ink: &'static str,
 }
 
-/// `service`: the id of its preset. Anything else is a server.
+/// `service`: the id of its preset, or this computer itself. Anything else is a server.
 fn tile(service: Option<&str>) -> Tile {
     macro_rules! drawing {
         ($name:literal) => {
@@ -26,6 +27,7 @@ fn tile(service: Option<&str>) -> Tile {
         Some("openrouter") => (drawing!("openrouter"), "#7c7ff5", "#5457e0", "#fff"),
         Some("ollama") => (drawing!("ollama"), "#fff", "#efeff1", "#111"),
         Some("lmstudio") => (drawing!("lmstudio"), "#6d5ae6", "#4433b8", "#fff"),
+        Some(ModelRef::ON_DEVICE) => (drawing!("computer"), "#4aa3ff", "#1569e6", "#fff"),
         _ => (drawing!("server"), "#7387a3", "#475972", "#fff"),
     };
     Tile { drawing, top, bottom, ink }

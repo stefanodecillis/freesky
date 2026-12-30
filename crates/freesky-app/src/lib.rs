@@ -98,12 +98,15 @@ impl Services for Models {
 
 /// Must be called inside a tokio runtime. The core ends when every handle is dropped.
 ///
+/// `data_dir` is for what is too large for the folder of the settings.
+///
 /// `version` is for the applications that people use, see [`freesky_telemetry::Options::version`].
 pub fn start(
     platform: Arc<dyn Platform>,
     audio: Arc<dyn AudioIo>,
     secrets: Arc<dyn SecretStore>,
     config_dir: PathBuf,
+    data_dir: PathBuf,
     version: Option<String>,
 ) -> (CoreHandle, mpsc::UnboundedReceiver<Event>) {
     let (models, services) = (Arc::new(Models), Arc::new(Models));
@@ -113,5 +116,6 @@ pub fn start(
         platform: platform.clone(),
         environment: Environment::read(),
     });
-    Core::start(Parts { platform, audio, secrets, models, services, config_dir, telemetry })
+    let speech = freesky_speech::start(data_dir.join("speech"));
+    Core::start(Parts { platform, audio, secrets, models, services, speech, config_dir, telemetry })
 }

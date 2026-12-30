@@ -448,6 +448,12 @@ public struct ModelRef: Codable, Equatable, Hashable, Sendable {
         self.coordinates = coordinates
     }
 
+    /// Listening on this Mac itself. There is no `Provider` of that name.
+    public static let onDevice = ModelRef(provider: "on_device", model: "granite-speech-5.0")
+
+    /// By the provider alone. There is only one, so nobody looks at its name.
+    public var isOnDevice: Bool { provider == Self.onDevice.provider }
+
     private enum CodingKeys: String, CodingKey {
         case provider
         case model

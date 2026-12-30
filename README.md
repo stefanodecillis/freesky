@@ -101,7 +101,7 @@ everything it needs:
     cp -r crates/freesky-gtk/data/icons ~/.local/share/
 
 It needs GTK 4.16, libadwaita 1.7, gtk4-layer-shell, PipeWire and librsvg at run time, and
-is built on Debian 13, so it runs there and on newer systems. On macOS, with Xcode and Rust installed: `./macos/build-app.sh`, then open
+is built on Debian 13, so it runs there and on newer systems. On macOS, with Xcode, Rust and CMake installed: `./macos/build-app.sh`, then open
 `macos/.build/FreeSky.app`.
 
 `freesky --demo` (on macOS, `open macos/.build/FreeSky.app --args --demo`) shows the
@@ -146,9 +146,23 @@ it in the Global Admin Console: External access, All Open Source Software, Use C
 *Try again*, or sign in with another account.
 
 OpenAI does not let other applications use a ChatGPT plan for listening or speaking. You can type your
-tasks. To speak them, connect Gemini or OpenAI as well.
+tasks. To speak them, let your computer listen, or connect Gemini or OpenAI as well.
 
 ![The page where an AI is connected](docs/screenshots/macos/settings-ai-dark.png)
+
+### Speaking without another account
+
+Your computer can write down what you say by itself: Settings, AI, Listening, *Set up*. It is free, needs no key,
+and the recording does not leave the computer. FreeSky downloads one file of 279 MB for it, once and in the background.
+You can go on typing meanwhile. If the connection breaks, it continues by itself, also after a restart, and
+*Cancel* or *Remove* takes it away again.
+
+![Listening while it is set up, in the settings](docs/screenshots/sway_light_listening_download.png)
+
+It understands English, Italian, French, German, Spanish, Portuguese and Japanese without being told which. Whole
+sentences work well. A single short word can be misheard: "Stop" is understood well, but instead of a lone "Sì" say
+"Sì, procedi", or click. On Linux it needs a processor with AVX2, which most computers since 2015 have. Some cheap ones
+do not, and there FreeSky does not offer it.
 
 ### Models
 
@@ -157,7 +171,7 @@ Two models share the work, because none is good at seeing and hearing:
 - The **agent** sees the screen and acts. Claude Sonnet and GPT-6.1 Terra do well with
   requests of several parts. Claude Haiku and Gemini Flash-Lite cost less, and are more
   likely to stop halfway.
-- Your speech is written down by a **transcription** model (OpenAI or Gemini) and passed on as text.
+- Your speech is written down by a **transcription** model (your own computer, OpenAI or Gemini) and passed on as text.
   If you turn on *Speak replies aloud* in Settings, Voice, a **voice** model holds the conversation
   instead: `gpt-realtime` or Gemini Live. When its limit is used up, the other one stands in.
 
@@ -192,7 +206,8 @@ limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thin
 
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with
 the microphone on, your speech goes to the provider of the transcription model, or of the
-voice model if replies are spoken. With a local model, none of that leaves. FreeSky has no server.
+voice model if replies are spoken or nothing else is chosen for listening. If your own computer listens, the recording stays there, and only the words go to
+the agent model. With a local model, none of that leaves. FreeSky has no server.
 Pictures, sound and conversations are never written to disk, and forgotten
 five minutes after you have closed FreeSky. If you switch the memory on, its entries lie in a file on your
 computer that is not encrypted, and go to the provider of the agent model with every task. The screen is captured only while FreeSky works,
@@ -253,6 +268,10 @@ Do not leave it alone with anything you could not afford to lose.
 [docs/telemetry.md](docs/telemetry.md) what is measured, and
 [CONTRIBUTING.md](CONTRIBUTING.md) how to run the tests, including the ones that give a
 real model real tasks.
+
+Listening on your own computer is the work of others: [Granite Speech](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc)
+by IBM (Apache 2.0), in a [smaller form](https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF) made by
+vladers and downloaded from Hugging Face, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT).
 
 MIT licence. FreeSky is an independent project and is not affiliated with any of the services it can be
 connected to. Their

@@ -20,6 +20,9 @@ let coreLinkerSettings: [LinkerSetting] = linkRustCore
         .linkedFramework("SystemConfiguration"),
         .linkedFramework("CoreFoundation"),
         .linkedLibrary("iconv"),
+        // For the speech recognition, which is C++ and counts with vDSP.
+        .linkedLibrary("c++"),
+        .linkedFramework("Accelerate"),
     ]
     : []
 

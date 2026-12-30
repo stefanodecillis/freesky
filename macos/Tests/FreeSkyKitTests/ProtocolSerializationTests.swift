@@ -47,6 +47,8 @@ final class ProtocolSerializationTests: XCTestCase {
             .cancelConnect,
             .disconnect(provider: "anthropic"),
             .listModels(provider: "anthropic"),
+            .listenOnDevice,
+            .removeOnDevice,
             .requestPermission(permission: .screenCapture),
             .saveMemory(id: nil, text: "Uses Helium"),
             .saveMemory(id: 7, text: "Uses Helium"),
@@ -143,6 +145,40 @@ final class ProtocolSerializationTests: XCTestCase {
             let roundTripped = try FreeSkyJSON.decode(Event.self, from: data)
             XCTAssertEqual(roundTripped, event)
         }
+    }
+
+    func testListeningOnThisMacMatchesRustSerde() throws {
+        // Mirrors crates/freesky-api/tests/contract.rs
+        for (setup, state) in [
+            (OnDeviceSetup.unsupported, #"{"state":"unsupported"}"#),
+            (.absent(bytes: 279), #"{"state":"absent","bytes":279}"#),
+            (
+                .downloading(done: 85, bytes: 279, waiting: true),
+                #"{"state":"downloading","done":85,"bytes":279,"waiting":true}"#
+            ),
+            (.ready(bytes: 279), #"{"state":"ready","bytes":279}"#),
+        ] + zip(SetupFault.allCases, ["no_room", "disk", "damaged", "gone"]).map({ why, name in
+            (.failed(why: why, needed: 400, bytes: 279), #"{"state":"failed","why":"\#(name)","needed":400,"bytes":279}"#)
+        }) {
+            let json = #"{"type":"on_device","setup":\#(state)}"#
+            XCTAssertEqual(try decodeJSON(Event.self, json), .onDevice(setup: setup))
+            XCTAssertEqual(try canonicalJSON(Event.onDevice(setup: setup)), try canonicalJSONString(json))
+        }
+        XCTAssertThrowsError(try decodeJSON(OnDeviceSetup.self, #"{"state":"asleep"}"#))
+        XCTAssertEqual(try decodeJSON(Event.self, #"{"type":"on_device_needed"}"#), .onDeviceNeeded)
+        XCTAssertEqual(FreeSkyJSON.encodeString(Event.onDeviceNeeded), #"{"type":"on_device_needed"}"#)
+        for (command, json) in [
+            (Command.listenOnDevice, #"{"type":"listen_on_device"}"#),
+            (.removeOnDevice, #"{"type":"remove_on_device"}"#),
+        ] {
+            XCTAssertEqual(try decodeJSON(Command.self, json), command)
+            XCTAssertEqual(FreeSkyJSON.encodeString(command), json)
+        }
+
+        let chosen = #"{"provider":"on_device","model":"granite-speech-5.0","coordinates":null}"#
+        XCTAssertEqual(try canonicalJSON(ModelRef.onDevice), try canonicalJSONString(chosen))
+        XCTAssertTrue(ModelRef(provider: "on_device", model: "another").isOnDevice)
+        XCTAssertFalse(ModelRef(provider: "openai", model: "granite-speech-5.0").isOnDevice)
     }
 
     func testLiteralTelemetryMatchesRustSerde() throws {

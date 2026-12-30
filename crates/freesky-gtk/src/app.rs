@@ -312,7 +312,9 @@ fn init_runtime(
 
     let layer_shell = layer_shell_supported();
     let backend: Rc<Box<dyn Backend>> = Rc::new(create_backend(demo, layer_shell));
-    let state = Rc::new(RefCell::new(ViewState::new(layer_shell, demo)));
+    // The demo can also begin with the first setup, as the test of listening on this computer does.
+    let begins_with_setup = std::env::var_os("FREESKY_DEMO_FIRST").is_some();
+    let state = Rc::new(RefCell::new(ViewState::new(layer_shell, demo && !begins_with_setup)));
     let started_at = Instant::now();
     let hold = app.hold();
 
@@ -448,6 +450,10 @@ fn init_runtime(
                         state.borrow_mut().dismiss_caption();
                         render();
                     })
+                },
+                on_listen_here: {
+                    let backend = backend.clone();
+                    Box::new(move || backend.send(Command::ListenOnDevice))
                 },
                 on_draft_changed: {
                     let state = state.clone();

@@ -8,6 +8,7 @@ use freesky_api::{
     model::Purpose,
     platform::{Permission, PermissionStatus},
     protocol::Hearing,
+    speech::{OnDevice, SetupFault},
     telemetry::{ActionKind, Fault, Held, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Who},
 };
 
@@ -271,6 +272,96 @@ pub fn purpose_about(purpose: Purpose) -> &'static str {
 
 pub const LISTENING_NOT_CONNECTED: &str = "You can type your tasks. To speak them, also connect Gemini or OpenAI";
 pub const LISTENING_NOT_CHOSEN: &str = "You can type your tasks. To speak them, choose a model here";
+
+/// Nothing is chosen here, but the microphone has a listener all the same.
+pub const VOICE_LISTENS: &str = "The voice model hears you, as nothing is chosen here";
+pub const THIS_COMPUTER: &str = "This computer";
+pub const SET_UP: &str = "Set up";
+pub const GETTING_READY: &str = "Getting ready to listen";
+pub const CAN_LISTEN: &str = "FreeSky can listen now";
+pub const TURN_ON: &str = "Turn on the microphone and speak.";
+pub const NOBODY_LISTENS: &str = "Nothing is set up to listen to you.";
+pub const NO_SETUP: &str = "Listening could not be set up.";
+pub const TYPE_MEANWHILE: &str = "You can type meanwhile.";
+pub const CONTINUES_BY_ITSELF: &str = "It continues when the connection is back. You can type meanwhile.";
+pub const REMOVE: &str = "Remove";
+pub const REMOVE_DOWNLOAD: &str = "Remove the download?";
+pub const REMOVE_DOWNLOAD_ABOUT: &str = "To listen on this computer again, FreeSky has to fetch it again.";
+
+fn megabytes(bytes: u64) -> u64 {
+    (bytes + 500_000) / 1_000_000
+}
+
+pub fn done_of(done: u64, bytes: u64) -> String {
+    format!("{} of {} MB", megabytes(done), megabytes(bytes))
+}
+
+/// For whoever has nothing that listens. `or_choose`: there are models for it, too.
+pub fn listen_here(setup: OnDevice, or_choose: bool) -> String {
+    let what = match setup {
+        OnDevice::Ready { .. } | OnDevice::Unsupported => ".".into(),
+        OnDevice::Absent { bytes } | OnDevice::Downloading { bytes, .. } | OnDevice::Failed { bytes, .. } => format!(
+            ". It is free, needs one download of {} MB, and understands English, Italian, French, German, Spanish, \
+             Portuguese and Japanese.",
+            megabytes(bytes)
+        ),
+    };
+    let or = if or_choose { " Or choose a model here." } else { "" };
+    format!("You can type your tasks. To speak them, let this computer listen{what}{or}")
+}
+
+/// The same below the bar.
+pub fn could_listen(setup: OnDevice) -> String {
+    match setup {
+        OnDevice::Absent { bytes } | OnDevice::Downloading { bytes, .. } | OnDevice::Failed { bytes, .. } => {
+            format!("This computer can do it, with one download of {} MB.", megabytes(bytes))
+        }
+        OnDevice::Ready { .. } | OnDevice::Unsupported => "This computer can do it.".into(),
+    }
+}
+
+/// How far it is, once it is chosen. `stands_in`: a voice model hears the user first.
+pub fn listens_here(setup: OnDevice, stands_in: bool) -> String {
+    match setup {
+        OnDevice::Unsupported | OnDevice::Absent { .. } | OnDevice::Downloading { done: 0, waiting: false, .. } => {
+            format!("{GETTING_READY}. You can go on meanwhile.")
+        }
+        OnDevice::Downloading { done: 0, .. } => "There is no connection. The download begins when it is back.".into(),
+        OnDevice::Downloading { done, bytes, waiting: false } => {
+            format!("{GETTING_READY}: {}. You can go on meanwhile.", done_of(done, bytes))
+        }
+        OnDevice::Downloading { done, bytes, waiting: true } => {
+            let done = done_of(done, bytes);
+            format!("The download is interrupted at {done}. It continues when the connection is back.")
+        }
+        OnDevice::Ready { .. } if stands_in => "Steps in when the voice model cannot listen".into(),
+        OnDevice::Ready { .. } => "Writes down what you say, on this computer. The recording does not leave it.".into(),
+        OnDevice::Failed { why, needed, .. } => match why {
+            SetupFault::NoRoom => {
+                let needed = needed.div_ceil(1_000_000);
+                format!("There is not enough room on this computer. Free {needed} MB, then try again.")
+            }
+            SetupFault::Disk => "FreeSky could not save the download on this computer.".into(),
+            SetupFault::Damaged => {
+                "The download arrived damaged. Try again, or connect Gemini or OpenAI to speak.".into()
+            }
+            SetupFault::Gone => {
+                "The download is not available any more. Update FreeSky, or connect Gemini or OpenAI to speak.".into()
+            }
+        },
+    }
+}
+
+pub fn getting_ready(done: u64, bytes: u64) -> String {
+    match done * 100 / bytes.max(1) {
+        0 => format!("{GETTING_READY}."),
+        percent => format!("{GETTING_READY}: {percent} %."),
+    }
+}
+
+pub fn here_connected(bytes: u64) -> String {
+    format!("Listens to you, {} MB", megabytes(bytes))
+}
 
 /// Several rows have the same button, and a screen reader reads only the button.
 pub fn button_of(button: &str, row: &str) -> String {
@@ -923,6 +1014,13 @@ mod tests {
             browser_help("openrouter"),
             LISTENING_NOT_CONNECTED,
             LISTENING_NOT_CHOSEN,
+            VOICE_LISTENS,
+            TURN_ON,
+            NOBODY_LISTENS,
+            NO_SETUP,
+            CONTINUES_BY_ITSELF,
+            REMOVE_DOWNLOAD_ABOUT,
+            &listen_here(OnDevice::Absent { bytes: 1 }, true),
             NO_BROWSER,
             DEMO_CONFIRM_DELETE_MSG,
             DEMO_CONFIRM_SEND_MSG,

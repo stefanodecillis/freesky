@@ -69,6 +69,13 @@ public final class FirstRunWindowController {
     private let viewModel: AppViewModel
     private let tracker: OwnWindowTracker
     private var window: NSWindow?
+    private var closing: NSObjectProtocol?
+    /// As for the settings.
+    var newWindow: () -> NSWindow = { NSWindow() }
+    var bringForward: (NSWindow) -> Void = { window in
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     public init(viewModel: AppViewModel, tracker: OwnWindowTracker) {
         self.viewModel = viewModel
@@ -79,8 +86,9 @@ public final class FirstRunWindowController {
         // It begins from the start each time it is opened.
         if window?.isVisible != true {
             let step: FirstRunStep = FirstRunView.hasModel(viewModel.config) ? .permissions : .ai
-            let window = Self.makeWindow(viewModel, step: step) { [weak self] task in
+            let window = Self.makeWindow(viewModel, step: step, in: newWindow()) { [weak self] task in
                 self?.window?.orderOut(nil)
+                self?.viewModel.isSetupOpen = false
                 self?.tracker.publishCurrentFrames()
                 self?.viewModel.showPanel()
                 if let task {
@@ -90,9 +98,15 @@ public final class FirstRunWindowController {
             window.center()
             tracker.register(window)
             self.window = window
+            closing.map(NotificationCenter.default.removeObserver)
+            closing = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { [weak viewModel] _ in
+                MainActor.assumeIsolated { viewModel?.isSetupOpen = false }
+            }
         }
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        window.map(bringForward)
+        viewModel.isSetupOpen = true
         tracker.publishCurrentFrames()
     }
 

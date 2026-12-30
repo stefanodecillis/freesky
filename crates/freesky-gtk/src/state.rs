@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::UsageLevel,
+    config::{ModelRef, UsageLevel},
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
     protocol::{ActionOutcome, ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
+    speech::OnDevice,
     telemetry::{Diagnostics, Signal},
 };
 
-use crate::strings;
+use crate::{ai, strings};
 
 /// Maximum number of recent messages kept in memory (latest turn is shown
 /// inline; older turns collapse behind the "Earlier" control).
@@ -95,6 +96,10 @@ pub struct Caption {
     pub kind: CaptionKind,
     pub text: String,
     pub detail: Option<String>,
+    /// Makes this computer listen, or tries that again.
+    pub button: Option<&'static str>,
+    /// What it is about. While this stays the same, a screen reader need not hear of it again.
+    pub subject: String,
 }
 
 /// All there is to see of the bar: one line, and at times a small label below it.
@@ -213,6 +218,10 @@ pub struct ViewState {
     pub models: BTreeMap<String, Result<Vec<ModelInfo>, String>>,
     /// Whose list has been asked for and has not come yet.
     pub listing: BTreeSet<String>,
+    /// How far listening on this computer is.
+    pub on_device: OnDevice,
+    /// The user has wanted the microphone, and waits for that.
+    pub wants_ears: bool,
     /// How far the last attempt to connect a provider has come.
     pub connecting: Option<ConnectStep>,
     /// What the environment decides over the settings: how much FreeSky's makers get...
@@ -290,6 +299,8 @@ impl ViewState {
             tests: BTreeMap::new(),
             models: BTreeMap::new(),
             listing: BTreeSet::new(),
+            on_device: OnDevice::default(),
+            wants_ears: false,
             connecting: None,
             usage_overruled: None,
             receivers_overruled: BTreeMap::new(),
@@ -348,6 +359,7 @@ impl ViewState {
                     self.problem = None;
                     self.canvas = None;
                     self.word = None;
+                    self.wants_ears = false;
                 }
                 if state == SessionState::Idle {
                     self.agent_cursor = None;
@@ -427,6 +439,7 @@ impl ViewState {
                 if self.capturing_screen != screen || self.capturing_mic != microphone {
                     self.capturing_screen = screen;
                     self.capturing_mic = microphone;
+                    self.wants_ears &= !microphone;
                     effects.capture_changed = true;
                 }
             }
@@ -471,7 +484,9 @@ impl ViewState {
                 let connected = |id: &String| self.config.providers.iter().any(|provider| provider.id == *id);
                 self.models.retain(|id, _| connected(id));
                 self.listing.retain(connected);
-                self.tests.retain(|(id, _), _| connected(id));
+                self.tests.retain(|(id, _), _| connected(id) || id == ModelRef::ON_DEVICE);
+                // Somebody else listens.
+                self.wants_ears &= ai::listens_here(&self.config) || self.config.transcriber.is_none();
                 effects.config_changed = true;
             }
             // Whether a key works, the list of models tells.
@@ -519,6 +534,14 @@ impl ViewState {
                 }
             }
             Event::Diagnostics { report } => self.diagnostics = *report,
+            Event::OnDevice { setup } => {
+                self.on_device = setup;
+                // Another download is another matter.
+                if !setup.is_ready() {
+                    self.tests.retain(|(id, _), _| id != ModelRef::ON_DEVICE);
+                }
+            }
+            Event::OnDeviceNeeded => (self.wants_ears, self.problem) = (true, None),
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });
             }
@@ -554,14 +577,47 @@ impl ViewState {
     fn caption(&self, mode: BarMode) -> Option<Caption> {
         if let Some(problem) = &self.problem {
             let (text, detail) = (problem.message.clone(), problem.hint.clone());
-            return Some(Caption { kind: CaptionKind::Problem, text, detail });
+            let subject = text.clone();
+            return Some(Caption { kind: CaptionKind::Problem, text, detail, button: None, subject });
         }
         // The question says it already.
         if mode == BarMode::Asking {
             return None;
         }
-        let word = self.word.as_ref()?;
-        Some(Caption { kind: CaptionKind::Word, text: word.text.clone(), detail: None })
+        if self.wants_ears {
+            return Some(self.about_ears());
+        }
+        let text = self.word.as_ref()?.text.clone();
+        Some(Caption { kind: CaptionKind::Word, subject: text.clone(), text, detail: None, button: None })
+    }
+
+    /// Follows how far listening on this computer is.
+    fn about_ears(&self) -> Caption {
+        let (mut kind, mut button, mut subject) = (CaptionKind::Word, None, strings::GETTING_READY);
+        let (text, detail) = match self.on_device {
+            setup if !ai::listens_here(&self.config) => {
+                (button, subject) = (Some(strings::SET_UP), strings::NOBODY_LISTENS);
+                (strings::NOBODY_LISTENS.into(), strings::could_listen(setup))
+            }
+            OnDevice::Unsupported | OnDevice::Absent { .. } => {
+                (strings::getting_ready(0, 1), strings::TYPE_MEANWHILE.into())
+            }
+            OnDevice::Downloading { done, bytes, waiting } => {
+                let detail = if waiting { strings::CONTINUES_BY_ITSELF } else { strings::TYPE_MEANWHILE };
+                (strings::getting_ready(done, bytes), detail.into())
+            }
+            OnDevice::Ready { .. } => {
+                subject = strings::CAN_LISTEN;
+                (format!("{subject}."), strings::TURN_ON.into())
+            }
+            OnDevice::Failed { .. } => {
+                (kind, button, subject) = (CaptionKind::Problem, Some(strings::TRY_AGAIN), strings::NO_SETUP);
+                (strings::NO_SETUP.into(), ai::about_here(self))
+            }
+        };
+        // The core changes nothing of it during a task.
+        let button = button.filter(|_| !self.is_task_active());
+        Caption { kind, text, detail: Some(detail), button, subject: subject.into() }
     }
 
     /// Whether a task or capture session is currently running and Stop must be reachable.
@@ -632,7 +688,7 @@ impl ViewState {
 
     /// Takes away what the label below the bar says, if the user may.
     pub fn dismiss_caption(&mut self) {
-        if self.problem.take().is_none() {
+        if self.problem.take().is_none() && !std::mem::take(&mut self.wants_ears) {
             self.word = None;
         }
     }
@@ -697,6 +753,7 @@ impl ViewState {
         self.panel_visible = false;
         // Whoever puts FreeSky away has read it. A question is asked again when it is opened.
         self.word.take_if(|word| !word.is_question);
+        self.wants_ears = false;
         match self.session {
             SessionState::Idle => vec![],
             SessionState::Listening => vec![Command::Deactivate],
@@ -775,6 +832,8 @@ pub fn top_center_layer_rect(monitor: Rect, margin_top: f64, width: f64, height:
 
 #[cfg(test)]
 mod tests {
+    use freesky_api::speech::SetupFault;
+
     use super::*;
     use freesky_api::model::Usage;
 
@@ -1238,6 +1297,122 @@ mod tests {
         s.apply_event(Event::TelemetryToken { error: None }, 60);
         assert_eq!((s.token_answers, s.telemetry_tests.len(), &s.token_refused), (2, 0, &None));
         assert_eq!((s.usage_overruled, s.receivers_overruled), (Some(UsageLevel::Off), receivers));
+    }
+
+    const ABSENT: OnDevice = OnDevice::Absent { bytes: 279_170_720 };
+    const READY: OnDevice = OnDevice::Ready { bytes: 279_170_720 };
+
+    fn downloading(done: u64, waiting: bool) -> OnDevice {
+        OnDevice::Downloading { done: done * 1_000_000, bytes: 279_170_720, waiting }
+    }
+
+    /// The microphone was wanted, and this computer is not ready.
+    fn deaf(chosen: bool, setup: OnDevice) -> ViewState {
+        let mut s = ViewState::new(true, false);
+        s.panel_visible = true;
+        s.config.transcriber = chosen.then(ModelRef::on_device);
+        s.session = SessionState::Listening;
+        s.apply_event(Event::OnDevice { setup }, 0);
+        s.apply_event(Event::OnDeviceNeeded, 0);
+        s
+    }
+
+    fn words(s: &ViewState) -> (String, String, Option<&'static str>) {
+        let caption = s.bar().caption.expect("a caption");
+        (caption.text, caption.detail.unwrap_or_default(), caption.button)
+    }
+
+    #[test]
+    fn the_bar_says_nothing_of_a_download_unless_somebody_wants_to_speak() {
+        let mut s = ViewState::new(true, false);
+        s.panel_visible = true;
+        s.config.transcriber = Some(ModelRef::on_device());
+        for setup in [ABSENT, downloading(1, false), downloading(1, true), READY] {
+            s.apply_event(Event::OnDevice { setup }, 0);
+            assert_eq!(s.bar().caption, None, "{setup:?}");
+        }
+        let failed = OnDevice::Failed { why: SetupFault::Disk, needed: 0, bytes: 279_170_720 };
+        s.apply_event(Event::OnDevice { setup: failed }, 0);
+        assert_eq!(s.bar().caption, None);
+    }
+
+    #[test]
+    fn whoever_wants_to_speak_too_early_sees_how_far_it_is() {
+        let words_of = |chosen, setup| words(&deaf(chosen, setup));
+        let nobody = "Nothing is set up to listen to you.";
+        let offer = "This computer can do it, with one download of 279 MB.";
+        let meanwhile = "You can type meanwhile.";
+        assert_eq!(words_of(false, ABSENT), (nobody.into(), offer.into(), Some("Set up")));
+        assert_eq!(words_of(false, READY), (nobody.into(), "This computer can do it.".into(), Some("Set up")));
+        assert_eq!(words_of(true, ABSENT), ("Getting ready to listen.".into(), meanwhile.into(), None));
+        assert_eq!(
+            words_of(true, downloading(112, false)),
+            ("Getting ready to listen: 40 %.".into(), meanwhile.into(), None)
+        );
+        let back = format!("It continues when the connection is back. {meanwhile}");
+        assert_eq!(words_of(true, downloading(112, true)), ("Getting ready to listen: 40 %.".into(), back, None));
+        assert_eq!(
+            words_of(true, READY),
+            ("FreeSky can listen now.".into(), "Turn on the microphone and speak.".into(), None)
+        );
+        let failed = OnDevice::Failed { why: SetupFault::NoRoom, needed: 379_000_000, bytes: 279_170_720 };
+        let full = "There is not enough room on this computer. Free 379 MB, then try again.";
+        assert_eq!(words_of(true, failed), ("Listening could not be set up.".into(), full.into(), Some("Try again")));
+        for (setup, kind) in [(downloading(1, true), CaptionKind::Word), (failed, CaptionKind::Problem)] {
+            assert_eq!(deaf(true, setup).bar().caption.unwrap().kind, kind);
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_does_not_hear_each_per_cent() {
+        let subject = |setup| deaf(true, setup).bar().caption.unwrap().subject;
+        assert_eq!(subject(downloading(10, false)), subject(downloading(200, true)));
+        assert_ne!(subject(downloading(200, false)), subject(READY));
+        assert_ne!(deaf(false, ABSENT).bar().caption.unwrap().subject, subject(ABSENT));
+    }
+
+    #[test]
+    fn what_the_bar_says_of_listening_goes_once_it_no_longer_matters() {
+        let gone = |change: &dyn Fn(&mut ViewState)| {
+            let mut s = deaf(true, downloading(1, false));
+            change(&mut s);
+            s.bar().caption.is_none()
+        };
+        let ear = ModelRef { provider: "gemini".into(), model: "ear".into(), coordinates: None };
+        let other = Config { transcriber: Some(ear), ..Config::default() };
+        assert!(gone(&|s| s.dismiss_caption()));
+        assert!(gone(&|s| _ = s.panel_hidden()));
+        assert!(gone(&|s| _ = s.apply_event(Event::State { state: SessionState::Executing }, 0)));
+        assert!(gone(&|s| _ = s.apply_event(Event::Capturing { screen: false, microphone: true }, 0)));
+        assert!(gone(&|s| _ = s.apply_event(Event::ConfigChanged { config: Box::new(other.clone()) }, 0)));
+        assert!(!gone(&|s| _ = s.apply_event(Event::Capturing { screen: false, microphone: false }, 0)));
+
+        // The user has given it up, and may think again.
+        let mut s = deaf(true, downloading(1, false));
+        s.apply_event(Event::ConfigChanged { config: Box::default() }, 0);
+        s.apply_event(Event::OnDevice { setup: ABSENT }, 0);
+        assert_eq!(words(&s).2, Some("Set up"));
+    }
+
+    #[test]
+    fn during_a_task_the_bar_offers_nothing_that_would_be_refused() {
+        let mut s = deaf(false, ABSENT);
+        assert_eq!(words(&s).2, Some("Set up"));
+        s.session = SessionState::Executing;
+        assert_eq!(words(&s).2, None);
+    }
+
+    #[test]
+    fn the_latest_of_two_things_is_said_first() {
+        let mut s = ViewState::new(true, false);
+        s.apply_event(Event::Problem { message: "Old".into(), hint: None }, 0);
+        s.apply_event(Event::OnDevice { setup: ABSENT }, 0);
+        s.apply_event(Event::OnDeviceNeeded, 0);
+        assert_eq!(words(&s).0, "Nothing is set up to listen to you.");
+        s.apply_event(Event::Problem { message: "New".into(), hint: None }, 0);
+        assert_eq!(words(&s).0, "New");
+        s.dismiss_caption();
+        assert_eq!(words(&s).0, "Nothing is set up to listen to you.");
     }
 
     #[test]

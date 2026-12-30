@@ -17,12 +17,13 @@ use freesky_api::{
     config::{Account, ActionSpeed, ApiStyle, Decision, ModelRef, ModelSpeed, Provider},
     model::*,
     platform::*,
+    speech::{OnDevice, OnDeviceSpeech},
     telemetry::{Measure, NoTelemetry, Overruled, Signal, Telemetry},
 };
 use freesky_core::{Core, CoreHandle, ModelFactory, Parts, Services, SignedIn};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 pub struct Desktop {
@@ -512,6 +513,8 @@ pub struct Models {
     pub cancelled: Arc<AtomicU32>,
     pub transcripts: Mutex<VecDeque<&'static str>>,
     pub transcribing_ms: AtomicU64,
+    /// How often a provider was asked for a transcriber.
+    pub transcribers: AtomicU32,
     pub live: Mutex<Option<LiveEnds>>,
     pub setups: Mutex<Vec<LiveSetup>>,
     /// How many of the next attempts to open a conversation fail.
@@ -735,7 +738,59 @@ impl ModelFactory for Factory {
         Ok(Arc::new(Handle(self.0.clone())))
     }
     fn transcriber(&self, _: &Provider, _: &ModelRef, _: Option<&str>) -> Result<Arc<dyn Transcriber>, ModelError> {
+        self.0.transcribers.fetch_add(1, SeqCst);
         Ok(Arc::new(Handle(self.0.clone())))
+    }
+}
+
+/// Listening on this computer. Nothing is downloaded: the test says how far it is.
+pub struct Here {
+    state: watch::Sender<OnDevice>,
+    pub orders: Mutex<Vec<&'static str>>,
+    /// What was downloaded turns out to be damaged.
+    pub damaged: AtomicBool,
+    models: Arc<Models>,
+}
+
+pub const BYTES: u64 = 279_000_000;
+pub const ABSENT: OnDevice = OnDevice::Absent { bytes: BYTES };
+pub const READY: OnDevice = OnDevice::Ready { bytes: BYTES };
+
+impl Here {
+    pub fn is(&self, state: OnDevice) {
+        self.state.send_replace(state);
+    }
+
+    fn order(&self, order: &'static str) {
+        self.orders.lock().unwrap().push(order);
+    }
+
+    pub fn orders(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.orders.lock().unwrap())
+    }
+}
+
+#[async_trait]
+impl OnDeviceSpeech for Here {
+    fn state(&self) -> watch::Receiver<OnDevice> {
+        self.state.subscribe()
+    }
+    fn install(&self) {
+        self.order("install");
+    }
+    fn cancel(&self) {
+        self.order("cancel");
+    }
+    fn remove(&self) {
+        self.order("remove");
+    }
+    async fn transcriber(&self) -> Result<Arc<dyn Transcriber>, ModelError> {
+        self.order("listen");
+        if self.damaged.load(SeqCst) {
+            self.is(ABSENT);
+            return Err(ModelError::Server("the download is damaged".into()));
+        }
+        Ok(Arc::new(Handle(self.models.clone())))
     }
 }
 
@@ -783,6 +838,7 @@ pub struct Rig {
     pub audio: Arc<Audio>,
     pub secrets: Arc<Secrets>,
     pub models: Arc<Models>,
+    pub here: Arc<Here>,
     pub dir: tempfile::TempDir,
     pub seen: Vec<Event>,
 }
@@ -826,18 +882,41 @@ impl Rig {
         script: impl IntoIterator<Item = Vec<Say>>,
         telemetry: Arc<dyn Telemetry>,
     ) -> Self {
+        Self::start(dir, script, telemetry, OnDevice::Unsupported)
+    }
+
+    /// `here`: how far listening on this computer is.
+    pub fn listening_here(config: Config, here: OnDevice, script: impl IntoIterator<Item = Vec<Say>>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
+        Self::start(dir, script, Arc::new(NoTelemetry), here)
+    }
+
+    fn start(
+        dir: tempfile::TempDir,
+        script: impl IntoIterator<Item = Vec<Say>>,
+        telemetry: Arc<dyn Telemetry>,
+        here: OnDevice,
+    ) -> Self {
         let (desktop, audio, secrets) = (Desktop::new(), Arc::new(Audio::default()), Arc::new(Secrets::default()));
         let models = Arc::new(Models { script: Mutex::new(script.into_iter().collect()), ..Models::default() });
+        let here = Arc::new(Here {
+            state: watch::channel(here).0,
+            orders: Mutex::default(),
+            damaged: AtomicBool::new(false),
+            models: models.clone(),
+        });
         let (core, events) = Core::start(Parts {
             platform: desktop.clone(),
             audio: audio.clone(),
             secrets: secrets.clone(),
             models: Arc::new(Factory(models.clone())),
             services: Arc::new(Factory(models.clone())),
+            speech: here.clone(),
             config_dir: dir.path().into(),
             telemetry,
         });
-        Self { core, events, desktop, audio, secrets, models, dir, seen: vec![] }
+        Self { core, events, desktop, audio, secrets, models, here, dir, seen: vec![] }
     }
 
     pub fn instruct(&self, text: &str) {

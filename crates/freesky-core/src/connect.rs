@@ -181,7 +181,8 @@ pub(crate) fn add(config: &mut Config, services: &dyn Services, connected: &Conn
     }
     let missing = |chosen: Option<&ModelRef>| {
         chosen.is_none_or(|chosen| {
-            chosen.model.is_empty() || config.providers.iter().all(|provider| provider.id != chosen.provider)
+            let is_known = |provider: &Provider| provider.id == chosen.provider;
+            chosen.model.is_empty() || !(chosen.is_on_device() || config.providers.iter().any(is_known))
         })
     };
     let choose = |purpose| {
