@@ -137,6 +137,12 @@ public struct ModelMenu: Equatable, Sendable {
     public let chosen: Choice?
     public let isLoading: Bool
 
+    /// What it is for, or what is missing.
+    public func detail(_ purpose: Purpose) -> String {
+        purpose == .listening && chosen == nil
+            ? Strings.Models.nobodyListens(isOffered: !groups.isEmpty) : Strings.Models.detail(purpose)
+    }
+
     public init(_ purpose: Purpose, config: Config, lists: [String: ModelList]) {
         let several = config.providers.count > 1
         func choice(_ model: ModelInfo, of provider: Provider) -> Choice {

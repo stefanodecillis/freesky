@@ -378,6 +378,12 @@ capture_theme() {
   grim "$SHOTS/sway_${mode}_connect_key.png"
   $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
   $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --gone --timeout 5
+  $ATSPI click-widget --window "FreeSky Settings" --name "Continue with ChatGPT: ChatGPT"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Does the page show an error?" --timeout 5
+  sleep 0.45
+  grim "$SHOTS/sway_${mode}_connect_browser.png"
+  $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Does the page show an error?" --gone --timeout 5
   # Not on the screen, but there.
   $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Your own server"
   $ATSPI wait-text --window "FreeSky Settings" --text "Connect a server" --timeout 5

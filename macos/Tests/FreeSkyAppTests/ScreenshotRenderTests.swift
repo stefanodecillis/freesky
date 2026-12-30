@@ -118,9 +118,11 @@ final class ScreenshotRenderTests: XCTestCase {
                 SettingsWindowController.makeWindow(locked, in: OutsideWindow(), forPicture: true),
                 name: "settings-safety-locked-\(suffix).png", scheme: scheme
             )
-            for (step, name) in [(FirstRunStep.ai, "ai"), (.permissions, "permissions"), (.task, "task")] {
+            for (step, name) in [
+                (FirstRunStep.ai, "ai"), (.ai, "chatgpt"), (.permissions, "permissions"), (.task, "task"),
+            ] {
                 let window = FirstRunWindowController.makeWindow(
-                    makeFirstRunViewModel(isConnected: step == .task), step: step, in: OutsideWindow(), forPicture: true
+                    makeFirstRunViewModel(isConnected: step == .task || name == "chatgpt"), step: step, in: OutsideWindow(), forPicture: true
                 ) { _ in }
                 try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
             }
@@ -133,6 +135,9 @@ final class ScreenshotRenderTests: XCTestCase {
             }
             try renderSheet(.chatGPT, name: "connect-browser-\(suffix).png", scheme: scheme) {
                 $0.apply(.connecting(step: .browser(url: "https://auth.example")))
+            }
+            try renderSheet(.chatGPT, name: "connect-done-\(suffix).png", scheme: scheme) {
+                $0.apply(.connecting(step: .done(provider: "chatgpt")))
             }
         }
     }

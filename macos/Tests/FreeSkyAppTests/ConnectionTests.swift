@@ -65,6 +65,20 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(Set(both.groups.map(\.id)).count, both.groups.count)
     }
 
+    func testWhoeverCanOnlyTypeIsToldHowToSpeak() {
+        var config = Config()
+        config.providers = [plan]
+        let tasks = ModelInfo(id: "a", name: "A", family: "GPT", purposes: [.tasks], recommended: [.tasks])
+        let ear = ModelInfo(id: "e", name: "E", family: "GPT", purposes: [.listening], recommended: [])
+        func detail(_ models: [ModelInfo]) -> String {
+            ModelMenu(.listening, config: config, lists: ["chatgpt": .known(models)]).detail(.listening)
+        }
+        XCTAssertEqual(detail([tasks]), Strings.Models.nobodyListens(isOffered: false))
+        XCTAssertEqual(detail([tasks, ear]), Strings.Models.nobodyListens(isOffered: true))
+        config.transcriber = ModelRef(provider: "chatgpt", model: "e")
+        XCTAssertEqual(detail([tasks, ear]), Strings.Models.detail(.listening))
+    }
+
     func testConnectingOpensTheBrowserAndCanBeGivenUp() {
         let core = Core()
         let vm = AppViewModel(core: core)
@@ -78,12 +92,22 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(core.commands, [.connect(to: .service("chatgpt", key: nil)), .cancelConnect])
         XCTAssertNil(vm.connectStep)
 
+        // The browser showed an error, which nobody tells FreeSky. Trying again opens a new page.
+        vm.connect(.service("chatgpt", key: nil))
+        vm.apply(.connecting(step: .browser(url: "https://auth.example/y")))
+        vm.connect(.service("chatgpt", key: nil))
+        XCTAssertTrue(vm.isConnecting)
+        vm.apply(.connecting(step: .browser(url: "https://auth.example/z")))
+        XCTAssertEqual(pages.map(\.lastPathComponent), ["x", "y", "z"])
+        XCTAssertEqual(core.commands.count, 4)
+        vm.endConnecting()
+
         // Whoever has read what went wrong has nothing to cancel.
         vm.connect(.server(address: "nowhere", key: nil))
         vm.apply(.connecting(step: .failed(message: "Nothing answers.", hint: nil)))
         XCTAssertFalse(vm.isConnecting)
         vm.endConnecting()
-        XCTAssertEqual(core.commands.count, 3)
+        XCTAssertEqual(core.commands.count, 6)
     }
 
     func testEachProviderIsAskedOnceForItsModels() {

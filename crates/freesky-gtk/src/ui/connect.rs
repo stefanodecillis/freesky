@@ -30,6 +30,7 @@ pub struct ConnectDialog {
     waiting: gtk4::Box,
     waiting_for: gtk4::Label,
     browser: gtk4::Box,
+    copy: gtk4::Button,
     trouble: gtk4::Box,
     message: gtk4::Label,
     hint: gtk4::Label,
@@ -85,11 +86,17 @@ impl ConnectDialog {
         waiting.append(&libadwaita::Spinner::builder().width_request(20).height_request(20).build());
         waiting.append(&waiting_for);
 
-        let open_again = gtk4::Button::with_label(strings::OPEN_AGAIN);
+        // A page that shows an error does not come back to us, so the user has to say so.
+        let again = gtk4::Button::with_label(strings::TRY_AGAIN);
         let copy = gtk4::Button::with_label(strings::COPY_LINK);
-        let browser = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        browser.append(&open_again);
-        browser.append(&copy);
+        let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        buttons.append(&again);
+        buttons.append(&copy);
+        let browser = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        if let Target::Service(service) = &target {
+            browser.append(&text(strings::browser_help(service.id), "dim-label"));
+        }
+        browser.append(&buttons);
 
         let message = text("", "heading");
         let hint = text("", "dim-label");
@@ -136,6 +143,7 @@ impl ConnectDialog {
             waiting,
             waiting_for,
             browser,
+            copy,
             trouble,
             message,
             hint,
@@ -155,8 +163,12 @@ impl ConnectDialog {
             this.dialog.close();
         });
         on_click(&this.connect, Self::begin);
-        on_click(&open_again, Self::open_page);
-        copy.connect_clicked({
+        on_click(&again, |this| {
+            // The core gives the attempt before it up.
+            this.running.set(false);
+            this.begin();
+        });
+        this.copy.connect_clicked({
             let this = Rc::downgrade(&this);
             move |button| {
                 let Some(this) = this.upgrade() else { return };
@@ -242,6 +254,7 @@ impl ConnectDialog {
                 // This is called for every change of anything, and one page is enough.
                 if *self.page.borrow() != *url {
                     self.page.replace(url.clone());
+                    self.copy.set_label(strings::COPY_LINK);
                     self.browser.set_visible(true);
                     self.wait_for(strings::IN_THE_BROWSER);
                     self.open_page();
@@ -270,6 +283,7 @@ impl ConnectDialog {
         self.trouble.set_visible(true);
         self.trouble.announce(message, gtk4::AccessibleAnnouncementPriority::High);
         self.fields.set_sensitive(true);
+        self.connect.set_label(strings::TRY_AGAIN);
         self.connect.set_visible(true);
         self.connect.set_sensitive(true);
         if self.fields.is_visible() {

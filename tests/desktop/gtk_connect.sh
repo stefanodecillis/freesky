@@ -24,6 +24,14 @@ sees "Connect: Ollama"
 press "Continue"; sleep 0.6; sees "Connect an AI"
 echo "PASS: there is no going on without a model"
 
+press "Continue with ChatGPT: ChatGPT"
+window="Connect ChatGPT"; sees "Does the page show an error?"
+doors() { grep -c ' 0A ' /proc/net/tcp; }
+before=$(doors); press "Try again"; sleep 1; sees "Does the page show an error?"
+[[ $(doors) == "$before" ]] || fail "the attempt before is still waiting"
+press "Cancel"; window="Set up FreeSky"; $atspi wait-window --name "Connect ChatGPT" --gone --timeout 5
+echo "PASS: whoever sees an error in the browser can try again"
+
 press "Connect: LM Studio"
 # This window cannot change its size, so its dialogs are windows of their own.
 window="Connect LM Studio"; sees "LM Studio is not running on this computer."; press "Cancel"
@@ -37,7 +45,7 @@ echo "PASS: what runs on this computer is connected with one click"
 
 press "Test: Tasks"; sees "Testing…"; sees "<b>out of memory</b> & more"
 echo "PASS: a failed test says why, in the row"
-press "Continue"; sees "Allow screen and input control"
+press "Continue"; sees "Let FreeSky see and work"
 echo "PASS: with a model it goes on"
 [[ $(grep -c "11434 GET" /tmp/mock.log) == 1 ]] || fail "the list has been asked for more than once"
 

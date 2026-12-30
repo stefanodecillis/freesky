@@ -776,5 +776,5 @@ async fn the_microphone_can_be_switched_off_and_needs_a_model() {
     let mut rig = Rig::new([]);
     rig.core.send(Command::Activate);
     rig.core.send(Command::SetMicrophone { on: true });
-    assert!(rig.problem().await.contains("No model is set up for speech"));
+    assert!(rig.problem().await.contains("Nothing is set up to listen to you"));
 }

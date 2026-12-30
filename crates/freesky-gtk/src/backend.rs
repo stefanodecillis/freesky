@@ -347,6 +347,12 @@ impl DemoState {
     fn offers(provider: &str) -> Vec<ModelInfo> {
         let known = freesky_providers::known_models;
         match known(provider) {
+            // A plan has what OpenAI has, except for speech.
+            _ if provider == freesky_providers::CHATGPT => {
+                let mut models = known("openai");
+                models.retain(|model| model.purposes.contains(&Purpose::Tasks));
+                models
+            }
             models if models.is_empty() => ["anthropic", "openai", "gemini"].into_iter().flat_map(known).collect(),
             models => models,
         }
