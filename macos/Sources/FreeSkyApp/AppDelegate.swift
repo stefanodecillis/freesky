@@ -357,7 +357,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let place = UpdatePlace.of(Bundle.main.bundleURL)
         return Updater(
             engine: place == .good ? SparkleEngine() : nil, place: place, memory: memory,
-            isAlone: { OtherCopies.running.isEmpty }
+            isAlone: { OtherCopies.running().isEmpty }
         )
     }
 

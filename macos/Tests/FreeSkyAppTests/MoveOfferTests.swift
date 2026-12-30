@@ -84,6 +84,15 @@ final class MoveOfferTests: XCTestCase {
         }
     }
 
+    /// FreeSky had another identifier before its first release.
+    func testWhoeverRunsInThePlaceToBeReplacedCounts() throws {
+        let others = NSWorkspace.shared.runningApplications.filter { $0 != .current && $0.bundleURL != nil }
+        guard let other = others.first, let place = other.bundleURL else { throw XCTSkip("Nothing else runs here") }
+        XCTAssertTrue(OtherCopies.running(at: place).contains(other))
+        XCTAssertFalse(OtherCopies.running().contains(other), "It is no FreeSky")
+        XCTAssertFalse(OtherCopies.running(at: place.appending(path: "Elsewhere.app")).contains(other))
+    }
+
     private func move(in window: NSWindow) -> [NSObject] {
         elements(.button, in: window.contentView).filter { $0.value(forKey: "accessibilityLabel") as? String == "Move" }
     }

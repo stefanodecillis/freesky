@@ -55,8 +55,8 @@ extension MoveOffer {
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             return UpdatePlace.isWorthMoving(Bundle.main.bundleURL, downloads: downloads)
         },
-        isOtherRunning: { !OtherCopies.running.isEmpty },
-        quitOthers: OtherCopies.quit,
+        isOtherRunning: { !OtherCopies.running(at: place).isEmpty },
+        quitOthers: { OtherCopies.quit(at: place) },
         ask: { detail in
             NSApp.activate(ignoringOtherApps: true)
             return Question.make(
@@ -64,7 +64,8 @@ extension MoveOffer {
             ).runModal() == .alertFirstButtonReturn
         },
         move: {
-            let new = try UpdatePlace.move(Bundle.main.bundleURL, to: folder())
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let new = try UpdatePlace.move(Bundle.main.bundleURL, to: folder)
             // `open` waits until this one is gone, or macOS would only bring this one to the front.
             let opener = Process()
             opener.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -78,28 +79,33 @@ extension MoveOffer {
     )
 
     /// The one for everybody, or the user's own if they may not write there.
-    private static func folder() throws -> URL {
-        let files = FileManager.default
+    private static var folder: URL {
         let everybodys = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        if files.isWritableFile(atPath: everybodys.path) { return everybodys }
-        return try files.url(for: .applicationDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        if FileManager.default.isWritableFile(atPath: everybodys.path) { return everybodys }
+        return FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications", directoryHint: .isDirectory)
     }
+
+    private static var place: URL { folder.appending(path: UpdatePlace.name, directoryHint: .isDirectory) }
 }
 
 /// Every other FreeSky that runs for this user, from wherever.
 @MainActor
 enum OtherCopies {
-    static var running: [NSRunningApplication] {
-        guard let id = Bundle.main.bundleIdentifier else { return [] }
-        return NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0 != .current }
+    /// `place`: whoever runs from there counts, too, whatever its identifier. FreeSky's was another one once.
+    static func running(at place: URL? = nil) -> [NSRunningApplication] {
+        NSWorkspace.shared.runningApplications.filter { other in
+            guard other != .current else { return false }
+            if let id = other.bundleIdentifier, id == Bundle.main.bundleIdentifier { return true }
+            return place != nil && other.bundleURL?.standardizedFileURL.path == place?.standardizedFileURL.path
+        }
     }
 
     /// False if one does not want to.
-    static func quit() -> Bool {
-        running.forEach { $0.terminate() }
+    static func quit(at place: URL? = nil) -> Bool {
+        running(at: place).forEach { $0.terminate() }
         let end = Date(timeIntervalSinceNow: 10)
         // Only while the run loop goes on, macOS tells who has gone.
-        while !running.isEmpty, Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1)) }
-        return running.isEmpty
+        while !running(at: place).isEmpty, Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1)) }
+        return running(at: place).isEmpty
     }
 }

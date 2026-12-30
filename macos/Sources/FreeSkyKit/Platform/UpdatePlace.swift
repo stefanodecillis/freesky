@@ -39,10 +39,13 @@ public enum UpdatePlace: Equatable, Sendable {
         return bundle.standardizedFileURL.path.hasPrefix(downloads.standardizedFileURL.path + "/")
     }
 
+    /// What it is called where it belongs.
+    public static let name = "FreeSky.app"
+
     /// Puts a copy into `folder` and says where it is. What is there under that name goes to the Trash.
     public static func move(_ bundle: URL, to folder: URL) throws -> URL {
         let files = FileManager.default
-        let target = folder.appendingPathComponent("FreeSky.app", isDirectory: true)
+        let target = folder.appendingPathComponent(name, isDirectory: true)
         // Complete before anything is taken away.
         let new = folder.appendingPathComponent(".FreeSky-\(UUID().uuidString).app", isDirectory: true)
         do {
