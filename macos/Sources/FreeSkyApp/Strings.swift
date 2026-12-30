@@ -268,6 +268,62 @@ public enum Strings {
         }
     }
 
+    /// Listening on this Mac itself. Whoever reads it hears of no model and no maker.
+    public enum OnDevice {
+        public static let name = "On this Mac"
+        public static let setUp = "Set Up"
+
+        static func megabytes(_ bytes: UInt64) -> UInt64 { (bytes + 500_000) / 1_000_000 }
+        public static func size(_ bytes: UInt64) -> String { "\(megabytes(bytes)) MB" }
+        public static func progress(_ done: UInt64, of bytes: UInt64) -> String { "\(megabytes(done)) of \(size(bytes))" }
+
+        /// `download`: nothing if it is there from before.
+        public static func offer(download: UInt64?, offersModels: Bool) -> String {
+            let needs = download.map {
+                " It is free, needs one download of \(size($0)), and understands English, Italian, French, German, Spanish, Portuguese and Japanese."
+            }
+            return "You can type your tasks. To speak them, let this Mac listen." + (needs ?? "")
+                + (offersModels ? " Or choose a model here." : "")
+        }
+        public static let gettingReady = "Getting ready to listen. You can go on meanwhile."
+        public static func gettingReady(_ done: UInt64, of bytes: UInt64) -> String {
+            "Getting ready to listen: \(progress(done, of: bytes)). You can go on meanwhile."
+        }
+        public static func interrupted(_ done: UInt64, of bytes: UInt64) -> String {
+            megabytes(done) == 0
+                ? "There is no connection. The download begins when it is back."
+                : "The download is interrupted at \(progress(done, of: bytes)). It continues when the connection is back."
+        }
+        public static let listens = "Writes down what you say, on this Mac. The recording does not leave it."
+        public static let stepsIn = "Steps in when the voice model cannot listen."
+        public static func fault(_ why: SetupFault, needed: UInt64) -> String {
+            switch why {
+            // Rounded up, or it would still not be enough.
+            case .noRoom: "There is not enough room on this Mac. Free \((needed + 999_999) / 1_000_000) MB, then try again."
+            case .disk: "FreeSky could not save the download on this Mac."
+            case .damaged: "The download arrived damaged. Try again, or connect Gemini or OpenAI to speak."
+            case .gone: "The download is not available any more. Update FreeSky, or connect Gemini or OpenAI to speak."
+            }
+        }
+
+        // Among what is connected.
+        public static let connected = "This Mac"
+        public static func connectedDetail(_ bytes: UInt64) -> String { "Listens to you, \(size(bytes))" }
+        public static let remove = "Remove"
+        public static let removeTitle = "Remove the download?"
+        public static let removeDetail = "To listen on this Mac again, FreeSky has to fetch it again."
+
+        public static func title(_ button: ListeningButton) -> String {
+            switch button {
+            case .setUp: setUp
+            case .cancel: Connect.cancel
+            case .tryAgain: Connect.tryAgain
+            }
+        }
+        /// For VoiceOver, which reads a button without what stands beside it.
+        public static func label(_ title: String) -> String { "\(title), \(Models.title(.listening))" }
+    }
+
     public enum General {
         public static let openAtLogin = "Open FreeSky at login"
         public static let openAtLoginNeedsApproval =

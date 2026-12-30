@@ -105,7 +105,7 @@ extension SettingsSection {
     private var content: [String] {
         switch self {
         case .ai:
-            [Strings.Models.heading, Strings.Models.test, Strings.Connect.connected, Strings.Connect.another, Strings.Connect.disconnect] + AIService.allCases.map(\.name)
+            [Strings.Models.heading, Strings.Models.test, Strings.Connect.connected, Strings.Connect.another, Strings.Connect.disconnect, Strings.OnDevice.name, Strings.OnDevice.connected] + AIService.allCases.map(\.name)
                 + Purpose.allCases.flatMap { [Strings.Models.title($0), Strings.Models.detail($0)] }
         case .general:
             [Strings.General.openAtLogin, Strings.General.shortcuts, Strings.General.toggleShortcut, Strings.General.stopShortcut,

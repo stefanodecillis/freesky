@@ -10,7 +10,7 @@ struct AISettingsView: View {
         let providers = viewModel.config.providers
         Form {
             LockedNotice(viewModel: viewModel)
-            if !providers.isEmpty {
+            if viewModel.showsModels {
                 Section {
                     ModelRow(viewModel: viewModel, purpose: .tasks)
                     ModelRow(viewModel: viewModel, purpose: .listening)
@@ -24,8 +24,11 @@ struct AISettingsView: View {
                         Button(Strings.Models.test) { viewModel.testChosenModels() }
                             .controlSize(.small)
                             .help(Strings.Models.testHelp)
+                            .disabled(viewModel.chosenModels.isEmpty)
                     }
                 }
+            }
+            if viewModel.showsConnected {
                 Section(Strings.Connect.connected) {
                     ForEach(providers) { provider in
                         ConnectedRow(
@@ -33,6 +36,7 @@ struct AISettingsView: View {
                             onRepair: { asking = ConnectRequest(provider) }, onLeave: { leaving = provider }
                         )
                     }
+                    if viewModel.onDevice.isReady { ThisMacRow(viewModel: viewModel) }
                 }
             }
             ServicesSection(viewModel: viewModel, asking: $asking)
@@ -54,9 +58,11 @@ struct AISettingsView: View {
 }
 
 extension AppViewModel {
+    /// Those that can be tested.
     var chosenModels: [ModelRef] {
         let voice = config.voice.repliesAloud ? config.live : nil
-        return [config.agent, config.transcriber, voice].compactMap { $0 }.filter { !$0.model.isEmpty }
+        return [config.agent, config.transcriber, voice].compactMap { $0 }
+            .filter { !$0.model.isEmpty && (!$0.isOnDevice || onDevice.isReady) }
     }
 
     func testChosenModels() {
@@ -70,6 +76,21 @@ extension AppViewModel {
         case .listening: config.transcriber
         }
     }
+
+    /// Before this Mac is ready, how far it is matters more than what a test has said.
+    func chosenTest(for purpose: Purpose) -> ProviderTestState? {
+        guard let chosen = chosenModel(for: purpose), !chosen.isOnDevice || onDevice.isReady else { return nil }
+        return testResult(provider: chosen.provider, model: chosen.model)
+    }
+
+    /// What stands in the sheet for another model when it opens.
+    func modelToChange(for purpose: Purpose) -> ModelRef {
+        let chosen = chosenModel(for: purpose).flatMap { $0.isOnDevice ? nil : $0 }
+        let known = config.providers.contains { $0.id == chosen?.provider }
+        return ModelRef(
+            provider: known ? chosen?.provider ?? "" : config.providers.first?.id ?? "", model: chosen?.model ?? ""
+        )
+    }
 }
 
 /// What a model is for, and the menu to choose it.
@@ -79,15 +100,21 @@ struct ModelRow: View {
     @State private var isTyping = false
 
     var body: some View {
-        let menu = ModelMenu(purpose, config: viewModel.config, lists: viewModel.modelLists)
+        let menu = viewModel.modelMenu(purpose)
+        let here = purpose == .listening ? viewModel.listeningRow : nil
+        let hasFailed = test?.error != nil || here?.isFailure == true
         LabeledContent {
             HStack(spacing: 8) {
                 testMark
+                if let button = here?.button { ListeningSetupButton(viewModel: viewModel, button: button) }
                 picker(menu)
             }
         } label: {
-            RowLabel(Strings.Models.title(purpose), test?.error ?? menu.detail(purpose))
-                .foregroundStyle(test?.error == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.red))
+            VStack(alignment: .leading, spacing: 6) {
+                RowLabel(Strings.Models.title(purpose), test?.error ?? here?.line ?? menu.detail(purpose))
+                    .foregroundStyle(hasFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                if let progress = here?.progress { DownloadBar(progress: progress) }
+            }
         }
         .sheet(isPresented: $isTyping) {
             OtherModelSheet(viewModel: viewModel, purpose: purpose)
@@ -95,7 +122,7 @@ struct ModelRow: View {
     }
 
     private var test: ProviderTestState? {
-        viewModel.chosenModel(for: purpose).flatMap { viewModel.testResult(provider: $0.provider, model: $0.model) }
+        viewModel.chosenTest(for: purpose)
     }
 
     @ViewBuilder
@@ -114,6 +141,7 @@ struct ModelRow: View {
 
     private func picker(_ menu: ModelMenu) -> some View {
         Menu {
+            if let here = menu.onDevice { items([here], menu) }
             if !menu.recommended.isEmpty {
                 Section(Strings.Models.recommended) { items(menu.recommended, menu) }
             }
@@ -123,14 +151,18 @@ struct ModelRow: View {
                         Menu(group.title) { items(group.choices, menu) }
                     }
                 }
-            } else {
-                Text(menu.isLoading ? Strings.Models.loading : Strings.Models.nothing(purpose))
+            } else if menu.isLoading {
+                Text(Strings.Models.loading)
+            } else if menu.onDevice == nil {
+                Text(Strings.Models.nothing(purpose))
             }
             Divider()
             if purpose != .tasks {
                 item(Strings.Models.none, isOn: menu.chosen == nil) { viewModel.choose(nil, for: purpose) }
             }
-            Button(Strings.Models.other) { isTyping = true }
+            if !viewModel.config.providers.isEmpty {
+                Button(Strings.Models.other) { isTyping = true }
+            }
         } label: {
             Text(menu.chosen?.name ?? (purpose == .tasks ? Strings.Models.choose : Strings.Models.none))
         }
@@ -150,6 +182,35 @@ struct ModelRow: View {
     /// With the tick that menus have.
     private func item(_ name: String, isOn: Bool, choose: @escaping () -> Void) -> some View {
         Toggle(name, isOn: Binding(get: { isOn }, set: { _ in choose() }))
+    }
+}
+
+/// For listening on this Mac, wherever that is offered.
+struct ListeningSetupButton: View {
+    let viewModel: AppViewModel
+    let button: ListeningButton
+    var onPress: () -> Void = {}
+
+    var body: some View {
+        let title = Strings.OnDevice.title(button)
+        Button(title) {
+            onPress()
+            viewModel.press(button)
+        }
+            .controlSize(.small)
+            .accessibilityLabel(Strings.OnDevice.label(title))
+    }
+}
+
+struct DownloadBar: View {
+    let progress: ListeningRow.Progress
+
+    var body: some View {
+        ProgressView(value: progress.part)
+            .progressViewStyle(.linear)
+            .controlSize(.small)
+            .accessibilityLabel(Strings.Models.title(.listening))
+            .accessibilityValue(Strings.OnDevice.progress(progress.done, of: progress.bytes))
     }
 }
 
@@ -193,10 +254,29 @@ private struct OtherModelSheet: View {
         }
         .frame(width: 420)
         .onAppear {
-            let chosen = viewModel.chosenModel(for: purpose)
-            model = chosen?.model ?? ""
-            let known = viewModel.config.providers.contains { $0.id == chosen?.provider }
-            provider = known ? chosen?.provider ?? "" : viewModel.config.providers.first?.id ?? ""
+            let old = viewModel.modelToChange(for: purpose)
+            (provider, model) = (old.provider, old.model)
+        }
+    }
+}
+
+/// The download is there. It stays when something else is chosen to listen.
+private struct ThisMacRow: View {
+    let viewModel: AppViewModel
+    @State private var isAsking = false
+
+    var body: some View {
+        ServiceRow(
+            look: .init(icon: .computer, top: Color(hex: 0x4AA3FF), bottom: Color(hex: 0x1569E6)),
+            title: Strings.OnDevice.connected, detail: Strings.OnDevice.connectedDetail(viewModel.onDevice.bytes)
+        ) {
+            Button(Strings.OnDevice.remove) { isAsking = true }
+                .accessibilityLabel(Strings.OnDevice.label(Strings.OnDevice.remove))
+        }
+        .confirmationDialog(Strings.OnDevice.removeTitle, isPresented: $isAsking) {
+            Button(Strings.OnDevice.remove, role: .destructive) { viewModel.removeOnDevice() }
+        } message: {
+            Text(Strings.OnDevice.removeDetail)
         }
     }
 }
@@ -209,7 +289,7 @@ private struct ConnectedRow: View {
 
     var body: some View {
         let service = AIService.of(provider)
-        ServiceRow(service: service, title: provider.displayName, detail: detail(service)) {
+        ServiceRow(look: service.look, title: provider.displayName, detail: detail(service)) {
             HStack(spacing: 8) {
                 if needsKey {
                     Button(service == .chatGPT ? Strings.Connect.signIn : Strings.Connect.enterKey, action: onRepair)

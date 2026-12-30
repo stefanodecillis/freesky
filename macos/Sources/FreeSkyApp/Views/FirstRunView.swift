@@ -82,13 +82,13 @@ public struct FirstRunView: View {
 
     @ViewBuilder
     private var ai: some View {
-        if !viewModel.config.providers.isEmpty {
+        if viewModel.showsModels {
             Section(Strings.Models.heading) {
                 ModelRow(viewModel: viewModel, purpose: .tasks)
                 ModelRow(viewModel: viewModel, purpose: .listening)
             }
         }
-        ServicesSection(viewModel: viewModel, asking: $asking, isFirstNamed: false)
+        ServicesSection(viewModel: viewModel, asking: $asking, isFirstNamed: viewModel.showsModels)
     }
 
     private var permissions: some View {

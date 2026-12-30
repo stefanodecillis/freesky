@@ -236,6 +236,8 @@ public final class AppViewModel {
     public private(set) var modelLists: [String: ModelList] = [:]
     /// How far the present attempt to connect a provider is, until it has succeeded or is given up.
     public private(set) var connectStep: ConnectStep?
+    /// How far listening on this Mac itself is.
+    public private(set) var onDevice: OnDeviceSetup = .unsupported
     public var problem: ProblemBanner?
     public var hotKeyWarning: String?
     /// The application the agent works inside, behind what the user does. `nil`: on the whole screen.
@@ -578,7 +580,14 @@ public final class AppViewModel {
         case .transcribed:
             break
 
-        case .onDevice, .onDeviceNeeded:
+        case .onDevice(let setup):
+            if setup.isReady, !onDevice.isReady {
+                // A test from before was about another download.
+                providerTests[Self.testKey(provider: ModelRef.onDevice.provider, model: ModelRef.onDevice.model)] = nil
+            }
+            onDevice = setup
+
+        case .onDeviceNeeded:
             break
 
         case .stayAwake(let on):
@@ -981,6 +990,15 @@ public final class AppViewModel {
             case .listening: config.transcriber = model
             }
         }
+    }
+
+    /// Chooses this Mac for listening, if it is not chosen, and begins or tries again.
+    public func listenOnDevice() {
+        _ = core.send(.listenOnDevice)
+    }
+
+    public func removeOnDevice() {
+        _ = core.send(.removeOnDevice)
     }
 
     public func testProvider(provider: String, model: String) {

@@ -131,12 +131,13 @@ public struct ModelMenu: Equatable, Sendable {
         public var id: String { title }
     }
 
+    /// This Mac itself, for listening, above everything else and only here. `nil` where that cannot be had.
+    public let onDevice: Choice?
     /// Shown at once. The others are one step further in.
     public let recommended: [Choice]
     public let groups: [Group]
     public let chosen: Choice?
     public let isLoading: Bool
-    /// A voice model listens as well, if nothing else does.
     public let somebodyListens: Bool
 
     /// What it is for, or what is missing.
@@ -145,7 +146,14 @@ public struct ModelMenu: Equatable, Sendable {
             ? Strings.Models.nobodyListens(isOffered: !groups.isEmpty) : Strings.Models.detail(purpose)
     }
 
-    public init(_ purpose: Purpose, config: Config, lists: [String: ModelList]) {
+    /// What it is called never depends on how far it is.
+    private static let onThisMac = Choice(
+        provider: ModelRef.onDevice.provider, model: ModelRef.onDevice.model, name: Strings.OnDevice.name
+    )
+
+    public init(
+        _ purpose: Purpose, config: Config, lists: [String: ModelList], onDevice: OnDeviceSetup = .unsupported
+    ) {
         let several = config.providers.count > 1
         func choice(_ model: ModelInfo, of provider: Provider) -> Choice {
             Choice(
@@ -169,7 +177,8 @@ public struct ModelMenu: Equatable, Sendable {
         self.recommended = recommended
         self.groups = groups
         isLoading = config.providers.contains { lists[$0.id] == .loading }
-        somebodyListens = [config.transcriber, config.live].contains { !($0?.model ?? "").isEmpty }
+        somebodyListens = config.somebodyListens
+        self.onDevice = purpose == .listening && onDevice != .unsupported ? Self.onThisMac : nil
 
         let ref = switch purpose {
         case .tasks: Optional(config.agent)
@@ -179,6 +188,7 @@ public struct ModelMenu: Equatable, Sendable {
         // Whoever has typed a name in knows more than the list.
         chosen = ref.flatMap { ref in
             guard !ref.model.isEmpty else { return nil }
+            if ref.isOnDevice { return Self.onThisMac }
             let known = groups.lazy.flatMap(\.choices).first { $0.provider == ref.provider && $0.model == ref.model }
             return known ?? Choice(provider: ref.provider, model: ref.model, name: ref.model)
         }
