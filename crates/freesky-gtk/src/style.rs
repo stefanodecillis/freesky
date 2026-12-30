@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use gtk4::gdk;
 
 const APP_ICON_SVG: &[u8] = include_bytes!("../data/icons/hicolor/scalable/apps/dev.freesky.FreeSky.svg");
-const SYMBOLIC_ICON_SVG: &[u8] =
-    include_bytes!("../data/icons/hicolor/symbolic/apps/dev.freesky.FreeSky-symbolic.svg");
+const SYMBOLIC_ICON_SVG: &[u8] = include_bytes!("../data/icons/hicolor/symbolic/apps/dev.freesky.FreeSky-symbolic.svg");
 
 const APP_CSS: &str = r#"
 /* Letters are measured in rem, 14.67 pixels as systems come: they follow the text size of the system. Only answers
