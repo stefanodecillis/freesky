@@ -147,7 +147,7 @@ jobs:
           NSUnbufferedIO: "YES"
       - run: ./macos/build-app.sh
       - name: No secret gets out of the release script
-        run: python3 -m unittest tests/release/test_macos_secrets.py
+        run: python3 -m unittest discover -s tests/release -p 'test_macos_*.py'
 
   # The one check that the rules for main ask for, whatever the jobs above are called.
   all:
