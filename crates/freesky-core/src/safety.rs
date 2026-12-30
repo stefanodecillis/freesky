@@ -155,7 +155,7 @@ const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|sh
 /// They begin like something final and can be undone: the order of drawings, a search field.
 const HARMLESS: &str = "send to back|send backward|send backwards|send to background|invia dietro|porta dietro|\
     enviar al fondo|enviar atras|envoyer a l'arriere|envoyer au fond|mettre a l'arriere|enviar para tras|\
-    clear search|clear filter|clear filters|clear selection|clear formatting";
+    clear search|clear filter|clear filters|clear selection|clear formatting|pay attention";
 
 /// What a field holds until one types something else. "Cancella ricerca" empties the field.
 const FIELD_CONTENTS: &str = "ricerca|recherche|suche|sucheingabe|busqueda|pesquisa|busca|search|filter|filters|\
@@ -191,18 +191,31 @@ const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|a
     proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
 /// Whoever has one of these gets in without a password.
-const ACCESS_THINGS: &str = "api key|api keys|token|tokens|access key|access keys|secret key|secret keys|private key|\
-    private keys|ssh key|ssh keys|deploy key|signing key|account key|client secret|client secrets|webhook secret|passkey|\
-    app password|certificate|certificates|chiave api|chiave ssh|certificato|clave api|clave ssh|certificado|cle api|\
-    cle ssh|certificat|api schlussel|ssh schlussel|zertifikat|chave api|chave ssh";
+const ACCESS_KEYS: &str = "api key|api keys|access key|access keys|secret key|secret keys|private key|private keys|\
+    ssh key|ssh keys|deploy key|signing key|account key|client secret|client secrets|webhook secret|passkey|passkeys|\
+    app password|access token|chiave api|chiave ssh|clave api|clave ssh|cle api|cle ssh|api schlussel|ssh schlussel|\
+    chave api|chave ssh";
+
+/// These can be something else as well: something is added to them, or they are reported.
+const ACCESS_PAPERS: &str = "token|tokens|certificate|certificates|credential|credentials|secret|secrets|certificato|\
+    credenziali|certificado|credenciales|certificat|identifiants|zertifikat|credenciais";
+
+const ACCESS_MADE: &str = "create|creating|generate|generating|regenerate|regenerating|issue|issuing|new|roll|rotate|\
+    rotating|reset|request|requesting|crea|genera|rigenera|emetti|nuovo|nuova|richiedi|crear|generar|nuevo|nueva|\
+    solicitar|creer|generer|nouveau|nouvelle|demander|neuer|neues|neuen|criar|gerar|novo|nova";
+
+const ACCESS_ADDED: &str = "add|adding|aggiungi|anadir|ajouter|hinzufugen|adicionar";
+
+/// German puts it last: "Zertifikat erstellen".
+const ACCESS_MADE_LAST: &str = "erstellen|erzeugen|generieren|anfordern";
+
+/// A bare "key" can be one of a piano.
+const KEY_MADE: &str = "create key|create a key|create new key|create a new key|generate key|generate a key|\
+    generate new key|generate a new key|generate the key|create the key";
 
 /// With one of these it is another kind of token or certificate: a colour in a design, a limit, a diploma. Or none.
 const NO_ACCESS: &str = "design|color|colour|limit|limits|count|template|gift|award|course|completion|attendance|birth|\
     without|senza|sin|sans|ohne|sem";
-
-const ACCESS_MADE: &str = "create|generate|regenerate|issue|new|add|roll|rotate|crea|genera|rigenera|emetti|nuovo|nuova|\
-    aggiungi|crear|generar|nuevo|nueva|anadir|creer|generer|nouveau|nouvelle|ajouter|erstellen|erzeugen|neuer|neues|neuen|\
-    criar|gerar|novo|nova|adicionar";
 
 /// Buttons whose name does not tell what they do. What the model says about the step counts then, too.
 const VAGUE: &str = "continue|confirm|generate|create|next|finish|done|ok|okay|yes|proceed|apply|continua|conferma|genera|\
@@ -624,8 +637,15 @@ fn clause(words: &[String]) -> Option<Risk> {
 /// "Create API key", also as "Click Continue to create a new API-key", and "Zertifikat erstellen".
 fn makes_access(words: &[String]) -> bool {
     let words: Vec<String> = words.iter().flat_map(|word| word.split('-')).map(String::from).collect();
-    let any = |list: &str| words.iter().any(|word| listed(list, word));
-    has_phrase(&words, ACCESS_THINGS) && any(ACCESS_MADE) && !any(NO_ACCESS)
+    let any = |words: &[String], list: &str| words.iter().any(|word| listed(list, word));
+    let is_made_last = words.last().is_some_and(|last| listed(ACCESS_MADE_LAST, last));
+    let is_made = (0..words.len()).any(|at| {
+        let (before, from) = words.split_at(at);
+        let is_key = begins(from, ACCESS_KEYS);
+        (is_key || begins(from, ACCESS_PAPERS)) && (is_made_last || any(before, ACCESS_MADE))
+            || is_key && any(before, ACCESS_ADDED)
+    });
+    (is_made || has_phrase(&words, KEY_MADE)) && !any(&words, NO_ACCESS)
 }
 
 fn exact(table: &[(Risk, &str)], whole: &str) -> Option<Risk> {
@@ -758,7 +778,8 @@ mod tests {
             (
                 Risk::Security,
                 "Turn off Firewall|Disattiva firewall|Desactivar el firewall|Create Token|Generate API Key|\
-                 Create new secret key|Add SSH key|Create a certificate|Crea certificato|Genera nuova chiave API|\
+                 Create new secret key|Add SSH key|Generate new private key|Create key|Create credentials|\
+                 Regenerate secret|Reset token|Request certificate|Yes, create token|Generate API-Key|Rotate access keys|Create a certificate|Crea certificato|Genera nuova chiave API|\
                  Generar clave API|Créer un certificat|Zertifikat erstellen",
             ),
         ] {
@@ -813,13 +834,30 @@ mod tests {
             "Click Generate to issue a client certificate",
             "Save and add SSH-key",
             "Creating a new private key",
+            "Click Continue to create the certificate",
+            "Generating the API key",
+            "Finish creating the personal access token",
+            "Submit the form to request a certificate",
         ] {
             assert_eq!(click("Continue", why), Risk::Security, "{why}");
         }
-        for why in ["Create a new design token", "Set the token limit for new chats", "Go on without a new API key"] {
+        for why in [
+            "Create a new design token",
+            "Set the token limit for new chats",
+            "Go on without a new API key",
+            "Pay attention to the next page",
+        ] {
             assert!(click("Continue", why) < Risk::Security, "{why}");
         }
-        for name in ["Create API key help", "New token settings", "Cancel new certificate"] {
+        for name in [
+            "Create API key help",
+            "New token settings",
+            "Cancel new certificate",
+            "Add token to wallet",
+            "Report certificate issue",
+            "Add certificate to profile",
+            "New key signature",
+        ] {
             assert!(click(name, "") < Risk::Security, "{name}");
         }
         let press = |key: &str, role: &str, name: &str| {
