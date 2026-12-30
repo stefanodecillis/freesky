@@ -2,7 +2,7 @@
 #   base   compile everything, run unit tests, drive Sway headless
 #   gnome  base + GNOME Shell (headless) and its portal
 #   kde    base + KWin (virtual) and its portal
-FROM debian:trixie-slim AS base
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git build-essential cmake pkg-config clang libclang-dev mold \
@@ -19,7 +19,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       desktop-file-utils appstream procps \
  && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
-RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 -c clippy -c rustfmt \
+# Releases are built in here, so nothing comes in that is not known.
+RUN case $(uname -m) in \
+      x86_64) hash=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;; \
+      aarch64) hash=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;; \
+    esac \
+ && curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.4/$(uname -m)-unknown-linux-gnu/rustup-init" \
+ && echo "$hash  /tmp/rustup-init" | sha256sum -c - && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --profile minimal --default-toolchain 1.100.1 -c clippy -c rustfmt && rm /tmp/rustup-init \
  && chmod -R a+rwX /opt/rustup /opt/cargo
 WORKDIR /src
 
