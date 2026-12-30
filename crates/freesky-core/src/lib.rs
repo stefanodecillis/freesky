@@ -661,12 +661,12 @@ fn used_up(error: &ModelError) -> Option<Duration> {
     }
 }
 
-/// "50 minutes", "2 hours 50 minutes", "3 days". Rounded up.
 /// Settings from another computer may have chosen what this one cannot do.
 fn possible(config: &mut Config, on_device: OnDevice) {
     config.transcriber.take_if(|model| model.is_on_device() && on_device == OnDevice::Unsupported);
 }
 
+/// "50 minutes", "2 hours 50 minutes", "3 days". Rounded up.
 fn in_words(time: Duration) -> String {
     let many = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
     let minutes = time.as_secs().div_ceil(60);

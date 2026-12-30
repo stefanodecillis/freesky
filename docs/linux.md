@@ -54,6 +54,26 @@ the seat is refused. With `seat freesky fallback false` in Sway's configuration 
 `inside.py` does all of it under a window in which somebody types the whole time, and fails if a letter is lost or
 arrives elsewhere.
 
+## Listening on the computer itself
+
+`crates/freesky-speech` is the same on Linux and macOS; `docs/architecture.md` says how it works. What is special here:
+
+- The download lies in `$XDG_DATA_HOME/freesky/speech`, usually `~/.local/share/freesky/speech`.
+- The library behind it is C++ and built from source, so the container has CMake. An image from before that has to be built
+  anew: `docker build -t freesky-dev:base --target base -f docker/dev.Dockerfile docker`, and the same for the others.
+- Left alone, it would be built for the processor of the computer that builds it, and crash on others. `.cargo/config.toml`
+  asks for AVX2, FMA, F16C and BMI2 instead. `can_listen` looks for them before anything of the library is called, and without
+  them FreeSky does not offer it.
+
+The demo plays a download without any: `FREESKY_DEMO_DOWNLOAD=works freesky --demo settings`. "stays" stops in the middle,
+"breaks" loses the connection there, "full" finds no room on the disk. `FREESKY_DEMO_FIRST=1` begins with the first setup.
+Somebody who has connected only ChatGPT is what it shows. `tests/desktop/gtk_listening.sh` goes through all of it.
+
+With the real file, and a folder of recordings whose names are what is said in them ("Open Safari.wav", mono, 16 bits):
+
+    FREESKY_TEST_SPEECH_MODEL=... FREESKY_TEST_RECORDINGS=... \
+      cargo test --release -p freesky-speech -- --ignored --nocapture
+
 ## Trying it
 
     cargo run -p freesky-linux --example freesky-probe                      # what is allowed here
