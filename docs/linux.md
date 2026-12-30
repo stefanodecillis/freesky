@@ -3,7 +3,7 @@
 `crates/freesky-linux` is the Linux platform layer. It needs Wayland: on X11 it
 returns an error that says so.
 
-| | Sway, Hyprland | GNOME 46+, Plasma 6.1+ |
+| | Sway, Hyprland | GNOME 48+, Plasma 6.1+ |
 |---|---|---|
 | Sees through | `wlr-screencopy`, one picture per change | the ScreenCast portal, over PipeWire |
 | Acts through | its own virtual pointer and keyboard | the RemoteDesktop portal, over libei |

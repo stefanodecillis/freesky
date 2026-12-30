@@ -182,7 +182,7 @@ impl Session {
         let casts = casts(&streams, &wayland.outputs())
             .ok_or_else(|| failed("the desktop did not say which screen recording belongs to which display"))?;
         let input = remote.connect_to_eis(&portal, Default::default()).await.map_err(|_| {
-            unsupported("this desktop is too old for FreeSky. It needs GNOME 46 or Plasma 6.1, or anything newer")
+            unsupported("this desktop is too old for FreeSky. It needs GNOME 48 or Plasma 6.1, or anything newer")
         })?;
         let eis = Eis::connect(input).await?;
         let clipboard: Option<Arc<dyn Clipboard>> = match clipboard.filter(|_| started.is_clipboard_enabled()) {

@@ -53,7 +53,7 @@ on your own machine.
 
 ## What works where
 
-| | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
+| | Sway, Hyprland | KDE Plasma 6.1+ | GNOME 48+ | macOS 14+ |
 |---|---|---|---|---|
 | See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
 | Answers across the whole screen | yes | yes | yes | built, not yet tried live |
