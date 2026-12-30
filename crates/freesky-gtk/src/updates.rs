@@ -211,7 +211,7 @@ pub fn update_here() -> glib::ExitCode {
     };
     updater.follow(Updates { automatic: false, ..updates });
     let status = glib::MainContext::default().block_on(look(&updater, |line| println!("{line}")));
-    let (line, is_good) = strings::update_in_terminal(&status, is_packaged(), false);
+    let (line, is_good) = strings::update_in_terminal(&status, is_packaged(), strings::Then::StartsLater);
     if !is_good {
         return failed(&line);
     }
@@ -229,7 +229,7 @@ pub async fn look(updater: &Updater, tell: impl Fn(String)) -> Status {
         if let Status::Downloading { version, .. } = &now
             && !std::mem::replace(&mut told, true)
         {
-            tell(format!("{}…", strings::downloading(version)));
+            tell(strings::downloading(version));
         }
         if now.is_final() || status.changed().await.is_err() {
             return now;

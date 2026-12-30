@@ -373,7 +373,11 @@ fn update_from_terminal(
         };
         // Whoever asks for it need not wait until nobody has used FreeSky for a while.
         let restarts = matches!(status, Status::Ready { .. }) && rt.is_unused();
-        let (line, is_good) = strings::update_in_terminal(&status, updates::is_packaged(), restarts);
+        let then = match restarts {
+            true => strings::Then::RestartsNow,
+            false => strings::Then::Waits { automatic: rt.state.borrow().config.updates.automatic },
+        };
+        let (line, is_good) = strings::update_in_terminal(&status, updates::is_packaged(), then);
         if is_good {
             cmdline.print_literal(&format!("{line}\n"));
         } else {

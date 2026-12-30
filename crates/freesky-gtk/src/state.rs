@@ -649,6 +649,7 @@ impl ViewState {
             session: self.session,
             asks: self.confirmation.is_some() || self.word.as_ref().is_some_and(|word| word.is_question),
             bar_open: self.panel_visible,
+            drafts: !self.draft_text.trim().is_empty(),
             window_open,
             records: self.is_capturing(),
             connects: matches!(self.connecting, Some(ConnectStep::Browser { .. } | ConnectStep::Checking)),
@@ -902,6 +903,9 @@ mod tests {
         s.panel_visible = true;
         assert!(!s.in_use(false).is_none());
         s.panel_visible = false;
+        s.set_draft("No, the other".into());
+        assert!(!s.in_use(false).is_none(), "half a sentence waits in the closed bar");
+        s.set_draft(" ".into());
         let step = |step| Event::Connecting { step };
         let down = |waiting| Event::OnDevice { setup: OnDevice::Downloading { done: 1, bytes: 2, waiting } };
         let state = |state| Event::State { state };

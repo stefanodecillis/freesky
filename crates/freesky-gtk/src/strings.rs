@@ -198,7 +198,8 @@ pub const UPDATES_NOTES: &str = "What's new";
 pub const UPDATES_CHECK: &str = "Check now";
 pub const UPDATES_RESTART: &str = "Restart now";
 pub const UPDATES_AUTOMATIC: &str = "Update automatically";
-pub const UPDATES_AUTOMATIC_SUB: &str = "FreeSky gets new versions by itself, and restarts while you are not using it";
+pub const UPDATES_AUTOMATIC_SUB: &str =
+    "FreeSky gets new versions by itself and puts them in place when you are not using it.";
 pub const UPDATES_VERSIONS: &str = "Versions";
 /// In the order of [`UpdateChannel`].
 pub const UPDATES_CHANNELS: [&str; 2] = ["Finished ones", "Every night, may have faults"];
@@ -261,9 +262,10 @@ fn ago(since: Duration) -> String {
 
 fn update_fault(why: &Fault, running: &str) -> String {
     match why {
-        Fault::Unreachable => "FreeSky could not look for a new version. Check your connection.".into(),
-        Fault::NothingThere => "There are no versions of this kind at the moment.".into(),
-        Fault::Signature => "The new version is not signed by FreeSky's makers, so it was not installed.".into(),
+        Fault::Unreachable | Fault::NothingThere => "New versions cannot be reached at the moment.".into(),
+        Fault::Signature => {
+            "What came does not carry the signature of FreeSky's makers, so it was not installed.".into()
+        }
         Fault::Unreadable => {
             "This FreeSky is too old to update itself. Install the new version from freesky.dev.".into()
         }
@@ -273,7 +275,7 @@ fn update_fault(why: &Fault, running: &str) -> String {
             let needed = needed.div_ceil(1_000_000);
             format!("There is not enough room on this computer. Free {needed} MB, then try again.")
         }
-        Fault::Disk => "FreeSky could not save the new version on this computer.".into(),
+        Fault::Disk => "The new version could not be installed.".into(),
         Fault::DoesNotStart { version } => does_not_start(version, running),
     }
 }
@@ -283,35 +285,50 @@ pub fn update_status(status: &Status, running: &str, packaged: bool, automatic: 
     match status {
         Status::NotOurs if packaged => PACKAGED.into(),
         Status::NotOurs => NOT_OURS.into(),
-        Status::UpToDate { checked: None } => "Nobody has looked for a new version yet".into(),
+        Status::UpToDate { checked: None } => "Not checked yet".into(),
         // If the clock was set back, it was a moment ago.
         Status::UpToDate { checked: Some(at) } => {
             format!("Up to date, checked {}", ago(at.elapsed().unwrap_or_default()))
         }
-        Status::Checking => "Looking for a new version…".into(),
+        Status::Checking => "Looking for a new version".into(),
         Status::Downloading { version, waiting: true, .. } => {
             format!("The download of {version} is interrupted. It continues when the connection is back.")
         }
-        Status::Downloading { version, done: 0, .. } => downloading(version),
-        Status::Downloading { version, done, bytes, .. } => {
-            format!("{}: {}", downloading(version), done_of(*done, *bytes))
-        }
+        Status::Downloading { version, .. } => downloading(version),
         Status::Ready { version, .. } if automatic => {
             format!("{version} is ready. It is put in place when you are not using FreeSky.")
         }
-        Status::Ready { version, .. } => format!("{version} is ready. FreeSky begins with it the next time it starts."),
+        Status::Ready { version, .. } => format!("{version} is ready. It is put in place when you quit FreeSky."),
         Status::Failed { why } => update_fault(why, running),
     }
 }
 
-/// What `freesky update` says in the end, and whether that is good news. `restarts`: at once.
-pub fn update_in_terminal(status: &Status, packaged: bool, restarts: bool) -> (String, bool) {
+/// What FreeSky does with a new version that `freesky update` has brought.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    RestartsNow,
+    /// Somebody is using it. `automatic` as in [`update_status`].
+    Waits {
+        automatic: bool,
+    },
+    /// It does not run at all.
+    StartsLater,
+}
+
+/// What `freesky update` says in the end, and whether that is good news.
+pub fn update_in_terminal(status: &Status, packaged: bool, then: Then) -> (String, bool) {
     let running = crate::updates::version();
-    match status {
-        Status::UpToDate { .. } => (format!("{} is up to date.", app_version(&running)), true),
-        Status::Ready { version, .. } if restarts => (format!("{version} is ready. FreeSky restarts now."), true),
-        Status::Ready { .. } => (update_status(status, &running, packaged, false), true),
-        _ => (update_status(status, &running, packaged, false), false),
+    let says = |automatic| update_status(status, &running, packaged, automatic);
+    match (status, then) {
+        (Status::UpToDate { .. }, _) => (format!("{} is up to date.", app_version(&running)), true),
+        (Status::Ready { version, .. }, Then::RestartsNow) => {
+            (format!("{version} is ready. FreeSky restarts now."), true)
+        }
+        (Status::Ready { version, .. }, Then::StartsLater) => {
+            (format!("{version} is ready. FreeSky begins with it the next time it starts."), true)
+        }
+        (Status::Ready { .. }, Then::Waits { automatic }) => (says(automatic), true),
+        _ => (says(false), false),
     }
 }
 
@@ -1060,12 +1077,13 @@ mod tests {
             says(&Status::UpToDate { checked: Some(SystemTime::now() + Duration::from_secs(900)) }, true),
             "Up to date, checked just now"
         );
-        let load = |done, waiting| Status::Downloading { version: "0.1.2".into(), done, bytes: 31_000_000, waiting };
-        assert_eq!(says(&load(0, false), true), "Downloading 0.1.2");
-        assert_eq!(says(&load(12_000_000, false), true), "Downloading 0.1.2: 12 of 31 MB");
+        assert_eq!(says(&Status::UpToDate { checked: None }, true), "Not checked yet");
+        let load = |waiting| Status::Downloading { version: "0.1.2".into(), done: 5, bytes: 9, waiting };
+        assert_eq!(says(&load(false), true), "Downloading 0.1.2");
+        assert!(says(&load(true), true).ends_with("It continues when the connection is back."));
         let ready = Status::Ready { version: "0.1.2".into(), notes: String::new() };
         assert_eq!(says(&ready, true), "0.1.2 is ready. It is put in place when you are not using FreeSky.");
-        assert_eq!(says(&ready, false), "0.1.2 is ready. FreeSky begins with it the next time it starts.");
+        assert_eq!(says(&ready, false), "0.1.2 is ready. It is put in place when you quit FreeSky.");
         assert_eq!(says(&Status::NotOurs, true), "This is a build of your own. It does not update itself.");
         let faults = [
             Fault::Unreachable,

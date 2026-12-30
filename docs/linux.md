@@ -99,7 +99,7 @@ lot looks as well. With *Update automatically* off, only when somebody asks: in 
 `freesky update`. A download goes on where it has stopped.
 
 **It restarts by itself only while nobody uses FreeSky** (`rest.rs`): no task, no open question, bar, settings and setup
-closed, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
+closed, no words left unsent in the bar, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
 background, without a bar and without the microphone.
 
 **The first start of a version is watched by the one before it** (`trial.rs`). `freesky` still starts the old one. That sees

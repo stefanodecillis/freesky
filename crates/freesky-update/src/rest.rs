@@ -14,6 +14,8 @@ pub struct Use {
     /// The agent has asked something, and has no answer yet.
     pub asks: bool,
     pub bar_open: bool,
+    /// Words stand in the bar that have not been sent. A restart would lose them.
+    pub drafts: bool,
     /// The settings or the first setup.
     pub window_open: bool,
     /// The screen or the microphone.
@@ -26,8 +28,9 @@ pub struct Use {
 
 impl Use {
     pub fn is_none(&self) -> bool {
-        let Self { session, asks, bar_open, window_open, records, connects, downloads } = *self;
-        session == SessionState::Idle && ![asks, bar_open, window_open, records, connects, downloads].contains(&true)
+        let Self { session, asks, bar_open, drafts, window_open, records, connects, downloads } = *self;
+        let used = [asks, bar_open, drafts, window_open, records, connects, downloads];
+        session == SessionState::Idle && !used.contains(&true)
     }
 }
 
@@ -44,6 +47,7 @@ mod tests {
         session: SessionState::Idle,
         asks: false,
         bar_open: false,
+        drafts: false,
         window_open: false,
         records: false,
         connects: false,
@@ -67,6 +71,7 @@ mod tests {
         let used = states.map(|session| Use { session, ..NOBODY }).into_iter().chain([
             Use { asks: true, ..NOBODY },
             Use { bar_open: true, ..NOBODY },
+            Use { drafts: true, ..NOBODY },
             Use { window_open: true, ..NOBODY },
             Use { records: true, ..NOBODY },
             Use { connects: true, ..NOBODY },

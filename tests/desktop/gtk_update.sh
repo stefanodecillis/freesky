@@ -87,7 +87,7 @@ $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 10 >/
 [[ $(windows) -gt 0 ]] || fail "this test would not see a window"
 publish 0.1.2
 answer=$(rehearse "$freesky" update)
-grep -q "0.1.2 is ready. FreeSky begins with it the next time it starts." <<< "$answer" || fail "it says: $answer"
+grep -q "0.1.2 is ready. It is put in place when you are not using FreeSky." <<< "$answer" || fail "it says: $answer"
 sleep 7
 [[ $(who) == 0.1.1 && $(readlink "$data/next") == versions/0.1.2 ]] || fail "it did not wait for the task"
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 1 >/dev/null || fail "the task is gone"
