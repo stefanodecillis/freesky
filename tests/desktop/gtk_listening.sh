@@ -6,7 +6,7 @@ export GTK_A11Y=atspi GDK_BACKEND=wayland
 mode=${1:-light}
 [[ $mode == dark ]] && export ADW_DEBUG_COLOR_SCHEME=prefer-dark
 bin=/src/target/debug/freesky
-shots=${SHOTS:-/src/docs/screenshots}
+shots=${SHOTS:-/src/docs/screenshots}; mkdir -p "$shots"
 atspi="python3 /src/tests/desktop/atspi_helper.py"
 /usr/libexec/at-spi-bus-launcher --launch-immediately >/dev/null 2>&1 &
 wtype -s 170000 "" >/dev/null 2>&1 &
