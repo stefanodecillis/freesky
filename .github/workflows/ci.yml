@@ -36,8 +36,10 @@ jobs:
           persist-credentials: false
       - name: Shell scripts
         run: git ls-files '*.sh' | xargs shellcheck --severity=warning
-      - name: Release scripts
-        run: python3 -m unittest discover -s tests/release
+      - name: Release scripts and the pictures of the documents
+        run: |
+          python3 -m unittest discover -s tests/release
+          python3 -m unittest discover -s tests/docs
       - uses: ./.github/actions/dev-image
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
