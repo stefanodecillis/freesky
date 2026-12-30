@@ -73,6 +73,16 @@ final class ScreenshotRenderTests: XCTestCase {
                         hint: "It can be used again in 50 minutes. Until then, Google Gemini writes down what you say."
                     ))
                 }
+                try renderBar(name: "bar-nobody-listens.png") {
+                    $0.apply(.configChanged(config: Config()))
+                    $0.apply(.onDevice(setup: .absent(bytes: DemoCore.download)))
+                    $0.apply(.onDeviceNeeded)
+                }
+                try renderBar(name: "bar-getting-ready.png") {
+                    $0.apply(.configChanged(config: Config(transcriber: .onDevice)))
+                    $0.apply(.onDevice(setup: .downloading(done: 113_000_000, bytes: DemoCore.download, waiting: false)))
+                    $0.apply(.onDeviceNeeded)
+                }
                 let question = PendingConfirmation(
                     id: 1,
                     message: "FreeSky wants to click \"Delete\" in Finder.\nThis may delete something for good.\nThe agent says: Remove the 14 old export files",
@@ -112,6 +122,19 @@ final class ScreenshotRenderTests: XCTestCase {
                 }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
             }
+            for (name, setup) in [
+                ("downloading", OnDeviceSetup.downloading(done: 85_000_000, bytes: DemoCore.download, waiting: false)),
+                ("ready", .ready(bytes: DemoCore.download)),
+                ("no-room", .failed(why: .noRoom, needed: 400_000_000, bytes: DemoCore.download)),
+            ] {
+                let vm = makeSettingsViewModel(section: .ai)
+                var config = vm.config
+                config.transcriber = .onDevice
+                vm.apply(.configChanged(config: config))
+                vm.apply(.onDevice(setup: setup))
+                let window = SettingsWindowController.makeWindow(vm, in: OutsideWindow(), forPicture: true)
+                try renderWindow(window, name: "settings-ai-\(name)-\(suffix).png", scheme: scheme)
+            }
             let locked = makeSettingsViewModel(section: .safety)
             locked.apply(.state(state: .executing))
             try renderWindow(
@@ -137,6 +160,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 $0.apply(.connecting(step: .browser(url: "https://auth.example")))
             }
             try renderSheet(.chatGPT, name: "connect-done-\(suffix).png", scheme: scheme) {
+                $0.apply(.onDevice(setup: .absent(bytes: DemoCore.download)))
                 $0.apply(.connecting(step: .done(provider: "chatgpt")))
             }
         }
@@ -552,6 +576,7 @@ final class ScreenshotRenderTests: XCTestCase {
 
     private func makeFirstRunViewModel(isConnected: Bool) -> AppViewModel {
         let vm = AppViewModel(core: SilentCore())
+        vm.apply(.onDevice(setup: .absent(bytes: DemoCore.download)))
         if isConnected {
             var config = vm.config
             config.providers = [Provider(id: "chatgpt", style: .openai, baseUrl: "https://api.openai.com/v1", account: .chatgpt)]
