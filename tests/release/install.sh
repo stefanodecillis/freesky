@@ -22,6 +22,8 @@ trap clean_up EXIT
 tar -xzf "$archive" -C "$work" freesky/bin freesky/lib
 version=$(docker run --rm -v "$work/freesky:/freesky:ro" freesky-dev:base /freesky/bin/freesky --version)
 version=${version#FreeSky }
+# A nightly is only for those who ask for one, so everybody here does.
+case $version in *-nightly.*) channel=nightly ;; *) channel=stable ;; esac
 pair() { # Makes a pair of keys: PRIVATE PUBLIC
   local seed
   seed=$(head -c 32 /dev/urandom | base64)
@@ -34,7 +36,7 @@ page() { # Lays out one page as GitHub does: NAME PRIVATE PUBLIC [VERSION CHANNE
   local release=$work/www/$1/download/v$version
   mkdir -p "$release" "$work/www/$1/latest"
   for name in x86_64 aarch64; do ln -f "$archive" "$release/freesky-linux-$name.tar.gz" 2>/dev/null || cp "$archive" "$release/freesky-linux-$name.tar.gz"; done
-  FREESKY_VERSION=${4:-$version} FREESKY_CHANNEL=${5:-stable} FREESKY_DOWNLOADS=http://page/$1/download/v$version FREESKY_NOTES_URL=http://page/notes \
+  FREESKY_VERSION=${4:-$version} FREESKY_CHANNEL=${5:-$channel} FREESKY_DOWNLOADS=http://page/$1/download/v$version FREESKY_NOTES_URL=http://page/notes \
     UPDATE_SIGNING_KEY=$2 FREESKY_PUBLIC_KEY=$3 scripts/release/linux-feed.sh "$release" >/dev/null
   # What a Mac gets is only looked at by stand-ins, see install_inside.sh.
   mkdir -p "$work/mac/FreeSky.app/Contents"
@@ -42,12 +44,13 @@ page() { # Lays out one page as GitHub does: NAME PRIVATE PUBLIC [VERSION CHANNE
   tar -C "$work/mac" -cf "$release/FreeSky-macos.zip" FreeSky.app
   (cd "$release" && sha256sum -- * > SHA256SUMS)
   ln -s "../download/v$version" "$work/www/$1/latest/download"
+  ln -s "v$version" "$work/www/$1/download/nightly"
 }
 page good "$private" "$public"
 page cut "$private" "$public"
 page stranger "$stranger" "$strangers_public"
 page damaged "$private" "$public"
-page nights "$private" "$public" "$version-nightly.20261231.1" nightly
+page nights "$private" "$public" "${version%%-*}-nightly.20261231.1" nightly
 damaged=$work/www/damaged/download/v$version/freesky-linux-$arch.tar.gz
 cp "$damaged" "$damaged.new"
 printf 'X' | dd of="$damaged.new" bs=1 seek=100000 conv=notrunc status=none
@@ -65,7 +68,8 @@ docker run -d --name "$net-page" --network "$net" --network-alias page -v "$work
 run() { # SYSTEM MODE, prints everything only if it fails
   local log
   log=$work/$(tr -c '[:alnum:]\n' _ <<< "$1-$2").log
-  if docker run --rm --tmpfs /small:size=8m,mode=777 --network "$net" --cpus 1 -e PUBLIC="$public" -e VERSION="$version" -v "$PWD/scripts:/scripts:ro" \
+  if docker run --rm --tmpfs /small:size=8m,mode=777 --network "$net" --cpus 1 -e PUBLIC="$public" -e VERSION="$version" \
+    -e FREESKY_CHANNEL="$channel" -v "$PWD/scripts:/scripts:ro" \
     -v "$PWD/tests/release:/test:ro" "$1" sh /test/install_inside.sh "$2" > "$log" 2>&1 && grep -q '^PASS' "$log"; then
     grep '^PASS' "$log" | sed "s|^PASS|PASS $1, $2|"
   else
