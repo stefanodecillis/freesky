@@ -914,6 +914,7 @@ mod tests {
             let bounds = Rect::new(100.0, -50.0, 300.0, 200.0);
             let display = DisplayInfo { id: 1, name: String::new(), bounds, scale: scale.into(), primary: true };
             // A list of files, 24 points each, with strokes of 2 points that differ from name to name.
+            // The click is between two pixels, where leaving some out may find the wrong one.
             let list = |names: [u32; 8], dx: i64, dy: i64, selected: usize| {
                 frame(300 * scale, 200 * scale, 0, move |x, y| {
                     let (x, y) = (i64::from(x / scale) - dx, i64::from(y / scale) - dy);
@@ -930,7 +931,7 @@ mod tests {
                 })
             };
             let names = [1, 2, 3, 4, 5, 6, 7, 8];
-            let (seen, at) = (list(names, 0, 0, 9), Point::new(200.0, 34.0));
+            let (seen, at) = (list(names, 0, 0, 9), Point::new(200.5, 34.5));
             let now = |now: &Frame| whereabouts(&seen, now, &display, at);
             assert_eq!(now(&list(names, 0, 0, 9)), Whereabouts::Same);
             assert_eq!(now(&list(names, 0, 0, 3)), Whereabouts::Same, "it is selected");

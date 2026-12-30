@@ -491,6 +491,16 @@ final class AgentInputTests: XCTestCase {
         clock.onWait = { backend.interruptWait() }
         XCTAssertTrue(rightClick(backend))
         backend.cancelPress()
+        // Also while the application is asked for it.
+        clock.onWait = nil
+        system.onMenuSearch = { backend.interruptWait() }
+        XCTAssertTrue(rightClick(backend))
+        backend.cancelPress()
+        XCTAssertFalse(system.calls.contains(.showMenu(at)))
+        system.onMenuSearch = nil
+        XCTAssertTrue(rightClick(backend))
+        XCTAssertTrue(system.calls.contains(.showMenu(at)), "the stop was about the earlier click")
+        system.calls = []
         // Or something else came up at the place.
         clock.onWait = { [system] in
             system.onWindow = nil
