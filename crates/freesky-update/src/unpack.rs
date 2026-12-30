@@ -1,6 +1,7 @@
 //! Takes an archive apart. It is signed by then, and still only plain files and folders get out of it.
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{self, ErrorKind, Read},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -11,7 +12,14 @@ use flate2::read::GzDecoder;
 use tar::{Archive, EntryType};
 
 /// Many times what a version takes, so that a small file cannot fill the disk.
-const MOST_BYTES: u64 = 2 << 30;
+const MOST: Most = Most { bytes: 2 << 30, entries: 10_000 };
+
+#[derive(Clone, Copy)]
+struct Most {
+    /// Of the archive once it is no longer packed.
+    bytes: u64,
+    entries: usize,
+}
 
 fn refused(what: &str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, what)
@@ -29,45 +37,69 @@ fn inside(path: &Path) -> io::Result<PathBuf> {
 
 /// `into` must not exist yet. If this fails, what is in it is worth nothing.
 pub(crate) fn unpack(archive: &Path, into: &Path) -> io::Result<()> {
+    unpack_at_most(MOST, archive, into)
+}
+
+fn unpack_at_most(most: Most, archive: &Path, into: &Path) -> io::Result<()> {
+    let too_large = || refused("it is far too large");
     fs::create_dir_all(into)?;
     // One byte more, to notice that there is one.
-    let mut archive = Archive::new(GzDecoder::new(File::open(archive)?).take(MOST_BYTES + 1));
-    let mut bytes = 0;
-    for entry in archive.entries()? {
+    let mut archive = Archive::new(GzDecoder::new(File::open(archive)?).take(most.bytes + 1));
+    let (mut bytes, mut folders) = (0_u64, BTreeSet::from([into.to_path_buf()]));
+    for (count, entry) in archive.entries()?.enumerate() {
         let mut entry = entry?;
-        let place = into.join(inside(&entry.path()?)?);
-        bytes += entry.size();
-        if bytes > MOST_BYTES {
-            return Err(refused("it is far too large"));
+        let inside = inside(&entry.path()?)?;
+        let place = into.join(&inside);
+        bytes = bytes.checked_add(entry.size()).ok_or_else(too_large)?;
+        if bytes > most.bytes || count >= most.entries {
+            return Err(too_large());
         }
         match entry.header().entry_type() {
-            EntryType::Directory => fs::create_dir_all(place)?,
+            EntryType::Directory => {
+                fs::create_dir_all(&place)?;
+                folders.insert(place);
+            }
+            EntryType::Regular if inside.as_os_str().is_empty() => {
+                return Err(refused("there is a file in the place of the folder"));
+            }
             EntryType::Regular => {
                 if let Some(folder) = place.parent() {
                     fs::create_dir_all(folder)?;
+                    folders.extend(folder.ancestors().take_while(|up| up.starts_with(into)).map(Path::to_path_buf));
                 }
                 let mode = if entry.header().mode()? & 0o100 == 0 { 0o644 } else { 0o755 };
                 // Nothing may be there twice.
-                let mut file = File::options().write(true).create_new(true).mode(mode).open(place)?;
+                let file = File::options().write(true).create_new(true).mode(mode).open(place);
+                let mut file = file.map_err(|error| match error.kind() {
+                    ErrorKind::AlreadyExists => refused("there is something in it twice"),
+                    _ => error,
+                })?;
                 if io::copy(&mut entry, &mut file)? != entry.size() {
                     return Err(refused("it ends in the middle of a file"));
                 }
+                // The folder gets its name after this. A computer that loses its power must not find empty files there.
+                file.sync_all()?;
             }
             _ => return Err(refused("there is something other than files and folders in it")),
         }
     }
     // The end says whether everything has arrived as it was packed.
-    io::copy(&mut archive.into_inner(), &mut io::sink())?;
+    let mut rest = archive.into_inner();
+    io::copy(&mut rest, &mut io::sink())?;
+    if rest.limit() == 0 {
+        return Err(too_large());
+    }
     let program = fs::metadata(into.join("bin/freesky")).map_err(|_| refused("the program is missing"))?;
     if !program.is_file() || program.permissions().mode() & 0o100 == 0 {
         return Err(refused("the program cannot be started"));
     }
-    // It gets its name after this. A computer that loses its power must not find empty files behind it.
-    Ok(rustix::fs::syncfs(File::open(into)?)?)
+    folders.iter().try_for_each(|folder| File::open(folder)?.sync_all())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::io::Write;
+
     use flate2::{Compression, write::GzEncoder};
     use tar::{Builder, Header};
 
@@ -86,7 +118,17 @@ pub(crate) mod tests {
 
     /// Also what no honest program would write.
     pub fn archive(entries: &[Entry]) -> Vec<u8> {
-        let mut builder = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        packed(&tar_of(entries))
+    }
+
+    fn packed(tar: &[u8]) -> Vec<u8> {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(tar).unwrap();
+        gzip.finish().unwrap()
+    }
+
+    fn tar_of(entries: &[Entry]) -> Vec<u8> {
+        let mut builder = Builder::new(Vec::new());
         for entry in entries {
             let mut header = Header::new_ustar();
             header.as_mut_bytes()[..entry.path.len()].copy_from_slice(entry.path.as_bytes());
@@ -99,7 +141,7 @@ pub(crate) mod tests {
             header.set_cksum();
             builder.append(&header, entry.content).unwrap();
         }
-        builder.into_inner().unwrap().finish().unwrap()
+        builder.into_inner().unwrap()
     }
 
     fn unpacked(content: &[u8]) -> (tempfile::TempDir, io::Result<()>) {
@@ -145,8 +187,37 @@ pub(crate) mod tests {
             assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData, "{kind:?}");
             assert!(fs::symlink_metadata(dir.path().join("in/new/lib/odd")).is_err());
         }
-        let twice = unpacked(&archive(&[PROGRAM, PROGRAM])).1;
-        assert_eq!(twice.unwrap_err().kind(), ErrorKind::AlreadyExists);
+        for odd in [&[PROGRAM, PROGRAM], &[file("freesky", 0o644, b"in the place of the folder"), PROGRAM]] {
+            assert_eq!(unpacked(&archive(odd)).1.unwrap_err().kind(), ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn a_small_file_does_not_become_a_large_one() {
+        let most = Most { bytes: 100_000, entries: 5 };
+        let tries = |content: &[u8]| {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("a"), content).unwrap();
+            unpack_at_most(most, &dir.path().join("a"), &dir.path().join("in")).map_err(|error| error.kind())
+        };
+        let zeros = |count| vec![0; count];
+        assert_eq!(tries(&archive(&[PROGRAM, file("freesky/a", 0o644, &zeros(50_000))])), Ok(()));
+        assert_eq!(tries(&archive(&[PROGRAM, file("freesky/a", 0o644, &zeros(100_000))])), Err(ErrorKind::InvalidData));
+        // What nobody asks for behind the end of the archive.
+        let mut behind = tar_of(&[PROGRAM]);
+        behind.extend(zeros(200_000));
+        assert_eq!(tries(&packed(&behind)), Err(ErrorKind::InvalidData));
+        // Two that together are more than a number can hold.
+        let mut huge = tar_of(&[PROGRAM, file("freesky/a", 0o644, b"")]);
+        let header = Header::from_byte_slice(&huge[1024..1536]).clone();
+        let mut header = header;
+        header.set_size(u64::MAX - 1);
+        header.set_cksum();
+        huge[1024..1536].copy_from_slice(header.as_bytes());
+        assert!(tries(&packed(&huge)).is_err());
+        let names: Vec<_> = (0..6).map(|n| format!("freesky/{n}")).collect();
+        let many: Vec<_> = names.iter().map(|name| file(name, 0o644, b"")).collect();
+        assert_eq!(tries(&archive(&many)), Err(ErrorKind::InvalidData));
     }
 
     #[test]

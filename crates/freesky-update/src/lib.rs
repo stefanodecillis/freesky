@@ -16,7 +16,7 @@ use std::{
 };
 
 use freesky_api::config::{UpdateChannel, Updates};
-use rustix::fs::{FlockOperation, flock, statvfs};
+use rustix::fs::statvfs;
 use tokio::{
     sync::{mpsc, watch},
     task::spawn_blocking,
@@ -85,7 +85,7 @@ pub enum Fault {
     NothingThere,
     /// Not signed by FreeSky's makers.
     Signature,
-    /// It is signed, but this version of FreeSky cannot read it.
+    /// It is signed, but this version of FreeSky does not understand it.
     Unreadable,
     NoBuild,
     Damaged,
@@ -93,7 +93,8 @@ pub enum Fault {
     NoRoom {
         needed: u64,
     },
-    Disk,
+    /// It could not be saved or unpacked.
+    NotPlaced,
     /// It was tried, and the old one had to come back.
     DoesNotStart {
         version: String,
@@ -351,11 +352,14 @@ impl Work {
         // The two files are replaced one after the other, and somebody may come between.
         for _ in 0..2 {
             let feed = download::get(&self.client, url, most).await.map_err(fault_of)?;
-            let signature = download::get(&self.client, &format!("{url}.sig"), most).await.map_err(fault_of)?;
-            match feed::read(&feed, &signature, &self.source, channel, &newest) {
-                Ok(release) => return Ok(release),
-                Err(why) => refusal = why,
-            }
+            refusal = match download::get(&self.client, &format!("{url}.sig"), most).await {
+                Ok(signature) => match feed::read(&feed, &signature, &self.source, channel, &newest) {
+                    Ok(release) => return Ok(release),
+                    Err(why) => why,
+                },
+                Err(Halt::Gone) => Refusal::Signature,
+                Err(halt) => return Err(fault_of(halt)),
+            };
             if refusal != Refusal::Signature {
                 break;
             }
@@ -370,13 +374,9 @@ impl Work {
 
     async fn fetch(&self, release: &Release) -> Result<(), Fault> {
         // Another FreeSky may be at it, such as `freesky update` in a terminal.
-        let lock = self.home.root().join("update.lock");
-        let lock = spawn_blocking(move || {
-            let file = File::options().create(true).append(true).open(lock)?;
-            flock(&file, FlockOperation::LockExclusive)?;
-            io::Result::Ok(file)
-        });
-        let _lock = lock.await.map_err(|_| Fault::Disk)?.map_err(|error| disk(&error, 0))?;
+        let home = self.home.clone();
+        let lock = spawn_blocking(move || home.lock(true)).await.map_err(|_| Fault::NotPlaced)?;
+        let _lock = lock.map_err(|error| disk(&error, 0))?;
         if self.waiting().as_ref() == Some(&release.version) {
             return Ok(());
         }
@@ -401,7 +401,8 @@ impl Work {
         tell(had.min(release.bytes), false);
         download::fetch(&self.client, release, &part, self.pace.pause, tell).await.map_err(fault_of)?;
         let (home, running, version) = (self.home.clone(), self.running.clone(), release.version.clone());
-        let placed = spawn_blocking(move || place(&home, &running, &version, &part)).await.map_err(|_| Fault::Disk)?;
+        let placed =
+            spawn_blocking(move || place(&home, &running, &version, &part)).await.map_err(|_| Fault::NotPlaced)?;
         placed.map_err(|error| disk(&error, SPARE))?.then_some(()).ok_or_else(|| {
             let version = release.version.to_string();
             Fault::DoesNotStart { version }
@@ -409,17 +410,21 @@ impl Work {
     }
 
     fn room(&self) -> Result<u64, Fault> {
-        let disk = statvfs(self.home.root()).map_err(|_| Fault::Disk)?;
+        let disk = statvfs(self.home.root()).map_err(|_| Fault::NotPlaced)?;
         Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 }
 
 /// Unpacks what has been checked, and lets the next start take it. `false` if it cannot be started here.
 fn place(home: &Home, running: &Version, version: &Version, archive: &std::path::Path) -> io::Result<bool> {
-    home.drop_next();
-    home.tidy(running, home.current().as_ref())?;
     let dir = home.dir(version);
     let new = dir.with_file_name(".new");
+    // Left behind by somebody who was interrupted.
+    for old in [&new, &dir] {
+        if old.exists() {
+            fs::remove_dir_all(old)?;
+        }
+    }
     if let Err(error) = unpack::unpack(archive, &new) {
         let _ = fs::remove_dir_all(&new);
         if error.kind() != ErrorKind::StorageFull {
@@ -428,12 +433,16 @@ fn place(home: &Home, running: &Version, version: &Version, archive: &std::path:
         return Err(error);
     }
     fs::rename(&new, &dir)?;
+    File::open(dir.with_file_name("."))?.sync_all()?;
     fs::remove_file(archive)?;
+    // What waited before goes on waiting until this one is known to be good.
     if !trial::says_its_version(&home.program_of(version), version)? {
         home.refuse(version)?;
         return Ok(false);
     }
     home.set_next(version)?;
+    let current = home.current();
+    home.tidy(&[Some(running), Some(version), current.as_ref()].into_iter().flatten().collect::<Vec<_>>())?;
     Ok(true)
 }
 
@@ -441,9 +450,7 @@ fn place(home: &Home, running: &Version, version: &Version, archive: &std::path:
 fn disk(error: &io::Error, lacks: u64) -> Fault {
     match error.kind() {
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Fault::NoRoom { needed: lacks.max(1) },
-        // Its hash was right, so somebody has packed it wrongly.
-        ErrorKind::InvalidData => Fault::Unreadable,
-        _ => Fault::Disk,
+        _ => Fault::NotPlaced,
     }
 }
 

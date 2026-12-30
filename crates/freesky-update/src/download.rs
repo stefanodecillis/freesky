@@ -8,7 +8,7 @@ use std::{
 };
 
 use aws_lc_rs::digest::{Context, SHA256};
-use reqwest::{Client, StatusCode, header, redirect::Policy};
+use reqwest::{Client, Response, StatusCode, header, redirect::Policy};
 use tokio::{
     io::AsyncWriteExt,
     task::spawn_blocking,
@@ -166,6 +166,11 @@ pub(crate) async fn fetch(
     Ok(())
 }
 
+fn is_page(response: &Response) -> bool {
+    let kind = response.headers().get(header::CONTENT_TYPE).and_then(|kind| kind.to_str().ok());
+    kind.is_some_and(|kind| kind.starts_with("text/html"))
+}
+
 async fn receive(client: &Client, release: &Release, part: &mut Part, tell: &impl Fn(u64, bool)) -> Result<(), Halt> {
     let bytes = release.bytes;
     let mut request = client.get(&release.url);
@@ -186,15 +191,23 @@ async fn receive(client: &Client, release: &Release, part: &mut Part, tell: &imp
                 return Err(Halt::Lost);
             }
         }
-        // It does not know how to go on in the middle.
-        StatusCode::OK if response.content_length() == Some(bytes) => part.begin_again().await?,
-        // Such as the page on which a hotel wants to know the number of the room.
+        // The page on which a hotel wants to know the number of the room.
+        _ if is_page(&response) => return Err(Halt::Lost),
+        // It does not know how to go on in the middle. Not everybody says how much there is.
+        StatusCode::OK if response.content_length().is_none_or(|length| length == bytes) => part.begin_again().await?,
         _ => return Err(Halt::Lost),
     }
+    let is_measured = response.content_length().is_some();
     tell(part.done, false);
     let mut told_at = Instant::now();
     while part.done < bytes {
-        let piece = response.chunk().await.map_err(|_| Halt::Lost)?.ok_or(Halt::Lost)?;
+        let Some(piece) = response.chunk().await.map_err(|_| Halt::Lost)? else {
+            if !is_measured && response.status() == StatusCode::OK {
+                // It was all there is, so it was something else.
+                part.begin_again().await?;
+            }
+            return Err(Halt::Lost);
+        };
         let missing = usize::try_from(bytes - part.done).unwrap_or(usize::MAX);
         part.add(&piece[..piece.len().min(missing)]).await?;
         if told_at.elapsed() >= TELL_EVERY {

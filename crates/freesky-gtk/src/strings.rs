@@ -210,7 +210,7 @@ pub const UPDATES_AUTOMATIC_SUB: &str =
     "FreeSky gets new versions by itself and puts them in place when you are not using it.";
 pub const UPDATES_VERSIONS: &str = "Versions";
 /// In the order of [`UpdateChannel`].
-pub const UPDATES_CHANNELS: [&str; 2] = ["Finished ones", "Every night, may have faults"];
+pub const UPDATES_CHANNELS: [&str; 2] = ["Stable", "Nightly, may have faults"];
 pub const NOT_OURS: &str = "This is a build of your own. It does not update itself.";
 pub const PACKAGED: &str = "This FreeSky came as a package. It is updated together with your system.";
 
@@ -268,22 +268,24 @@ fn ago(since: Duration) -> String {
     }
 }
 
+fn starts_next(version: &str) -> String {
+    format!("{version} is ready. FreeSky begins with it the next time it starts.")
+}
+
 fn update_fault(why: &Fault, running: &str) -> String {
     match why {
         Fault::Unreachable | Fault::NothingThere => "New versions cannot be reached at the moment.".into(),
-        Fault::Signature => {
-            "What came does not carry the signature of FreeSky's makers, so it was not installed.".into()
-        }
+        Fault::Signature => "The update could not be verified, so it was not installed.".into(),
         Fault::Unreadable => {
             "This FreeSky is too old to update itself. Install the new version from freesky.dev.".into()
         }
-        Fault::NoBuild => "There is no new version for this kind of computer.".into(),
+        Fault::NoBuild => "There is no new version for this kind of processor.".into(),
         Fault::Damaged => "The new version arrived damaged, so it was not installed.".into(),
         Fault::NoRoom { needed } => {
             let needed = needed.div_ceil(1_000_000);
             format!("There is not enough room on this computer. Free {needed} MB, then try again.")
         }
-        Fault::Disk => "The new version could not be installed.".into(),
+        Fault::NotPlaced => "The new version could not be installed.".into(),
         Fault::DoesNotStart { version } => does_not_start(version, running),
     }
 }
@@ -306,7 +308,7 @@ pub fn update_status(status: &Status, running: &str, packaged: bool, automatic: 
         Status::Ready { version, .. } if automatic => {
             format!("{version} is ready. It is put in place when you are not using FreeSky.")
         }
-        Status::Ready { version, .. } => format!("{version} is ready. It is put in place when you quit FreeSky."),
+        Status::Ready { version, .. } => starts_next(version),
         Status::Failed { why } => update_fault(why, running),
     }
 }
@@ -332,9 +334,7 @@ pub fn update_in_terminal(status: &Status, packaged: bool, then: Then) -> (Strin
         (Status::Ready { version, .. }, Then::RestartsNow) => {
             (format!("{version} is ready. FreeSky restarts now."), true)
         }
-        (Status::Ready { version, .. }, Then::StartsLater) => {
-            (format!("{version} is ready. FreeSky begins with it the next time it starts."), true)
-        }
+        (Status::Ready { version, .. }, Then::StartsLater) => (starts_next(version), true),
         (Status::Ready { .. }, Then::Waits { automatic }) => (says(automatic), true),
         _ => (says(false), false),
     }
@@ -1091,7 +1091,7 @@ mod tests {
         assert!(says(&load(true), true).ends_with("It continues when the connection is back."));
         let ready = Status::Ready { version: "0.1.2".into(), notes: String::new() };
         assert_eq!(says(&ready, true), "0.1.2 is ready. It is put in place when you are not using FreeSky.");
-        assert_eq!(says(&ready, false), "0.1.2 is ready. It is put in place when you quit FreeSky.");
+        assert_eq!(says(&ready, false), "0.1.2 is ready. FreeSky begins with it the next time it starts.");
         assert_eq!(says(&Status::NotOurs, true), "This is a build of your own. It does not update itself.");
         let faults = [
             Fault::Unreachable,
@@ -1101,7 +1101,7 @@ mod tests {
             Fault::NoBuild,
             Fault::Damaged,
             Fault::NoRoom { needed: 7 },
-            Fault::Disk,
+            Fault::NotPlaced,
             Fault::DoesNotStart { version: "0.1.2".into() },
         ];
         for why in faults {

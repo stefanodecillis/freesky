@@ -24,6 +24,8 @@ pub enum TrayChoice {
     Look,
     Restart,
     Quit,
+    /// Nothing yet: the menu has been opened.
+    Opened,
 }
 
 /// What the menu depends on.
@@ -79,6 +81,10 @@ impl ksni::Tray for Item {
 
     fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
         let _ = self.choices.send(TrayChoice::Toggle);
+    }
+
+    fn menu_about_to_show(&mut self) {
+        let _ = self.choices.send(TrayChoice::Opened);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {

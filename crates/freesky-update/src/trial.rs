@@ -41,6 +41,8 @@ pub enum Trial {
     Ended(i32),
     /// It does not run here. The old one goes on, and will not try it again.
     Failed,
+    /// Somebody else is at it: another start, or an update.
+    Busy,
 }
 
 /// Starts the version that waits, and returns once it is clear how that went.
@@ -55,6 +57,7 @@ pub fn start(
     answers: impl Fn(u32) -> bool,
     is_possible: impl Fn() -> bool,
 ) -> Trial {
+    let Ok(Some(_lock)) = home.lock(false) else { return Trial::Busy };
     let refuse = || {
         if let Err(error) = home.refuse(version) {
             eprintln!("freesky: {version} does not start here, and could not be removed: {error}");
@@ -191,6 +194,15 @@ mod tests {
         assert_eq!(fs::read_to_string(args).unwrap(), "--background\n", "it gets what the old one was given");
         assert!(fs::exists(format!("/proc/{}", seen.get())).unwrap(), "and goes on");
         let _ = Command::new("kill").arg(seen.get().to_string()).status();
+    }
+
+    #[test]
+    fn two_starts_at_once_do_not_try_it_twice() {
+        let bench = waiting("exec sleep 5");
+        let other = bench.home.lock(false).unwrap();
+        assert_eq!(bench.start(|_| true, true), Trial::Busy);
+        bench.still_waits();
+        drop(other);
     }
 
     #[test]

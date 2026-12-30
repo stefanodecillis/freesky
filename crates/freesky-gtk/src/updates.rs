@@ -182,6 +182,8 @@ pub fn start_newer() -> Option<glib::ExitCode> {
             eprintln!("freesky: {}", strings::does_not_start(&next.to_string(), &running.to_string()));
             None
         }
+        // The one that is just starting gets what this one was asked for, as always.
+        Trial::Busy => None,
     }
 }
 

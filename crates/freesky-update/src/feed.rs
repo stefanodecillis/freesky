@@ -48,7 +48,6 @@ pub fn notes_of(version: &Version) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Release {
     pub version: Version,
-    pub notes: String,
     pub url: String,
     pub sha256: String,
     pub bytes: u64,
@@ -67,7 +66,7 @@ pub(crate) enum Refusal {
 #[derive(Deserialize)]
 struct Feed {
     version: Version,
-    notes: String,
+    channel: UpdateChannel,
     files: BTreeMap<String, File>,
 }
 
@@ -91,8 +90,9 @@ pub(crate) fn read(
     UnparsedPublicKey::new(&ED25519, &source.key).verify(feed, &signature).map_err(|_| Refusal::Signature)?;
     let feed: Feed = serde_json::from_slice(feed).map_err(|_| Refusal::Nonsense)?;
     let is_newer = feed.version.cmp_precedence(running).is_gt();
-    // The feed of the nights may stand where the other one should.
-    let is_wanted = channel == UpdateChannel::Nightly || feed.version.pre.is_empty();
+    // The feed of the nights may stand where the other one should. Whoever follows them gets the finished ones, too.
+    let is_stable = feed.channel == UpdateChannel::Stable && feed.version.pre.is_empty();
+    let is_wanted = channel == UpdateChannel::Nightly || is_stable;
     if !is_newer || !is_wanted {
         return Ok(None);
     }
@@ -100,12 +100,11 @@ pub(crate) fn read(
     let is_hash = file.sha256.len() == 64 && file.sha256.bytes().all(|c| c.is_ascii_hexdigit());
     let is_possible = is_hash && (1..=MOST_BYTES).contains(&file.size);
     let is_open = |url: &str| !url.starts_with("https://") && source.stable.starts_with("https://");
-    if !is_possible || is_open(&file.url) || is_open(&feed.notes) {
+    if !is_possible || is_open(&file.url) {
         return Err(Refusal::Nonsense);
     }
     Ok(Some(Release {
         version: feed.version,
-        notes: feed.notes,
         url: file.url.clone(),
         sha256: file.sha256.to_ascii_lowercase(),
         bytes: file.size,
@@ -133,9 +132,10 @@ pub(crate) mod tests {
     }
 
     pub fn feed(version: &str, url: &str, sha256: &str, size: u64) -> Vec<u8> {
+        let channel = if version.contains('-') { "nightly" } else { "stable" };
         let arch = std::env::consts::ARCH;
         format!(
-            r#"{{"version":"{version}","notes":"https://example.org/{version}",
+            r#"{{"version":"{version}","channel":"{channel}","notes":"https://example.org/{version}",
                 "files":{{"{arch}":{{"url":"{url}","sha256":"{sha256}","size":{size}}}}},"later":"unknown"}}"#
         )
         .into_bytes()
@@ -203,6 +203,14 @@ pub(crate) mod tests {
         assert_eq!(refused(feed("9.0.0", good, HASH, 0)), Refusal::Nonsense);
         assert_eq!(refused(feed("9.0.0", good, HASH, u64::MAX)), Refusal::Nonsense);
         assert_eq!(refused(feed("9.0.0", "http://example.org/a.tar.gz", HASH, 5)), Refusal::Nonsense);
+        let other = |from: &str, to: &str| {
+            String::from_utf8(feed("9.0.0", good, HASH, 5)).unwrap().replace(from, to).into_bytes()
+        };
+        assert_eq!(refused(other("\"channel\":\"stable\",", "")), Refusal::Nonsense);
+        assert_eq!(refused(other("\"stable\"", "\"preview\"")), Refusal::Nonsense);
+        let mislabelled = other("\"stable\"", "\"nightly\"");
+        let read = |channel| read(&mislabelled, &sign(&mislabelled, 1), &from, channel, &running).unwrap().is_some();
+        assert_eq!((read(UpdateChannel::Stable), read(UpdateChannel::Nightly)), (false, true));
         let elsewhere = String::from_utf8(feed("9.0.0", good, HASH, 5)).unwrap();
         let elsewhere = elsewhere.replace(std::env::consts::ARCH, "riscv64").into_bytes();
         assert_eq!(refused(elsewhere), Refusal::NoBuild);

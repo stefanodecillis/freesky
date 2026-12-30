@@ -24,12 +24,14 @@ pub struct Use {
     pub connects: bool,
     /// What listening on this computer needs is on its way.
     pub downloads: bool,
+    /// Something was copied from FreeSky, and nothing else since. It could no longer be pasted.
+    pub copied: bool,
 }
 
 impl Use {
     pub fn is_none(&self) -> bool {
-        let Self { session, asks, bar_open, drafts, window_open, records, connects, downloads } = *self;
-        let used = [asks, bar_open, drafts, window_open, records, connects, downloads];
+        let Self { session, asks, bar_open, drafts, window_open, records, connects, downloads, copied } = *self;
+        let used = [asks, bar_open, drafts, window_open, records, connects, downloads, copied];
         session == SessionState::Idle && !used.contains(&true)
     }
 }
@@ -52,6 +54,7 @@ mod tests {
         records: false,
         connects: false,
         downloads: false,
+        copied: false,
     };
 
     #[test]
@@ -76,6 +79,7 @@ mod tests {
             Use { records: true, ..NOBODY },
             Use { connects: true, ..NOBODY },
             Use { downloads: true, ..NOBODY },
+            Use { copied: true, ..NOBODY },
         ]);
         for used in used {
             assert!(!may_restart(&used, Duration::MAX, QUIET), "{used:?}");

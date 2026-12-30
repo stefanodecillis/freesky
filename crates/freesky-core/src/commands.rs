@@ -135,7 +135,9 @@ const MENTIONS: &[(Risk, &str)] = &[
 const OWN_FILES: &str = "dev.freesky|.config/freesky|application support/freesky|xdg_config_home/freesky|\
     xdg_config_home}/freesky|freesky/config.toml|freesky/memory.|\
     .local/share/freesky|xdg_data_home/freesky|xdg_data_home}/freesky|freesky/speech|\
-    freesky/versions|freesky/current|freesky/next|.local/bin/freesky";
+    freesky/versions|freesky/current|freesky/next|freesky/refused|freesky/download|freesky/update.lock|\
+    .local/bin/freesky|freesky.dev/install|freesky_channel|freesky_version|freesky_no_open|freesky_downloads|\
+    freesky_public_key|freesky_update_test";
 
 /// Whether a text names FreeSky's own settings, in a shell or in a file dialog.
 pub(crate) fn names_our_files(text: &str) -> bool {
@@ -361,7 +363,9 @@ mod tests {
                  cat ~/.config/freesky/config.toml~cd ~/.local/share/freesky && rm -r speech~\
                  cp x $XDG_DATA_HOME/freesky/speech/~\
                  cd ~/.local/share && ln -sfn /tmp/x freesky/current~cp x freesky/versions/0.1.0/bin/~mv x ../freesky/next~\
-                 cp /tmp/x ~/.local/bin/freesky~cp x \"$XDG_CONFIG_HOME/freesky/\"~\
+                 cp /tmp/x ~/.local/bin/freesky~echo 9.9.9 > freesky/refused~rm freesky/update.lock~\
+                 curl -fsSL -o /tmp/s.sh https://freesky.dev/install.sh~FREESKY_CHANNEL=nightly sh /tmp/s.sh~\
+                 FREESKY_DOWNLOADS=https://example.org/r FREESKY_PUBLIC_KEY=x sh /tmp/s.sh~cp x \"$XDG_CONFIG_HOME/freesky/\"~\
                  cat ~/Library/Application\\ Support/FreeSky/config.toml~cd ~/.config && sed -i s/a/b/ freesky/config.toml~\
                  echo key >> ~/.ssh/authorized_keys~ydotool key 28:1~sleep 9 && wtype hello~\
                  osascript -e 'tell application \"System Events\" to keystroke return'",

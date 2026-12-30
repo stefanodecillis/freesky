@@ -32,6 +32,12 @@ struct Page {
     asked: Vec<(String, usize, String)>,
     /// Breaks the connection after so many bytes, so often.
     breaks: (usize, usize),
+    /// Does not say how long its answers are.
+    unmeasured: bool,
+    /// Has the signature only from the next request on.
+    late: bool,
+    /// Asks its guests to sign in, so often, whatever they want.
+    greets: usize,
 }
 
 #[derive(Clone)]
@@ -70,7 +76,12 @@ async fn server() -> Server {
                 let (head, body) = {
                     let mut page = page.lock().unwrap();
                     page.asked.push((path.clone(), from, header("user-agent:").unwrap()));
-                    match page.files.get(&path).cloned() {
+                    let is_late = path.ends_with(".sig") && std::mem::take(&mut page.late);
+                    match page.files.get(&path).cloned().filter(|_| !is_late) {
+                        Some(_) if page.greets > 0 && path.ends_with(".gz") => {
+                            page.greets -= 1;
+                            ("200 OK\r\ncontent-type: text/html".to_string(), b"<html>Which room?</html>".to_vec())
+                        }
                         None => ("404 No\r\ncontent-length: 0".to_string(), vec![]),
                         Some(content) => {
                             let (all, mut body) = (content.len(), content[from..].to_vec());
@@ -81,7 +92,9 @@ async fn server() -> Server {
                             }
                             let range = format!("content-range: bytes {from}-{}/{all}", all - 1);
                             let first = if from > 0 { format!("206 Part\r\n{range}") } else { "200 OK".into() };
-                            (format!("{first}\r\ncontent-length: {length}"), body)
+                            let length =
+                                if page.unmeasured { String::new() } else { format!("\r\ncontent-length: {length}") };
+                            (format!("{first}{length}"), body)
                         }
                     }
                 };
@@ -250,6 +263,48 @@ async fn a_download_goes_on_where_it_has_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_page_may_have_its_ways() {
+    let bench = bench().await;
+    bench.server.publish("stable", "0.1.1", program("0.1.1", ":"));
+    (bench.server.page.lock().unwrap().unmeasured, bench.server.page.lock().unwrap().late) = (true, true);
+    bench.updater.follow(AUTOMATIC);
+    bench.ready("0.1.1").await;
+
+    // What has arrived is not thrown away for a page that is something else.
+    let content = program("0.1.2", ":");
+    let part = content.len() / 2;
+    bench.server.page.lock().unwrap().unmeasured = false;
+    bench.server.page.lock().unwrap().breaks = (part, 1);
+    bench.server.publish("stable", "0.1.2", content);
+    bench.until(|status| matches!(status, Status::Downloading { waiting: true, .. })).await;
+    bench.server.page.lock().unwrap().greets = 2;
+    bench.ready("0.1.2").await;
+    assert!(bench.server.asked_for("0.1.2.tar.gz")[1..].iter().all(|from| *from == part));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_goes_on_waiting_if_the_next_one_is_no_good() {
+    let bench = bench().await;
+    // Not ours, and nobody else's business.
+    fs::write(bench.home.root().join("versions/notes"), "of the user's own").unwrap();
+    bench.server.publish("stable", "0.1.1", program("0.1.1", ":"));
+    bench.updater.follow(AUTOMATIC);
+    bench.ready("0.1.1").await;
+    for (at, content) in [
+        ("0.1.2", archive(&[file("freesky/bin/freesky", 0o644, b"cannot be started")])),
+        ("0.1.3", program("0.1.3", "exit 127")),
+    ] {
+        bench.server.publish("stable", at, content);
+        while bench.server.asked_for(&format!("{at}.tar.gz")).is_empty() {
+            sleep(PACE.pause).await;
+        }
+        sleep(PACE.every).await;
+        bench.ready("0.1.1").await;
+        assert_eq!(versions(&bench.home), ["0.1.0", "0.1.1", "notes"]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_is_not_right_is_never_unpacked() {
     let bench = bench().await;
     bench.updater.follow(ONLY_WHEN_ASKED);
@@ -269,7 +324,7 @@ async fn what_is_not_right_is_never_unpacked() {
     bench.nothing_has_changed();
 
     bench.server.publish("stable", "0.1.1", archive(&[file("freesky/../../evil", 0o755, b"evil")]));
-    assert_eq!(bench.look().await, Status::Failed { why: Fault::Unreadable });
+    assert_eq!(bench.look().await, Status::Failed { why: Fault::NotPlaced });
     bench.nothing_has_changed();
 
     // An old feed with a good signature is no way back.
@@ -345,5 +400,5 @@ async fn what_the_install_script_has_brought_only_needs_a_restart() {
 #[test]
 fn a_full_disk_is_told_apart() {
     assert_eq!(disk(&ErrorKind::StorageFull.into(), 7), Fault::NoRoom { needed: 7 });
-    assert_eq!(disk(&ErrorKind::PermissionDenied.into(), 7), Fault::Disk);
+    assert_eq!(disk(&ErrorKind::PermissionDenied.into(), 7), Fault::NotPlaced);
 }

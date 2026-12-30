@@ -53,8 +53,7 @@ impl UpdateGroup {
     pub fn new(change: Rc<Change>, choose: Rc<dyn Fn(UpdateChoice)>) -> Self {
         let group = libadwaita::PreferencesGroup::builder().title(strings::UPDATES).build();
         let running = updates::version();
-        let notes =
-            Rc::new(RefCell::new(Version::parse(&running).map(|version| notes_of(&version)).unwrap_or_default()));
+        let notes: Rc<RefCell<String>> = Rc::default();
         let link = gtk4::Button::with_label(strings::UPDATES_NOTES);
         link.add_css_class("flat");
         link.connect_clicked({
@@ -110,11 +109,11 @@ impl UpdateGroup {
         let says =
             strings::update_status(&state.updates, &updates::version(), updates::is_packaged(), wanted.automatic);
         self.version.set_subtitle(&says);
+        // About the version that comes, and else about the one that runs.
+        let running = || Version::parse(&updates::version()).map(|version| notes_of(&version)).unwrap_or_default();
+        self.notes.replace(if let Status::Ready { notes, .. } = &state.updates { notes.clone() } else { running() });
         let (label, does) = match &state.updates {
-            Status::Ready { notes, .. } => {
-                self.notes.replace(notes.clone());
-                (strings::UPDATES_RESTART, UpdateChoice::Restart)
-            }
+            Status::Ready { .. } => (strings::UPDATES_RESTART, UpdateChoice::Restart),
             Status::Failed { .. } => (strings::TRY_AGAIN, UpdateChoice::Look),
             _ => (strings::UPDATES_CHECK, UpdateChoice::Look),
         };

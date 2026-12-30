@@ -647,7 +647,7 @@ impl ViewState {
     }
 
     /// What somebody does with FreeSky at this moment.
-    pub fn in_use(&self, window_open: bool) -> Use {
+    pub fn in_use(&self, window_open: bool, copied: bool) -> Use {
         Use {
             session: self.session,
             asks: self.confirmation.is_some() || self.word.as_ref().is_some_and(|word| word.is_question),
@@ -658,6 +658,7 @@ impl ViewState {
             connects: matches!(self.connecting, Some(ConnectStep::Browser { .. } | ConnectStep::Checking)),
             // One that waits for the connection goes on after a restart as well as before.
             downloads: matches!(self.on_device, OnDevice::Downloading { waiting: false, .. }),
+            copied,
         }
     }
 
@@ -901,13 +902,14 @@ mod tests {
     #[test]
     fn it_knows_when_somebody_uses_it() {
         let mut s = ViewState::new(true, false);
-        assert!(s.in_use(false).is_none());
-        assert!(!s.in_use(true).is_none(), "the settings are open");
+        assert!(s.in_use(false, false).is_none());
+        assert!(!s.in_use(true, false).is_none(), "the settings are open");
+        assert!(!s.in_use(false, true).is_none(), "the last answer waits to be pasted");
         s.panel_visible = true;
-        assert!(!s.in_use(false).is_none());
+        assert!(!s.in_use(false, false).is_none());
         s.panel_visible = false;
         s.set_draft("No, the other".into());
-        assert!(!s.in_use(false).is_none(), "half a sentence waits in the closed bar");
+        assert!(!s.in_use(false, false).is_none(), "half a sentence waits in the closed bar");
         s.set_draft(" ".into());
         let step = |step| Event::Connecting { step };
         let down = |waiting| Event::OnDevice { setup: OnDevice::Downloading { done: 1, bytes: 2, waiting } };
@@ -927,9 +929,9 @@ mod tests {
         ] {
             let what = format!("{begins:?}");
             s.apply_event(begins, 0);
-            assert!(!s.in_use(false).is_none(), "{what}");
+            assert!(!s.in_use(false, false).is_none(), "{what}");
             s.apply_event(ends, 0);
-            assert!(s.in_use(false).is_none(), "after {what}");
+            assert!(s.in_use(false, false).is_none(), "after {what}");
         }
     }
 
@@ -938,7 +940,7 @@ mod tests {
         let mut s = ViewState::new(true, false);
         let load = Status::Downloading { version: "0.1.1".into(), done: 1, bytes: 2, waiting: false };
         let ready = Status::Ready { version: "0.1.1".into(), notes: String::new() };
-        let failed = Status::Failed { why: freesky_update::Fault::Disk };
+        let failed = Status::Failed { why: freesky_update::Fault::NotPlaced };
         for (status, version, can_look) in [
             (Status::NotOurs, None, false),
             (Status::UpToDate { checked: None }, None, true),

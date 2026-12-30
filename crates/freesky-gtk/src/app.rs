@@ -84,6 +84,7 @@ fn quit(app: &libadwaita::Application, slot: &RefCell<Option<Rc<AppRuntime>>>) {
 
 impl AppRuntime {
     fn show_panel(&self, focus: bool) {
+        self.touch();
         self.panel.show(focus);
         self.state.borrow_mut().panel_visible = true;
         self.render_all();
@@ -104,6 +105,7 @@ impl AppRuntime {
     }
 
     fn open_settings(self: &Rc<Self>) {
+        self.touch();
         self.settings.present();
         self.ask_for_lists();
     }
@@ -116,21 +118,29 @@ impl AppRuntime {
 
     fn in_use(&self) -> Use {
         let window = self.settings.is_visible() || self.onboarding.is_visible() || self.asks_to_restart.get();
-        self.state.borrow().in_use(window)
+        let clipboard = self.panel.window().clipboard();
+        self.state.borrow().in_use(window, clipboard.is_local() && clipboard.content().is_some())
+    }
+
+    /// Somebody is at it at this moment, however short that is.
+    fn touch(&self) {
+        self.used_at.set(Instant::now());
     }
 
     /// A new version comes only while nobody would notice.
     fn may_restart_by_itself(&self) -> bool {
         let now = self.in_use();
         if !now.is_none() {
-            self.used_at.set(Instant::now());
+            self.touch();
         }
         let state = self.state.borrow();
-        let is_wanted = state.config.updates.automatic && matches!(state.updates, Status::Ready { .. });
+        let is_wanted =
+            state.configured && state.config.updates.automatic && matches!(state.updates, Status::Ready { .. });
         is_wanted && may_restart(&now, self.used_at.get().elapsed(), updates::quiet())
     }
 
     fn open_onboarding(self: &Rc<Self>) {
+        self.touch();
         self.onboarding.present();
         self.ask_for_lists();
     }
@@ -183,6 +193,7 @@ impl AppRuntime {
     }
 
     fn hide_panel(&self) {
+        self.touch();
         self.panel.hide();
         let commands = self.state.borrow_mut().panel_hidden();
         commands.into_iter().for_each(|command| self.backend.send(command));
@@ -191,6 +202,7 @@ impl AppRuntime {
     }
 
     fn copy_answer(&self) {
+        self.touch();
         if let Some(answer) = &self.state.borrow().last_answer {
             self.panel.window().clipboard().set_text(&crate::answer::to_copy(answer));
         }
@@ -340,6 +352,7 @@ pub fn run() -> glib::ExitCode {
             }
 
             let rt = runtime_slot.borrow().as_ref().expect("runtime initialized").clone();
+            rt.touch();
             // While the agent has the keyboard, a command typed in a terminal may be its own.
             if matches!(parsed.action, CliAction::Ask(_)) && rt.state.borrow().session == SessionState::Executing {
                 cmdline.printerr_literal(&format!("{}\n", strings::CLI_ASK_WHILE_WORKING));
@@ -393,11 +406,14 @@ fn update_from_terminal(
         cmdline.done();
         drop(cmdline);
         if restarts {
-            let words = rt.restarts.clone();
-            drop(rt);
             // The answer has to be on its way first.
             glib::timeout_add_local_once(Duration::from_millis(200), move || {
-                restart(&app, &slot, &words, &["--background"]);
+                // Somebody may have begun something meanwhile. Then it restarts later, as always.
+                if rt.in_use().is_none() {
+                    let words = rt.restarts.clone();
+                    drop(rt);
+                    restart(&app, &slot, &words, &["--background"]);
+                }
             });
         }
     });
@@ -830,6 +846,7 @@ fn init_runtime(
     glib::MainContext::default().spawn_local(async move {
         while let Some(press) = presses.next().await {
             let Some(rt) = rt_weak.upgrade() else { break };
+            rt.touch();
             match press {
                 Press::Toggle => rt.toggle(),
                 Press::Mute => drop(rt.toggle_microphone()),
@@ -845,7 +862,10 @@ fn init_runtime(
     glib::MainContext::default().spawn_local(async move {
         while let Some(choice) = choices.next().await {
             let Some(rt) = rt_weak.upgrade() else { break };
+            rt.touch();
             match choice {
+                // Somebody reads it, and may click on something in a moment.
+                TrayChoice::Opened => {}
                 TrayChoice::Toggle => rt.toggle(),
                 TrayChoice::Stop => rt.backend.send(Command::Stop),
                 TrayChoice::ShowAnswer => {
