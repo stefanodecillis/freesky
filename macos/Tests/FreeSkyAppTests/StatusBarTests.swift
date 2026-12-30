@@ -120,6 +120,16 @@ final class StatusBarTests: XCTestCase {
         XCTAssertEqual(titles(), ["Restart to Update", "-"] + before.filter { $0 != Strings.Updates.found("0.1.2") })
     }
 
+    /// It would close under the pointer.
+    func testAnOpenMenuIsInUse() {
+        let (vm, _) = make()
+        let controller = StatusBarController(viewModel: vm, button: NSButton()), menu = NSMenu()
+        controller.menuWillOpen(menu)
+        XCTAssertTrue(vm.use.isAny)
+        controller.menuDidClose(menu)
+        XCTAssertFalse(vm.use.isAny)
+    }
+
     func testTheQuestionDuringATaskIsShortAndEscapeMeansLater() {
         let alert = Question.make(
             Strings.Updates.restartDuringTask, yes: Strings.Updates.restartAnyway, no: Strings.Updates.later

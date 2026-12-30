@@ -11,8 +11,8 @@ final class UpdateRulesTests: XCTestCase {
             return use
         }
         for reason in [
-            \AppUse.isAsking, \.isCapturing, \.isBarOpen, \.hasDraft, \.isSettingsOpen, \.isSetupOpen, \.isConnecting,
-            \.isDownloading,
+            \AppUse.isAsking, \.isCapturing, \.isBarOpen, \.hasDraft, \.isMenuOpen, \.isSettingsOpen, \.isSetupOpen,
+            \.isConnecting, \.isDownloading,
         ] {
             var use = AppUse()
             use[keyPath: reason] = true

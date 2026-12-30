@@ -3,11 +3,13 @@ import Foundation
 /// What says that somebody uses FreeSky, or has something in it that a restart would take away.
 public struct AppUse: Equatable, Sendable {
     public var session = SessionState.idle
+    /// Whether something may be done, or for anything that it needs to know.
     public var isAsking = false
     public var isCapturing = false
     public var isBarOpen = false
     /// Words that were typed and not sent. They would be gone.
     public var hasDraft = false
+    public var isMenuOpen = false
     public var isSettingsOpen = false
     public var isSetupOpen = false
     public var isConnecting = false
@@ -17,8 +19,8 @@ public struct AppUse: Equatable, Sendable {
     public init() {}
 
     public var isAny: Bool {
-        session != .idle || isAsking || isCapturing || isBarOpen || hasDraft || isSettingsOpen || isSetupOpen
-            || isConnecting || isDownloading
+        session != .idle || isAsking || isCapturing || isBarOpen || hasDraft || isMenuOpen || isSettingsOpen
+            || isSetupOpen || isConnecting || isDownloading
     }
 }
 

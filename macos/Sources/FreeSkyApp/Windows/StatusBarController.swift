@@ -31,6 +31,9 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         PanelMenu.fill(menu, for: viewModel)
     }
 
+    public func menuWillOpen(_ menu: NSMenu) { viewModel.isMenuOpen = true }
+    public func menuDidClose(_ menu: NSMenu) { viewModel.isMenuOpen = false }
+
     private func follow() {
         let ready = withObservationTracking { viewModel.updater.readyVersion } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }

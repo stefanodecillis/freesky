@@ -291,6 +291,8 @@ public final class AppViewModel {
 
     /// It may also wait in the Dock.
     public var isSettingsWindowThere = false
+    /// The one of the icon in the menu bar.
+    public var isMenuOpen = false
 
     /// The window of the first setup can be seen.
     public var isSetupOpen = false
@@ -394,10 +396,12 @@ public final class AppViewModel {
     public var use: AppUse {
         var use = AppUse()
         use.session = sessionState
-        use.isAsking = pendingConfirmation != nil
+        // The second stays there after the task, also while the bar is only its edge.
+        use.isAsking = pendingConfirmation != nil || word?.isQuestion == true
         use.isCapturing = isCapturingAnything
         use.isBarOpen = isPanelVisible
         use.hasDraft = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        use.isMenuOpen = isMenuOpen
         use.isSettingsOpen = isSettingsWindowThere
         use.isSetupOpen = isSetupOpen
         use.isConnecting = isConnecting
