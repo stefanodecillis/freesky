@@ -29,11 +29,14 @@ install -Dm644 LICENSE -t "$new"
 # GTK comes with every desktop, this does not. It is only 100 kB.
 shell=$(ldd target/release/freesky | awk '$1 == "libgtk4-layer-shell.so.0" { print $3 }')
 install -Dm644 "$(readlink -f "$shell")" "$new/lib/libgtk4-layer-shell.so.0"
+title() { printf '\n%s\n%s\n%s\n\n' "$(printf '=%.0s' {1..100})" "$1" "$(printf '=%.0s' {1..100})"; }
 {
   scripts/release/licences.py freesky-gtk
-  printf '\n%s\nlibgtk4-layer-shell, in lib\n%s\n\n' "$(printf '=%.0s' {1..100})" "$(printf '=%.0s' {1..100})"
+  title "libgtk4-layer-shell, in lib"
   cat /usr/share/doc/libgtk4-layer-shell0/copyright
-  printf '\n%s\nThe standard library of Rust\n%s\n\n' "$(printf '=%.0s' {1..100})" "$(printf '=%.0s' {1..100})"
+  title "The marks of the AI services, from Lobe Icons"
+  cat assets/icons/LICENSE-lobe-icons.txt
+  title "The standard library of Rust"
   cat "$(rustc --print sysroot)"/share/doc/rust*/{README.md,licenses/{MIT,Apache-2.0}.txt}
 } > "$new/THIRD-PARTY-LICENCES"
 
