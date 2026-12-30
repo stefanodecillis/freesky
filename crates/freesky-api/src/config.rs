@@ -16,6 +16,7 @@ pub struct Config {
     pub safety: Safety,
     pub lab: Lab,
     pub telemetry: Telemetry,
+    pub updates: Updates,
     /// The model that sees the screen and acts.
     pub agent: ModelRef,
     /// The model that talks, if replies are spoken.
@@ -298,6 +299,31 @@ impl Default for Telemetry {
     fn default() -> Self {
         Self { usage: UsageLevel::default(), keep: true, receivers: Receivers::default(), has_token: false }
     }
+}
+
+/// How new versions of FreeSky get here. `docs/releasing.md` says where they come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    /// FreeSky looks for a new version, gets it and puts it in place by itself, while nobody is using it.
+    /// Otherwise only when the user asks for it.
+    pub automatic: bool,
+    pub channel: UpdateChannel,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self { automatic: true, channel: UpdateChannel::default() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    /// Every day on which something has changed.
+    Nightly,
 }
 
 /// An address for each signal, as people write it. Empty for none.

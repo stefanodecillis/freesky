@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::{Decision, ModelRef, Safety, UsageLevel},
+    config::{Decision, ModelRef, Safety, UpdateChannel, Updates, UsageLevel},
     protocol::{MemoryEntry, Picture},
     speech::{OnDevice, SetupFault},
     telemetry::{Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Timing, Who},
@@ -157,6 +157,14 @@ fn what_is_being_tried_out_is_off_and_pictures_travel_as_text() {
     assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), event);
     let inside = Event::Inside { app: Some("Notes".into()), waiting: false };
     assert_eq!(serde_json::to_string(&inside).unwrap(), r#"{"type":"inside","app":"Notes","waiting":false}"#);
+}
+
+#[test]
+fn updates_come_by_themselves_and_are_finished_versions() {
+    let config: Config = toml::from_str("[general]\nonboarded = true").unwrap();
+    assert_eq!(config.updates, Updates { automatic: true, channel: UpdateChannel::Stable });
+    let chosen: Config = toml::from_str("[updates]\nautomatic = false\nchannel = \"nightly\"").unwrap();
+    assert_eq!(chosen.updates, Updates { automatic: false, channel: UpdateChannel::Nightly });
 }
 
 #[test]
