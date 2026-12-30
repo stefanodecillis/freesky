@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stands in for Ollama, and at port 8080 for a server that wants a key. Logs who asks for what."""
+"""Stands in for Ollama, and at port 8080 for a server that wants a key. Logs who asks for what: mock_models.py LOG
+With "thinking" as a second argument no model ever comes to an end."""
 
 import json
 import sys
@@ -30,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("content-length", 0)))
-        time.sleep(0.8)
+        time.sleep(3600 if sys.argv[2:] == ["thinking"] else 0.8)
         # Looks like markup, and must not be taken for it.
         self.answer(500, {"error": {"message": "<b>out of memory</b> & more"}})
 
