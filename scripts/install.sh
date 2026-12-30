@@ -234,6 +234,16 @@ find_missing() {
   done
 }
 
+# Without these FreeSky runs, but without its icons. On other systems they come with GTK.
+find_missing_icons() {
+  if [ "$manager" != apt ]; then return 0; fi
+  if [ ! -e /usr/share/icons/Adwaita/index.theme ]; then missing="$missing adwaita-icon-theme"; fi
+  for loader in /usr/lib/*/gdk-pixbuf-2.0/*/loaders/*svg* /usr/libexec/glycin-loaders/*/glycin-svg; do
+    if [ -e "$loader" ]; then return 0; fi
+  done
+  missing="$missing librsvg2-common"
+}
+
 how_to_get() {
   case $manager in
     apt) echo "sudo apt install$1" ;;
@@ -300,6 +310,7 @@ install_on_linux() {
     if grep -q 'undefined symbol\|version .* not found' "$work/trouble"; then fail "$too_old"; fi
     fail "FreeSky $version does not start here: $(head -n 1 "$work/trouble")"
   fi
+  find_missing_icons
 
   was_running=$(running)
   old=$(readlink "$root/current" 2>/dev/null | sed 's|^versions/||') || old=
