@@ -281,6 +281,8 @@ pub(crate) fn check(config: &Config) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use freesky_api::config::{UpdateChannel, WorkingAnimation};
+
     use super::*;
 
     #[test]
@@ -292,6 +294,30 @@ mod tests {
         store.save(&config).unwrap();
         assert_eq!(Store::open(dir.path().join("new")).1, config);
         assert_eq!(fs::read_dir(dir.path().join("new")).unwrap().count(), 1, "no temporary file is left");
+    }
+
+    #[test]
+    fn what_a_newer_version_has_written_costs_one_choice_and_not_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |text: &str| fs::write(dir.path().join("config.toml"), text).unwrap();
+        write(
+            "[general]\nonboarded = true\nworking_animation = \"comet\"\n[control]\naction_speed = \"warp\"\n\
+             model_speed = \"warp\"\nmax_turns = 7\n[updates]\nautomatic = false\nchannel = \"hourly\"\n",
+        );
+        let (_, config, trouble) = Store::open(dir.path().into());
+        assert!(trouble.is_empty(), "{trouble:?}");
+        let mut expected = Config::default();
+        (expected.general.onboarded, expected.control.max_turns, expected.updates.automatic) = (true, 7, false);
+        assert_eq!(config, expected);
+        write("[general]\nworking_animation = \"eye\"\n[updates]\nchannel = \"nightly\"\n");
+        let config = Store::open(dir.path().into()).1;
+        assert_eq!(
+            (config.general.working_animation, config.updates.channel),
+            (WorkingAnimation::Eye, UpdateChannel::Nightly)
+        );
+        // What FreeSky may do without a question is not guessed.
+        write("[telemetry]\nusage = \"some\"\n");
+        assert_eq!(Store::open(dir.path().into()).2.len(), 1);
     }
 
     #[test]
