@@ -1,0 +1,282 @@
+//! Where the versions lie:
+//!
+//! ```text
+//! ~/.local/share/freesky/versions/0.1.0/bin/freesky
+//!                        current -> versions/0.1.0    has run well
+//!                        next -> versions/0.1.1       is complete, and has not been started yet
+//!                        refused                      the version that did not start here
+//! ~/.local/bin/freesky -> ~/.local/share/freesky/current/bin/freesky
+//! ```
+//!
+//! `scripts/install.sh` makes the same.
+
+use std::{
+    fs, io,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+};
+
+use semver::Version;
+
+const VERSIONS: &str = "versions";
+const CURRENT: &str = "current";
+const NEXT: &str = "next";
+const REFUSED: &str = "refused";
+const APP: &str = "dev.freesky.FreeSky";
+
+/// An installation that FreeSky may change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Home {
+    root: PathBuf,
+}
+
+impl Home {
+    /// `data` is normally `~/.local/share`. `None` if the program that runs is not in there: a package or its
+    /// builder has put it where it is, and only they replace it.
+    pub fn of(data: &Path, program: &Path) -> Option<Self> {
+        let root = data.join("freesky").canonicalize().ok()?;
+        let inside = program.canonicalize().ok()?.strip_prefix(root.join(VERSIONS)).ok()?.to_path_buf();
+        let mut parts = inside.iter();
+        let is_version = parts.next().and_then(|name| name.to_str()).is_some_and(|name| Version::parse(name).is_ok());
+        (is_version && parts.as_path() == Path::new("bin/freesky")).then_some(Self { root })
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn dir(&self, version: &Version) -> PathBuf {
+        self.root.join(VERSIONS).join(version.to_string())
+    }
+
+    pub(crate) fn program_of(&self, version: &Version) -> PathBuf {
+        self.dir(version).join("bin/freesky")
+    }
+
+    /// Stays the same from version to version, for whoever writes down how to start FreeSky.
+    pub fn program(&self) -> PathBuf {
+        self.root.join(CURRENT).join("bin/freesky")
+    }
+
+    fn link(&self, name: &str) -> Option<Version> {
+        let target = fs::read_link(self.root.join(name)).ok()?;
+        Version::parse(target.file_name()?.to_str()?).ok().filter(|version| self.program_of(version).is_file())
+    }
+
+    pub fn current(&self) -> Option<Version> {
+        self.link(CURRENT)
+    }
+
+    /// Complete, and waits for its first start.
+    pub fn next(&self) -> Option<Version> {
+        self.link(NEXT)
+    }
+
+    /// Whoever looks sees the old one or the new one, and never nothing.
+    fn point(&self, name: &str, version: &Version) -> io::Result<()> {
+        let new = self.root.join(format!(".{name}-{}", std::process::id()));
+        let _ = fs::remove_file(&new);
+        symlink(Path::new(VERSIONS).join(version.to_string()), &new)?;
+        fs::rename(new, self.root.join(name))
+    }
+
+    pub(crate) fn set_next(&self, version: &Version) -> io::Result<()> {
+        self.point(NEXT, version)
+    }
+
+    pub(crate) fn drop_next(&self) {
+        let _ = fs::remove_file(self.root.join(NEXT));
+    }
+
+    /// It has run well. Another one may have been fetched meanwhile, and goes on waiting.
+    pub(crate) fn settle(&self, version: &Version) -> io::Result<()> {
+        self.point(CURRENT, version)?;
+        if self.next().as_ref() == Some(version) {
+            self.drop_next();
+        }
+        self.show_in_menu()
+    }
+
+    pub(crate) fn refuse(&self, version: &Version) -> io::Result<()> {
+        fs::write(self.root.join(REFUSED), format!("{version}\n"))?;
+        if self.next().as_ref() == Some(version) {
+            self.drop_next();
+        }
+        fs::remove_dir_all(self.dir(version))
+    }
+
+    pub(crate) fn refused(&self) -> Option<Version> {
+        Version::parse(fs::read_to_string(self.root.join(REFUSED)).ok()?.trim()).ok()
+    }
+
+    pub(crate) fn forgive(&self) {
+        let _ = fs::remove_file(self.root.join(REFUSED));
+    }
+
+    /// Leaves two at most: the one that runs, and `with` or the one before it.
+    pub(crate) fn tidy(&self, running: &Version, with: Option<&Version>) -> io::Result<()> {
+        for entry in fs::read_dir(self.root.join(VERSIONS))? {
+            let entry = entry?;
+            let version = entry.file_name().to_str().and_then(|name| Version::parse(name).ok());
+            if !version.is_some_and(|version| version == *running || Some(&version) == with) {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The entry in the menu of applications and its icons may be others in a new version.
+    fn show_in_menu(&self) -> io::Result<()> {
+        let Some(data) = self.root.parent() else { return Ok(()) };
+        let (from, entry) = (self.root.join(CURRENT).join("share"), format!("applications/{APP}.desktop"));
+        // Whoever has taken it away does not want it back.
+        if !data.join(&entry).is_file() {
+            return Ok(());
+        }
+        let text = fs::read_to_string(from.join(&entry))?;
+        write_anew(&data.join(&entry), with_program(&text, &self.program()).as_bytes())?;
+        for icon in [format!("scalable/apps/{APP}.svg"), format!("symbolic/apps/{APP}-symbolic.svg")] {
+            let icon = Path::new("icons/hicolor").join(icon);
+            write_anew(&data.join(&icon), &fs::read(from.join(&icon))?)?;
+        }
+        Ok(())
+    }
+}
+
+/// A desktop looks for `freesky` where it likes, and that is not always `~/.local/bin`.
+fn with_program(entry: &str, program: &Path) -> String {
+    let program = quoted(program);
+    let line = |line: &str| match line.strip_prefix("Exec=freesky") {
+        Some(rest) => format!("Exec={program}{rest}\n"),
+        None => format!("{line}\n"),
+    };
+    entry.lines().map(line).collect()
+}
+
+/// As a desktop entry wants a path: inside quotes these four are special, and % everywhere.
+pub fn quoted(program: &Path) -> String {
+    let mut path = String::from('"');
+    for c in program.to_string_lossy().chars() {
+        match c {
+            '"' | '`' | '$' | '\\' => path.extend(['\\', '\\', c]),
+            '%' => path.push_str("%%"),
+            c => path.push(c),
+        }
+    }
+    path.push('"');
+    path
+}
+
+fn write_anew(file: &Path, content: &[u8]) -> io::Result<()> {
+    if fs::read(file).is_ok_and(|old| old == content) {
+        return Ok(());
+    }
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("new");
+    fs::write(&new, content)?;
+    fs::rename(new, file)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    pub fn version(text: &str) -> Version {
+        text.parse().unwrap()
+    }
+
+    /// An installation as `install.sh` leaves it, with a script for a program.
+    pub fn installed(data: &Path, at: &str) -> Home {
+        add(data, at, "exit 0");
+        symlink(format!("versions/{at}"), data.join("freesky/current")).unwrap();
+        Home::of(data, &data.join("freesky/current/bin/freesky")).unwrap()
+    }
+
+    pub fn add(data: &Path, at: &str, does: &str) {
+        let dir = data.join("freesky/versions").join(at);
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        let program = dir.join("bin/freesky");
+        fs::write(
+            &program,
+            format!("#!/bin/sh\n[ \"$1\" != --version ] || {{ echo \"FreeSky {at}\"; exit; }}\n{does}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        for (file, text) in [
+            (format!("applications/{APP}.desktop"), format!("Name=FreeSky {at}\nExec=freesky %U\nExec=freesky stop\n")),
+            (format!("icons/hicolor/scalable/apps/{APP}.svg"), at.into()),
+            (format!("icons/hicolor/symbolic/apps/{APP}-symbolic.svg"), at.into()),
+        ] {
+            write_anew(&dir.join("share").join(file), text.as_bytes()).unwrap();
+        }
+    }
+
+    pub fn versions(home: &Home) -> Vec<String> {
+        let names = fs::read_dir(home.root.join(VERSIONS)).unwrap();
+        let mut names: Vec<_> = names.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_an_installation_of_ours_is_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = installed(dir.path(), "0.1.0");
+        let link = dir.path().join("freesky-link");
+        symlink(home.program(), &link).unwrap();
+        assert_eq!(Home::of(dir.path(), &link), Some(home.clone()), "however it was started");
+        for other in ["freesky/versions/mine/bin/freesky", "freesky/bin/freesky", "freesky/versions/0.1.0/freesky"] {
+            write_anew(&dir.path().join(other), b"").unwrap();
+            assert_eq!(Home::of(dir.path(), &dir.path().join(other)), None, "{other}");
+        }
+        assert_eq!(Home::of(dir.path(), Path::new("/bin/sh")), None);
+        assert_eq!(Home::of(&dir.path().join("nowhere"), &home.program()), None);
+    }
+
+    #[test]
+    fn a_version_waits_until_it_has_run_well() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = installed(dir.path(), "0.1.0");
+        assert_eq!((home.current(), home.next()), (Some(version("0.1.0")), None));
+        add(dir.path(), "0.1.1", "exit 0");
+        home.set_next(&version("0.1.1")).unwrap();
+        assert_eq!((home.current(), home.next()), (Some(version("0.1.0")), Some(version("0.1.1"))));
+        home.settle(&version("0.1.1")).unwrap();
+        assert_eq!((home.current(), home.next()), (Some(version("0.1.1")), None));
+        assert_eq!(versions(&home), ["0.1.0", "0.1.1"], "the old one is still there");
+
+        add(dir.path(), "0.1.2", "exit 1");
+        home.tidy(&version("0.1.1"), Some(&version("0.1.2"))).unwrap();
+        assert_eq!(versions(&home), ["0.1.1", "0.1.2"], "never more than two");
+        home.set_next(&version("0.1.2")).unwrap();
+        home.refuse(&version("0.1.2")).unwrap();
+        assert_eq!((home.current(), home.next()), (Some(version("0.1.1")), None));
+        assert_eq!((home.refused(), versions(&home)), (Some(version("0.1.2")), vec!["0.1.1".to_string()]));
+        home.forgive();
+        assert_eq!(home.refused(), None);
+    }
+
+    #[test]
+    fn the_menu_follows_and_nothing_appears_that_was_taken_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("my $data 100%");
+        let home = installed(&data, "0.1.0");
+        let entry = data.join(format!("applications/{APP}.desktop"));
+        add(&data, "0.1.1", "exit 0");
+        home.settle(&version("0.1.1")).unwrap();
+        assert!(!entry.exists(), "there was none");
+        write_anew(&entry, b"old").unwrap();
+        home.settle(&version("0.1.1")).unwrap();
+        let root = home.root().display().to_string().replace('$', "\\\\$").replace('%', "%%");
+        let program = format!("\"{root}/current/bin/freesky\"");
+        assert_eq!(
+            fs::read_to_string(entry).unwrap(),
+            format!("Name=FreeSky 0.1.1\nExec={program} %U\nExec={program} stop\n")
+        );
+        assert_eq!(fs::read_to_string(data.join(format!("icons/hicolor/scalable/apps/{APP}.svg"))).unwrap(), "0.1.1");
+    }
+}

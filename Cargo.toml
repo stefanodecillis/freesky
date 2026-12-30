@@ -18,6 +18,7 @@ freesky-motion = { path = "crates/freesky-motion" }
 freesky-providers = { path = "crates/freesky-providers" }
 freesky-speech = { path = "crates/freesky-speech" }
 freesky-telemetry = { path = "crates/freesky-telemetry" }
+freesky-update = { path = "crates/freesky-update" }
 async-trait = "0.1.92"
 futures-util = "0.3.34"
 jiff = "1.1"
