@@ -6,8 +6,9 @@ use std::{
 };
 
 use freesky_api::{
+    config::ModelSpeed,
     model::Usage,
-    telemetry::{ActionEnd, ActionKind, Measure, Model, Step, TaskEnd, Trigger},
+    telemetry::{ActionEnd, ActionKind, Fault, Measure, Model, Part, Step, TaskEnd, Trigger},
 };
 use tokio::time::Instant;
 
@@ -69,8 +70,12 @@ impl Mean {
 #[derive(Debug, Clone)]
 pub(crate) struct Task {
     pub by: Trigger,
+    /// With its name only if the service has answered under it.
     pub model: Model,
+    pub speed: ModelSpeed,
     pub end: TaskEnd,
+    /// Why it has failed, if it has. `None` also if it did not get as far as asking a model.
+    pub fault: Option<Fault>,
     pub begun: Moment,
     pub took: Duration,
     /// It follows closely on one that ended without anything.
@@ -89,16 +94,20 @@ pub(crate) struct Task {
     pub looks: Mean,
     pub first_answers: Mean,
     pub answers: Mean,
+    /// Without [`Self::waits`], which are as long as the model wants them to be.
     pub acting: Mean,
+    pub waits: Mean,
     pub spans: Vec<Span>,
 }
 
 impl Task {
-    fn new(by: Trigger, model: Model, begun: Moment, tried_again: bool, inside: bool) -> Self {
+    fn new(by: Trigger, model: Model, speed: ModelSpeed, begun: Moment, tried_again: bool, inside: bool) -> Self {
         Self {
             by,
             model,
+            speed,
             end: TaskEnd::Done,
+            fault: None,
             begun,
             took: Duration::ZERO,
             tried_again,
@@ -115,6 +124,7 @@ impl Task {
             first_answers: Mean::default(),
             answers: Mean::default(),
             acting: Mean::default(),
+            waits: Mean::default(),
             spans: vec![],
         }
     }
@@ -130,7 +140,7 @@ impl Task {
     }
 
     fn step(&mut self, step: Step, now: Moment) {
-        let Step { look, first, answer, whole, usage, fault } = step;
+        let Step { look, first, answer, cut_short, whole, usage, fault } = step;
         self.usage.input_tokens += usage.input_tokens;
         self.usage.cached_input_tokens += usage.cached_input_tokens;
         self.usage.output_tokens += usage.output_tokens;
@@ -139,7 +149,11 @@ impl Task {
         } else {
             self.steps += 1;
             self.looks.add(look);
-            self.answers.add(answer);
+            // Whatever went wrong before has been overcome.
+            self.fault = None;
+            if !cut_short {
+                self.answers.add(answer);
+            }
             first.into_iter().for_each(|first| self.first_answers.add(first));
         }
         let asked = now.before(whole);
@@ -189,10 +203,10 @@ impl Tally {
                 self.last_input = Some((kind, now.at));
             }
         }
-        if let Measure::TaskBegan { by, model } = measure {
+        if let Measure::TaskBegan { by, model, speed } = measure {
             let tried_again = self.ignored_at.take().is_some_and(|at| now.at - at < TRIES_AGAIN);
             self.acting.clear();
-            self.task = Some(Task::new(by, model, now, tried_again, self.inside));
+            self.task = Some(Task::new(by, model, speed, now, tried_again, self.inside));
             return None;
         }
         let task = self.task.as_mut()?;
@@ -202,13 +216,16 @@ impl Tally {
             Measure::Remembered => task.remembered += 1,
             Measure::Approval(_) => task.approvals += 1,
             Measure::Step(step) => task.step(step, now),
+            // The microphone may fail while a task goes on.
+            Measure::Fault { part: Part::Agent | Part::Screen, fault } => task.fault = Some(fault),
             Measure::ActionBegan { kind, .. } if kind.is_input() => {
                 task.first_action.get_or_insert(now.at - task.begun.at);
             }
             Measure::ActionEnded { id, end } => {
                 let (kind, begun) = self.acting.remove(&id)?;
                 *task.actions.entry((kind, end)).or_default() += 1;
-                task.acting.add(now.at - begun.at);
+                let times = if kind == ActionKind::Wait { &mut task.waits } else { &mut task.acting };
+                times.add(now.at - begun.at);
                 task.keep(Span {
                     name: "action",
                     begun: begun.wall,
@@ -227,6 +244,8 @@ impl Tally {
                 let nothing = task.actions.is_empty() && task.remembered == 0 && !task.inside;
                 task.end = if end == TaskEnd::Done && nothing { TaskEnd::Ignored } else { end };
                 task.took = now.at - task.begun.at;
+                task.fault = task.fault.filter(|_| end == TaskEnd::Failed);
+                task.model.name = task.model.name.filter(|_| task.first_answers.count > 0);
                 self.ignored_at = (task.end == TaskEnd::Ignored).then_some(now.at);
                 return Some(task);
             }
@@ -238,12 +257,13 @@ impl Tally {
 
 #[cfg(test)]
 mod tests {
-    use freesky_api::telemetry::{Family, Fault, Service};
+    use freesky_api::telemetry::{Family, ModelName, Service};
 
     use super::*;
 
     fn model() -> Model {
-        Model { service: Service::Own, family: Family::Other, version: None }
+        let name = ModelName::of(Service::OpenAi, "gpt-9-aurora");
+        Model { service: Service::OpenAi, family: Family::Gpt, version: Some((9, None)), name }
     }
 
     struct Day {
@@ -263,7 +283,7 @@ mod tests {
         }
 
         fn begin(&mut self, ms: u64, by: Trigger) {
-            assert!(self.after(ms, Measure::TaskBegan { by, model: model() }).is_none());
+            assert!(self.after(ms, Measure::TaskBegan { by, model: model(), speed: ModelSpeed::Fastest }).is_none());
         }
 
         fn end(&mut self, ms: u64, end: TaskEnd) -> Task {
@@ -281,6 +301,7 @@ mod tests {
             look: ms(200),
             first: Some(ms(500)),
             answer: ms(900),
+            cut_short: false,
             whole: ms(1000),
             usage: tokens(100),
             fault: None,
@@ -303,6 +324,55 @@ mod tests {
         let long = |span: &Span| span.ended.duration_since(span.begun).unwrap();
         assert_eq!((long(step), long(&step.within[0]), long(&step.within[1])), (ms(1200), ms(200), ms(900)));
         assert_eq!(day.tally.last_input.map(|(kind, _)| kind), Some(ActionKind::Drag));
+    }
+
+    #[test]
+    fn models_are_compared_by_what_they_did_themselves() {
+        let ms = Duration::from_millis;
+        let mut day = Day::new();
+        day.begin(0, Trigger::Typed);
+        let answer = |time, cut_short| Step { first: Some(ms(100)), answer: ms(time), cut_short, ..Step::default() };
+        day.after(10, Measure::Step(answer(4000, false)));
+        day.after(10, Measure::Step(answer(150, true)));
+        day.after(10, Measure::ActionBegan { id: 1, kind: ActionKind::Wait });
+        day.after(8000, Measure::ActionEnded { id: 1, end: ActionEnd::Done });
+        day.after(10, Measure::ActionBegan { id: 2, kind: ActionKind::Click });
+        day.after(300, Measure::ActionEnded { id: 2, end: ActionEnd::Done });
+        let task = day.end(10, TaskEnd::Done);
+        assert_eq!(task.answers.ms(), Some(4000), "Not the one that nobody listened to");
+        assert_eq!((task.acting.ms(), task.waits.ms()), (Some(300), Some(8000)));
+        assert_eq!((task.speed, task.model.name), (ModelSpeed::Fastest, model().name));
+    }
+
+    #[test]
+    fn a_failed_task_says_why_and_any_other_does_not() {
+        let mut day = Day::new();
+        let fault = |part, fault| Measure::Fault { part, fault };
+        let mut task = |faults: &[Measure], end| {
+            day.begin(0, Trigger::Typed);
+            faults.iter().for_each(|measure| assert!(day.after(1, *measure).is_none()));
+            day.end(1, end).fault
+        };
+        let (limit, offline) = (fault(Part::Agent, Fault::RateLimited), fault(Part::Agent, Fault::Network));
+        let deaf = fault(Part::Microphone, Fault::System);
+        let answered = Measure::Step(Step::default());
+        assert_eq!(task(&[offline, limit, deaf], TaskEnd::Failed), Some(Fault::RateLimited));
+        assert_eq!(task(&[offline], TaskEnd::Stopped), None, "The user has stopped it");
+        assert_eq!(task(&[offline, answered], TaskEnd::Failed), None, "It has got over that");
+        assert_eq!(task(&[], TaskEnd::Failed), None, "Nor is it that of the task before");
+    }
+
+    /// What the user has entered may be anything, even a key.
+    #[test]
+    fn a_name_under_which_nobody_has_answered_is_not_told() {
+        let mut day = Day::new();
+        day.begin(0, Trigger::Typed);
+        day.after(10, Measure::Step(Step { fault: Some(Fault::ModelMissing), ..Step::default() }));
+        let refused = day.end(1, TaskEnd::Failed);
+        assert_eq!((refused.model.name, refused.model.family), (None, Family::Gpt));
+        day.begin(0, Trigger::Typed);
+        day.after(10, Measure::Step(Step { cut_short: true, ..Step::default() }));
+        assert_eq!(day.end(1, TaskEnd::Stopped).model.name, None, "Stopped before there was an answer");
     }
 
     #[test]

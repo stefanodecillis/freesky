@@ -74,6 +74,9 @@ async fn a_stopped_task_has_cost_something_and_ends_once() {
     rig.core.send(Command::Deactivate);
     sleep(Duration::from_secs(1)).await;
     assert_eq!((notebook.ended(), notebook.tokens()), (vec![TaskEnd::Stopped], 700));
+    let cut = |m: &Measure| if let Measure::Step(step) = m { Some(step.cut_short) } else { None };
+    let cut: Vec<_> = notebook.measures.lock().unwrap().iter().filter_map(cut).collect();
+    assert_eq!(cut, [false, true], "How long the second answer took says nothing about the model");
 }
 
 #[tokio::test(start_paused = true)]

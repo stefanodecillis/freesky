@@ -14,7 +14,7 @@ use std::{
 use common::*;
 use freesky_api::{
     Command, Config, SessionState,
-    config::{ModelRef, UsageLevel},
+    config::{ModelRef, ModelSpeed, UsageLevel},
     model::ModelError,
     platform::{Platform, WindowInfo},
     telemetry::{ActionEnd, ActionKind, Family, Fault, Measure, Part, Service, Signal, TaskEnd, Telemetry, Trigger},
@@ -113,6 +113,7 @@ fn known_words() -> BTreeSet<&'static str> {
     words.extend([std::env::consts::ARCH, "sway", "hyprland", "gnome", "kde", "cosmic", "niri", "wayfire", "other"]);
     words.extend(["memory", "long_tasks", "inside_apps", "replies_aloud", "listen_on_open", "voice"]);
     words.extend(["instructions", "own_receiver", "busy_while_idle", "held_while_idle"]);
+    words.extend([ModelSpeed::Default.name(), ModelSpeed::Fastest.name()]);
     words.extend(Trigger::ALL.iter().map(|x| x.name()));
     words.extend(TaskEnd::ALL.iter().map(|x| x.name()));
     words.extend(ActionKind::ALL.iter().map(|x| x.name()));
@@ -177,6 +178,10 @@ async fn nothing_private_leaves_at_any_level() {
             (&json!("gpt"), &json!("7"), &json!("own_server"))
         );
         assert_eq!((&task["input_tokens"], &task["$ip"]), (&json!(1234), &json!("0.0.0.0")));
+        assert_eq!((&task["model_speed"], task.get("model_name")), (&json!("default"), None), "It may be private");
+        assert!(task.get("answer_ms").is_some());
+        let failed = events.iter().find(|event| event["properties"]["result"] == "failed").unwrap();
+        assert_eq!(failed["properties"]["fault"], json!("request_refused"));
         assert_eq!(task.get("look_ms").is_some(), level == UsageLevel::Full);
         assert!(events.iter().all(|event| event["options"]["process_person_profile"] == json!(false)));
     }

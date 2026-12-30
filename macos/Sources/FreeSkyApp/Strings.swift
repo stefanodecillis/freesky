@@ -402,7 +402,7 @@ public enum Strings {
     public enum Telemetry {
         public static let usageHeading = "Usage data"
         public static let usageAbout =
-            "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you say, type or see, nor the name of an app, a file, a server or a person."
+            "Helps to make FreeSky better. Only numbers, words from a fixed list and the names of public models: never what you say, type or see, nor the name of an app, a file, a server or a person."
         public static let usage = "Share usage data"
         public static func name(_ level: UsageLevel) -> String {
             switch level {
@@ -414,14 +414,14 @@ public enum Strings {
         public static func detail(_ level: UsageLevel) -> String {
             switch level {
             case .off: "Nothing is sent."
-            case .minimal: "That FreeSky is used, and how tasks end."
-            case .full: "Also how fast it is, what it costs your Mac, and what goes wrong."
+            case .minimal: "How tasks end, with which model, and how fast it answers."
+            case .full: "Also what FreeSky costs your Mac, where the time goes, and what goes wrong."
             }
         }
         public static let setByEnvironment = "Set by the environment FreeSky was started in."
         /// At the end of the setup. Nothing is sent before it is finished.
         public static let firstRun =
-            "Only numbers and words from a fixed list: never what you say, type or see. You can change it at any time in the settings, under Privacy."
+            "Only numbers, words from a fixed list and the names of public models: never what you say, type or see. You can change it at any time in the settings, under Privacy."
         public static let ownHeading = "Your own measurements"
         public static let ownAbout = "Only for you, and in more detail. Nothing of this goes to FreeSky's makers."
         public static let keep = "Keep on this Mac"

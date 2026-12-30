@@ -2,7 +2,7 @@
 //!
 //! There are two ways out, and they do not know each other. [`export`] is the user's own: OpenTelemetry, to a
 //! receiver of theirs and to a file on their computer. [`usage`] is for FreeSky's makers, as little or as much
-//! as the user allows. Both get [`freesky_api::telemetry::Measure`]s, which have no room for text.
+//! as the user allows. Both get [`freesky_api::telemetry::Measure`]s, which have no room for the user's words.
 
 mod diagnostics;
 mod environment;
@@ -24,7 +24,7 @@ use async_trait::async_trait;
 use freesky_api::{
     config::{Config, UsageLevel},
     platform::Platform,
-    telemetry::{Diagnostics, Fault, Measure, Overruled, Part, Signal, Telemetry, Timed},
+    telemetry::{Diagnostics, Fault, Measure, Model, Overruled, Part, Signal, Telemetry, Timed},
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -179,6 +179,8 @@ struct Worker {
     idle_before: Spent,
     alarms: HashMap<monitor::About, Instant>,
     faults: HashMap<(Part, Fault), (Instant, u32)>,
+    /// What kind of one it is, to compare what FreeSky costs.
+    computer: Attributes,
 }
 
 impl Worker {
@@ -210,6 +212,7 @@ impl Worker {
             idle_before: Spent::default(),
             alarms: HashMap::new(),
             faults: HashMap::new(),
+            computer: system::computer(),
         }
     }
 
@@ -361,8 +364,7 @@ impl Worker {
             Measure::Heard { speech, took, characters } => {
                 let nothing = characters == 0;
                 self.history.took(Timed::Transcription, took, false);
-                self.health.heard += 1;
-                self.health.heard_nothing += u32::from(nothing);
+                self.health.heard(nothing, self.transcriber(), took);
                 self.counted.heard[usize::from(nothing)] += 1;
                 let says = vec![
                     ("freesky.speech_ms", Value::Count(speech.as_millis() as u64)),
@@ -383,6 +385,11 @@ impl Worker {
         if let Some(task) = self.tally.add(measure, now) {
             self.finished(&task);
         }
+    }
+
+    fn transcriber(&self) -> Option<Model> {
+        let config = self.config.as_ref()?;
+        Some(Model::of(config.transcriber.as_ref()?, &config.providers))
     }
 
     fn finished(&mut self, task: &Task) {
@@ -446,7 +453,7 @@ impl Worker {
             self.alarms.insert(alarm.about, Instant::now());
             self.history.alarm(alarm.about, alarm.last_input.map(|(kind, _)| kind));
             self.keep(Signal::Logs, |writer| writer.alarm(Moment::now(), &alarm));
-            self.tell(usage::alarm(&alarm));
+            self.tell(usage::alarm(&alarm).with(UsageLevel::Full, self.computer.clone()));
         }
     }
 
@@ -457,7 +464,7 @@ impl Worker {
             |(phase, spent): (&Phase, &Spent)| (*phase, spent.since(self.spent_before.get(phase).unwrap_or(&nothing)));
         self.health.spent = spent.iter().map(since).collect();
         (self.health.memory, self.health.memory_peak) = (self.monitor.memory, self.monitor.memory_peak);
-        self.tell(usage::health(&self.health));
+        self.tell(usage::health(&self.health).with(UsageLevel::Full, self.computer.clone()));
         self.spent_before = spent.clone();
         (self.health, self.summary_at) = (Health::default(), Instant::now());
     }

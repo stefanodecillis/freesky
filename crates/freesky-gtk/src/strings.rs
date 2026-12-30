@@ -356,8 +356,8 @@ pub fn privacy_add(id: &str) -> String {
 pub const PRIVACY_REMOVE_APP: &str = "Remove";
 
 pub const USAGE_GROUP: &str = "Usage data";
-pub const USAGE_ABOUT: &str = "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you \
-    say, type or see, nor the name of an app, a file, a server or a person.";
+pub const USAGE_ABOUT: &str = "Helps to make FreeSky better. Only numbers, words from a fixed list and the names of \
+    public models: never what you say, type or see, nor the name of an app, a file, a server or a person.";
 pub const USAGE_ROW: &str = "Share usage data";
 pub const SET_BY_ENVIRONMENT: &str = "Set by the environment FreeSky was started in";
 
@@ -372,8 +372,8 @@ pub fn usage_level(level: UsageLevel) -> &'static str {
 pub fn usage_level_about(level: UsageLevel) -> &'static str {
     match level {
         UsageLevel::Off => "Nothing is sent",
-        UsageLevel::Minimal => "That FreeSky is used, and how tasks end",
-        UsageLevel::Full => "Also how fast it is, what it costs your computer, and what goes wrong",
+        UsageLevel::Minimal => "How tasks end, with which model, and how fast it answers",
+        UsageLevel::Full => "Also what FreeSky costs your computer, where the time goes, and what goes wrong",
     }
 }
 
@@ -673,8 +673,8 @@ pub const ONBOARDING_BACK: &str = "Back";
 pub const ONBOARDING_CONTINUE: &str = "Continue";
 pub const ONBOARDING_SKIP: &str = "Skip for now";
 pub const ONBOARDING_RUN_TASK: &str = "Start";
-pub const ONBOARDING_USAGE_ABOUT: &str = "Only numbers and words from a fixed list: never what you say, type or see. You can \
-    change it at any time in the settings, under Privacy.";
+pub const ONBOARDING_USAGE_ABOUT: &str = "Only numbers, words from a fixed list and the names of public models: never what you say, \
+    type or see. You can change it at any time in the settings, under Privacy.";
 pub const ONBOARDING_FINISH: &str = "Later";
 pub const ONBOARDING_ALLOW: &str = "Allow";
 pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "What should FreeSky do?";

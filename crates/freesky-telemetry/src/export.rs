@@ -117,6 +117,7 @@ impl Writer {
             ("freesky.result", Value::Word(task.end.name())),
             ("freesky.service", Value::Word(task.model.service.name())),
             ("freesky.model", Value::Word(task.model.family.name())),
+            ("freesky.model_speed", Value::Word(task.speed.name())),
             ("freesky.steps", Value::Count(task.steps.into())),
             ("freesky.retries", Value::Count(task.retries.into())),
             ("freesky.corrections", Value::Count(task.steered.into())),
@@ -129,6 +130,8 @@ impl Writer {
         ];
         let version = task.model.version.map(|(major, minor)| Value::Version(major, minor));
         attributes.extend(version.map(|version| ("freesky.model_version", version)));
+        attributes.extend(task.model.name.map(|name| ("freesky.model_name", Value::Model(name))));
+        attributes.extend(task.fault.map(|fault| ("error.type", Value::Word(fault.name()))));
         let whole = Span {
             name: "task",
             begun: task.begun.wall,

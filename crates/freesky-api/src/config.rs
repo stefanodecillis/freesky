@@ -90,6 +90,15 @@ pub enum ModelSpeed {
     Fastest,
 }
 
+impl ModelSpeed {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Fastest => "fastest",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Control {
@@ -249,10 +258,10 @@ pub struct Lab {
 #[serde(rename_all = "snake_case")]
 pub enum UsageLevel {
     Off,
-    /// That FreeSky is used, and how tasks end.
+    /// How tasks end, which model did them, and how fast it answered.
     #[default]
     Minimal,
-    /// Also how fast it is, what it costs the computer, and what goes wrong.
+    /// Also what FreeSky costs the computer, where the time goes, and what goes wrong.
     Full,
 }
 

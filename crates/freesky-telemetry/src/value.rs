@@ -1,9 +1,11 @@
 //! What a measurement can say.
 
+use freesky_api::telemetry::ModelName;
 use serde_json::json;
 
-/// The only text here is written in the source of FreeSky. Whatever comes from the user, their screen, a file
-/// or a server is not `'static`, so it does not fit in, and the compiler says so.
+/// The only text here is written in the source of FreeSky, except for the names of public models, which have a
+/// type of their own. Whatever else comes from the user, their screen, a file or a server is not `'static`, so it
+/// does not fit in, and the compiler says so.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     Word(&'static str),
@@ -12,6 +14,7 @@ pub(crate) enum Value {
     Number(f64),
     Flag(bool),
     Version(u8, Option<u8>),
+    Model(ModelName),
     Counts(Vec<(&'static str, u64)>),
 }
 
@@ -35,6 +38,7 @@ impl Value {
             Self::Number(number) => json!(number),
             Self::Flag(flag) => json!(flag),
             Self::Version(major, minor) => json!(version(*major, *minor)),
+            Self::Model(name) => json!(name.as_str()),
             Self::Counts(counts) => counts.iter().map(|(name, count)| (name.to_string(), json!(count))).collect(),
         }
     }
@@ -50,6 +54,7 @@ impl Value {
             Self::Number(number) => json!({"doubleValue": number}),
             Self::Flag(flag) => json!({"boolValue": flag}),
             Self::Version(major, minor) => json!({"stringValue": version(*major, *minor)}),
+            Self::Model(name) => json!({"stringValue": name.as_str()}),
             Self::Counts(counts) => {
                 let counts = counts.iter().map(|(name, count)| (*name, Self::Count(*count))).collect();
                 json!({"kvlistValue": {"values": any(&counts)}})

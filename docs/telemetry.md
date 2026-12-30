@@ -13,18 +13,20 @@ The first is in the settings under Privacy, the second under Diagnostics.
 Neither contains what you say or type, answers, pictures, the names of apps, windows, files or people, your memory,
 your instructions, keys, addresses of servers, or error messages. This is not a filter that could miss something. The
 measurements are numbers and words from fixed lists in FreeSky's source
-([`telemetry.rs`](../crates/freesky-api/src/telemetry.rs)); there is no field for any other text. A
+([`telemetry.rs`](../crates/freesky-api/src/telemetry.rs)); the only field for any other text is
+[the name of a public model](#the-name-of-a-model). A
 [test](../crates/freesky-telemetry/tests/privacy.rs) runs a session in which all of that contains one word, and looks for
 the word in everything that leaves. It also fails if something is sent that this page does not name.
 
 ## Usage data
 
 - **Off** sends nothing, not even that you chose it. What was waiting is thrown away, and so is the random number.
-- **Minimal** says that FreeSky is used, and how tasks end.
-- **Full** adds how fast it is, what it costs the computer, and what goes wrong.
+- **Minimal** says how tasks end, which model did them, and how fast it answered.
+- **Full** adds what FreeSky costs the computer and what kind of computer that is, where the time goes, and what goes wrong.
 
 Nothing is sent before you have finished the first setup, which shows the choice. (Whoever had set FreeSky up before
-there was this choice begins with Minimal after the update.) You can choose less at any time, also while a task runs, and
+there was this choice begins with Minimal after the update. Until 30 December 2026 Minimal did not say which model in
+full, how fast it answered and why a task failed.) You can choose less at any time, also while a task runs, and
 it also counts for what was measured before and has not been sent. If the settings are damaged, FreeSky treats your choice
 as Off.
 
@@ -46,26 +48,44 @@ the real one there.
 | Event | Says | To find out |
 |---|---|---|
 | `app_active` | only what comes with every event; at the start, and once a day | whether FreeSky is used, on which systems |
-| `task_finished` | `trigger` (typed, spoken, …), `result` (done, answered, noted, ignored, asked, refused, stopped, failed), `seconds`, `steps`, `corrections`, `approvals`, `actions`, `actions_failed`, `tried_again`, `inside_app`, `service`, `model`, `model_version`, `input_tokens`, `cached_input_tokens`, `output_tokens` | how tasks end, with which models, and what they cost |
+| `task_finished` | `trigger` (typed, spoken, …), `result` (done, answered, noted, ignored, asked, refused, stopped, failed), `seconds`, `steps`, `corrections`, `approvals`, `actions`, `actions_failed`, `tried_again`, `inside_app`, `service`, `model`, `model_version`, `model_name`, `model_speed` (default or fastest, as in the settings), `answer_ms`, `fault`, `input_tokens`, `cached_input_tokens`, `output_tokens` | how tasks end, and which models do them well, fast and cheaply |
 
 - `result` is "ignored" if a task ended without an action, an answer or a remark: FreeSky thought that it was not meant.
   If you speak again within 30 seconds, the next task has `tried_again`. Many of those mean that FreeSky misses requests.
 - `service` is one of the services FreeSky knows by address, or "own_server".
-- `model` is the line of a known maker, such as "claude_sonnet" or "gpt", and `model_version` its number. Any other
-  model is "other", because the name of a private one can be that of a company.
+- `answer_ms` is how long the model took for one answer, on average. Answers that were cut short do not count.
+- `fault` is why a task failed (network, rate_limited, no_credit, …). It is missing if FreeSky did not get as far as
+  asking a model, for example without a key.
+
+### The name of a model
+
+- `model` is the line of a known maker, such as "claude_sonnet" or "gpt", and `model_version` its number, on whatever
+  server. Any other model is "other".
+- `model_name` is the whole name, such as "gpt-6.1-terra". FreeSky has no list of those, so a new model can be compared
+  with the others from its first day. It is only sent for ChatGPT, OpenAI, Anthropic, Gemini and OpenRouter, and only
+  after the service has answered under that name, so nothing that was entered by mistake is sent.
+- The name of a private model can be that of a company. So there is no `model_name` for a server of your own, Ollama
+  and LM Studio, nor for what you have named yourself at one of those services: a tuned model ("ft:…", "tunedModels/…")
+  or a preset ("@preset/…").
 
 ### Full
 
 | Event | Says | To find out |
 |---|---|---|
 | `app_active` | also `features`: which of memory, long_tasks, inside_apps, replies_aloud, listen_on_open, voice, instructions (that there are any) and own_receiver are on | what is worth working on |
-| `task_finished` | also `first_action_ms`, `look_ms`, `first_answer_ms`, `answer_ms`, `action_ms`, `retries`, `remembered`, `actions_by_kind` (how many clicks, drags, …) | where the time goes |
-| `health_summary`, every 6 hours | `memory_mb`, `memory_peak_mb`, `heard`, `heard_nothing`, `microphone_start_ms`, and for each state `…_minutes`, `…_cpu_percent`, `…_wakeups_per_second`, `…_watts`, `…_window_server_percent`, `…_audio_server_percent` | what FreeSky costs, and in which state |
-| `health_alarm`, once an hour at most | `kind`, `held`, `cpu_percent`, `window_server_percent`, `audio_server_percent`, `last_action`, `last_action_minutes_ago` | [what goes on although nothing should](#alarms) |
+| `task_finished` | also `first_action_ms`, and on average `look_ms`, `first_answer_ms`, `action_ms`, `wait_ms` (the pauses the model asks for, which `action_ms` leaves out), `retries`, `remembered`, `actions_by_kind` (how many clicks, drags, …) | where the time goes |
+| `health_summary`, every 6 hours | `memory_mb`, `memory_peak_mb`, `heard`, `heard_nothing`, `microphone_start_ms`, `transcription_ms` and by which model: `transcriber_service`, `transcriber`, `transcriber_version`, `transcriber_name`, with [the same rules](#the-name-of-a-model); [the kind of computer](#the-kind-of-computer); and for each state `…_minutes`, `…_cpu_percent`, `…_wakeups_per_second`, `…_milliwatts`, `…_window_server_percent`, `…_audio_server_percent` | what FreeSky costs, and in which state |
+| `health_alarm`, once an hour at most | `kind`, `held`, `cpu_percent`, `window_server_percent`, `audio_server_percent`, `last_action`, `last_action_minutes_ago`, the kind of computer | [what goes on although nothing should](#alarms) |
 | `fault_reported`, once an hour at most for each | `part` (agent, screen, microphone, speech), `fault` (network, rate_limited, …), `count` | what fails most often |
 
 The states are idle (the bar is closed), open, listening, working, paused (you have the computer) and asking (a step
 waits for your yes), so a name is for example `idle_cpu_percent`.
+
+### The kind of computer
+
+A tenth of a processor is much on one computer and little on another. So at Full there are `computer_cores` and
+`computer_memory_gb`, both rounded to 1, 2, 4, 8, 16 and so on, because an exact number could make a rare computer stand
+out, and on a Mac with a processor by Apple `apple_chip` (1 for M1) and `apple_chip_tier` (base, pro, max, ultra or other).
 
 ## Your own measurements
 
@@ -111,7 +131,8 @@ What they get names itself like this, and you can rely on it in dashboards:
 | `service.instance.id` | a random number that tells your computers apart, from the file `instance-id`. FreeSky's makers do not get it, and it is another one than theirs |
 | `os.type`, `os.version`, `host.arch`, `freesky.desktop` | the kind of system |
 
-- **Traces**: each task, with a span for every step (`look`, `model`) and every `action`.
+- **Traces**: each task, with its model as in the [usage data](#the-name-of-a-model), and a span for every step (`look`,
+  `model`) and every `action`.
 - **Metrics**, every minute. What counts up does so from the start of FreeSky.
 
   | Name | By | |
@@ -176,6 +197,7 @@ repository. Only `FREESKY_TELEMETRY` makes them do it.
 
 ## Adding something
 
-1. Put a number or a word from a closed list into `Measure`. If you need free text, you need something else.
+1. Put a number or a word from a closed list into `Measure`. If you need free text, you need something else: `ModelName`
+   shows how much it takes to let a single name through.
 2. Decide on the level in `usage.rs`: Minimal only for what everybody would tell a stranger.
 3. Name it on this page. The test insists.

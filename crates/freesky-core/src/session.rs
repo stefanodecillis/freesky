@@ -540,7 +540,7 @@ impl Session {
         };
         let config = self.shared.config();
         let model = telemetry::Model::of(&config.agent, &config.providers);
-        events.measure(Measure::TaskBegan { by, model });
+        events.measure(Measure::TaskBegan { by, model, speed: config.control.model_speed });
     }
 
     fn measure_end(&mut self, end: TaskEnd) {

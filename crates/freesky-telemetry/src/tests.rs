@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use freesky_api::{
     DisplayInfo, Frame, Point, SessionState,
+    config::{ApiStyle, ModelRef, ModelSpeed, Provider},
     platform::{
         Capabilities, CaptureOptions, Element, HumanActivity, InputEvent, Permission, PermissionStatus, PlatformError,
         WindowInfo,
@@ -169,16 +170,19 @@ impl Bench {
         reported.await.unwrap()
     }
 
-    /// The events for FreeSky's makers since the last time, as `name {property: value}`.
-    fn told(&mut self) -> Vec<(&'static str, BTreeMap<String, Json>)> {
-        let mut told = vec![];
+    fn events(&mut self) -> Vec<usage::Event> {
+        let mut events = vec![];
         while let Ok(msg) = self.usage.try_recv() {
             if let usage::Msg::Event(event, _) = msg {
-                let (name, says) = event.says();
-                told.push((name, says.into_iter().map(|(key, value)| (key.to_string(), value.plain())).collect()));
+                events.push(event);
             }
         }
-        told
+        events
+    }
+
+    /// The events for FreeSky's makers since the last time, as `name {property: value}`.
+    fn told(&mut self) -> Vec<(&'static str, BTreeMap<String, Json>)> {
+        self.events().iter().map(|event| (event.says().0, plain(event))).collect()
     }
 
     fn named(&mut self, name: &str) -> Vec<BTreeMap<String, Json>> {
@@ -196,9 +200,13 @@ impl Bench {
     }
 }
 
+fn plain(event: &usage::Event) -> BTreeMap<String, Json> {
+    event.says().1.into_iter().map(|(key, value)| (key.to_string(), value.plain())).collect()
+}
+
 fn task() -> Measure {
-    let model = Model { service: Service::Own, family: Family::Other, version: None };
-    Measure::TaskBegan { by: Trigger::Typed, model }
+    let model = Model { service: Service::Own, family: Family::Other, version: None, name: None };
+    Measure::TaskBegan { by: Trigger::Typed, model, speed: ModelSpeed::Default }
 }
 
 /// 28 December 2026: FreeSky dragged something, went idle, and used half a processor for three hours. The
@@ -259,6 +267,64 @@ async fn each_level_says_what_it_may() {
         bench.told().into_iter().for_each(|(name, _)| *told.entry(name).or_insert(0) += 1);
         assert_eq!(told.into_iter().collect::<Vec<_>>(), expected, "{level:?}");
         assert!(bench.exported().is_empty(), "Nobody has asked for that");
+    }
+}
+
+/// What it takes to compare models, also of those who have changed nothing.
+#[tokio::test(start_paused = true)]
+async fn at_minimal_a_task_says_how_well_which_model_did() {
+    let mut bench = Bench::new(Some("0.1.0"), Environment::default(), config(UsageLevel::Minimal, false));
+    let mut settings = config(UsageLevel::Minimal, false);
+    settings.providers = vec![openai()];
+    let chosen = ModelRef { provider: "mine".into(), model: "gpt-9-aurora".into(), coordinates: None };
+    let model = Model::of(&chosen, &settings.providers);
+    bench.measure(Measure::TaskBegan { by: Trigger::Typed, model, speed: ModelSpeed::Fastest });
+    let second = Duration::from_secs(1);
+    let step = freesky_api::telemetry::Step { first: Some(second), answer: second * 3, ..Default::default() };
+    bench.measure(Measure::Step(step));
+    bench.measure(Measure::Fault { part: Part::Agent, fault: Fault::NoCredit });
+    bench.measure(Measure::TaskEnded(TaskEnd::Failed));
+    bench.pass(1).await;
+    let task = plain(&bench.events().pop().unwrap().cut(UsageLevel::Minimal).unwrap());
+    for (name, says) in [
+        ("service", Json::from("openai")),
+        ("model", "gpt".into()),
+        ("model_version", "9".into()),
+        ("model_name", "gpt-9-aurora".into()),
+        ("model_speed", "fastest".into()),
+        ("answer_ms", 3000.into()),
+        ("fault", "no_credit".into()),
+    ] {
+        assert_eq!(task.get(name), Some(&says), "{name}: {task:?}");
+    }
+    assert!(!task.contains_key("first_answer_ms") && !task.contains_key("wait_ms"), "{task:?}");
+}
+
+fn openai() -> Provider {
+    let (id, base_url) = ("mine".into(), "https://api.openai.com/v1".into());
+    Provider { id, style: ApiStyle::Auto, base_url, key_env: None, keyless: false, account: None }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_summary_says_who_writes_down_what_is_said_and_on_what_a_computer() {
+    let mut settings = config(UsageLevel::Full, false);
+    settings.providers = vec![openai()];
+    let by = |model: &str| Some(ModelRef { provider: "mine".into(), model: model.into(), coordinates: None });
+    let heard = |ms| Measure::Heard { speech: MINUTE, took: Duration::from_millis(ms), characters: 7 };
+    settings.transcriber = by("scribe-1");
+    let mut bench = Bench::new(Some("0.1.0"), Environment::default(), settings.clone());
+    bench.measure(heard(9000));
+    settings.transcriber = by("scribe-2");
+    bench.configure(settings);
+    bench.measure(heard(1000));
+    bench.measure(heard(2000));
+    bench.pass(361).await;
+    let summary = &bench.named("health_summary")[0];
+    assert_eq!((&summary["heard"], &summary["transcription_ms"]), (&3.into(), &1500.into()), "{summary:?}");
+    assert_eq!(summary["transcriber_name"], "scribe-2", "{summary:?}");
+    let docs = include_str!("../../../docs/telemetry.md");
+    for name in ["transcriber_service", "transcriber", "computer_cores", "computer_memory_gb"] {
+        assert!(summary.contains_key(name) && docs.contains(&format!("`{name}`")), "{name}: {summary:?}");
     }
 }
 
