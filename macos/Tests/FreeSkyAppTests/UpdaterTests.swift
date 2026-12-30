@@ -234,13 +234,20 @@ final class UpdaterTests: XCTestCase {
     }
 
     func testOnlyAWrongSignatureIsCalledOne() {
-        func failure(_ error: SUError) -> UpdateFailure {
-            SparkleEngine.failure(NSError(domain: SUSparkleErrorDomain, code: Int(error.rawValue)))
+        func failure(_ error: SUError, because cause: SUError? = nil) -> UpdateFailure {
+            let cause = cause.map { NSError(domain: SUSparkleErrorDomain, code: Int($0.rawValue)) }
+            return SparkleEngine.failure(NSError(
+                domain: SUSparkleErrorDomain, code: Int(error.rawValue),
+                userInfo: cause.map { [NSUnderlyingErrorKey: $0] } ?? [:]
+            ))
         }
         XCTAssertEqual(failure(.downloadError), .unreachable)
         XCTAssertEqual(failure(.signatureError), .notGenuine)
         XCTAssertEqual(failure(.appcastParseError), .notGenuine)
         XCTAssertEqual(failure(.installationError), .notInstalled)
+        // This is how Sparkle tells of an archive that somebody has changed.
+        XCTAssertEqual(failure(.installationError, because: .validationError), .notGenuine)
+        XCTAssertEqual(failure(.installationError, because: .fileCopyFailure), .notInstalled)
         XCTAssertEqual(SparkleEngine.failure(NSError(domain: NSCocoaErrorDomain, code: 1)), .notInstalled)
     }
 }

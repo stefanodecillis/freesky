@@ -109,6 +109,7 @@ refuses() {
         sleep 0.5
     done
     [[ -n "${text}" ]] || fail "Nothing was said about ${what}."
+    [[ "${text}" == *"SUSparkleErrorDomain 3002:"* ]] || fail "${what} was not refused because of its signature: ${text}"
     [[ "$(running)" == "${old}" && "$(hash_of "${APP}")" == "$(hash_of "${TMP}/old/FreeSky.app")" ]] || fail "${what} was installed."
     echo "Refused, ${what}: ${text##*The update failed: }"
 }

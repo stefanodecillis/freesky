@@ -61,12 +61,17 @@ final class SparkleEngine: NSObject, UpdateEngine {
 
     /// What went wrong, as far as it makes a difference to the user. The log has the rest.
     static func failure(_ error: NSError) -> UpdateFailure {
-        guard error.domain == SUSparkleErrorDomain else { return .notInstalled }
-        return switch SUError(rawValue: Int32(error.code)) {
-        case .downloadError?: .unreachable
-        case .signatureError?, .validationError?, .appcastParseError?, .appcastError?: .notGenuine
-        default: .notInstalled
+        let causes = causes(of: error).filter { $0.domain == SUSparkleErrorDomain }
+            .compactMap { SUError(rawValue: Int32($0.code)) }
+        // A wrong signature can be the reason for a failed installation, and then it is what has to be said.
+        if causes.contains(where: [.signatureError, .validationError, .appcastParseError, .appcastError].contains) {
+            return .notGenuine
         }
+        return causes.first == .downloadError ? .unreachable : .notInstalled
+    }
+
+    private static func causes(of error: NSError) -> [NSError] {
+        Array(sequence(first: error) { $0.userInfo[NSUnderlyingErrorKey] as? NSError })
     }
 }
 
@@ -106,8 +111,8 @@ extension SparkleEngine: SPUUpdaterDelegate {
             return .found(found.displayVersionString, notes: page(found))
         }
         guard error.domain == SUSparkleErrorDomain, error.code == Int(SUError.noUpdateError.rawValue) else {
-            let causes = sequence(first: error) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }
-            let text = causes.map { "\($0.domain) \($0.code): \($0.localizedDescription)" }.joined(separator: "; ")
+            let text = Self.causes(of: error).map { "\($0.domain) \($0.code): \($0.localizedDescription)" }
+                .joined(separator: "; ")
             Log.updates.error("The update failed: \(text, privacy: .public)")
             return .failed(Self.failure(error))
         }
