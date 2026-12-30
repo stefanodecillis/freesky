@@ -1,22 +1,23 @@
 //! What FreeSky measures about itself.
 //!
-//! Numbers and closed lists only. Nothing here has room for what the user says, sees or types, nor for the
-//! name of an application, a window, a server or a person. That is the protection, so keep it that way: a
-//! text field in a [`Measure`] would be one mistake away from somebody else's computer.
+//! Numbers and closed lists, and the name of a public model, see [`ModelName`]. Nothing here has room for what
+//! the user says, sees or types, nor for the name of an application, a window, a server or a person. That is the
+//! protection, so keep it that way: a text field in a [`Measure`] would be one mistake away from somebody else's
+//! computer.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, fmt, time::Duration};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 use crate::{
     action::{Action, Risk},
-    config::{self, Account, ModelRef, Provider},
+    config::{self, Account, ModelRef, ModelSpeed, Provider},
     model::{ModelError, Usage},
     protocol::{ActionOutcome, Event, SessionState},
 };
 
-/// Gives a closed list a name for each entry, the only text that ever leaves.
+/// Gives a closed list a name for each entry. Besides [`ModelName`], that is the only text that ever leaves.
 macro_rules! named {
     ($(#[$about:meta])* $list:ident { $($(#[$note:meta])* $entry:ident = $name:literal,)* }) => {
         $(#[$about])*
@@ -230,8 +231,8 @@ impl Service {
 }
 
 named! {
-    /// The maker's name for a line of models. Whatever is not known here is [`Family::Other`]: the name of a
-    /// model on somebody's own server can be that of a company.
+    /// The maker's name for a line of models, on whatever server. What is not known here is [`Family::Other`]:
+    /// the name of a model on somebody's own server can be that of a company.
     Family {
         ClaudeOpus = "claude_opus",
         ClaudeSonnet = "claude_sonnet",
@@ -253,17 +254,69 @@ named! {
     }
 }
 
-/// The line and the version of a model, which is all that is kept of its name.
+/// The name of a model that a public service offers to everybody, as the service calls it, so that a new one is
+/// known on its first day. It is the only text here that is not in FreeSky's source, so [`Self::of`] is the only
+/// way to get one. It cannot know whether there is such a model: whoever sends it waits until the service has
+/// answered under that name, because what the user has entered may be anything, even a key.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ModelName {
+    letters: [u8; Self::LONGEST],
+    length: u8,
+}
+
+impl ModelName {
+    const LONGEST: usize = 64;
+
+    /// `None` on a server of the user's own, and for what somebody has named themselves on a public one:
+    /// "ft:gpt-6.1:acme-bank", "tunedModels/payroll", "@preset/anna".
+    pub fn of(service: Service, name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        let (name, maker_first) = match service {
+            Service::OpenRouter => (name.as_str(), true),
+            Service::Gemini => (name.strip_prefix("models/").unwrap_or(&name), false),
+            Service::ChatGpt | Service::OpenAi | Service::Anthropic => (name.as_str(), false),
+            Service::Ollama | Service::LmStudio | Service::Own => return None,
+        };
+        let plain = |part: &str| {
+            part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+        };
+        let fine = if maker_first {
+            // "openai/gpt-6.1-terra:free"
+            let (path, variant) = name.split_once(':').map_or((name, None), |(path, variant)| (path, Some(variant)));
+            path.split_once('/').is_some_and(|(maker, model)| plain(maker) && plain(model)) && variant.is_none_or(plain)
+        } else {
+            plain(name)
+        };
+        let mut letters = [0; Self::LONGEST];
+        letters.get_mut(..name.len()).filter(|_| fine)?.copy_from_slice(name.as_bytes());
+        Some(Self { letters, length: name.len() as u8 })
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.letters[..self.length.into()]).unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for ModelName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+/// All that is kept of the choice of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Model {
     pub service: Service,
     pub family: Family,
     pub version: Option<(u8, Option<u8>)>,
+    pub name: Option<ModelName>,
 }
 
 impl Model {
     pub fn of(chosen: &ModelRef, providers: &[Provider]) -> Self {
         let service = providers.iter().find(|p| p.id == chosen.provider).map_or(Service::Own, Service::of);
+        let public = ModelName::of(service, &chosen.model);
         let name = chosen.model.to_ascii_lowercase();
         let has = |word: &str| name.contains(word);
         let (family, word) = match () {
@@ -283,10 +336,10 @@ impl Model {
             () if has("grok") => (Family::Grok, "grok"),
             () if has("kimi") => (Family::Kimi, "kimi"),
             () if has("glm") => (Family::Glm, "glm"),
-            () => return Self { service, family: Family::Other, version: None },
+            () => return Self { service, family: Family::Other, version: None, name: public },
         };
         let rest = name.split_once(word).map_or("", |(_, rest)| rest);
-        Self { service, family, version: version(rest) }
+        Self { service, family, version: version(rest), name: public }
     }
 }
 
@@ -308,6 +361,8 @@ pub struct Step {
     pub first: Option<Duration>,
     /// From the request until it had answered.
     pub answer: Duration,
+    /// Nobody waited for the end of the answer, so [`Self::answer`] says nothing about the model.
+    pub cut_short: bool,
     /// From the request until what it wanted was done, too.
     pub whole: Duration,
     pub usage: Usage,
@@ -324,6 +379,7 @@ pub enum Measure {
     TaskBegan {
         by: Trigger,
         model: Model,
+        speed: ModelSpeed,
     },
     /// The user has corrected a task that was running, or it goes on after a pause.
     TaskSteered,
@@ -553,6 +609,44 @@ mod tests {
         assert_eq!(known("ft:gpt-6.1:acme-bank:payroll:x1"), (Family::Gpt, Some((6, Some(1)))));
         assert_eq!(known("acme-payroll-7"), (Family::Other, None));
         assert_eq!(known("/home/anna/models/secret"), (Family::Other, None));
+    }
+
+    #[test]
+    fn a_public_model_is_known_on_its_first_day_and_a_private_one_never() {
+        let name = |service, name: &str| ModelName::of(service, name).map(|name| name.as_str().to_string());
+        for (service, new) in [
+            (Service::OpenAi, "gpt-9-aurora-mini"),
+            (Service::ChatGpt, "o7"),
+            (Service::Anthropic, "claude-saga-8-20280101"),
+            (Service::Gemini, "gemini-7.5-flash_exp"),
+            (Service::OpenRouter, "new-maker/first-model-1.0"),
+            (Service::OpenRouter, "new-maker/first-model-1.0:free"),
+        ] {
+            assert_eq!(name(service, new).as_deref(), Some(new));
+        }
+        assert_eq!(name(Service::Gemini, "models/Gemini-7").as_deref(), Some("gemini-7"));
+        for (service, private) in [
+            (Service::OpenAi, "ft:gpt-6.1:acme-bank:payroll:x1"),
+            (Service::OpenAi, "davinci:ft-acme-bank-2023"),
+            (Service::Gemini, "tunedModels/acme-payroll"),
+            (Service::OpenRouter, "@preset/anna"),
+            (Service::OpenRouter, "acme"),
+            (Service::OpenRouter, "a/b/c"),
+            (Service::Anthropic, "Anna's model"),
+            (Service::Anthropic, ""),
+            (Service::Own, "gpt-6.1-terra"),
+            (Service::Ollama, "acme-payroll:latest"),
+            (Service::LmStudio, "acme/payroll"),
+        ] {
+            assert_eq!(name(service, private), None, "{private}");
+        }
+        assert_eq!(name(Service::OpenAi, &"a".repeat(64)).map(|name| name.len()), Some(64));
+        assert_eq!(name(Service::OpenAi, &"a".repeat(65)), None);
+
+        let chosen = ModelRef { provider: "x".into(), model: "gpt-6.1-terra".into(), coordinates: None };
+        let model = Model::of(&chosen, &[provider("x", "https://api.openai.com/v1")]);
+        assert_eq!((model.family, model.version), (Family::Gpt, Some((6, Some(1)))));
+        assert_eq!(format!("{:?}", model.name), r#"Some("gpt-6.1-terra")"#);
     }
 
     #[test]

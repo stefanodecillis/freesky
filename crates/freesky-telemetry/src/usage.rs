@@ -14,7 +14,7 @@ use std::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use freesky_api::{
     config::{Config, Receivers, UsageLevel},
-    telemetry::{ActionEnd, ActionKind, Fault, Part},
+    telemetry::{ActionEnd, ActionKind, Fault, Model, Part},
 };
 use serde_json::{Map, json};
 use tokio::{
@@ -66,7 +66,7 @@ impl Event {
         Self { name, needs, properties: vec![] }
     }
 
-    fn with(mut self, needs: UsageLevel, properties: Attributes) -> Self {
+    pub fn with(mut self, needs: UsageLevel, properties: Attributes) -> Self {
         self.properties.extend(properties.into_iter().map(|(name, value)| (name.to_string(), needs, value)));
         self
     }
@@ -77,7 +77,7 @@ impl Event {
     }
 
     /// `None` if nothing of it may be said.
-    fn cut(mut self, level: UsageLevel) -> Option<Self> {
+    pub fn cut(mut self, level: UsageLevel) -> Option<Self> {
         self.properties.retain(|(_, needs, _)| *needs <= level);
         (level != UsageLevel::Off && self.needs <= level).then_some(self)
     }
@@ -118,11 +118,14 @@ pub(crate) fn task(task: &Task) -> Event {
         ("inside_app", Value::Flag(task.inside)),
         ("service", Value::Word(task.model.service.name())),
         ("model", Value::Word(task.model.family.name())),
+        ("model_speed", Value::Word(task.speed.name())),
         ("input_tokens", Value::Count(task.usage.input_tokens)),
         ("cached_input_tokens", Value::Count(task.usage.cached_input_tokens)),
         ("output_tokens", Value::Count(task.usage.output_tokens)),
     ];
     minimal.extend(task.model.version.map(|(major, minor)| ("model_version", Value::Version(major, minor))));
+    minimal.extend(task.model.name.map(|name| ("model_name", Value::Model(name))));
+    minimal.extend(task.fault.map(|fault| ("fault", Value::Word(fault.name()))));
     let kinds = ActionKind::ALL.iter().map(|kind| (kind.name(), task.acted(|of, _| of == *kind)));
     let mut full = vec![
         ("retries", count(task.retries)),
@@ -130,12 +133,13 @@ pub(crate) fn task(task: &Task) -> Event {
         ("actions_by_kind", Value::Counts(kinds.filter(|(_, count)| *count > 0).collect())),
     ];
     let ms = |time: Mean| time.ms().map(Value::Count);
+    minimal.extend(ms(task.answers).map(|time| ("answer_ms", time)));
     let times = [
         ("first_action_ms", task.first_action.map(|time| Value::Count(time.as_millis() as u64))),
         ("look_ms", ms(task.looks)),
         ("first_answer_ms", ms(task.first_answers)),
-        ("answer_ms", ms(task.answers)),
         ("action_ms", ms(task.acting)),
+        ("wait_ms", ms(task.waits)),
     ];
     full.extend(times.into_iter().filter_map(|(name, time)| Some((name, time?))));
     Event::new("task_finished", Minimal).with(Minimal, minimal).with(Full, full)
@@ -176,6 +180,22 @@ pub(crate) struct Health {
     /// Sounds in which there were no words.
     pub heard_nothing: u32,
     pub microphone_starts: Mean,
+    /// By the model that has written down the last of it.
+    pub transcriptions: Option<(Model, Mean)>,
+}
+
+impl Health {
+    pub fn heard(&mut self, nothing: bool, by: Option<Model>, took: Duration) {
+        self.heard += 1;
+        self.heard_nothing += u32::from(nothing);
+        let Some(by) = by else { return };
+        // The time of one model must not be taken for that of another.
+        let (_, times) = match &mut self.transcriptions {
+            Some(same) if same.0 == by => same,
+            other => other.insert((by, Mean::default())),
+        };
+        times.add(took);
+    }
 }
 
 pub(crate) fn health(health: &Health) -> Event {
@@ -187,6 +207,13 @@ pub(crate) fn health(health: &Health) -> Event {
         ("heard_nothing", Value::Count(health.heard_nothing.into())),
     ];
     says.extend(health.microphone_starts.ms().map(|ms| ("microphone_start_ms", Value::Count(ms))));
+    if let Some((Model { service, family, version, name }, times)) = health.transcriptions {
+        says.extend(times.ms().map(|ms| ("transcription_ms", Value::Count(ms))));
+        says.push(("transcriber_service", Value::Word(service.name())));
+        says.push(("transcriber", Value::Word(family.name())));
+        says.extend(version.map(|(major, minor)| ("transcriber_version", Value::Version(major, minor))));
+        says.extend(name.map(|name| ("transcriber_name", Value::Model(name))));
+    }
     let mut event = Event::new("health_summary", Full).with(Full, says);
     for (phase, spent) in &health.spent {
         // Less than this says more about the moment than about FreeSky.
@@ -200,7 +227,8 @@ pub(crate) fn health(health: &Health) -> Event {
             event.of_phase(*phase, "cpu_percent", percent(share));
         }
         if spent.energy > 0.0 {
-            event.of_phase(*phase, "watts", rounded(spent.energy / watched));
+            // Idle, it is a fraction of one.
+            event.of_phase(*phase, "milliwatts", rounded(spent.energy * 1000.0 / watched));
         }
         for (who, name) in
             [(Related::WindowServer, "window_server_percent"), (Related::AudioServer, "audio_server_percent")]

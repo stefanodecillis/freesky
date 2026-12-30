@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use crate::value::{Attributes, Value};
+
 /// What has been used since the process began, except for the memory.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Own {
@@ -79,6 +81,53 @@ pub(crate) trait System: Send + 'static {
 
 pub(crate) struct ThisComputer;
 
+/// How much of a computer this is. Not exactly, or the few with 18 cores and 48 GB would stand out.
+pub(crate) fn computer() -> Attributes {
+    let mut about = vec![];
+    if let Ok(cores) = std::thread::available_parallelism() {
+        about.push(("computer_cores", Value::Count(about_as_many(cores.get() as u64, 64))));
+    }
+    if let Some(bytes) = memory() {
+        let gigabytes = (bytes as f64 / (1u64 << 30) as f64).round() as u64;
+        about.push(("computer_memory_gb", Value::Count(about_as_many(gigabytes, 128))));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some((generation, tier)) = macos::chip().as_deref().and_then(apple_chip) {
+        about.push(("apple_chip", Value::Count(generation.into())));
+        about.push(("apple_chip_tier", Value::Word(tier)));
+    }
+    about
+}
+
+/// The nearest power of two.
+fn about_as_many(number: u64, most: u64) -> u64 {
+    2u64.pow((number.max(1) as f64).log2().round() as u32).min(most)
+}
+
+/// "Apple M1 Pro". The number is read, so that the next generation is known on its first day.
+#[cfg(any(target_os = "macos", test))]
+fn apple_chip(name: &str) -> Option<(u8, &'static str)> {
+    let mut words = name.strip_prefix("Apple M")?.split(' ');
+    let generation = words.next()?.parse().ok()?;
+    let tier = match words.next() {
+        None => "base",
+        Some("Pro") => "pro",
+        Some("Max") => "max",
+        Some("Ultra") => "ultra",
+        Some(_) => "other",
+    };
+    Some((generation, tier))
+}
+
+#[cfg(target_os = "linux")]
+use linux::memory;
+#[cfg(target_os = "macos")]
+use macos::memory;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn memory() -> Option<u64> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::fs;
@@ -94,6 +143,13 @@ mod linux {
         let field = |n: usize| fields.get(n - 3)?.parse::<u64>().ok();
         let cpu = Duration::from_millis((field(14)? + field(15)?) * 1000 / TICKS);
         Some((cpu, field(24)? * rustix::param::page_size() as u64))
+    }
+
+    /// Of the computer, in bytes.
+    pub(super) fn memory() -> Option<u64> {
+        let all = fs::read_to_string("/proc/meminfo").ok()?;
+        let kilobytes = all.lines().find_map(|line| line.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB"))?;
+        Some(kilobytes.parse::<u64>().ok()? * 1024)
     }
 
     /// Of one thread.
@@ -126,8 +182,10 @@ mod linux {
 #[cfg(target_os = "macos")]
 mod macos {
     use std::{
+        ffi::CStr,
         mem::{MaybeUninit, offset_of},
         process::Command,
+        ptr,
     };
 
     use super::*;
@@ -143,6 +201,26 @@ mod macos {
         _rest: [u64; 15],
     }
     const _: () = assert!(size_of::<Usage>() == 464 && offset_of!(Usage, energy) == 336);
+
+    fn sysctl(name: &CStr, room: &mut [u8]) -> Option<usize> {
+        let mut length = room.len();
+        // SAFETY: it writes at most `length` bytes into the room, and then says how many it has written.
+        let result =
+            unsafe { libc::sysctlbyname(name.as_ptr(), room.as_mut_ptr().cast(), &mut length, ptr::null_mut(), 0) };
+        (result == 0).then_some(length)
+    }
+
+    /// Of the computer, in bytes.
+    pub(super) fn memory() -> Option<u64> {
+        let mut bytes = [0; 8];
+        (sysctl(c"hw.memsize", &mut bytes)? == bytes.len()).then(|| u64::from_ne_bytes(bytes))
+    }
+
+    pub(super) fn chip() -> Option<String> {
+        let mut name = [0; 128];
+        sysctl(c"machdep.cpu.brand_string", &mut name)?;
+        Some(CStr::from_bytes_until_nul(&name).ok()?.to_str().ok()?.to_string())
+    }
 
     fn time(time: libc::timeval) -> Duration {
         Duration::new(time.tv_sec.max(0) as u64, time.tv_usec.max(0) as u32 * 1000)
@@ -223,6 +301,19 @@ mod tests {
         assert_eq!(line_of_ps("99 1:02:03.50 1 coreaudiod").unwrap().cpu.as_millis(), 3_723_500);
         assert_eq!(line_of_ps("  400   0:00.10   1000 Anna's Banking"), None);
         assert_eq!(line_of_ps(""), None);
+    }
+
+    #[test]
+    fn a_computer_is_only_known_by_its_class() {
+        assert_eq!([1, 2, 6, 8, 10, 12, 18, 500].map(|cores| about_as_many(cores, 64)), [1, 2, 8, 8, 8, 16, 16, 64]);
+        assert_eq!([0, 15, 16, 36, 48].map(|memory| about_as_many(memory, 128)), [1, 16, 16, 32, 64]);
+        assert_eq!(apple_chip("Apple M1"), Some((1, "base")));
+        assert_eq!(apple_chip("Apple M12 Max"), Some((12, "max")));
+        assert_eq!(apple_chip("Apple M7 Nova"), Some((7, "other")));
+        assert_eq!(apple_chip("Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz"), None);
+        let known: Vec<_> = computer().into_iter().map(|(name, _)| name).collect();
+        assert!(known.starts_with(&["computer_cores", "computer_memory_gb"]), "{known:?}");
+        assert_eq!(known.contains(&"apple_chip"), cfg!(all(target_os = "macos", target_arch = "aarch64")), "{known:?}");
     }
 
     #[cfg(target_os = "linux")]

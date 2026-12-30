@@ -198,6 +198,8 @@ struct Reply {
     error: Option<ModelError>,
     /// The error is that nothing came.
     silent: bool,
+    /// It was heard to the end.
+    complete: bool,
     /// When it began to answer.
     first: Option<Instant>,
     took: Duration,
@@ -352,8 +354,10 @@ impl Run {
             let fault = reply.error.as_ref().and_then(Fault::of);
             let first = reply.first.map(|at| at - begun);
             let (answer, whole) = (reply.took, begun.elapsed());
+            let cut_short = !reply.complete;
             // Also of a step that failed or was cut short: it has cost as much.
-            self.shared.events.measure(Measure::Step(telemetry::Step { look, first, answer, whole, usage, fault }));
+            let step = telemetry::Step { look, first, answer, cut_short, whole, usage, fault };
+            self.shared.events.measure(Measure::Step(step));
             if let Some(fault) = fault {
                 self.shared.events.fault(telemetry::Part::Agent, fault);
             }
@@ -613,7 +617,10 @@ impl Run {
                     // Cumulative, and sent before the calls it covers.
                     ModelEvent::ProviderState(state) => reply.state = Some(state),
                     ModelEvent::Usage(usage) => reply.usage = usage,
-                    ModelEvent::Done => return Ok(()),
+                    ModelEvent::Done => {
+                        reply.complete = true;
+                        return Ok(());
+                    }
                 },
                 None => return Err(ModelError::Network("the answer ended early".into())),
             }

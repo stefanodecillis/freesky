@@ -339,7 +339,10 @@ mark waits for the next request or its time.
   nor waits.
 - **A `Measure` has no room for text**, and neither has what is sent: `Value` takes only `&'static str`, so a name
   from the screen or an error from a server does not compile. That is why the types are the filter, and there is no
-  other. The name of a model is reduced to its line and version (`Model::of`), a server of the user's own to "own_server".
+  other. A server of the user's own is reduced to "own_server", and a model on it to its line and version (`Model::of`).
+- **The one exception is `ModelName`**, because a list of models would be out of date on the day a new one comes. Only
+  `ModelName::of` makes one, for the big public services, and not of what somebody has named themselves there. The
+  tally drops it unless the service has answered under it: what stands in the settings may be a slip, even a key.
 - **Two ways out that do not know each other.** `usage.rs` is for FreeSky's makers. Every property names the level it
   needs, and an event is cut to the level when it is recorded and again when it is sent. `export.rs` is the user's: the
   JSON of OpenTelemetry, to a file and to receivers. Each signal has a lane of its own, so none waits for another.
