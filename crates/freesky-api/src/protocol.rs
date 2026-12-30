@@ -73,7 +73,7 @@ pub enum Command {
     },
     /// Chooses this computer itself for listening, and downloads what that needs, again after a failure.
     ListenOnDevice,
-    /// Removes the download, and the choice with it.
+    /// Removes the download, and the choice with it. If that was not ready yet, whoever listened before does so again.
     RemoveOnDevice,
     /// Where FreeSky's own windows are. The agent may not click there.
     SetOwnWindows {

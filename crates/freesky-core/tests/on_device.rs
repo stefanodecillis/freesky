@@ -124,6 +124,37 @@ async fn one_command_chooses_it_and_one_removes_it() {
     rig.eventually("removed", |rig| rig.here.orders.lock().unwrap().contains(&"remove")).await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn whoever_gives_it_up_has_what_listened_before() {
+    let ears = || Config { transcriber: provider_model("ears"), ..config() };
+    let gone = |mut config: Config| {
+        config.providers[0].id = "another".into();
+        config.agent.provider = "another".into();
+        config
+    };
+    for (state, forget, after) in [
+        (HALF, false, provider_model("ears")),
+        (FAILED, false, provider_model("ears")),
+        // It is not connected any more.
+        (HALF, true, None),
+        // That is no change of mind: it was in use.
+        (READY, false, None),
+    ] {
+        let mut rig = Rig::listening_here(ears(), ABSENT, []);
+        settings(&mut rig).await;
+        rig.core.send(Command::ListenOnDevice);
+        let here = settings(&mut rig).await;
+        rig.here.is(state);
+        if forget {
+            rig.core.send(Command::SetConfig { config: Box::new(gone(here)) });
+            settings(&mut rig).await;
+        }
+        rig.core.send(Command::RemoveOnDevice);
+        assert_eq!(settings(&mut rig).await.transcriber, after, "{state:?}");
+        assert!(!somebody_listened(&rig).await, "the microphone was off");
+    }
+}
+
 /// A voice model is set along with every provider that has one, whether replies are spoken or not.
 #[tokio::test(start_paused = true)]
 async fn no_provider_goes_on_listening_when_this_computer_no_longer_does() {
@@ -318,7 +349,8 @@ async fn it_steps_in_for_a_voice_model_only_when_it_is_ready() {
         rig.core.send(Command::SetMicrophone { on: true });
         let hint = |e: &Event| if let Event::Problem { hint, .. } = e { Some(hint.clone().unwrap()) } else { None };
         let hint = rig.until("a problem", hint).await;
-        assert_eq!(hint.contains("Until then, this computer writes down what you say"), steps_in, "{hint}");
+        let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+        assert_eq!(hint.contains(&format!("Until then, {here} writes down what you say")), steps_in, "{hint}");
         sleep(Duration::from_secs(2)).await;
         assert_eq!(rig.here.orders().contains(&"listen"), steps_in);
         assert_eq!(hints(&mut rig), 1, "the reason is not replaced by another: {:?}", rig.seen);

@@ -191,7 +191,8 @@ cases to be told the language.
 time. One task owns the folder and takes one order at a time. A part goes on where it was; its hash tells whether it is
 the right file, and only then does it get its name. A lost connection, a busy server and the page with which a hotel greets its guests are
 waited for, longer each time. Only what the user can do something about is a failure. Giving it up or choosing
-something else removes the part, so nothing unseen stays on the disk; a complete file stays until it is removed.
+something else removes the part, so nothing unseen stays on the disk; a complete file stays until it is removed. Giving
+it up also brings back whoever listened before, as long as FreeSky has not been closed since.
 
 **Until it is ready, nobody listens.** The microphone stays off, and no provider hears the user instead, because the recording
 would leave the computer. `OnDeviceNeeded` tells the windows that somebody has wanted to speak; only then does the bar say how

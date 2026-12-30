@@ -194,7 +194,8 @@ impl AiGroups {
                 match this.model_rows[n].does.get() {
                     RowButton::Test => {}
                     RowButton::SetUp | RowButton::TryAgain => return (this.send)(Command::ListenOnDevice),
-                    RowButton::Cancel => return this.choose(purpose, None),
+                    // Not "None": whoever listened before does so again.
+                    RowButton::Cancel => return (this.send)(Command::RemoveOnDevice),
                 }
                 let model = ai::chosen(&this.config.borrow(), purpose).cloned();
                 if let Some(model) = model {

@@ -150,6 +150,8 @@ struct Session {
     drawn_until: Option<Instant>,
     /// An attempt to connect a provider.
     connecting: Option<CancellationToken>,
+    /// Who listened before the user chose this computer. They may change their mind while it is set up.
+    listened_before: Option<ModelRef>,
     /// Tells the windows what is measured, while the user is looking at it.
     diagnostics: Option<JoinHandle<()>>,
 }
@@ -178,6 +180,7 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         closed_at: None,
         drawn_until: None,
         connecting: None,
+        listened_before: None,
         diagnostics: None,
     };
     session.announce();
@@ -399,7 +402,10 @@ impl Session {
             }
             Command::RemoveOnDevice => {
                 if self.listens_here() {
-                    self.choose_transcriber(None).await;
+                    let before = self.listened_before.take().filter(|_| !self.shared.on_device().is_ready());
+                    let config = self.shared.config();
+                    let is_connected = |model: &ModelRef| config.providers.iter().any(|p| p.id == model.provider);
+                    self.choose_transcriber(before.filter(is_connected)).await;
                 }
                 self.shared.speech.remove();
             }
@@ -1045,7 +1051,10 @@ impl Session {
         self.shared.events.0.telemetry.configure(&config);
         // Not with every change of anything, or a download that has failed would begin again.
         match (listened_here, self.listens_here()) {
-            (false, true) => self.shared.speech.install(),
+            (false, true) => {
+                self.listened_before = old.transcriber.clone();
+                self.shared.speech.install();
+            }
             (true, false) => self.shared.speech.cancel(),
             _ => {}
         }

@@ -118,7 +118,8 @@ extension AppViewModel {
     func press(_ button: ListeningButton) {
         switch button {
         case .setUp, .tryAgain: listenOnDevice()
-        case .cancel: choose(nil, for: .listening)
+        // Not "None": whoever listened before does so again.
+        case .cancel: removeOnDevice()
         }
     }
 }

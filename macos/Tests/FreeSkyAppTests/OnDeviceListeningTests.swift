@@ -115,10 +115,10 @@ final class OnDeviceListeningTests: XCTestCase {
         vm.press(.setUp)
         vm.press(.tryAgain)
         XCTAssertEqual(core.commands, [.listenOnDevice, .listenOnDevice])
+        // The core knows who listened before, and brings them back.
         vm.press(.cancel)
-        XCTAssertEqual(core.commands.last, .setConfig(config: config()))
         vm.removeOnDevice()
-        XCTAssertEqual(core.commands.last, .removeOnDevice)
+        XCTAssertEqual(core.commands.suffix(2), [.removeOnDevice, .removeOnDevice])
     }
 
     // MARK: - The menu
