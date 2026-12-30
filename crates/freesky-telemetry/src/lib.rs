@@ -292,6 +292,10 @@ impl Worker {
             self.spent_before = self.monitor.spent().clone();
             self.faults.clear();
         }
+        if level > self.level {
+            // What it may say now is more than what it has said today.
+            self.active_at = None;
+        }
         self.level = level;
         let _ = self.usage.send(usage::Msg::Level(level));
         let _ = self.export.send(export::Msg::Where { keep, receivers });
