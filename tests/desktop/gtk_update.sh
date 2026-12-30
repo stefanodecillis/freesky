@@ -50,7 +50,7 @@ publish() { # VERSION [PROGRAM]
     FREESKY_PUBLIC_KEY=$public scripts/release/linux-feed.sh "$page" >/dev/null
 }
 rehearse() {
-  env FREESKY_UPDATE_TEST_PAGE="$address" FREESKY_UPDATE_TEST_KEY="$public" FREESKY_UPDATE_TEST_QUIET=3 "$@"
+  env FREESKY_UPDATE_TEST_PAGE="$address" FREESKY_UPDATE_TEST_KEY="$public" FREESKY_UPDATE_TEST_QUIET=4 "$@"
 }
 # The version that is FreeSky now, or nothing.
 who() {
@@ -70,6 +70,31 @@ windows() { $atspi list-windows --app freesky | grep -c FreeSky || true; }
 is_quiet() { # In the background: no bar, no window, and no sign that anything is recorded.
   [[ $(windows) == 0 ]] || fail "there is something to see: $($atspi list-windows --app freesky)"
 }
+# The icon in the tray. No panel is there, but FreeSky offers it on the bus all the same.
+tray() { # PROPERTY
+  busctl --user --json=short get-property "$(tray_name)" /StatusNotifierItem org.kde.StatusNotifierItem "$1" | jq -c .data
+}
+tray_name() { busctl --user list --no-legend | grep -o '^org.kde.StatusNotifierItem-[^ ]*' | head -1; }
+tray_menu() {
+  busctl --user --json=short -- call "$(tray_name)" /MenuBar com.canonical.dbusmenu GetLayout iias 0 -1 0 |
+    jq -c '.data[1][2][].data'
+}
+tray_click() { # LABEL
+  local id
+  id=$(tray_menu | jq --arg label "$1" 'select(.[1].label.data == $label) | .[0]')
+  [[ -n $id ]] || fail "\"$1\" is not in the menu: $(tray_menu)"
+  busctl --user call "$(tray_name)" /MenuBar com.canonical.dbusmenu Event isvu "$id" clicked s "" 0
+}
+plain_icon() {
+  [[ $(tray IconName) == '"dev.freesky.FreeSky-symbolic"' ]] || fail "the icon has a dot: $(tray IconName)"
+  [[ $(tray_menu) == *Quit* && $(tray_menu) != *"Restart to update"* ]] || fail "a restart is offered too early: $(tray_menu)"
+}
+dotted_icon() { # VERSION
+  for _ in $(seq 50); do [[ $(tray IconName) == *-update-symbolic* ]] && break; sleep 0.1; done
+  [[ $(tray IconName) == '"dev.freesky.FreeSky-update-symbolic"' ]] || fail "the icon has no dot: $(tray IconName)"
+  [[ $(tray ToolTip) == *"\"FreeSky, $1 is ready\""* ]] || fail "the tooltip says $(tray ToolTip)"
+  [[ $(tray_menu | head -1) == *"Restart to update"* && $(tray_menu | sed -n 2p) == *separator* ]] || fail "it is not at the top: $(tray_menu)"
+}
 sees() { $atspi wait-text --window "FreeSky Settings" --text "$1" --timeout 15 "${@:2}" >/dev/null || fail "no \"$1\""; }
 
 publish 0.1.0
@@ -79,6 +104,7 @@ publish 0.1.1
 rehearse "$freesky" --background >"$log" 2>&1 &
 becomes 0.1.1
 is_quiet
+plain_icon
 [[ $(ls "$data/versions") == $'0.1.0\n0.1.1' ]] || fail "the old one is gone too early"
 echo "PASS: it updates itself without a click, and is just there afterwards"
 
@@ -90,6 +116,7 @@ answer=$(rehearse "$freesky" update)
 grep -q "0.1.2 is ready. It is put in place when you are not using FreeSky." <<< "$answer" || fail "it says: $answer"
 sleep 7
 [[ $(who) == 0.1.1 && $(readlink "$data/next") == versions/0.1.2 ]] || fail "it did not wait for the task"
+dotted_icon 0.1.2
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 1 >/dev/null || fail "the task is gone"
 rehearse "$freesky" stop
 sleep 5
@@ -124,16 +151,45 @@ becomes 0.1.4
 is_quiet
 echo "PASS: the settings say what has happened, and restart it at once"
 
+question="FreeSky is working. Restart now?"
+plain_icon
+rehearse "$freesky" ask "Think about it"
+$atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 10 >/dev/null
+publish 0.1.5
+dotted_icon 0.1.5
+tray_click "Restart to update"
+$atspi wait-text --text "$question" --timeout 5 >/dev/null || fail "it does not ask"
+$atspi click-widget --name "Later" >/dev/null
+$atspi wait-text --text "$question" --gone --timeout 5 >/dev/null
+$atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 1 >/dev/null || fail "the task is gone"
+tray_click "Restart to update"
+$atspi wait-text --text "$question" --timeout 5 >/dev/null || fail "it does not ask again"
+[[ $(who) == 0.1.4 ]] || fail "it did not wait for the answer"
+$atspi click-widget --name "Restart" >/dev/null
+becomes 0.1.5
+is_quiet
+plain_icon
+echo "PASS: the icon in the tray gets a dot, and its menu restarts, during a task only after a question"
+
+publish 0.1.6
+for _ in $(seq 100); do [[ -e $data/next ]] && break; sleep 0.05; done
+dotted_icon 0.1.6
+tray_click "Restart to update"
+$atspi wait-text --text "$question" --timeout 0.5 >/dev/null 2>&1 && fail "it asks although nothing runs"
+becomes 0.1.6
+is_quiet
+echo "PASS: without a task one click is enough"
+
 pkill -f "$data/versions"
 for _ in $(seq 50); do [[ -z $(who) ]] && break; sleep 0.1; done
-publish 0.1.5
+publish 0.1.7
 answer=$(rehearse "$freesky" update)
-grep -q "0.1.5 is ready. FreeSky begins with it the next time it starts." <<< "$answer" || fail "it says: $answer"
-[[ $(readlink "$data/current") == versions/0.1.4 && -z $(who) ]] || fail "it has started something"
+grep -q "0.1.7 is ready. FreeSky begins with it the next time it starts." <<< "$answer" || fail "it says: $answer"
+[[ $(readlink "$data/current") == versions/0.1.6 && -z $(who) ]] || fail "it has started something"
 rehearse "$freesky" >"$log" 2>&1 &
 $atspi wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 15 >/dev/null
-becomes 0.1.5
-[[ $(rehearse "$freesky" update) == "FreeSky 0.1.5 is up to date." ]] || fail "it is not up to date"
+becomes 0.1.7
+[[ $(rehearse "$freesky" update) == "FreeSky 0.1.7 is up to date." ]] || fail "it is not up to date"
 echo "PASS: the next start is the new version, with the window that was asked for"
 
 sh scripts/install.sh --uninstall 2>"$log"

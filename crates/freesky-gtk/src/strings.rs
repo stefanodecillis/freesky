@@ -100,6 +100,14 @@ pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
 pub const MENU_CHECK_UPDATES: &str = "Check for updates";
 pub const MENU_RESTART: &str = "Restart to update";
+pub const RESTART_QUESTION: &str = "FreeSky is working. Restart now?";
+pub const RESTART: &str = "Restart";
+pub const RESTART_LATER: &str = "Later";
+
+/// Beside the icon in the tray.
+pub fn tray_ready(version: &str) -> String {
+    format!("{APP_NAME}, {version} is ready")
+}
 pub const MENU_QUIT: &str = "Quit";
 
 pub const GNOME_OVERLAY_NOTICE: &str =
@@ -1141,6 +1149,7 @@ mod tests {
         let samples = [
             APP_NAME,
             UPDATES_AUTOMATIC_SUB,
+            RESTART_QUESTION,
             NOT_OURS,
             PACKAGED,
             CLI_NOT_RUNNING,

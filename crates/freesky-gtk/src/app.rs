@@ -7,7 +7,10 @@ use std::{
 };
 
 use freesky_api::{Command, Event, SessionState};
-use freesky_update::{Status, Updater, rest::may_restart};
+use freesky_update::{
+    Status, Updater,
+    rest::{Use, may_restart},
+};
 use futures_util::StreamExt;
 use gtk4::{gio, glib, prelude::*};
 
@@ -27,7 +30,7 @@ use crate::{
         panel::{PanelCallbacks, PanelWindow},
         settings::{SettingsCallbacks, SettingsWindow},
         tray::{Tray, TrayChoice},
-        updates::UpdateChoice,
+        updates::{UpdateChoice, ask_to_restart},
     },
     updates,
 };
@@ -58,6 +61,8 @@ struct AppRuntime {
     /// When somebody last used FreeSky.
     used_at: Cell<Instant>,
     restarts: Restart,
+    /// It stands on the screen whether the task may be ended for a restart.
+    asks_to_restart: Cell<bool>,
     _hold: gio::ApplicationHoldGuard,
 }
 
@@ -109,13 +114,14 @@ impl AppRuntime {
         }
     }
 
-    fn is_unused(&self) -> bool {
-        self.state.borrow().in_use(self.settings.is_visible() || self.onboarding.is_visible()).is_none()
+    fn in_use(&self) -> Use {
+        let window = self.settings.is_visible() || self.onboarding.is_visible() || self.asks_to_restart.get();
+        self.state.borrow().in_use(window)
     }
 
     /// A new version comes only while nobody would notice.
     fn may_restart_by_itself(&self) -> bool {
-        let now = self.state.borrow().in_use(self.settings.is_visible() || self.onboarding.is_visible());
+        let now = self.in_use();
         if !now.is_none() {
             self.used_at.set(Instant::now());
         }
@@ -372,7 +378,7 @@ fn update_from_terminal(
             None => rt.state.borrow().updates.clone(),
         };
         // Whoever asks for it need not wait until nobody has used FreeSky for a while.
-        let restarts = matches!(status, Status::Ready { .. }) && rt.is_unused();
+        let restarts = matches!(status, Status::Ready { .. }) && rt.in_use().is_none();
         let then = match restarts {
             true => strings::Then::RestartsNow,
             false => strings::Then::Waits { automatic: rt.state.borrow().config.updates.automatic },
@@ -435,9 +441,32 @@ fn init_runtime(
         let (app, slot, restarts) = (app.clone(), runtime_slot.clone(), restarts.clone());
         Rc::new(move |choice| match choice {
             UpdateChoice::Restart => {
-                // Not from within the button that was pressed, because that goes too.
                 let (app, slot, restarts) = (app.clone(), slot.clone(), restarts.clone());
-                glib::idle_add_local_once(move || restart(&app, &slot, &restarts, &["--background"]));
+                let Some(rt) = slot.borrow().clone() else { return };
+                // Not from within the button that was pressed, because that goes too.
+                let is_demo = rt.state.borrow().demo_mode;
+                let now = move || {
+                    if is_demo {
+                        // What would start is the real one.
+                        return;
+                    }
+                    let (app, slot, restarts) = (app.clone(), slot.clone(), restarts.clone());
+                    glib::idle_add_local_once(move || restart(&app, &slot, &restarts, &["--background"]));
+                };
+                if !rt.state.borrow().is_task_active() {
+                    return now();
+                }
+                if rt.asks_to_restart.replace(true) {
+                    return;
+                }
+                let over = rt.settings.is_visible().then(|| rt.settings.window().clone().upcast());
+                let asked = Rc::downgrade(&rt);
+                ask_to_restart(over.as_ref(), move |wanted| {
+                    asked.upgrade().inspect(|rt| rt.asks_to_restart.set(false));
+                    if wanted {
+                        now();
+                    }
+                });
             }
             UpdateChoice::Look => {
                 let rt = slot.borrow().clone();
@@ -740,6 +769,7 @@ fn init_runtime(
         updater,
         used_at: Cell::new(started_at),
         restarts,
+        asks_to_restart: Cell::new(false),
         _hold: hold,
     });
 

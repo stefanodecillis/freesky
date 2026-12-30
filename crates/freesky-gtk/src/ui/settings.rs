@@ -365,6 +365,11 @@ impl SettingsWindow {
         self.present();
     }
 
+    /// For a question about it.
+    pub fn window(&self) -> &libadwaita::Window {
+        &self.window
+    }
+
     pub fn is_visible(&self) -> bool {
         self.window.is_visible()
     }

@@ -159,6 +159,7 @@ set_places() {
   entry=$data/applications/$id.desktop
   icon=$data/icons/hicolor/scalable/apps/$id.svg
   small_icon=$data/icons/hicolor/symbolic/apps/$id-symbolic.svg
+  ready_icon=$data/icons/hicolor/symbolic/apps/$id-update-symbolic.svg
 }
 
 # The name for people, and how this system installs packages.
@@ -337,6 +338,7 @@ install_on_linux() {
   mv "$staging/entry" "$entry"
   cp "$share/icons/hicolor/scalable/apps/$id.svg" "$icon"
   cp "$share/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$small_icon"
+  cp "$share/icons/hicolor/symbolic/apps/$id-update-symbolic.svg" "$ready_icon"
   if has update-desktop-database; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
 
   say "${good}FreeSky $version is installed.$plain"
@@ -375,7 +377,7 @@ uninstall_on_linux() {
   if is_ours "$bin/freesky"; then rm -f "${bin:?}/freesky"; fi
   rm -rf "${root:?}/versions" "${root:?}/download"
   rm -f "${root:?}/current" "${root:?}/next" "${root:?}/refused" "${root:?}/update.lock"
-  rm -f "${entry:?}" "${icon:?}" "${small_icon:?}" "${config:?}/autostart/$id.desktop"
+  rm -f "${entry:?}" "${icon:?}" "${small_icon:?}" "${ready_icon:?}" "${config:?}/autostart/$id.desktop"
   if has update-desktop-database; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
   # Only if nothing else is in there.
   rmdir "$root" 2>/dev/null || true

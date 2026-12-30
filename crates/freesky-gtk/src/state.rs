@@ -17,7 +17,7 @@ use freesky_api::{
 
 use freesky_update::{Status, rest::Use};
 
-use crate::{ai, strings, ui::updates::UpdateChoice};
+use crate::{ai, strings};
 
 /// Maximum number of recent messages kept in memory (latest turn is shown
 /// inline; older turns collapse behind the "Earlier" control).
@@ -633,14 +633,17 @@ impl ViewState {
         )
     }
 
-    /// What the menus offer about a new version.
-    pub fn update_choice(&self) -> Option<UpdateChoice> {
-        match self.updates {
-            // It would end what the agent does.
-            Status::Ready { .. } => (!self.is_task_active()).then_some(UpdateChoice::Restart),
-            Status::UpToDate { .. } | Status::Failed { .. } => Some(UpdateChoice::Look),
+    /// The version that a restart brings.
+    pub fn ready_version(&self) -> Option<&str> {
+        match &self.updates {
+            Status::Ready { version, .. } => Some(version),
             _ => None,
         }
+    }
+
+    /// Whether the menus offer to look for a new version.
+    pub fn can_look_for_updates(&self) -> bool {
+        matches!(self.updates, Status::UpToDate { .. } | Status::Failed { .. })
     }
 
     /// What somebody does with FreeSky at this moment.
@@ -931,15 +934,22 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_is_not_offered_while_it_works() {
+    fn a_restart_is_offered_only_once_a_version_is_ready() {
         let mut s = ViewState::new(true, false);
-        assert_eq!(s.update_choice(), None, "a build of one's own");
-        s.updates = Status::UpToDate { checked: None };
-        assert_eq!(s.update_choice(), Some(UpdateChoice::Look));
-        s.updates = Status::Ready { version: "0.1.1".into(), notes: String::new() };
-        assert_eq!(s.update_choice(), Some(UpdateChoice::Restart));
-        s.apply_event(Event::State { state: SessionState::Executing }, 0);
-        assert_eq!(s.update_choice(), None);
+        let load = Status::Downloading { version: "0.1.1".into(), done: 1, bytes: 2, waiting: false };
+        let ready = Status::Ready { version: "0.1.1".into(), notes: String::new() };
+        let failed = Status::Failed { why: freesky_update::Fault::Disk };
+        for (status, version, can_look) in [
+            (Status::NotOurs, None, false),
+            (Status::UpToDate { checked: None }, None, true),
+            (Status::Checking, None, false),
+            (load, None, false),
+            (ready, Some("0.1.1"), false),
+            (failed, None, true),
+        ] {
+            s.updates = status;
+            assert_eq!((s.ready_version(), s.can_look_for_updates()), (version, can_look), "{:?}", s.updates);
+        }
     }
 
     #[test]

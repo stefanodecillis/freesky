@@ -60,6 +60,11 @@ def symbolic():
     return (ASSETS / "icons/mark.svg").read_text().replace("#fff", "#2e3436")
 
 
+def symbolic_ready():
+    """The same with a dot, for the tray while a new version waits. The arrow leaves this corner free, with a gap."""
+    return symbolic().replace("</svg>", '<circle fill="#2e3436" cx="17.2" cy="17.2" r="3.5"/>\n</svg>')
+
+
 def linux():
     """Without the margin that macOS wants around it."""
     return re.sub(r'viewBox="[^"]*"', 'viewBox="68 68 888 888"', (ASSETS / "icon.svg").read_text(), count=1)
@@ -70,6 +75,7 @@ texts = {
     ROOT / "macos/Sources/FreeSkyApp/IconArt.swift": swift(),
     HICOLOR / f"scalable/apps/{APP}.svg": linux(),
     HICOLOR / f"symbolic/apps/{APP}-symbolic.svg": symbolic(),
+    HICOLOR / f"symbolic/apps/{APP}-update-symbolic.svg": symbolic_ready(),
 }
 if "--check" in sys.argv:
     old = [str(path.relative_to(ROOT)) for path, text in texts.items() if not path.exists() or path.read_text() != text]

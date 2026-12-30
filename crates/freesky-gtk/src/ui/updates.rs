@@ -23,6 +23,17 @@ pub enum UpdateChoice {
     Restart,
 }
 
+/// While the agent works, a restart ends what it does. `answered` hears whether that is wanted.
+pub fn ask_to_restart(over: Option<&gtk4::Widget>, answered: impl Fn(bool) + 'static) {
+    let dialog = libadwaita::AlertDialog::new(Some(strings::RESTART_QUESTION), None);
+    dialog.add_responses(&[("later", strings::RESTART_LATER), ("restart", strings::RESTART)]);
+    // For whoever was typing when it came up.
+    dialog.set_default_response(Some("later"));
+    dialog.set_close_response("later");
+    dialog.connect_response(None, move |_, response| answered(response == "restart"));
+    dialog.present(over);
+}
+
 pub struct UpdateGroup {
     pub group: libadwaita::PreferencesGroup,
     version: libadwaita::ActionRow,
@@ -110,8 +121,6 @@ impl UpdateGroup {
         self.does.set(does);
         self.button.set_label(label);
         self.button.set_visible(is_ours && state.updates.is_final());
-        // It would end what the agent does.
-        self.button.set_sensitive(does == UpdateChoice::Look || !state.is_task_active());
 
         self.syncing.set(true);
         self.automatic.set_active(wanted.automatic);

@@ -136,9 +136,15 @@ impl Home {
         }
         let text = fs::read_to_string(from.join(&entry))?;
         write_anew(&data.join(&entry), with_program(&text, &self.program()).as_bytes())?;
-        for icon in [format!("scalable/apps/{APP}.svg"), format!("symbolic/apps/{APP}-symbolic.svg")] {
+        let icons = ["scalable/apps/{}.svg", "symbolic/apps/{}-symbolic.svg", "symbolic/apps/{}-update-symbolic.svg"];
+        for icon in icons.map(|icon| icon.replace("{}", APP)) {
             let icon = Path::new("icons/hicolor").join(icon);
-            write_anew(&data.join(&icon), &fs::read(from.join(&icon))?)?;
+            match fs::read(from.join(&icon)) {
+                Ok(content) => write_anew(&data.join(&icon), &content)?,
+                // A later version may have other icons than this one knows.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -211,6 +217,7 @@ pub(crate) mod tests {
             (format!("applications/{APP}.desktop"), format!("Name=FreeSky {at}\nExec=freesky %U\nExec=freesky stop\n")),
             (format!("icons/hicolor/scalable/apps/{APP}.svg"), at.into()),
             (format!("icons/hicolor/symbolic/apps/{APP}-symbolic.svg"), at.into()),
+            (format!("icons/hicolor/symbolic/apps/{APP}-update-symbolic.svg"), at.into()),
         ] {
             write_anew(&dir.join("share").join(file), text.as_bytes()).unwrap();
         }

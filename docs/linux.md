@@ -102,6 +102,9 @@ lot looks as well. With *Update automatically* off, only when somebody asks: in 
 closed, no words left unsent in the bar, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
 background, without a bar and without the microphone.
 
+**Whoever does not want to wait** finds *Restart to update* at the top of the tray's menu, or of the bar's where there is no
+tray. From the moment a version is ready, the icon in the tray has a dot. During a task FreeSky asks first.
+
 **The first start of a version is watched by the one before it** (`trial.rs`). `freesky` still starts the old one. That sees
 `next`, starts it with the same arguments, and looks on: the new one has to come onto the session bus and answer from
 its main loop for ten seconds. Only then does `current` change. If it falls over or hangs, it is deleted, its name goes

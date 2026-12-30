@@ -6,6 +6,9 @@ use gtk4::gdk;
 
 const APP_ICON_SVG: &[u8] = include_bytes!("../data/icons/hicolor/scalable/apps/dev.freesky.FreeSky.svg");
 const SYMBOLIC_ICON_SVG: &[u8] = include_bytes!("../data/icons/hicolor/symbolic/apps/dev.freesky.FreeSky-symbolic.svg");
+/// With a dot, for the tray while a new version waits.
+const UPDATE_ICON_SVG: &[u8] =
+    include_bytes!("../data/icons/hicolor/symbolic/apps/dev.freesky.FreeSky-update-symbolic.svg");
 
 const APP_CSS: &str = r#"
 /* Letters are measured in rem, 14.67 pixels as systems come: they follow the text size of the system. Only answers
@@ -363,6 +366,7 @@ fn ensure_runtime_icon_theme() -> Option<PathBuf> {
 
     let _ = std::fs::write(scalable.join("dev.freesky.FreeSky.svg"), APP_ICON_SVG);
     let _ = std::fs::write(symbolic.join("dev.freesky.FreeSky-symbolic.svg"), SYMBOLIC_ICON_SVG);
+    let _ = std::fs::write(symbolic.join("dev.freesky.FreeSky-update-symbolic.svg"), UPDATE_ICON_SVG);
 
     Some(base)
 }

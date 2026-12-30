@@ -5,13 +5,13 @@ use std::{cell::RefCell, sync::mpsc, thread};
 
 use futures_util::{Stream, stream};
 use ksni::{
-    MenuItem,
+    MenuItem, ToolTip,
     blocking::TrayMethods,
     menu::{StandardItem, Submenu},
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use crate::{state::ViewState, strings, style, ui::updates::UpdateChoice};
+use crate::{state::ViewState, strings, style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayChoice {
@@ -35,8 +35,9 @@ struct View {
     can_copy: bool,
     /// How it ended, and what was done.
     last_task: Option<Vec<String>>,
-    /// What can be done about a new version.
-    update: Option<UpdateChoice>,
+    /// The version that a restart brings.
+    ready: Option<String>,
+    can_look: bool,
 }
 
 struct Item {
@@ -63,7 +64,13 @@ impl ksni::Tray for Item {
     }
 
     fn icon_name(&self) -> String {
-        format!("{}-symbolic", strings::APP_ID)
+        let ready = if self.view.ready.is_some() { "-update" } else { "" };
+        format!("{}{ready}-symbolic", strings::APP_ID)
+    }
+
+    fn tool_tip(&self) -> ToolTip {
+        let title = self.view.ready.as_deref().map(strings::tray_ready).unwrap_or_default();
+        ToolTip { title, ..Default::default() }
     }
 
     fn icon_theme_path(&self) -> String {
@@ -75,9 +82,12 @@ impl ksni::Tray for Item {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let View { bar_open, active, has_answer, can_copy, last_task, update } = self.view.clone();
-        let mut items =
-            vec![self.entry(if bar_open { strings::MENU_HIDE } else { strings::MENU_SHOW }, TrayChoice::Toggle)];
+        let View { bar_open, active, has_answer, can_copy, last_task, ready, can_look } = self.view.clone();
+        let mut items = Vec::new();
+        if ready.is_some() {
+            items.extend([self.entry(strings::MENU_RESTART, TrayChoice::Restart), MenuItem::Separator]);
+        }
+        items.push(self.entry(if bar_open { strings::MENU_HIDE } else { strings::MENU_SHOW }, TrayChoice::Toggle));
         if active {
             items.push(self.entry(strings::MENU_STOP, TrayChoice::Stop));
         }
@@ -101,10 +111,9 @@ impl ksni::Tray for Item {
         items.push(MenuItem::Separator);
         items.push(self.entry(strings::MENU_SETTINGS, TrayChoice::Settings));
         items.push(self.entry(strings::MENU_FIRST_RUN, TrayChoice::FirstRun));
-        items.extend(update.map(|choice| match choice {
-            UpdateChoice::Look => self.entry(strings::MENU_CHECK_UPDATES, TrayChoice::Look),
-            UpdateChoice::Restart => self.entry(strings::MENU_RESTART, TrayChoice::Restart),
-        }));
+        if can_look {
+            items.push(self.entry(strings::MENU_CHECK_UPDATES, TrayChoice::Look));
+        }
         items.push(MenuItem::Separator);
         items.push(self.entry(strings::MENU_QUIT, TrayChoice::Quit));
         items
@@ -144,7 +153,8 @@ impl Tray {
             has_answer: state.can_show_last_answer(),
             can_copy: state.last_answer.is_some(),
             last_task: state.last_task(),
-            update: state.update_choice(),
+            ready: state.ready_version().map(String::from),
+            can_look: state.can_look_for_updates(),
         };
         if self.shown.replace(view.clone()) != view {
             let _ = self.views.send(view);
@@ -176,15 +186,14 @@ mod tests {
             has_answer: true,
             can_copy: true,
             last_task: Some(vec!["Sent a_b.".into(), "Click".into()]),
-            update: Some(UpdateChoice::Look),
+            can_look: true,
+            ready: None,
         };
         assert_eq!(
             labels(&item)[..5],
             ["Hide FreeSky", "Stop session", "Show last answer", "Copy last answer", "Last task"]
         );
         assert_eq!(labels(&item)[7..], ["Check for updates", "Quit"]);
-        item.view.update = Some(UpdateChoice::Restart);
-        assert_eq!(labels(&item)[7..], ["Restart to update", "Quit"]);
         let details = item.menu().into_iter().find_map(|entry| match entry {
             MenuItem::Submenu(entry) => Some(entry.submenu.len()),
             _ => None,
@@ -193,5 +202,22 @@ mod tests {
         let Some(MenuItem::Standard(quit)) = item.menu().pop() else { panic!("no way to quit") };
         (quit.activate)(&mut item, None);
         assert_eq!(chosen.try_recv(), Ok(TrayChoice::Quit));
+    }
+
+    #[test]
+    fn a_version_that_waits_shows_and_stands_at_the_top() {
+        let (choices, mut chosen) = unbounded_channel();
+        let mut item = Item { view: View::default(), choices };
+        assert_eq!((item.icon_name().as_str(), item.tool_tip().title.as_str()), ("dev.freesky.FreeSky-symbolic", ""));
+        // Also during a task: then it asks first.
+        item.view = View { ready: Some("0.1.2".into()), active: true, ..View::default() };
+        assert_eq!(item.icon_name(), "dev.freesky.FreeSky-update-symbolic");
+        assert_eq!(item.tool_tip().title, "FreeSky, 0.1.2 is ready");
+        let mut menu = item.menu().into_iter();
+        let Some(MenuItem::Standard(first)) = menu.next() else { panic!("nothing at the top") };
+        assert_eq!(first.label, "Restart to update");
+        assert!(matches!(menu.next(), Some(MenuItem::Separator)));
+        (first.activate)(&mut item, None);
+        assert_eq!(chosen.try_recv(), Ok(TrayChoice::Restart));
     }
 }
