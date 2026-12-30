@@ -344,6 +344,21 @@ async fn nothing_is_said_before_the_user_has_seen_the_choice() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_raised_level_is_told_at_once_and_not_a_day_later() {
+    let mut bench = Bench::new(Some("0.1.0"), Environment::default(), config(UsageLevel::Minimal, false));
+    bench.pass(1).await;
+    assert_eq!(bench.named("app_active").len(), 1);
+    bench.configure(config(UsageLevel::Full, false));
+    bench.pass(1).await;
+    assert_eq!(bench.named("app_active").len(), 1, "Only now it may say which features are on");
+    for same_or_less in [UsageLevel::Full, UsageLevel::Minimal] {
+        bench.configure(config(same_or_less, false));
+        bench.pass(1).await;
+        assert_eq!(bench.told(), [], "{same_or_less:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn tests_and_tools_are_nobodys_use_of_freesky() {
     let mut tool = Bench::new(None, Environment::default(), config(UsageLevel::Full, false));
     tool.pass(1).await;

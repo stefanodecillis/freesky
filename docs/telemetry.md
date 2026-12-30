@@ -47,7 +47,7 @@ the real one there.
 
 | Event | Says | To find out |
 |---|---|---|
-| `app_active` | only what comes with every event; at the start, and once a day | whether FreeSky is used, on which systems |
+| `app_active` | only what comes with every event; at the start, once a day, and when the level is raised | whether FreeSky is used, on which systems |
 | `task_finished` | `trigger` (typed, spoken, …), `result` (done, answered, noted, ignored, asked, refused, stopped, failed), `seconds`, `steps`, `corrections`, `approvals`, `actions`, `actions_failed`, `tried_again`, `inside_app`, `service`, `model`, `model_version`, `model_name`, `model_speed` (default or fastest, as in the settings), `answer_ms`, `fault`, `input_tokens`, `cached_input_tokens`, `output_tokens` | how tasks end, and which models do them well, fast and cheaply |
 
 - `result` is "ignored" if a task ended without an action, an answer or a remark: FreeSky thought that it was not meant.

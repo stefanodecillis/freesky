@@ -87,7 +87,7 @@ fn percent(share: f64) -> Value {
     rounded(share * 100.0)
 }
 
-/// FreeSky was started, or is still running a day later.
+/// FreeSky was started, is still running a day later, or may say more than before.
 pub(crate) fn active(config: &Config) -> Event {
     let set = [
         ("memory", config.memory.enabled),
