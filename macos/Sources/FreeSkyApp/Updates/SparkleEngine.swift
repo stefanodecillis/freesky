@@ -63,10 +63,10 @@ final class SparkleEngine: NSObject, UpdateEngine {
     static func failure(_ error: NSError) -> UpdateFailure {
         let causes = causes(of: error).filter { $0.domain == SUSparkleErrorDomain }
             .compactMap { SUError(rawValue: Int32($0.code)) }
-        // A wrong signature can be the reason for a failed installation, and then it is what has to be said.
-        if causes.contains(where: [.signatureError, .validationError, .appcastParseError, .appcastError].contains) {
-            return .notGenuine
-        }
+        // A wrong signature can be the reason for a failed installation, and then it is what has to be said. The type is
+        // for the compiler of Xcode 26, which does not find it out.
+        let forgeries: Set<SUError> = [.signatureError, .validationError, .appcastParseError, .appcastError]
+        if !forgeries.isDisjoint(with: causes) { return .notGenuine }
         return causes.first == .downloadError ? .unreachable : .notInstalled
     }
 
