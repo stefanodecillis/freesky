@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, File},
-    io::{self, ErrorKind, Read, Write},
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -12,6 +12,7 @@ use aws_lc_rs::digest::{Context, SHA256};
 use freesky_api::speech::{OnDevice, SetupFault};
 use reqwest::{StatusCode, header, redirect::Policy};
 use tokio::{
+    io::AsyncWriteExt,
     sync::{mpsc, oneshot, watch},
     task::spawn_blocking,
     time::{Instant, sleep},
@@ -117,57 +118,64 @@ struct Work {
     told: watch::Sender<OnDevice>,
 }
 
+/// The hash of a file so far, and how long it is.
+fn read_through(file: &mut File) -> io::Result<(Context, u64)> {
+    let (mut hash, mut length, mut piece) = (Context::new(&SHA256), 0, vec![0; 1 << 20]);
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => return Ok((hash, length)),
+            Ok(n) => {
+                hash.update(&piece[..n]);
+                length += n as u64;
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// What has arrived so far, and the hash of it.
 struct Part {
-    file: File,
+    file: tokio::fs::File,
     hash: Context,
     done: u64,
 }
 
 impl Part {
     /// Goes on where an earlier attempt has ended.
-    fn open(path: &Path, bytes: u64) -> io::Result<Self> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let file = File::options().read(true).append(true).create(true).open(path)?;
-        let mut part = Self { file, hash: Context::new(&SHA256), done: 0 };
-        let mut piece = vec![0; 1 << 20];
-        loop {
-            match part.file.read(&mut piece) {
-                Ok(0) => break,
-                Ok(n) => {
-                    part.hash.update(&piece[..n]);
-                    part.done += n as u64;
-                }
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
-            }
-        }
+    async fn open(path: PathBuf, bytes: u64) -> io::Result<Self> {
+        let read = move || {
+            let mut file = File::options().read(true).append(true).create(true).open(path)?;
+            read_through(&mut file).map(|(hash, done)| (file, hash, done))
+        };
+        let (file, hash, done) = spawn_blocking(read).await.map_err(io::Error::other)??;
+        let mut part = Self { file: tokio::fs::File::from_std(file), hash, done };
         if part.done > bytes {
-            part.begin_again()?;
+            part.begin_again().await?;
         }
         Ok(part)
     }
 
-    fn begin_again(&mut self) -> io::Result<()> {
-        self.file.set_len(0)?;
+    async fn begin_again(&mut self) -> io::Result<()> {
+        self.file.set_len(0).await?;
         (self.hash, self.done) = (Context::new(&SHA256), 0);
         Ok(())
     }
 
-    fn add(&mut self, piece: &[u8]) -> io::Result<()> {
-        self.file.write_all(piece)?;
+    /// Only what has been written counts, or a full disk would be noticed too late.
+    async fn add(&mut self, piece: &[u8]) -> io::Result<()> {
+        self.file.write_all(piece).await?;
+        self.file.flush().await?;
         self.hash.update(piece);
         self.done += piece.len() as u64;
         Ok(())
     }
 
     /// `true` if it is what it should be. Then it is safely on the disk.
-    fn finish(self, sha256: &str) -> io::Result<bool> {
+    async fn finish(self, sha256: &str) -> io::Result<bool> {
         let is_right = in_hex(self.hash.finish().as_ref()) == sha256;
         if is_right {
-            self.file.sync_all()?;
+            self.file.sync_all().await?;
         }
         Ok(is_right)
     }
@@ -202,6 +210,7 @@ impl Work {
         let mut next = orders.recv().await;
         while let Some(order) = next.take() {
             let mut state = *self.told.borrow();
+            let mut checked = None;
             match order {
                 Order::Install if state.is_ready() => {}
                 Order::Install => {
@@ -213,6 +222,8 @@ impl Work {
                             order = orders.recv() => match order {
                                 // It is under way.
                                 Some(Order::Install) => {}
+                                // There is nothing yet that could be whole.
+                                Some(Order::Check(reply)) => drop(reply.send(false)),
                                 Some(order) => {
                                     next = Some(order);
                                     break *self.told.borrow();
@@ -236,21 +247,22 @@ impl Work {
                     };
                 }
                 Order::Check(reply) => {
-                    let (file, bytes, sha256) = (self.file.clone(), self.pack.bytes, self.pack.sha256.clone());
-                    let look = move || {
-                        // Only what is there: this must not make a new one.
-                        File::open(&file)?;
-                        Part::open(&file, bytes)?.finish(&sha256)
-                    };
-                    let is_whole = matches!(spawn_blocking(look).await, Ok(Ok(true)));
+                    let path = self.file.clone();
+                    let read = spawn_blocking(move || read_through(&mut File::open(path)?)).await;
+                    let is_right = |(hash, _): (Context, u64)| in_hex(hash.finish().as_ref()) == self.pack.sha256;
+                    let is_whole = read.is_ok_and(|read| read.is_ok_and(is_right));
                     if !is_whole && state.is_ready() {
                         let _ = fs::remove_file(&self.file);
                         state = self.failed(SetupFault::Damaged, 0);
                     }
-                    let _ = reply.send(is_whole);
+                    checked = Some((reply, is_whole));
                 }
             }
             self.told.send_if_modified(|told| std::mem::replace(told, state) != state);
+            // Last, so that whoever has asked finds the state that goes with it.
+            if let Some((reply, is_whole)) = checked {
+                let _ = reply.send(is_whole);
+            }
             if next.is_none() {
                 next = orders.recv().await;
             }
@@ -296,12 +308,12 @@ impl Work {
     async fn fetch(&self) -> Result<bool, SetupFault> {
         let had = fs::metadata(&self.part).map_or(0, |part| part.len());
         self.progress(had.min(self.pack.bytes), false);
-        let (path, bytes) = (self.part.clone(), self.pack.bytes);
-        let opened = spawn_blocking(move || Part::open(&path, bytes)).await.map_err(|_| SetupFault::Disk)?;
-        let mut part = opened.map_err(|error| fault_of(&error))?;
-        if self.lacking(part.done).map_err(|error| fault_of(&error))? > 0 {
+        let bytes = self.pack.bytes;
+        fs::create_dir_all(&self.site.dir).map_err(|error| fault_of(&error))?;
+        if self.lacking(had).map_err(|error| fault_of(&error))? > 0 {
             return Err(SetupFault::NoRoom);
         }
+        let mut part = Part::open(self.part.clone(), bytes).await.map_err(|error| fault_of(&error))?;
         let client = self.client().map_err(|_| SetupFault::Disk)?;
         let mut pause = self.site.first_pause;
         while part.done < bytes {
@@ -319,9 +331,7 @@ impl Work {
                 }
             }
         }
-        let sha256 = self.pack.sha256.clone();
-        let finished = spawn_blocking(move || part.finish(&sha256)).await.map_err(|_| SetupFault::Disk)?;
-        let is_right = finished.map_err(|error| fault_of(&error))?;
+        let is_right = part.finish(&self.pack.sha256).await.map_err(|error| fault_of(&error))?;
         let moved = if is_right { fs::rename(&self.part, &self.file) } else { fs::remove_file(&self.part) };
         moved.map_err(|error| fault_of(&error))?;
         Ok(is_right)
@@ -358,19 +368,19 @@ impl Work {
                 return Err(Halt::Fault(SetupFault::Gone));
             }
             StatusCode::RANGE_NOT_SATISFIABLE => {
-                part.begin_again()?;
+                part.begin_again().await?;
                 return Err(Halt::Lost);
             }
             StatusCode::PARTIAL_CONTENT => {
                 let range = response.headers().get(header::CONTENT_RANGE).and_then(|range| range.to_str().ok());
                 let wanted = format!("bytes {}-{}/{bytes}", part.done, bytes - 1);
                 if range != Some(wanted.as_str()) {
-                    part.begin_again()?;
+                    part.begin_again().await?;
                     return Err(Halt::Lost);
                 }
             }
             // It does not know how to go on in the middle.
-            StatusCode::OK if response.content_length() == Some(bytes) => part.begin_again()?,
+            StatusCode::OK if response.content_length() == Some(bytes) => part.begin_again().await?,
             // Such as the page on which a hotel wants to know the number of the room.
             _ => return Err(Halt::Lost),
         }
@@ -379,7 +389,7 @@ impl Work {
         while part.done < bytes {
             let piece = response.chunk().await.map_err(|_| Halt::Lost)?.ok_or(Halt::Lost)?;
             let missing = usize::try_from(bytes - part.done).unwrap_or(usize::MAX);
-            part.add(&piece[..piece.len().min(missing)])?;
+            part.add(&piece[..piece.len().min(missing)]).await?;
             if told_at.elapsed() >= TELL_EVERY {
                 told_at = Instant::now();
                 self.progress(part.done, false);

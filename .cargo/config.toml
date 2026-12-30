@@ -1,5 +1,6 @@
 # For the speech recognition (crates/freesky-speech). Left alone it is built for the processor of this very computer
-# and crashes on others. Read only when building for x86: every processor since 2013 to 2015 has these, and
-# `can_listen` asks before anything of it is called.
+# and crashes on others. What begins with SSE, AVX, FMA, F16C and BMI counts only when building for x86. Most processors
+# since 2015 have it, and `can_listen` asks before anything of the library is called.
+# Cargo reads this only when it is started inside the repository.
 [env]
 TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"

@@ -275,7 +275,7 @@ async fn without_room_nothing_is_fetched() {
     let bench = bench_with(&[Does::Serve], |_| Ok(SPARE)).await;
     bench.installer.install();
     assert_eq!(bench.failed().await, (SetupFault::NoRoom, BYTES as u64));
-    assert!(bench.asked().is_empty());
+    assert!(bench.asked().is_empty() && bench.files().is_empty());
 }
 
 #[tokio::test]
@@ -343,8 +343,30 @@ async fn a_file_that_has_changed_goes_and_a_whole_one_stays() {
     changed[1000] ^= 1;
     fs::write(bench.installer.file(), changed).unwrap();
     assert!(!bench.installer.is_whole().await);
-    assert_eq!(bench.failed().await.0, SetupFault::Damaged);
+    let state = *bench.installer.state().borrow();
+    assert!(matches!(state, OnDevice::Failed { why: SetupFault::Damaged, .. }), "known with the answer: {state:?}");
     assert!(bench.files().is_empty());
+}
+
+#[tokio::test]
+async fn looking_at_it_too_early_does_not_stop_the_download() {
+    let bench = bench(&[Does::Break(100_000), Does::Serve]).await;
+    bench.installer.install();
+    bench.until(|state| matches!(state, OnDevice::Downloading { waiting: true, .. })).await;
+    assert!(!bench.installer.is_whole().await);
+    bench.ready().await;
+}
+
+#[tokio::test]
+async fn a_file_that_nobody_may_change_is_still_a_whole_one() {
+    let bench = bench(&[Does::Serve]).await;
+    bench.installer.install();
+    bench.ready().await;
+    let mut may = fs::metadata(bench.installer.file()).unwrap().permissions();
+    may.set_readonly(true);
+    fs::set_permissions(bench.installer.file(), may).unwrap();
+    assert!(bench.installer.is_whole().await);
+    bench.ready().await;
 }
 
 #[tokio::test]

@@ -58,6 +58,9 @@ impl OnDeviceSpeech for Here {
     }
 
     async fn transcriber(&self) -> Result<Arc<dyn Transcriber>, ModelError> {
+        if !self.0.state().borrow().is_ready() {
+            return Err(ModelError::BadRequest("it is not set up yet".into()));
+        }
         let file = self.0.file().to_path_buf();
         if let Ok(Ok(ear)) = spawn_blocking(move || Ear::open(&file)).await {
             return Ok(Arc::new(ear));
