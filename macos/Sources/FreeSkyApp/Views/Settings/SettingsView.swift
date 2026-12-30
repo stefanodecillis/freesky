@@ -111,6 +111,8 @@ extension SettingsSection {
             [Strings.General.openAtLogin, Strings.General.shortcuts, Strings.General.toggleShortcut, Strings.General.stopShortcut,
              Strings.General.muteShortcut, Strings.General.animation] + Strings.General.barKeys.flatMap { [$0.does, $0.keys] } + [Strings.General.inTheBar, Strings.General.escapeTwice]
                 + WorkingAnimation.allCases.map(Strings.General.name)
+                + [Strings.Updates.heading, Strings.Updates.automatic, Strings.Updates.automaticDetail, Strings.Updates.versions,
+                   Strings.Updates.whatsNew]
         case .tasks:
             [Strings.Tasks.speed, Strings.Tasks.fastModel, Strings.Tasks.length, Strings.Tasks.long, Strings.Tasks.longDetail,
              Strings.Tasks.most, Strings.Tasks.together, Strings.Tasks.takeover, Strings.Tasks.keepFocus,

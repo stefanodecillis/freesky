@@ -6,6 +6,7 @@ public enum Log {
     public static let audio = Logger(subsystem: "dev.freesky.FreeSky", category: "audio")
     public static let session = Logger(subsystem: "dev.freesky.FreeSky", category: "session")
     public static let input = Logger(subsystem: "dev.freesky.FreeSky", category: "input")
+    public static let updates = Logger(subsystem: "dev.freesky.FreeSky", category: "updates")
 }
 
 extension Command {

@@ -18,6 +18,7 @@ struct GeneralSettingsView: View {
                     Button(Strings.General.openLoginItems) { viewModel.openLoginItemSettings() }
                 }
             }
+            UpdateSettings(viewModel: viewModel)
             Section {
                 AnimationPicker(choice: viewModel.binding(\.general.workingAnimation))
             } header: {

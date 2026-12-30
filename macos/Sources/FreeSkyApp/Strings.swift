@@ -381,6 +381,58 @@ public enum Strings {
         ]
     }
 
+    public enum Updates {
+        public static let heading = "Updates"
+        public static func version(_ version: String) -> String { "FreeSky \(version)" }
+        /// The state in one sentence.
+        public static func line(_ state: UpdateState, isAutomatic: Bool, now: Date) -> String {
+            switch state {
+            case .ownBuild: "This is a build of your own. It does not update itself."
+            case .misplaced(.locked): "FreeSky cannot update itself, because this account may not change it where it is."
+            case .misplaced: "To update itself, FreeSky has to be in the Applications folder."
+            case .current(nil): "Not checked yet"
+            case .current(let checked?):
+                "Up to date, checked \(Diagnostics.ago(max(0, Int(now.timeIntervalSince(checked) / 60))))"
+            case .checking: "Looking for a new version"
+            case .found(let version): "\(version) is available."
+            case .downloading(let version): "Downloading \(version)"
+            case .ready(let version) where isAutomatic:
+                "\(version) is ready. It is put in place when you are not using FreeSky."
+            case .ready(let version): "\(version) is ready. It is put in place when you quit FreeSky."
+            case .needsNewerSystem(let version): "\(version) is available, but it needs a newer macOS."
+            case .failed(.unreachable): "New versions cannot be reached at the moment."
+            case .failed(.notGenuine):
+                "What came does not carry the signature of FreeSky's makers, so it was not installed."
+            case .failed(.notInstalled): "The new version could not be installed."
+            }
+        }
+        public static let checkNow = "Check Now"
+        public static let download = "Download"
+        public static let restartNow = "Restart Now"
+        public static let automatic = "Update automatically"
+        public static let automaticDetail =
+            "FreeSky gets new versions by itself and puts them in place when you are not using it."
+        public static let versions = "Versions"
+        public static func name(_ channel: UpdateChannel) -> String {
+            switch channel {
+            case .stable: "Finished ones"
+            case .nightly: "Every night, may have faults"
+            }
+        }
+        public static let whatsNew = "What's new"
+        /// In the menu of the icon.
+        public static let check = "Check for Updates..."
+        public static let restart = "Restart to Update"
+        public static func found(_ version: String) -> String { "\(version) Is Available..." }
+
+        public static let moveTitle = "Move FreeSky to the Applications folder?"
+        public static let moveDetail = "It can only update itself from there."
+        public static let move = "Move"
+        public static let dontMove = "Not Now"
+        public static let moveFailed = "FreeSky could not be moved."
+        public static let moveByHand = "Drag it to the Applications folder in Finder, then open it from there."
+    }
+
     public enum Lab {
         public static let intro = "Things that are still being tried out. They may change or go away."
         public static let insideApps = "Work inside apps"
@@ -689,7 +741,7 @@ public enum Strings {
             let whole = Int(seconds.rounded())
             return whole % 60 == 0 ? "\(whole / 60)\u{A0}min" : "\(whole / 60)\u{A0}min \(whole % 60)\u{A0}s"
         }
-        private static func ago(_ minutes: Int) -> String {
+        static func ago(_ minutes: Int) -> String {
             switch minutes {
             case 0: "just now"
             case 1: "1 minute ago"

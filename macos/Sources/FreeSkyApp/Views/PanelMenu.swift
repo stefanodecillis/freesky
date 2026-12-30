@@ -87,6 +87,19 @@ enum PanelMenu {
         menu.addItem(.separator())
         add(Strings.Panel.openSettings, key: ",") { viewModel.onShowSettings?() }
         add(Strings.Panel.openFirstRun) { viewModel.onShowFirstRun?() }
+        switch viewModel.updater.state {
+        // There is nothing it could do.
+        case .ownBuild: break
+        case .ready:
+            add(Strings.Updates.restart) { viewModel.updater.restart() }.isEnabled = !viewModel.isTaskRunning
+        case .found(let version):
+            add(Strings.Updates.found(version)) { viewModel.showUpdates() }
+        default:
+            add(Strings.Updates.check) {
+                viewModel.showUpdates()
+                viewModel.updater.check()
+            }
+        }
         menu.addItem(.separator())
         add(Strings.Panel.quit, key: "q") { viewModel.onQuit?() }
     }

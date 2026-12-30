@@ -15,13 +15,16 @@ public enum AppVersion {
         return short + String(format: "+%04d%02d%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
     }
 
+    /// "0.1.0", for the user.
+    public static var short: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
+
     /// Nil for a build that is only for tests.
     public static var current: String? {
         #if FREESKY_TESTING
         nil
         #else
         name(
-            short: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+            short: short,
             build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String
         )
         #endif

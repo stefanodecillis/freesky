@@ -56,6 +56,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenLock: ScreenLock?
     private let wakefulness = Wakefulness()
     private var isShuttingDown = false
+    private var updateTimer: Timer?
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
@@ -64,6 +65,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         // LSUIElement in Info.plist keeps FreeSky out of the Dock; enforce accessory policy when launched unbundled.
         NSApp.setActivationPolicy(.accessory)
+
+        let updateMemory = UpdateMemory()
+        let isPublic = Self.updatesItself
+        if isPublic, MoveOffer.make(updateMemory) {
+            NSApp.terminate(nil)
+            return
+        }
+        let isRestartedByUpdate = updateMemory.takeRestart()
 
         layoutProvider.startObserving()
 
@@ -132,6 +141,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             targets: targets,
             frontmost: frontmost
         )
+        #if FREESKY_TEST_UPDATES
+        let secrets = InMemorySecretStore()
+        #else
+        let secrets = KeychainSecretStore()
+        #endif
         let dispatcher = HostDispatcher(
             capture: capture,
             input: input,
@@ -140,7 +154,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             } ?? controls,
             audio: SystemAudioBackend(),
             permissions: permissions,
-            secrets: KeychainSecretStore(),
+            secrets: secrets,
             appLauncher: launcher,
             inside: inside,
             place: place
@@ -195,6 +209,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             core: activeCore,
             takeover: coordinator,
             loginItem: CommandLine.arguments.contains("--demo") ? nil : SystemLoginItem(),
+            updater: isPublic ? makeUpdater(updateMemory) : nil,
             isInputControlPermitted: checkInputGranted
         )
         vmBox.vm = vm
@@ -298,6 +313,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.registerGlobalShortcuts(initialConfig.general)
             excluded.set(initialConfig.privacy.excludedApps)
             Task { await capture?.updateExcludedApps(initialConfig.privacy.excludedApps) }
+            // Nobody has asked for it to start, so nobody wants to see it or to be heard.
+            if isRestartedByUpdate { return }
             if !initialConfig.general.onboarded {
                 firstRun?.show()
             } else if !ScreenLock.isLocked {
@@ -311,10 +328,36 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         vm.startListeningToCore()
         observeViewModel()
+        observeUse()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 60 / UpdateRules.hurry, repeats: true) { [weak vm] _ in
+            MainActor.assumeIsolated { vm?.updater.tick() }
+        }
+        updateTimer?.tolerance = 15 / UpdateRules.hurry
+    }
+
+    /// Never in the demo or in a build that somebody has made for themselves.
+    private static var updatesItself: Bool {
+        #if FREESKY_TEST_UPDATES
+        true
+        #elseif FREESKY_TESTING
+        false
+        #else
+        !CommandLine.arguments.contains("--demo") && BuildSignature.isForThePublic
+        #endif
+    }
+
+    private func makeUpdater(_ memory: UpdateMemory) -> Updater {
+        let place = UpdatePlace.of(Bundle.main.bundleURL)
+        return Updater(engine: place == .good ? SparkleEngine() : nil, place: place, memory: memory)
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        viewModel?.updater.mayQuit() == false ? .terminateCancel : .terminateNow
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
         isShuttingDown = true
+        updateTimer?.invalidate()
         keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
         screenLock?.stop()
         wakefulness.keep(false)
@@ -342,11 +385,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return DemoCore()
         }
         #if FREESKY_LINK_CORE
+        #if FREESKY_TEST_UPDATES
+        let configDir = UpdateTrial.folder ?? NSTemporaryDirectory()
+        #else
         let configDir = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?
             .appendingPathComponent("FreeSky", isDirectory: true)
             .path ?? NSTemporaryDirectory()
+        #endif
         try? FileManager.default.createDirectory(atPath: configDir, withIntermediateDirectories: true)
         do {
             let core = try NativeCore(configDir: configDir, version: AppVersion.current, host: dispatcher)
@@ -367,6 +414,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let hotKeyController, let viewModel else { return }
         let warnings = hotKeyController.register(general, isBarOpen: viewModel.isPanelVisible)
         viewModel.hotKeyWarning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
+    }
+
+    private func observeUse() {
+        guard !isShuttingDown, let vm = viewModel else { return }
+        withObservationTracking { _ = vm.use } onChange: { [weak self, weak vm] in
+            Task { @MainActor in
+                vm?.updater.useChanged()
+                self?.observeUse()
+            }
+        }
     }
 
     private func observeViewModel() {

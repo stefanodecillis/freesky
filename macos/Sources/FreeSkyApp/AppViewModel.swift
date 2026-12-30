@@ -289,6 +289,9 @@ public final class AppViewModel {
         didSet { watchDiagnostics() }
     }
 
+    /// It may also wait in the Dock.
+    public var isSettingsWindowThere = false
+
     /// The window of the first setup can be seen.
     public var isSetupOpen = false
 
@@ -323,6 +326,8 @@ public final class AppViewModel {
     /// Whether the Mac must stay on although nobody touches it.
     public var onStayAwake: ((Bool) -> Void)?
 
+    public let updater: Updater
+
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
     private let loginItem: (any LoginItemControlling)?
@@ -337,14 +342,17 @@ public final class AppViewModel {
         core: any FreeSkyCore,
         takeover: (any TakeoverControlling)? = nil,
         loginItem: (any LoginItemControlling)? = nil,
+        updater: Updater? = nil,
         isInputControlPermitted: @escaping @Sendable () -> Bool = { false },
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.core = core
         self.takeover = takeover
         self.loginItem = loginItem
+        self.updater = updater ?? Updater()
         self.isInputControlPermitted = isInputControlPermitted
         self.clock = clock
+        self.updater.use = { [weak self] in self?.use ?? AppUse() }
     }
 
     public func startListeningToCore() {
@@ -379,6 +387,21 @@ public final class AppViewModel {
     /// With a pointer of its own, nothing the owner does with theirs pauses it.
     public var pausesForTheOwner: Bool { capabilities?.ownKeyboard == false }
     public var canWorkInsideApps: Bool { capabilities?.insideApps == true }
+
+    /// What an update has to wait for.
+    public var use: AppUse {
+        var use = AppUse()
+        use.session = sessionState
+        use.isAsking = pendingConfirmation != nil
+        use.isCapturing = isCapturingAnything
+        use.isBarOpen = isPanelVisible
+        use.hasDraft = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        use.isSettingsOpen = isSettingsWindowThere
+        use.isSetupOpen = isSetupOpen
+        use.isConnecting = isConnecting
+        if case .downloading = onDevice { use.isDownloading = true }
+        return use
+    }
 
     public var isCapturingAnything: Bool {
         capturingScreen || capturingMicrophone
@@ -550,6 +573,7 @@ public final class AppViewModel {
             modelLists[provider] = error.map(ModelList.failed) ?? .known(models)
 
         case .configChanged(let newConfig):
+            updater.follow(newConfig.updates)
             // The same name may stand for something else now.
             for provider in lastConfirmedConfig?.providers ?? [] where !newConfig.providers.contains(provider) {
                 modelLists[provider.id] = nil
@@ -960,6 +984,12 @@ public final class AppViewModel {
         if config.general.launchAtLogin != opens {
             updateConfig { $0.general.launchAtLogin = opens }
         }
+    }
+
+    /// Where the settings tell how far a new version is.
+    public func showUpdates() {
+        selectedSettingsSection = .general
+        onShowSettings?()
     }
 
     public func openLoginItemSettings() {
