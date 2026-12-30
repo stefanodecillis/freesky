@@ -90,7 +90,8 @@ plain_icon() {
   [[ $(tray_menu) == *Quit* && $(tray_menu) != *"Restart to update"* ]] || fail "a restart is offered too early: $(tray_menu)"
 }
 dotted_icon() { # VERSION
-  for _ in $(seq 50); do [[ $(tray IconName) == *-update-symbolic* ]] && break; sleep 0.1; done
+  # It has to be found, fetched and unpacked first.
+  for _ in $(seq 300); do [[ $(tray IconName) == *-update-symbolic* ]] && break; sleep 0.1; done
   [[ $(tray IconName) == '"dev.freesky.FreeSky-update-symbolic"' ]] || fail "the icon has no dot: $(tray IconName)"
   [[ $(tray ToolTip) == *"\"FreeSky, $1 is ready\""* ]] || fail "the tooltip says $(tray ToolTip)"
   [[ $(tray_menu | head -1) == *"Restart to update"* && $(tray_menu | sed -n 2p) == *separator* ]] || fail "it is not at the top: $(tray_menu)"
@@ -171,8 +172,10 @@ is_quiet
 plain_icon
 echo "PASS: the icon in the tray gets a dot, and its menu restarts, during a task only after a question"
 
+# With the settings open it does not restart by itself, so that it is the click that does it.
+rehearse "$freesky" settings
+$atspi wait-window --name "FreeSky Settings" --timeout 15 >/dev/null
 publish 0.1.6
-for _ in $(seq 100); do [[ -e $data/next ]] && break; sleep 0.05; done
 dotted_icon 0.1.6
 tray_click "Restart to update"
 $atspi wait-text --text "$question" --timeout 0.5 >/dev/null 2>&1 && fail "it asks although nothing runs"
