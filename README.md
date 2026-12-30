@@ -39,8 +39,8 @@ on your own machine.
 - **It opens what you use.** Your default browser, not the one the model has heard of most. If you switch the
   memory on, it also knows which profile you use for what, how you like things done and what to write into
   a form.
-- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them. Once you
-  have clicked, the mark goes and it shows you the next step.
+- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them. On
+  macOS it sees that you have clicked there, and shows you the next step. On Linux you tell it to go on.
 - **The AI you already have.** Sign in with your ChatGPT plan or OpenRouter, paste a key for Claude,
   Gemini or OpenAI, use Ollama or LM Studio, or give it the address of your own server.
 
@@ -56,7 +56,8 @@ on your own machine.
 | | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
 |---|---|---|---|---|
 | See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
-| Highlights, arrows, notes and answers on screen | yes | yes | notes below the bar | built, not yet tried live |
+| Answers across the whole screen | yes | yes | yes | built, not yet tried live |
+| Highlights, arrows and notes on screen | yes | yes | notes below the bar | built, not yet tried live |
 | Pauses when you use the mouse | at once | at once | within about 0.3 s | no, it has its own |
 | Escape twice stops everything | with access to `/dev/input` | same | same | yes |
 | Stop shortcut | bind `freesky stop` | yes | yes | yes |
@@ -125,7 +126,7 @@ The first start asks which AI you want to connect. Keys go into your system's ke
 | Settings, position, quit | the icon in the menu bar or tray; without a tray, as on GNOME, a right click on the text field |
 | Stop | the Stop button or the stop shortcut; Escape twice on macOS; `freesky stop` on Linux |
 
-Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
+Sway and Hyprland do not let applications register shortcuts. Settings, General shows
 the three lines for your configuration.
 
 ### Connecting an AI
