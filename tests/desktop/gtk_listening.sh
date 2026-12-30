@@ -42,7 +42,7 @@ start full settings
 press "Set up: Listening"
 sees "There is not enough room on this computer. Free 379 MB, then try again."
 picture listening_failed
-press "Try again: Listening"; sees "Try again: Listening"
+press "Try again: Listening"; sees "Writes down what you say, on this computer."
 echo "PASS: what the user can do about a failure stands in the row"
 
 start works settings

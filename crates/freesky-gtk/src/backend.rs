@@ -326,10 +326,13 @@ impl DemoState {
     }
 
     /// Nothing is downloaded. `FREESKY_DEMO_DOWNLOAD` says how it goes: "stays" stops in the middle, "breaks" loses
-    /// the connection there, "full" finds no room on the disk. Otherwise it takes four seconds.
+    /// the connection there, "full" finds no room on the disk the first time. Otherwise it takes four seconds.
     fn download(&mut self) {
         let (events, state) = (self.ev_tx.clone(), self.on_device.clone());
-        let how = std::env::var("FREESKY_DEMO_DOWNLOAD").unwrap_or_default();
+        let mut how = std::env::var("FREESKY_DEMO_DOWNLOAD").unwrap_or_default();
+        if matches!(*state.lock().expect("on-device lock"), OnDevice::Failed { .. }) {
+            how.clear();
+        }
         let bytes = DEMO_DOWNLOAD;
         self.download = Some(tokio::spawn(async move {
             let is = |setup| {

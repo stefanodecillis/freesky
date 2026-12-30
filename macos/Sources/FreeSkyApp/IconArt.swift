@@ -120,7 +120,7 @@ enum IconArt {
     static let covers: [String: Double] = [
         "ai": 0.1778,
         "claude": 0.3975,
-        "computer": 0.2045,
+        "computer": 0.2042,
         "diagnostics": 0.1358,
         "gemini": 0.2987,
         "general": 0.1774,

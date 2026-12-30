@@ -151,7 +151,11 @@ impl AiGroups {
             OnDevice::Failed { .. } => ai::about_here(state),
             _ => strings::GETTING_READY.to_string(),
         });
-        if self.said.replace(news.clone()) == news || self.shown.borrow().is_none() {
+        // At the start nobody has said yet how far it is.
+        let news = news.filter(|_| state.on_device != OnDevice::Unsupported);
+        let before = self.said.replace(news.clone());
+        let was_ready_all_along = before.is_none() && state.on_device.is_ready();
+        if before == news || was_ready_all_along || self.shown.borrow().is_none() {
             return;
         }
         // The group itself cannot say anything.

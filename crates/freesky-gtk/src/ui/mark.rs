@@ -27,7 +27,7 @@ fn tile(service: Option<&str>) -> Tile {
         Some("openrouter") => (drawing!("openrouter"), "#7c7ff5", "#5457e0", "#fff"),
         Some("ollama") => (drawing!("ollama"), "#fff", "#efeff1", "#111"),
         Some("lmstudio") => (drawing!("lmstudio"), "#6d5ae6", "#4433b8", "#fff"),
-        Some(ModelRef::ON_DEVICE) => (drawing!("voice"), "#3fb58b", "#25875f", "#fff"),
+        Some(ModelRef::ON_DEVICE) => (drawing!("computer"), "#4aa3ff", "#1569e6", "#fff"),
         _ => (drawing!("server"), "#7387a3", "#475972", "#fff"),
     };
     Tile { drawing, top, bottom, ink }

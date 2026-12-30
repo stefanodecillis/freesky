@@ -534,7 +534,13 @@ impl ViewState {
                 }
             }
             Event::Diagnostics { report } => self.diagnostics = *report,
-            Event::OnDevice { setup } => self.on_device = setup,
+            Event::OnDevice { setup } => {
+                self.on_device = setup;
+                // Another download is another matter.
+                if !setup.is_ready() {
+                    self.tests.retain(|(id, _), _| id != ModelRef::ON_DEVICE);
+                }
+            }
             Event::OnDeviceNeeded => (self.wants_ears, self.problem) = (true, None),
             Event::Problem { message, hint } => {
                 self.problem = Some(ProblemNotice { message, hint });

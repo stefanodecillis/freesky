@@ -63,10 +63,10 @@ arrives elsewhere.
   anew: `docker build -t freesky-dev:base --target base -f docker/dev.Dockerfile docker`, and the same for the others.
 - Left alone, it would be built for the processor of the computer that builds it, and crash on others. `.cargo/config.toml`
   asks for AVX2, FMA, F16C and BMI2 instead. `can_listen` looks for them before anything of the library is called, and without
-  them FreeSky does not offer it.
+  them FreeSky does not offer it. Cargo reads that file only when it is started inside the repository.
 
 The demo plays a download without any: `FREESKY_DEMO_DOWNLOAD=works freesky --demo settings`. "stays" stops in the middle,
-"breaks" loses the connection there, "full" finds no room on the disk. `FREESKY_DEMO_FIRST=1` begins with the first setup.
+"breaks" loses the connection there, "full" finds no room on the disk the first time. `FREESKY_DEMO_FIRST=1` begins with the first setup.
 Somebody who has connected only ChatGPT is what it shows. `tests/desktop/gtk_listening.sh` goes through all of it.
 
 With the real file, and a folder of recordings whose names are what is said in them ("Open Safari.wav", mono, 16 bits):
