@@ -434,9 +434,11 @@ what there is to see is in its own settings and menu.
 macOS ties permissions and the entries in the keychain to the bundle id and the team in the signature, not to the build.
 So an update keeps them, as long as both stay the same.
 
-`scripts/try-macos-update.sh` does a real update on a Mac, from one build to the next, in half a minute and without
-anybody: with a name, keys, settings and a list of its own. It tries a list and an archive that somebody has changed, too,
-and watches that no window comes, that nothing takes the keyboard, and that the microphone stays off.
+`scripts/try-macos-update.sh` does a real update on a Mac, from one build to the next, in two minutes and without
+anybody: with a name, keys, settings and a list of its own. It also tries a login page, a list and an archive that
+somebody has changed, a nightly version for those who want none or no longer, a version that Sparkle would ask about, and
+somebody who comes at the last moment. It watches that no window comes, that nothing takes the keyboard, and that the
+microphone stays off.
 
 ## What is measured
 

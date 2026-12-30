@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A real update on this Mac, without a click: FreeSky finds the next version of itself, gets it, puts it in place and
 # starts again. The list of versions is on this very computer. The builds have a name, keys, settings and a folder of
-# their own, all of it gone afterwards. Nobody has to do anything, and nobody should see anything.
+# their own, all of it gone afterwards. Nobody has to do anything, and nobody should see anything. Before that, it is
+# offered what it must not take, and let down in the middle.
 #   scripts/try-macos-update.sh
 # FREESKY_WHEN_UNTOUCHED=240 waits, once it is built, until nobody has touched mouse or keyboard for so many seconds.
 set -euo pipefail
@@ -55,12 +56,24 @@ plutil -replace CFBundleShortVersionString -string 0.0.2 "${TMP}/new/FreeSky.app
 plutil -replace CFBundleVersion -string 2 "${TMP}/new/FreeSky.app/Contents/Info.plist"
 codesign --force --sign - "${TMP}/new/FreeSky.app" 2>/dev/null
 ditto -c -k --keepParent "${TMP}/new/FreeSky.app" "${TMP}/FreeSky-macos.zip"
-"${ROOT}/scripts/release/appcast.sh" "${TMP}/new/FreeSky.app" "${TMP}/FreeSky-macos.zip" "${TMP}/appcast.xml" <<<"${KEY}"
+for channel in stable nightly; do
+    FREESKY_CHANNEL="${channel}" "${ROOT}/scripts/release/appcast.sh" "${TMP}/new/FreeSky.app" "${TMP}/FreeSky-macos.zip" \
+        "${TMP}/${channel}.xml" <<<"${KEY}"
+done
+# Sparkle would ask before it installs this one.
+sed -e '/^<!-- sparkle-signatures/,$d' -e 's|<enclosure |<sparkle:minimumAutoupdateVersion>2</sparkle:minimumAutoupdateVersion>&|' \
+    "${TMP}/stable.xml" > "${TMP}/asking.xml"
+"${ROOT}/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update" --ed-key-file - "${TMP}/asking.xml" <<<"${KEY}" >/dev/null
 
 # Says what it was asked for, and by whom.
 /usr/bin/python3 - "${PORT}" "${FEED}" 2>"${TMP}/asked.log" <<'EOF' &
-import functools, http.server, sys
+import functools, http.server, sys, time
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        # Whoever wants to connect to this one is busy with it for a while.
+        if self.path.startswith("/slow"):
+            time.sleep(60)
+        super().do_GET()
     def log_request(self, code="-", size="-"):
         sys.stderr.write(f"{int(code)} {self.command} {self.path} {dict(self.headers)}\n")
         sys.stderr.flush()
@@ -83,9 +96,36 @@ EOF
 hash_of() { codesign -d -vvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
 # What the old version has said about updates.
 log_of() { grep -F "FreeSky[$1:" "${TMP}/said.log" || true; }
+# Waits until it says this, after what it was heard to say before.
+says() {
+    local line="" end=$((SECONDS + 60))
+    until [[ -n "${line}" ]]; do
+        [[ ${SECONDS} -lt ${end} ]] || { log_of "${old}"; fail "It has not said: $1"; }
+        sleep 0.2
+        line="$(log_of "${old}" | tail -n "+$((heard + 1))" | grep -nF -m1 "$1" || true)"
+    done
+    heard=$((heard + ${line%%:*}))
+    echo "It says: ${line#*\] }"
+}
+installer() { pgrep -f "/Autoupdate .* ${ID} " || true; }
+is_old() { [[ "$(hash_of "${APP}")" == "$(hash_of "${TMP}/old/FreeSky.app")" ]]; }
+is_new() { [[ "$(hash_of "${APP}")" == "$(hash_of "${TMP}/new/FreeSky.app")" ]]; }
+tell() { printf '%s\n' "$1" > "${SETTINGS}/test-pipe"; }
+# As the user does it in the settings: want AUTOMATIC CHANNEL
+want() {
+    tell "$(/usr/bin/python3 - "${SETTINGS}/test-events.jsonl" "$1" "$2" <<'EOF'
+import json, sys
+events = [json.loads(line)["event"] for line in open(sys.argv[1])]
+config = [event["config"] for event in events if event["type"] == "config_changed"][-1]
+config["updates"] = {"automatic": sys.argv[2] == "true", "channel": sys.argv[3]}
+print(json.dumps({"type": "set_config", "config": config}))
+EOF
+)"
+}
 # As after an update, so that it does not open the bar.
 start_old() {
     quit
+    heard=0
     rm -rf "${APP:?}" "${CACHE:?}"
     ditto "${TMP}/old/FreeSky.app" "${APP}"
     defaults delete "${ID}" >/dev/null 2>&1 || true
@@ -105,24 +145,19 @@ listener=$!
 until [[ -s "${TMP}/said.log" ]]; do sleep 0.1; done
 
 refuses() {
-    local what="$1" text
+    echo "-- $1"
     start_old
-    for _ in $(seq 60); do
-        text="$(log_of "${old}" | grep 'The update failed' || true)"
-        [[ -z "${text}" ]] || break
-        sleep 0.5
-    done
-    [[ -n "${text}" ]] || fail "Nothing was said about ${what}."
-    [[ "${text}" == *"SUSparkleErrorDomain 3002:"* ]] || fail "${what} was not refused because of its signature: ${text}"
-    [[ "$(running)" == "${old}" && "$(hash_of "${APP}")" == "$(hash_of "${TMP}/old/FreeSky.app")" ]] || fail "${what} was installed."
-    echo "Refused, ${what}: ${text##*The update failed: }"
+    says "The update failed ($2)"
+    [[ "$(running)" == "${old}" ]] && is_old || fail "It was installed."
 }
 
 echo "== What nobody of the makers has signed"
 cp "${TMP}/FreeSky-macos.zip" "${FEED}/"
-sed 's|<title>0.0.2</title>|<title>0.0.3</title>|' "${TMP}/appcast.xml" > "${FEED}/appcast.xml"
-refuses "a list that somebody has changed"
-cp "${TMP}/appcast.xml" "${FEED}/"
+echo '<!DOCTYPE html><html><body><p>Which room are you in?</p></body></html>' > "${FEED}/appcast.xml"
+refuses "The login page of a hotel, in the place of the list" unreachable
+sed 's|<title>0.0.2</title>|<title>0.0.3</title>|' "${TMP}/stable.xml" > "${FEED}/appcast.xml"
+refuses "A list that somebody has changed" notGenuine
+cp "${TMP}/stable.xml" "${FEED}/appcast.xml"
 /usr/bin/python3 - "${FEED}/FreeSky-macos.zip" <<'EOF'
 import sys
 with open(sys.argv[1], "r+b") as file:
@@ -131,10 +166,51 @@ with open(sys.argv[1], "r+b") as file:
     file.seek(5000)
     file.write(bytes([byte ^ 1]))
 EOF
-refuses "an archive that somebody has changed"
-
-echo "== The new version"
+refuses "An archive that somebody has changed" notGenuine
 cp "${TMP}/FreeSky-macos.zip" "${FEED}/"
+
+echo "== The list of the nightly versions, in the place of the other"
+cp "${TMP}/nightly.xml" "${FEED}/appcast.xml"
+start_old
+says "There is nothing new"
+echo "-- The user wants them, and then does not want them any more"
+want true nightly
+says "0.0.2 is ready"
+[[ -n "$(installer)" ]] || fail "Nobody waits to install it."
+want true stable
+says "Let go of 0.0.2"
+says "There is nothing new"
+[[ -z "$(installer)" ]] || fail "Somebody still waits to install it."
+quit
+sleep 4
+[[ -z "$(running)" ]] && is_old || fail "The nightly version was installed all the same."
+
+echo "== A version that Sparkle would ask about, and then one that it takes"
+cp "${TMP}/asking.xml" "${FEED}/appcast.xml"
+start_old
+says "Not installed: Sparkle wants to ask about 0.0.2"
+cp "${TMP}/stable.xml" "${FEED}/appcast.xml"
+want false stable
+want true stable
+says "0.0.2 is ready"
+echo "-- Somebody comes at the last moment"
+# It is what tells FreeSky to quit.
+kill -STOP "$(installer)"
+says "Restarting to update"
+tell "{\"type\": \"connect\", \"to\": {\"type\": \"server\", \"address\": \"${FREESKY_DOWNLOADS}/slow\", \"key\": null}}"
+until grep -q '"type":"checking"' "${SETTINGS}/test-events.jsonl"; do sleep 0.1; done
+kill -CONT "$(installer)"
+says "Let go of 0.0.2"
+says "0.0.2 is ready"
+[[ "$(running)" == "${old}" ]] || fail "They were thrown out."
+echo "-- And quits it later"
+quit
+for _ in $(seq 100); do if is_new; then break; fi; sleep 0.1; done
+is_new || fail "It was not installed at the end."
+sleep 4
+[[ -z "$(running)" ]] || fail "It has started again although the user has quit it."
+
+echo "== The new version, with nobody there"
 start_old
 began=${SECONDS}
 new=""
