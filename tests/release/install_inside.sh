@@ -158,7 +158,7 @@ everything() {
   [ ! -e "$data/freesky/left" ]
   is_whole
   # Back to an older one: the updater must know.
-  cp -r "$data/freesky/versions/$VERSION" "$data/freesky/versions/9.9.9"
+  cp -R "$data/freesky/versions/$VERSION" "$data/freesky/versions/9.9.9"
   ln -sfn versions/9.9.9 "$data/freesky/current"
   FREESKY_VERSION=$VERSION install good
   [ "$(cat "$data/freesky/left")" = 9.9.9 ]
