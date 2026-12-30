@@ -118,7 +118,8 @@ jobs:
   # Builds nothing. A preview has no environment, and so nothing to sign with: what it is for is the job above.
   macos:
     name: macOS, sign
-    needs: [plan, macos-build]
+    # Nothing is signed that has not passed.
+    needs: [plan, checks, macos-build]
     if: needs.plan.outputs.tag != ''
     runs-on: macos-26
     timeout-minutes: 90
