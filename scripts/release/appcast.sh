@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Writes the signed list of versions that FreeSky for macOS looks into: appcast.sh APP ZIP OUT
-# ZIP has APP in it and will be at FREESKY_DOWNLOADS. The private key comes on the standard input.
+# ZIP has APP in it and will be at FREESKY_DOWNLOADS. The private key comes on the standard input. FREESKY_SIGN_UPDATE is
+# Sparkle's program for it, if not the one that came with the build.
 set -euo pipefail
 set +xv
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$1" ZIP="$2" OUT="$3"
 : "${FREESKY_DOWNLOADS:?where the files will be}" "${FREESKY_NOTES_URL:?the page that says what is new}"
-SIGN="${HERE}/../../macos/.build/artifacts/sparkle/Sparkle/bin/sign_update"
+SIGN="${FREESKY_SIGN_UPDATE:-${HERE}/../../macos/.build/artifacts/sparkle/Sparkle/bin/sign_update}"
 KEY="$(cat)"
 
 # What is said about the application comes from the application.

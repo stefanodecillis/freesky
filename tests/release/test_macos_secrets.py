@@ -1,6 +1,6 @@
 """Nothing of a secret may get out of scripts/release/macos.sh: the logs of a release and its files are public.
 
-The secrets here are made up and easy to find again. Only on a Mac, with the script as it is. What would build
+The secrets here are made up and easy to find again. Only on a Mac, with the script as it is. What would build or sign
 FreeSky, ask Apple or change the settings of whoever runs this has a stand-in.
 """
 
@@ -8,6 +8,7 @@ import base64
 import contextlib
 import os
 import pathlib
+import plistlib
 import shutil
 import signal
 import subprocess
@@ -23,22 +24,61 @@ PASSWORD = 'canary "pass\\word" $HOME `id` \'it\' #1'
 API_KEY = "-----BEGIN PRIVATE KEY-----\ncanaryAPIkeyCANARYapiKEYcanary0123456789\n-----END PRIVATE KEY-----"
 SEED = b"canary seed of thirty-two bytes!"
 
-# It says everything that it can find out about the run, as a program with bad intentions or a broken one would.
-BUILD = """#!/bin/bash
-UPDATE_KEY="{key}"
-echo building; env; ps -axww -o pgid=,command= | grep "^ *$(ps -o pgid= -p $$ | xargs) "
-touch "{root}/building"
-{then}
+# Each notes which of the secrets lie around while it runs. What it would do for real is left out.
+NOTE = """#!/bin/bash
+note() {{
+    local found=""
+    for name in certificate.p12 api-key.p8 release.keychain-db; do
+        for file in "{root}"/runner/*/"$name"; do [[ ! -e "$file" ]] || found+=" $name"; done
+    done
+    echo "$1:$found" >> "{root}/notes"
+    [[ ! -e "{root}/stop at $1" ]] || {{ touch "{root}/stopped"; sleep 30; }}
+}}
+"""
+BUILD = NOTE + """
+note build
+echo building; env
+[[ ! -e "{root}/fails" ]] || exit 1
+while [[ "$1" != --output ]]; do shift; done
+/usr/bin/ditto "{made}/FreeSky.app" "$2"
 """
 STANDINS = {
     # The list of keychains belongs to whoever runs this, and nobody trusts a certificate that was made for a test.
     "security": """#!/bin/bash
 printf '%s\\n' "$*" >> "{root}/commands"
 if [[ "$1" == list-keychains && "$*" == *" -s"* ]]; then exit 0; fi
+if [[ "$1" == find-identity && -e "{root}/alone" ]]; then exit 0; fi
 if [[ "$1" == find-identity ]]; then exec /usr/bin/security find-identity "${{@:3}}"; fi
 exec /usr/bin/security "$@"
 """,
-    "curl": "#!/bin/bash\nexit 1\n",
+    "codesign": NOTE + """
+case "$*" in
+    -dv*) echo TeamIdentifier=SOMETEAM >&2 ;;
+    *--verify*) note verify ;;
+    *) note sign ;;
+esac
+""",
+    "xcrun": NOTE + """
+[[ "$1" != notarytool ]] || echo '{{"id": "1", "status": "Accepted"}}'
+note "$1"
+""",
+    "spctl": NOTE + "note spctl\n",
+    # Fetches what signs the list of versions. The scripts of ours it runs as they are.
+    "swift": NOTE + """
+[[ "$1" == package ]] || exec /usr/bin/swift "$@"
+note fetch
+while [[ "$1" != --scratch-path ]]; do shift; done
+mkdir -p "$2/artifacts/sparkle/Sparkle/bin"
+cp "{root}/bin/sign_update" "$2/artifacts/sparkle/Sparkle/bin/"
+""",
+    "sign_update": NOTE + """
+note list
+[[ "$*" == *appcast.xml ]] || echo 'sparkle:edSignature="c2lnbmF0dXJl" length="9"'
+""",
+    "curl": """#!/bin/bash
+while [[ "$1" != -o ]]; do shift; done
+echo "not from Apple" > "$2"
+""",
 }
 
 
@@ -66,6 +106,17 @@ class NothingGetsOut(unittest.TestCase):
         cls.public = subprocess.run(
             ["swift", RELEASE / "public-key.swift"], input=base64.b64encode(SEED), check=True, capture_output=True
         ).stdout.decode().strip()
+        program = cls.made / "FreeSky.app/Contents/MacOS/FreeSky"
+        program.parent.mkdir(parents=True)
+        source = cls.made / "program.c"
+        source.write_text("int main(void) { return 0; }")
+        subprocess.run(["clang", "-arch", "arm64", "-arch", "x86_64", source, "-o", program], check=True)
+        with open(cls.made / "FreeSky.app/Contents/Info.plist", "wb") as file:
+            plistlib.dump({"CFBundleIdentifier": "dev.freesky.FreeSky", "CFBundleShortVersionString": "0.1.0",
+                           "CFBundleVersion": "1798389987", "LSMinimumSystemVersion": "14.0",
+                           "SUPublicEDKey": cls.public}, file)
+        cls.archive = cls.made / "built.zip"
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", cls.made / "FreeSky.app", cls.archive], check=True)
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -73,35 +124,43 @@ class NothingGetsOut(unittest.TestCase):
         for folder in ("scripts", "macos", "bin", "runner", "tmp", "out"):
             (self.root / folder).mkdir()
         shutil.copytree(RELEASE, self.root / "scripts/release", ignore=shutil.ignore_patterns("__pycache__"))
-        for name, text in STANDINS.items():
-            self.program(self.root / "bin" / name, text.format(root=self.root))
-        self.build("exit 1")
+        for name in ("sign-app.sh", "FreeSky.entitlements"):
+            shutil.copy(REPO / "macos" / name, self.root / "macos")
+        for path, text in [("macos/build-app.sh", BUILD), *((f"bin/{name}", text) for name, text in STANDINS.items())]:
+            (self.root / path).write_text(text.format(root=self.root, made=self.made))
+            (self.root / path).chmod(0o755)
 
-    def program(self, path, text):
-        path.write_text(text)
-        path.chmod(0o755)
-
-    def build(self, then):
-        self.program(self.root / "macos/build-app.sh", BUILD.format(key=self.public, root=self.root, then=then))
-
-    def start(self, *how, **secrets):
+    def start(self, *how, what=None, **secrets):
+        """Signs what was built, if `what` says nothing else."""
         environment = {
             "PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": os.environ["HOME"],
             "RUNNER_TEMP": f"{self.root}/runner", "TMPDIR": f"{self.root}/tmp",
             "FREESKY_DOWNLOADS": "https://example.org", "FREESKY_NOTES_URL": "https://example.org",
-            "MACOS_CERTIFICATE": base64.b64encode(self.p12).decode(), "MACOS_CERTIFICATE_PASSWORD": PASSWORD,
-            "APPLE_API_KEY": API_KEY, "APPLE_API_KEY_ID": "SOMEKEYID", "APPLE_API_ISSUER": "some-issuer",
-            "UPDATE_SIGNING_KEY": base64.b64encode(SEED).decode(),
-        } | secrets
+        } | (secrets if what else self.all() | secrets)
         self.secrets = [value for name, value in environment.items() if name.startswith(("MACOS_", "UPDATE_"))]
         self.log = open(self.root / "log", "wb+")
         self.addCleanup(self.log.close)
         return subprocess.Popen(
-            [*(how or ["/bin/bash"]), self.root / "scripts/release/macos.sh", self.root / "out"],
+            [*(how or ["/bin/bash"]), self.root / "scripts/release/macos.sh",
+             *(what or ["--finish", self.archive, self.root / "out"])],
             env=environment, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+            # Whoever runs the tests in the background has it ignored.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
 
-    def check(self, process, says, *, fails=True):
+    def all(self):
+        return {
+            "MACOS_CERTIFICATE": base64.b64encode(self.p12).decode(), "MACOS_CERTIFICATE_PASSWORD": PASSWORD,
+            "APPLE_API_KEY": API_KEY, "APPLE_API_KEY_ID": "SOMEKEYID", "APPLE_API_ISSUER": "some-issuer",
+            "UPDATE_SIGNING_KEY": base64.b64encode(SEED).decode(),
+        }
+
+    def notes(self):
+        """What ran, and what it could find then. Not twice, if nothing else ran in between."""
+        lines = (self.root / "notes").read_text().splitlines()
+        return [line for line, before in zip(lines, [None, *lines]) if line != before]
+
+    def check(self, process, says, *, fails=True, out=()):
         """That it ends in this way, and that nothing is left or told."""
         code = process.wait(timeout=60)
         self.log.seek(0)
@@ -109,12 +168,12 @@ class NothingGetsOut(unittest.TestCase):
         self.assertEqual(code != 0, fails, log.decode(errors="replace"))
         self.assertIn(says, log.decode(errors="replace"))
         self.assertEqual(os.listdir(self.root / "runner"), [])
-        self.assertEqual(os.listdir(self.root / "out"), [])
+        self.assertEqual(sorted(os.listdir(self.root / "out")), sorted(out))
         self.secret(log)
         # Its own keychain has a password that nobody knows here. These commands take it, and may not be seen with it.
         commands = self.root / "commands"
         if commands.exists():
-            self.assertNotRegex(commands.read_text(), "(create|unlock)-keychain|set-key-partition-list")
+            self.assertNotRegex(commands.read_text(), "(create|unlock)-keychain|set-key-partition-list|canary")
         # The programs of others leave something there, but nothing of this.
         for file in [commands, *(self.root / "tmp").rglob("*")]:
             if file.is_file():
@@ -130,14 +189,47 @@ class NothingGetsOut(unittest.TestCase):
         for piece in pieces:
             self.assertNotIn(piece, told)
 
+    def test_from_the_build_to_the_list_of_versions(self):
+        """Each secret is there only while it is needed, and none while anything of others runs."""
+        built = self.root / "FreeSky.zip"
+        self.check(self.start(what=["--build", built]), "not signed yet", fails=False)
+        self.assertEqual(self.notes(), ["build:"])
+        (self.root / "notes").unlink()
+        process = self.start(what=["--finish", built, self.root / "out"], FREESKY_BUILD_NUMBER="1798389987", **self.all())
+        self.check(process, "FreeSky 0.1.0 (1798389987, stable) is in", fails=False,
+                   out=["FreeSky.dmg", "FreeSky-macos.zip", "appcast.xml"])
+        self.assertEqual(self.notes(), [
+            "fetch:", "sign: release.keychain-db", "verify: release.keychain-db", "notarytool: api-key.p8", "stapler:",
+            "verify:", "stapler:", "spctl:", "sign: release.keychain-db", "notarytool: api-key.p8", "stapler:", "verify:",
+            "stapler:", "spctl:", "list:",
+        ])
+
+    def test_nothing_is_built_where_the_secrets_are(self):
+        """Taking them out of its environment does not help: every program can read how the others were started."""
+        for what in (["--build", self.root / "FreeSky.zip"], [self.root / "out"]):
+            for name, value in self.all().items():
+                self.check(self.start(what=what, **{name: value}), f"could read {name}.")
+        self.assertFalse((self.root / "notes").exists())
+        self.assertFalse((self.root / "FreeSky.zip").exists())
+
     def test_a_build_that_fails(self):
-        self.check(self.start(), "building")
+        (self.root / "fails").touch()
+        self.check(self.start(what=["--build", self.root / "FreeSky.zip"]), "building")
+        self.assertFalse((self.root / "FreeSky.zip").exists())
+
+    def test_another_build_than_the_one_of_this_run(self):
+        self.check(self.start(FREESKY_BUILD_NUMBER="1798389988"), "is build 1798389987, and this should be 1798389988.")
 
     def test_a_shell_that_tells_everything(self):
-        self.check(self.start("/bin/bash", "-xv"), "building")
+        self.check(self.start("/bin/bash", "-xv"), "is in", fails=False, out=["FreeSky.dmg", "FreeSky-macos.zip", "appcast.xml"])
 
     def test_a_wrong_password(self):
         self.check(self.start(MACOS_CERTIFICATE_PASSWORD="canary wrong"), "Is MACOS_CERTIFICATE_PASSWORD right?")
+
+    def test_a_certificate_that_only_says_it_is_from_apple(self):
+        (self.root / "alone").touch()
+        self.check(self.start(), "is not the one that is known. It is not used.")
+        self.assertNotIn("apple.cer", (self.root / "commands").read_text())
 
     def test_secrets_that_are_none(self):
         nonsense = "canary, not a key"
@@ -145,32 +237,42 @@ class NothingGetsOut(unittest.TestCase):
         self.check(self.start(UPDATE_SIGNING_KEY=nonsense), "32 bytes")
         self.check(self.start(UPDATE_SIGNING_KEY=base64.b64encode(SEED[::-1]).decode()), "does not belong to the key")
 
-    def test_an_abort_in_the_middle(self):
-        self.build("sleep 30")
-        # By GitHub only the script is told, and it gets two and a half seconds. Ctrl-C reaches everything at once.
-        for how, tell in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGINT, os.killpg)):
-            process = self.start()
-            building = self.root / "building"
-            while not building.exists():
-                self.assertIsNone(process.poll())
-                time.sleep(0.05)
-            building.unlink()
-            folder, = (self.root / "runner").iterdir()
-            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
-            began = time.monotonic()
-            tell(process.pid, how)
-            process.wait(timeout=60)
-            self.assertLess(time.monotonic() - began, 2)
-            self.check(process, "building")
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+    def abort(self, where, secret, how, tell):
+        (self.root / f"stop at {where}").touch()
+        process = self.start()
+        while not (self.root / "stopped").exists():
+            self.assertIsNone(process.poll())
+            time.sleep(0.05)
+        folder, = (self.root / "runner").iterdir()
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertIn(secret, os.listdir(folder))
+        began = time.monotonic()
+        tell(process.pid, how)
+        process.wait(timeout=60)
+        self.assertLess(time.monotonic() - began, 2)
+        self.check(process, "Signing")
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+    # By GitHub only the script is told, and it gets two and a half seconds. Ctrl-C reaches everything at once.
+    def test_an_abort_while_apple_looks_at_it(self):
+        self.abort("notarytool", "api-key.p8", signal.SIGTERM, os.kill)
+
+    def test_a_terminal_that_goes_away(self):
+        self.abort("notarytool", "api-key.p8", signal.SIGHUP, os.kill)
+
+    def test_ctrl_c(self):
+        self.abort("notarytool", "api-key.p8", signal.SIGINT, os.killpg)
+
+    def test_an_abort_while_it_is_signed(self):
+        self.abort("sign", "release.keychain-db", signal.SIGTERM, os.kill)
 
     def test_a_folder_with_something_else_in_it(self):
         (self.root / "out/notes.txt").write_text("")
         process = self.start()
         self.assertNotEqual(process.wait(timeout=60), 0)
         self.assertIn("notes.txt", (self.root / "log").read_text())
-        self.assertFalse((self.root / "building").exists())
+        self.assertFalse((self.root / "notes").exists())
 
 
 if __name__ == "__main__":

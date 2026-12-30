@@ -61,9 +61,22 @@ FreeSky downloads to listen on the computer itself. Do not delete them. The ten 
 
 ## The part for macOS
 
-`scripts/release/macos.sh OUTDIR` makes `FreeSky.dmg`, `FreeSky-macos.zip` and `appcast.xml`: one application for Apple
-silicon and Intel, signed from the inside out, checked by Apple, with the ticket attached. Before it hands anything over it
-checks it as a Mac would. The certificate goes into a keychain of its own, which is gone at the end.
+`scripts/release/macos.sh` makes `FreeSky.dmg`, `FreeSky-macos.zip` and `appcast.xml`: one application for Apple silicon and
+Intel, signed from the inside out, checked by Apple, with the ticket attached. Before it hands anything over it checks it as
+a Mac would. It works in two halves:
+
+    scripts/release/macos.sh --build FreeSky-unsigned.zip         # without any secret
+    scripts/release/macos.sh --finish FreeSky-unsigned.zip out    # with all of them
+
+**The two never meet.** Everything that FreeSky is made of has a say while it is built: a build script of any dependency is a
+program that runs with the rights of the account. It could sign with a keychain that is open, read a key from the disk, and
+read the secrets of the script that has started it, because macOS shows every program what the others of the account were
+started with. So `--build` refuses to run where a secret is set, and `--finish` builds nothing and starts nothing of what
+was built. A build script may also leave a program behind that waits for the secrets. That is why the workflow runs the two
+in jobs of their own, on two computers, and hands over only the archive.
+
+`--finish` opens a keychain of its own only while something is signed, and writes the key for Apple only while Apple looks.
+Sparkle's program for signing the list of versions is fetched anew and compared with the hash that SwiftPM knows.
 
 ### The certificate and the key, once
 
@@ -84,22 +97,25 @@ checks it as a Mac would. The certificate goes into a keychain of its own, which
 The team is read from the certificate and stands nowhere else.
 
 The logs of a release are public. The script therefore shows no secret, and nothing that is made from one: they are in no
-command line and in no environment of the programs it starts, and what has to be a file is in a folder that only the
-account can open and that is gone at the end, also after a failure or an abort. Only the id of Apple's key and its issuer
+command line, and what has to be a file is in a folder that only the account can open and that is gone at the end, also
+after a failure or an abort. Only the id of Apple's key and its issuer
 are arguments of `notarytool`, which takes them in no other way; they open nothing without the key. The folder with the
-results may hold nothing else, before and after. `python3 -m unittest tests/release/test_macos_secrets.py` tries all of that on a Mac with
-made-up secrets. Run it after every change of the script.
+results may hold nothing else, before and after. `python3 -m unittest tests/release/test_macos_secrets.py` tries all of
+that on a Mac with made-up secrets. Run it after every change of the script.
+
+The list of versions says for whom a version is, and is signed with that: a nightly that somebody puts where the finished
+versions are reaches nobody who has not asked for nightlies.
 
 ### Try it without signing
 
     FREESKY_ALLOW_UNSIGNED=1 scripts/release/macos.sh out
 
-needs Xcode 26, Rust with `rustup`, and CMake. There is no `appcast.xml`, and the application never updates itself. On
+does both halves at once and needs Xcode 26, Rust with `rustup`, and CMake. There is no `appcast.xml`, and the application never updates itself. On
 another Mac it opens only after *Open Anyway* in System Settings, Privacy & Security. Some of the secrets without the others
 is an error. Whether an update works is tried with `scripts/try-macos-update.sh`.
 
 From the environment it takes, besides the secrets: `FREESKY_VERSION` (else from `Cargo.toml`), `FREESKY_BUILD_NUMBER` (the
-time in seconds, decides what is newer), `FREESKY_CHANNEL`, `FREESKY_DOWNLOADS` (where the files will be) and
+time in seconds, decides what is newer, and `--finish` takes no other), `FREESKY_CHANNEL`, `FREESKY_DOWNLOADS` (where the files will be) and
 `FREESKY_NOTES_URL` (what "What's new" opens).
 
 ### Renew

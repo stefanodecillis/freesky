@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
-# Makes what people get for macOS: macos.sh OUTDIR. What it takes from the environment is in docs/releasing.md.
+# Makes what people get for macOS. What it takes from the environment is in docs/releasing.md.
+#
+#   macos.sh --build ARCHIVE            builds the application, and signs nothing
+#   macos.sh --finish ARCHIVE OUTDIR    signs it, has Apple check it, and builds nothing
+#   macos.sh OUTDIR                     both at once, for trying it out: without the variables for signing
+#
+# In OUTDIR are at the end
 #
 #   FreeSky.dmg         to download by hand
 #   FreeSky-macos.zip   for the updater and the install script
 #   appcast.xml         tells every FreeSky that is installed about it
 #
-# Without the variables for signing it makes a build for trying it out, and says so.
+# Two halves, because everything that FreeSky is made of has a say while it is built, and any program can read what the
+# others of the same user were started with. So nothing is built where the secrets are, and best not even on the same
+# computer: what was started there may still be waiting for them.
 #
 # The logs of a release are public, and so is all of OUTDIR. What GitHub hides in a log is the exact value of a secret,
 # not what is made from it. So no secret is in a command line, programs get them through a pipe or from the folder that
@@ -18,10 +26,16 @@ umask 022
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HERE}/../.." && pwd)"
-[[ $# -eq 1 ]] || { echo "Usage: $(basename "$0") OUTDIR" >&2; exit 2; }
-mkdir -p "$1"
-OUT="$(cd "$1" && pwd)"
+BUILDS=1 ARCHIVE="" OUT=""
+case "$#:${1:-}" in
+    2:--build) ARCHIVE="$2" ;;
+    3:--finish) BUILDS=0 ARCHIVE="$2" OUT="$3" ;;
+    1:[!-]*) OUT="$1" ;;
+    *) echo "Usage: $(basename "$0") OUTDIR | --build ARCHIVE | --finish ARCHIVE OUTDIR" >&2; exit 2 ;;
+esac
 RESULTS=(FreeSky.dmg FreeSky-macos.zip appcast.xml)
+# The SHA-256 of "Developer ID Certification Authority", G2, valid until 17 September 2031.
+APPLE_CERTIFICATE=f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "$*" >&2; exit 1; }
@@ -35,35 +49,35 @@ again() {
     return 1
 }
 
-# The programs of others that take part in the build must not find the secrets around them.
+# The programs that this one starts have no business with them.
 SECRETS=(MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER UPDATE_SIGNING_KEY)
-missing=()
+missing=() given=()
 for name in "${SECRETS[@]}"; do
-    [[ -n "${!name:-}" ]] || missing+=("${name}")
+    if [[ -n "${!name:-}" ]]; then given+=("${name}"); else missing+=("${name}"); fi
     export -n "${name?}"
 done
+# To take them back would not help: how a program was started can be read until it ends.
+[[ ${BUILDS} == 0 || ${#given[@]} == 0 ]] || fail "Nothing is built where the secrets are: every program that takes part \
+could read ${given[*]}. Run --build without them, then --finish."
 case ${#missing[@]} in
     0) SIGNED=1 ;;
     "${#SECRETS[@]}") SIGNED=0 ;;
     *) fail "These are missing for signing: ${missing[*]}. Set all of them, or none for a build to try out." ;;
 esac
 
-# Of an earlier run nothing stays, or an old list would come with a new build. Anything else would be published, too.
-for name in "${RESULTS[@]}"; do rm -f "${OUT:?}/${name:?}"; done
-held="$(ls -A "${OUT}")"
-[[ -z "${held}" ]] || fail "There is something else in ${OUT}: ${held//$'\n'/, }"
-
 CHANNEL="${FREESKY_CHANNEL:-stable}"
 [[ "${CHANNEL}" =~ ^(stable|nightly|preview)$ ]] || fail "FREESKY_CHANNEL has to be stable, nightly or preview."
 if [[ ${SIGNED} == 1 ]]; then
     : "${FREESKY_DOWNLOADS:?where the files will be}" "${FREESKY_NOTES_URL:?the page that says what is new}"
-    PUBLIC_KEY="$(printf '%s\n' "${UPDATE_SIGNING_KEY}" | swift "${HERE}/public-key.swift")"
-    grep -qxF "UPDATE_KEY=\"${PUBLIC_KEY}\"" "${ROOT}/macos/build-app.sh" \
-        || fail "UPDATE_SIGNING_KEY does not belong to the key in macos/build-app.sh. Nobody could install this version."
 fi
-export FREESKY_BUILD_NUMBER="${FREESKY_BUILD_NUMBER:-$(date +%s)}"
-# Nothing that is only for tests gets into it.
-unset FREESKY_TESTING FREESKY_TEST_UPDATES FREESKY_NO_RUST_CORE CODESIGN_IDENTITY CODESIGN_KEYCHAIN
+if [[ -n "${OUT}" ]]; then
+    mkdir -p "${OUT}"
+    OUT="$(cd "${OUT}" && pwd)"
+    # Of an earlier run nothing stays, or an old list would come with a new build. Anything else would be published, too.
+    for name in "${RESULTS[@]}"; do rm -f "${OUT:?}/${name:?}"; done
+    held="$(ls -A "${OUT}")"
+    [[ -z "${held}" ]] || fail "There is something else in ${OUT}: ${held//$'\n'/, }"
+fi
 
 # Nobody else can open it.
 TMP="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/freesky.XXXXXXXX")"
@@ -71,14 +85,16 @@ APP="${TMP}/FreeSky.app"
 VOLUME="${TMP}/volume/FreeSky"
 KEYCHAIN="${TMP}/release.keychain-db"
 KEYCHAINS=()
+close_keychain() {
+    [[ -f "${KEYCHAIN}" ]] || return 0
+    # Those of whoever runs this by hand, as they were.
+    security list-keychains -d user -s ${KEYCHAINS[@]+"${KEYCHAINS[@]}"} || true
+    security delete-keychain "${KEYCHAIN}" || true
+}
 clean_up() {
     # The secrets first: whoever stops a run does not wait for long.
     rm -f "${TMP:?}/certificate.p12" "${TMP:?}/api-key.p8"
-    if [[ -f "${KEYCHAIN}" ]]; then
-        # Those of whoever runs this by hand, as they were.
-        security list-keychains -d user -s ${KEYCHAINS[@]+"${KEYCHAINS[@]}"} || true
-        security delete-keychain "${KEYCHAIN}" || true
-    fi
+    close_keychain
     [[ ! -d "${VOLUME}" ]] || hdiutil detach -quiet -force "${VOLUME}" 2>/dev/null || true
     rm -rf "${TMP:?}"
 }
@@ -95,9 +111,10 @@ secretly() {
     printf '%s\n' "${line}" | security -i >/dev/null 2>&1
 }
 
-# Puts the certificate into a keychain of its own, and finds out whom it belongs to.
+# Puts the certificate into a keychain of its own, and finds out whom it belongs to. Open only while something is signed.
 open_keychain() {
     local password line
+    KEYCHAINS=()
     while IFS= read -r line; do
         line="${line#*\"}"
         KEYCHAINS+=("${line%\"*}")
@@ -117,12 +134,13 @@ open_keychain() {
     # codesign looks for the certificate of Apple between ours and the root only in these.
     security list-keychains -d user -s "${KEYCHAIN}" ${KEYCHAINS[@]+"${KEYCHAINS[@]}"}
     if ! grep -q '"Developer ID Application: ' <<<"$(security find-identity -v -p codesigning "${KEYCHAIN}")"; then
-        # A certificate that was exported alone comes without it.
-        local authority
-        for authority in DeveloperIDG2CA DeveloperIDCA; do
-            curl -fsS --proto '=https' "https://www.apple.com/certificateauthority/${authority}.cer" -o "${TMP}/${authority}.cer"
-            security import "${TMP}/${authority}.cer" -k "${KEYCHAIN}" >/dev/null || true
-        done
+        # A certificate that was exported alone comes without the one that vouches for it. The one that Apple used before
+        # ends in February 2027, and whoever still has one of those exports both.
+        curl -fsS --proto '=https' https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "${TMP}/apple.cer" \
+            || fail "Apple's certificate for developers cannot be fetched."
+        shasum -a 256 -c <<<"${APPLE_CERTIFICATE}  ${TMP}/apple.cer" >/dev/null 2>&1 \
+            || fail "Apple's certificate for developers is not the one that is known. It is not used."
+        security import "${TMP}/apple.cer" -k "${KEYCHAIN}" >/dev/null || true
     fi
     IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN}" \
         | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | sort -u)"
@@ -133,6 +151,7 @@ open_keychain() {
 notarize() {
     local answer="${TMP}/notary.json" key=(--key "${TMP}/api-key.p8" --key-id "${APPLE_API_KEY_ID}" --issuer "${APPLE_API_ISSUER}")
     say "Apple looks at $(basename "$1")"
+    printf '%s\n' "${APPLE_API_KEY}" > "${TMP}/api-key.p8"
     xcrun notarytool submit "$1" "${key[@]}" --wait --timeout 45m --output-format json > "${answer}" || true
     [[ -s "${answer}" ]] || fail "Apple's notary service has not answered. Are the key, its id and the issuer right?"
     if [[ "$(plutil -extract status raw -o - "${answer}" 2>/dev/null)" != Accepted ]]; then
@@ -140,6 +159,7 @@ notarize() {
         xcrun notarytool log "$(plutil -extract id raw -o - "${answer}")" "${key[@]}" >&2 || true
         fail "Apple has not notarized $(basename "$1"). The reasons are above."
     fi
+    rm "${TMP}/api-key.p8"
 }
 
 staple() { again xcrun stapler staple -q "$1" || fail "The ticket for $(basename "$1") cannot be fetched from Apple."; }
@@ -163,28 +183,61 @@ check_app() {
     spctl --assess --type execute --verbose=2 "$1"
 }
 
-if [[ ${SIGNED} == 1 ]]; then
-    open_keychain
-    export CODESIGN_IDENTITY="${IDENTITY}" CODESIGN_KEYCHAIN="${KEYCHAIN}"
-    printf '%s\n' "${APPLE_API_KEY}" > "${TMP}/api-key.p8"
+# No marks of this computer on the files.
+pack() { rm -f "$1"; ditto -c -k --norsrc --noextattr --noacl --keepParent "${APP}" "$1"; }
+
+build() {
+    # Nothing that is only for tests gets into it.
+    unset FREESKY_TESTING FREESKY_TEST_UPDATES FREESKY_NO_RUST_CORE CODESIGN_IDENTITY CODESIGN_KEYCHAIN
+    export FREESKY_BUILD_NUMBER="${FREESKY_BUILD_NUMBER:-$(date +%s)}"
+    say "Building"
+    if command -v rustup >/dev/null; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+    # What FreeSky says when it breaks down names files, and else would name the home folder of whoever builds it.
+    local cargo="${CARGO_HOME:-${HOME}/.cargo}"
+    export RUSTFLAGS="--remap-path-prefix=${cargo}=cargo --remap-path-prefix=${ROOT}=freesky"
+    export CFLAGS="-ffile-prefix-map=${cargo}=cargo -ffile-prefix-map=${ROOT}=freesky"
+    export CXXFLAGS="${CFLAGS}"
+    "${ROOT}/macos/build-app.sh" --universal --output "${APP}"
+}
+
+# Takes what was built, perhaps on another computer. It is only read: nothing of it runs here.
+unpack() {
+    mkdir "${TMP}/built"
+    ditto -x -k "${ARCHIVE}" "${TMP}/built"
+    [[ "$(ls -A "${TMP}/built")" == FreeSky.app ]] || fail "There is something else than FreeSky in ${ARCHIVE}."
+    mv "${TMP}/built/FreeSky.app" "${APP}"
+    [[ "$(about CFBundleVersion)" == "${FREESKY_BUILD_NUMBER:-$(about CFBundleVersion)}" ]] \
+        || fail "${ARCHIVE} is build $(about CFBundleVersion), and this should be ${FREESKY_BUILD_NUMBER}."
+}
+about() { plutil -extract "$1" raw -o - "${APP}/Contents/Info.plist"; }
+
+if [[ ${BUILDS} == 1 ]]; then build; else unpack; fi
+if [[ -z "${OUT}" ]]; then
+    pack "${TMP}/built.zip"
+    mkdir -p "$(dirname "${ARCHIVE}")"
+    install -m 644 "${TMP}/built.zip" "${ARCHIVE}"
+    say "FreeSky $(about CFBundleShortVersionString) ($(about CFBundleVersion)) is in ${ARCHIVE}, not signed yet"
+    exit
 fi
 
-say "Building"
-if command -v rustup >/dev/null; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
-# What FreeSky says when it breaks down names files, and else would name the home folder of whoever builds it.
-CARGO="${CARGO_HOME:-${HOME}/.cargo}"
-export RUSTFLAGS="--remap-path-prefix=${CARGO}=cargo --remap-path-prefix=${ROOT}=freesky"
-export CFLAGS="-ffile-prefix-map=${CARGO}=cargo -ffile-prefix-map=${ROOT}=freesky"
-export CXXFLAGS="${CFLAGS}"
-"${ROOT}/macos/build-app.sh" --universal --output "${APP}"
+if [[ ${SIGNED} == 1 ]]; then
+    PUBLIC_KEY="$(printf '%s\n' "${UPDATE_SIGNING_KEY}" | swift "${HERE}/public-key.swift")"
+    [[ "$(about SUPublicEDKey)" == "${PUBLIC_KEY}" ]] \
+        || fail "UPDATE_SIGNING_KEY does not belong to the key in macos/build-app.sh. Nobody could install this version."
+    # Has the program that signs the list of versions. Fetched anew, and compared with what is known of it: the one
+    # that lies beside a build may have been touched by it.
+    swift package --disable-keychain --package-path "${ROOT}/macos" --scratch-path "${TMP}/tools" \
+        --only-use-versions-from-resolved-file resolve
+    open_keychain
+    CODESIGN_IDENTITY="${IDENTITY}" CODESIGN_KEYCHAIN="${KEYCHAIN}" "${ROOT}/macos/sign-app.sh" "${APP}"
+    close_keychain
+fi
 ZIP="${TMP}/FreeSky-macos.zip"
-# No marks of this computer on the files.
-pack() { rm -f "${ZIP}"; ditto -c -k --norsrc --noextattr --noacl --keepParent "${APP}" "${ZIP}"; }
-pack
+pack "${ZIP}"
 if [[ ${SIGNED} == 1 ]]; then
     notarize "${ZIP}"
     staple "${APP}"
-    pack
+    pack "${ZIP}"
 fi
 say "Checking the application as it comes out of the archive"
 mkdir "${TMP}/unpacked"
@@ -208,22 +261,24 @@ again hdiutil detach -quiet "${VOLUME}" || fail "The disk image cannot be closed
 hdiutil convert -quiet "${TMP}/writable.dmg" -format ULMO -o "${DMG}"
 hdiutil verify -quiet "${DMG}"
 if [[ ${SIGNED} == 1 ]]; then
+    open_keychain
     codesign --sign "${IDENTITY}" --keychain "${KEYCHAIN}" --timestamp "${DMG}"
+    close_keychain
     notarize "${DMG}"
     staple "${DMG}"
     codesign --verify --strict "${DMG}"
     xcrun stapler validate -q "${DMG}"
     spctl --assess --type open --context context:primary-signature --verbose=2 "${DMG}"
     say "Writing the list of versions"
-    "${HERE}/appcast.sh" "${APP}" "${ZIP}" "${TMP}/appcast.xml" < <(printf '%s\n' "${UPDATE_SIGNING_KEY}")
+    FREESKY_CHANNEL="${CHANNEL}" FREESKY_SIGN_UPDATE="${TMP}/tools/artifacts/sparkle/Sparkle/bin/sign_update" \
+        "${HERE}/appcast.sh" "${APP}" "${ZIP}" "${TMP}/appcast.xml" < <(printf '%s\n' "${UPDATE_SIGNING_KEY}")
 fi
 
 [[ ${SIGNED} == 1 ]] || RESULTS=(FreeSky.dmg FreeSky-macos.zip)
 for name in "${RESULTS[@]}"; do install -m 644 "${TMP}/${name}" "${OUT}/"; done
 held="$(ls -A "${OUT}" | sort)"
 [[ "${held}" == "$(printf '%s\n' "${RESULTS[@]}" | sort)" ]] || fail "Not what people should get is in ${OUT}: ${held//$'\n'/, }"
-VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "${APP}/Contents/Info.plist")"
-say "FreeSky ${VERSION} (${FREESKY_BUILD_NUMBER}, ${CHANNEL}) is in ${OUT}"
+say "FreeSky $(about CFBundleShortVersionString) ($(about CFBundleVersion), ${CHANNEL}) is in ${OUT}"
 if [[ ${SIGNED} == 0 ]]; then
     cat >&2 <<'EOF'
 

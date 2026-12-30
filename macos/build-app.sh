@@ -7,7 +7,6 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CONFIGURATION="release"
 OUTPUT_APP="${SCRIPT_DIR}/.build/FreeSky.app"
 SKIP_RUST="${FREESKY_NO_RUST_CORE:-0}"
-IDENTITY="${CODESIGN_IDENTITY:--}"
 UNIVERSAL=0
 BUNDLE_ID="dev.freesky.FreeSky"
 # The other half signs new versions, and only the makers have it. See docs/releasing.md.
@@ -245,22 +244,5 @@ if [[ -f "${REPO_ROOT}/assets/icon.svg" ]]; then
     cp "${REPO_ROOT}/assets/icon.svg" "${CONTENTS}/Resources/icon.svg"
 fi
 
-echo "Signing ${OUTPUT_APP} with identity '${IDENTITY}'..."
-SIGN=(codesign --force --sign "${IDENTITY}")
-[[ -n "${CODESIGN_KEYCHAIN:-}" ]] && SIGN+=(--keychain "${CODESIGN_KEYCHAIN}")
-APP_ENTITLEMENTS=()
-if [[ "${IDENTITY}" == "Developer ID"* ]]; then
-    # What Apple wants to see before it notarizes it.
-    SIGN+=(--options runtime --timestamp)
-    APP_ENTITLEMENTS=(--entitlements "${SCRIPT_DIR}/FreeSky.entitlements")
-fi
-# From the inside out, as each signature covers those within. The parts of Sparkle trust each other by the signature,
-# so all of them get ours.
-for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
-    "${SIGN[@]}" "${SPARKLE}/Versions/Current/${part}"
-done
-"${SIGN[@]}" "${SPARKLE}"
-"${SIGN[@]}" ${APP_ENTITLEMENTS[@]+"${APP_ENTITLEMENTS[@]}"} "${OUTPUT_APP}"
-
-codesign --verify --strict --deep --verbose=2 "${OUTPUT_APP}"
+"${SCRIPT_DIR}/sign-app.sh" "${OUTPUT_APP}"
 echo "Built ${OUTPUT_APP}"
