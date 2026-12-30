@@ -112,6 +112,39 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(core.commands.count, 6)
     }
 
+    /// Only the owner's click opens another page.
+    func testTheSheetBeginsOnceAndAgainOnlyWhenAsked() throws {
+        func sheet(_ step: ConnectStep?) -> (Core, AppViewModel, NSWindow) {
+            let core = Core()
+            let vm = AppViewModel(core: core)
+            if let step { vm.apply(.connecting(step: step)) }
+            return (core, vm, show(ConnectSheet(viewModel: vm, request: ConnectRequest(.chatGPT))))
+        }
+        let connect = Command.connect(to: .service("chatgpt", key: nil))
+        let browser = ConnectStep.browser(url: "https://auth.example")
+
+        let (core, vm, window) = sheet(nil)
+        defer { window.orderOut(nil) }
+        XCTAssertEqual(core.commands, [connect])
+        // Right of the middle, at the bottom. Before there is a page, Cancel is alone in the middle.
+        let tryAgain = NSPoint(x: 240, y: 36)
+        try click(window, at: tryAgain)
+        XCTAssertEqual(core.commands, [connect], "There is nothing to try again yet")
+        vm.apply(.connecting(step: browser))
+        settle()
+        window.setContentSize(try XCTUnwrap(window.contentView).fittingSize)
+        settle()
+        XCTAssertEqual(core.commands, [connect], "The page alone begins nothing")
+        try click(window, at: tryAgain)
+        XCTAssertEqual(core.commands, [connect, connect])
+
+        for step in [browser, .done(provider: "chatgpt")] {
+            let (core, _, window) = sheet(step)
+            defer { window.orderOut(nil) }
+            XCTAssertEqual(core.commands, [], "\(step)")
+        }
+    }
+
     func testEachProviderIsAskedOnceForItsModels() {
         let core = Core()
         let vm = AppViewModel(core: core)
