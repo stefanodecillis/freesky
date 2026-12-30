@@ -74,6 +74,47 @@ With the real file, and a folder of recordings whose names are what is said in t
     FREESKY_TEST_SPEECH_MODEL=... FREESKY_TEST_RECORDINGS=... \
       cargo test --release -p freesky-speech -- --ignored --nocapture
 
+## Updates
+
+`crates/freesky-update` does the work, `updates.rs` and `ui/updates.rs` in `freesky-gtk` decide when and show it. macOS has
+Sparkle for this. `docs/releasing.md` says where the versions come from.
+
+    ~/.local/share/freesky/versions/0.1.1/bin/freesky
+                           current -> versions/0.1.1    has run well, and is what starts
+                           next -> versions/0.1.2       is complete, and waits for its first start
+                           refused                      the version that did not start here
+    ~/.local/bin/freesky -> ~/.local/share/freesky/current/bin/freesky
+
+**Only an installation of this kind is touched** (`Home::of`), which `scripts/install.sh` makes. A package of the system
+or a build of your own does not look for updates, and says so in the settings. Neither do debug builds and `--demo`.
+
+**What is trusted.** `latest-linux.json` names the version, and for each processor an address, a size and a SHA-256. Its
+signature (Ed25519) must fit the key in `feed.rs`, whoever has sent it. It counts only if its version is newer than the one
+that runs, so an old feed with a good signature is no way back. Nothing is unpacked before size and hash are right, and
+only plain files and folders come out of the archive. The requests carry `freesky/<version>` as their user agent and
+nothing else about the computer.
+
+**When.** Within a minute of the start and then every six to seven hours, by the clock, so that a computer that sleeps a
+lot looks as well. With *Update automatically* off, only when somebody asks: in the settings, in the menu, or with
+`freesky update`. A download goes on where it has stopped.
+
+**It restarts by itself only while nobody uses FreeSky** (`rest.rs`): no task, no open question, bar, settings and setup
+closed, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
+background, without a bar and without the microphone.
+
+**The first start of a version is watched by the one before it** (`trial.rs`). `freesky` still starts the old one. That sees
+`next`, starts it with the same arguments, and looks on: the new one has to come onto the session bus and answer from
+its main loop for ten seconds. Only then does `current` change. If it falls over or hangs, it is deleted, its name goes
+into `refused`, and the old one simply goes on. So nothing of the new version is needed to get back, and going back
+is not a step of its own that could fail. If the desktop has ended meanwhile, nobody is to blame, and it is tried again.
+Two versions are kept at most.
+
+A debug build looks for updates if it is told where, with `FREESKY_UPDATE_TEST_PAGE`, `FREESKY_UPDATE_TEST_KEY` and
+`FREESKY_UPDATE_TEST_QUIET` (seconds). It then takes the name of its folder for its version. `gtk_update.sh` goes the whole way like
+this, and `FREESKY_DEMO_UPDATE=ready freesky --demo settings` only shows it ("own", "downloading", "failed").
+
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_update.sh
+
 ## Trying it
 
     cargo run -p freesky-linux --example freesky-probe                      # what is allowed here

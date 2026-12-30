@@ -14,12 +14,13 @@ moment you stop it.
 | `freesky-speech` | Writes down speech on the computer itself, and downloads what that needs | api |
 | `freesky-motion` | Draws the animations for a working agent | api |
 | `freesky-telemetry` | Measures, and passes on what the user allows | api |
+| `freesky-update` | Finds, checks and lays ready a new version on Linux, and watches its first start | api |
 | `freesky-linux` | Capture, input, accessibility, shortcuts, audio, key storage | api |
 | `freesky-gtk` | The Linux application, `freesky` | all of the above |
 | `freesky-ffi` | C interface for the Swift application | api, core, providers, speech, motion, telemetry |
 | `macos/` | The macOS application: AppKit, SwiftUI and the macOS platform layer | ffi |
 
-Core, providers, platforms, speech and telemetry never depend on each other. If two of them need to
+Core, providers, platforms, speech, telemetry and update never depend on each other. If two of them need to
 share something, it belongs in `freesky-api`.
 
 ## Two models, two jobs
