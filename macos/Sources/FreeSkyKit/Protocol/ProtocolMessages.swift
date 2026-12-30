@@ -158,6 +158,10 @@ public enum Command: Equatable, Hashable, Sendable {
     /// Forgets the provider with its key or sign-in.
     case disconnect(provider: String)
     case listModels(provider: String)
+    /// Chooses this Mac itself for listening, if it is not chosen, and begins its download or tries again.
+    case listenOnDevice
+    /// Removes the download, and nobody listens on this Mac any more.
+    case removeOnDevice
     case setOwnWindows(rects: [Rect])
     case dismissOverlay(id: UInt64)
     /// The owner has pressed or scrolled there while something is drawn on the screen.
@@ -271,6 +275,10 @@ extension Command: Codable {
             self = .disconnect(provider: try container.decode(String.self, forKey: .provider))
         case "list_models":
             self = .listModels(provider: try container.decode(String.self, forKey: .provider))
+        case "listen_on_device":
+            self = .listenOnDevice
+        case "remove_on_device":
+            self = .removeOnDevice
         case "touched":
             self = .touched(
                 at: try container.decode(Point.self, forKey: .at),
@@ -356,6 +364,10 @@ extension Command: Codable {
         case .listModels(let provider):
             try container.encode("list_models", forKey: .type)
             try container.encode(provider, forKey: .provider)
+        case .listenOnDevice:
+            try container.encode("listen_on_device", forKey: .type)
+        case .removeOnDevice:
+            try container.encode("remove_on_device", forKey: .type)
         case .touched(let at, let scrolled):
             try container.encode("touched", forKey: .type)
             try container.encode(at, forKey: .at)
@@ -458,6 +470,10 @@ public enum Event: Equatable, Hashable, Sendable {
     case connecting(step: ConnectStep)
     /// What a provider offers, best first.
     case models(provider: String, models: [ModelInfo], error: String?)
+    /// Listening on this Mac itself: at the start, and with every change, at most twice a second.
+    case onDevice(setup: OnDeviceSetup)
+    /// The owner wanted the microphone, and nobody can listen before this Mac is set up for it.
+    case onDeviceNeeded
     /// The session was closed some time ago, and what was said and answered in it is gone.
     case sessionForgotten
     /// Whether the Mac and its display must stay on although nobody touches them, because of a long task.
@@ -529,6 +545,7 @@ extension Event: Codable {
         case picture
         case entries
         case refused
+        case setup
     }
 
     public init(from decoder: Decoder) throws {
@@ -620,6 +637,10 @@ extension Event: Codable {
                 models: try container.decode([ModelInfo].self, forKey: .models),
                 error: try container.decodeIfPresent(String.self, forKey: .error)
             )
+        case "on_device":
+            self = .onDevice(setup: try container.decode(OnDeviceSetup.self, forKey: .setup))
+        case "on_device_needed":
+            self = .onDeviceNeeded
         case "session_forgotten":
             self = .sessionForgotten
         case "stay_awake":
@@ -753,6 +774,11 @@ extension Event: Codable {
             try container.encode(provider, forKey: .provider)
             try container.encode(models, forKey: .models)
             try container.encode(error, forKey: .error)
+        case .onDevice(let setup):
+            try container.encode("on_device", forKey: .type)
+            try container.encode(setup, forKey: .setup)
+        case .onDeviceNeeded:
+            try container.encode("on_device_needed", forKey: .type)
         case .sessionForgotten:
             try container.encode("session_forgotten", forKey: .type)
         case .stayAwake(let on):

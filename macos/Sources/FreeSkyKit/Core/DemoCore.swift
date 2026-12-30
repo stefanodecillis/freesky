@@ -24,6 +24,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
     private var ownWindows: [Rect] = []
     private var runningTask: Task<Void, Never>?
     private var micLevelTask: Task<Void, Never>?
+    private var onDevice = OnDeviceSetup.absent(bytes: DemoCore.download)
+    private var downloadTask: Task<Void, Never>?
     private let stepDelayNs: UInt64
 
     public init(
@@ -62,6 +64,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         shutdown()
     }
 
+    public static let download: UInt64 = 279_170_720
+
     private func emitInitialSnapshot() {
         emit(.capabilities(capabilities: .currentMacOS()))
         emit(.configChanged(config: config))
@@ -74,6 +78,8 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         }
         emit(.state(state: .idle))
         emit(.capturing(screen: false, microphone: false))
+        emit(.onDevice(setup: onDevice))
+        if config.transcriber?.isOnDevice == true { download() }
     }
 
     private func changeMemory(_ change: (inout [MemoryEntry]) -> Void) {
@@ -117,13 +123,20 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         case .setMicrophone(let on):
             handleSetMicrophone(on)
         case .setConfig(let newConfig):
-            lock.withLock {
+            let listenedHere = lock.withLock { () -> Bool in
+                let before = config.transcriber?.isOnDevice == true
                 config = newConfig
                 for provider in newConfig.providers where keys[provider.id] == nil {
                     keys[provider.id] = false
                 }
+                return before
             }
             emit(.configChanged(config: newConfig))
+            switch (listenedHere, newConfig.transcriber?.isOnDevice == true) {
+            case (false, true): download()
+            case (true, false): endDownload(removing: false)
+            default: break
+            }
         case .setKey(let provider, let key):
             let present = !(key?.isEmpty ?? true)
             lock.withLock {
@@ -140,6 +153,12 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
                 return activeOverlays
             }
             emit(.overlays(items: remaining))
+        case .listenOnDevice:
+            chooseTranscriber(.onDevice)
+            download()
+        case .removeOnDevice:
+            if lock.withLock({ config.transcriber?.isOnDevice == true }) { chooseTranscriber(nil) }
+            endDownload(removing: true)
         case .touched, .cancelConnect:
             break
         case .connect(let to):
@@ -182,6 +201,53 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             if on { emit(.diagnostics(report: Diagnostics(processes: [demo]))) }
         }
         return true
+    }
+
+    private func chooseTranscriber(_ transcriber: ModelRef?) {
+        let new = lock.withLock { () -> Config in
+            config.transcriber = transcriber
+            return config
+        }
+        emit(.configChanged(config: new))
+    }
+
+    /// A few seconds of it. Does nothing while that is under way or done, as in the real core.
+    private func download() {
+        lock.withLock {
+            guard downloadTask == nil, !onDevice.isReady else { return }
+            downloadTask = Task { [weak self, stepDelayNs] in
+                for step in 0..<12 {
+                    let done = Self.download / 12 * UInt64(step)
+                    let setup = OnDeviceSetup.downloading(done: done, bytes: Self.download, waiting: false)
+                    guard self?.setUp(setup) == true else { return }
+                    if stepDelayNs > 0 { try? await Task.sleep(nanoseconds: stepDelayNs) }
+                }
+                _ = self?.setUp(.ready(bytes: Self.download))
+            }
+        }
+    }
+
+    /// Whether the download was not given up meanwhile.
+    private func setUp(_ setup: OnDeviceSetup) -> Bool {
+        lock.withLock {
+            guard !Task.isCancelled, !isShutdown else { return false }
+            onDevice = setup
+            if setup.isReady { downloadTask = nil }
+            // Inside of the lock, or it could come after what has ended it.
+            emit(.onDevice(setup: setup))
+            return true
+        }
+    }
+
+    /// What is complete stays, unless it is to be removed.
+    private func endDownload(removing: Bool) {
+        lock.withLock {
+            downloadTask?.cancel()
+            downloadTask = nil
+            guard removing || !onDevice.isReady else { return }
+            onDevice = .absent(bytes: Self.download)
+            emit(.onDevice(setup: onDevice))
+        }
     }
 
     /// Everything can be connected in the demo, and offers the same.
@@ -243,8 +309,10 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
             isShutdown = true
             runningTask?.cancel()
             micLevelTask?.cancel()
+            downloadTask?.cancel()
             runningTask = nil
             micLevelTask = nil
+            downloadTask = nil
             return true
         }
         if shouldFinish {
@@ -259,8 +327,10 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
                 micOn = true
             }
             sessionState = .listening
+            if !somebodyListensLocked { micOn = false }
             return micOn
         }
+        if !listen, lock.withLock({ config.voice.listenOnOpen }) { emit(.onDeviceNeeded) }
         emit(.capturing(screen: true, microphone: listen))
         emit(.state(state: .listening))
         if listen {
@@ -328,7 +398,12 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         }
     }
 
+    private var somebodyListensLocked: Bool {
+        config.live != nil || config.transcriber.map { !$0.isOnDevice || onDevice.isReady } ?? false
+    }
+
     private func handleSetMicrophone(_ on: Bool) {
+        if on, !lock.withLock({ somebodyListensLocked }) { return emit(.onDeviceNeeded) }
         let screen = lock.withLock { () -> Bool in
             micOn = on
             if !on {

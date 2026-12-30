@@ -578,6 +578,9 @@ public final class AppViewModel {
         case .transcribed:
             break
 
+        case .onDevice, .onDeviceNeeded:
+            break
+
         case .stayAwake(let on):
             onStayAwake?(on)
 
