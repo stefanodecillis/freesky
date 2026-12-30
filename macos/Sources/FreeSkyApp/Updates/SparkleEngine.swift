@@ -70,6 +70,12 @@ final class SparkleEngine: NSObject, UpdateEngine {
         return causes.first == .downloadError ? .unreachable : .notInstalled
     }
 
+    /// Those that Sparkle takes besides the finished versions, which have none and are for everybody. The list is signed
+    /// with it, so that nobody can bring a nightly to those who have not asked for one.
+    nonisolated static func channels(for channel: UpdateChannel) -> Set<String> {
+        channel == .nightly ? ["nightly"] : []
+    }
+
     private static func causes(of error: NSError) -> [NSError] {
         Array(sequence(first: error) { $0.userInfo[NSUnderlyingErrorKey] as? NSError })
     }
@@ -83,6 +89,8 @@ extension SparkleEngine: SPUUpdaterDelegate {
         channel.feed.absoluteString
         #endif
     }
+
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> { Self.channels(for: channel) }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         Log.updates.notice("Found \(item.displayVersionString, privacy: .public)")

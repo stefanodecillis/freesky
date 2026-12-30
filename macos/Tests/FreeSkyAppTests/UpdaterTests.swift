@@ -277,6 +277,12 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(vm.use.isAny)
     }
 
+    /// As `scripts/release/appcast.sh` writes it.
+    func testNightlyVersionsAreOnlyForThoseWhoWantThem() {
+        XCTAssertEqual(SparkleEngine.channels(for: .stable), [])
+        XCTAssertEqual(SparkleEngine.channels(for: .nightly), ["nightly"])
+    }
+
     func testOnlyAWrongSignatureIsCalledOne() {
         func failure(_ error: SUError, because cause: SUError? = nil) -> UpdateFailure {
             let cause = cause.map { NSError(domain: SUSparkleErrorDomain, code: Int($0.rawValue)) }
