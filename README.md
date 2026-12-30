@@ -197,16 +197,16 @@ close the bar yourself.)
 
 ### Usage data, and your own measurements
 
-FreeSky tells its makers that it is used and how tasks end, unless you say otherwise. Settings, Privacy, or the last step
+FreeSky tells its makers how tasks end and with which model, unless you say otherwise. Settings, Privacy, or the last step
 of the first setup:
 
 - **Off**: nothing is sent.
 - **Minimal**, which it begins with: the system, how a task began and ended, how long it took, how many steps and tokens,
-  and which line of models. Nothing is sent before you have finished the setup.
-- **Full**: also how fast it is, what it costs your computer, and what goes wrong.
+  why it failed, which model did it and how fast that answered. Nothing is sent before you have finished the setup.
+- **Full**: also what FreeSky costs your computer and what kind of computer that is, where the time goes, and what goes wrong.
 
-It is numbers and words from fixed lists, linked by a random number that Off deletes. It never contains what you say, type or see,
-nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
+It is numbers, words from fixed lists and the names of public models, linked by a random number that Off deletes. It never
+contains what you say, type or see, nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
 names every single field.
 
 The same kind of numbers is there for you, in more detail: Settings, Diagnostics shows where the time goes, what went

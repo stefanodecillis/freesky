@@ -30,7 +30,7 @@ open_page() {
 close() { kill $app; wait $app 2>/dev/null || true; }
 
 open_page 323 "Share usage data"
-sees "That FreeSky is used, and how tasks end"
+sees "How tasks end, with which model, and how fast it answers"
 sleep 11 # Usage data waits for ten seconds, so that several events go together.
 close
 [[ ! -s $got && ! -e $dir/usage-id ]] || fail "a debug build has sent something"
