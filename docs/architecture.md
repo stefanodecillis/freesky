@@ -129,6 +129,15 @@ worthless, and a task that runs longer takes the new one along. The registration
 this computer are no secrets and lie in `accounts.toml`, also after signing out. Anthropic and Google do
 not allow the same with their subscriptions.
 
+When OpenAI refuses a sign-in, for example because an organization does not allow it, the browser shows that
+and does not come back. FreeSky cannot know, so the user can begin again while it waits; the core gives the
+attempt before up.
+
+A plan is for the Responses API only; OpenAI's page on the preview's limits leaves sound out. Tried on
+2026-12-30 with FreeSky's own sign-in: tasks work. `/audio/transcriptions` answers 401, what
+ChatGPT itself uses for dictation `third_party_not_allowed`. The Realtime API opens a session, but every
+reply and every transcription in it fails, so that an open session proves nothing.
+
 ## Everything runs at once
 
 ```

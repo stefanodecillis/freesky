@@ -946,8 +946,9 @@ impl Session {
         if self.voice.is_none() {
             let config = self.shared.config();
             if config.live.is_none() && config.transcriber.is_none() {
-                let hint = "Choose a live model or a transcriber in the settings.";
-                return self.shared.events.problem(("No model is set up for speech.".into(), Some(hint.into())));
+                let hint =
+                    "You can type instead. To speak, connect Gemini or OpenAI in the settings, or choose what listens.";
+                return self.shared.events.problem(("Nothing is set up to listen to you.".into(), Some(hint.into())));
             }
             self.voice = Some(Voice::start(self.shared.clone(), self.voice_turn.clone()));
         }

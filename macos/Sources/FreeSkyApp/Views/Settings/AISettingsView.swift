@@ -86,7 +86,7 @@ struct ModelRow: View {
                 picker(menu)
             }
         } label: {
-            RowLabel(Strings.Models.title(purpose), test?.error ?? Strings.Models.detail(purpose))
+            RowLabel(Strings.Models.title(purpose), test?.error ?? menu.detail(purpose))
                 .foregroundStyle(test?.error == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.red))
         }
         .sheet(isPresented: $isTyping) {

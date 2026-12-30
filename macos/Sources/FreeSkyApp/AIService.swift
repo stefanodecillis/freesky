@@ -136,6 +136,14 @@ public struct ModelMenu: Equatable, Sendable {
     public let groups: [Group]
     public let chosen: Choice?
     public let isLoading: Bool
+    /// A voice model listens as well, if nothing else does.
+    public let somebodyListens: Bool
+
+    /// What it is for, or what is missing.
+    public func detail(_ purpose: Purpose) -> String {
+        purpose == .listening && !somebodyListens
+            ? Strings.Models.nobodyListens(isOffered: !groups.isEmpty) : Strings.Models.detail(purpose)
+    }
 
     public init(_ purpose: Purpose, config: Config, lists: [String: ModelList]) {
         let several = config.providers.count > 1
@@ -161,6 +169,7 @@ public struct ModelMenu: Equatable, Sendable {
         self.recommended = recommended
         self.groups = groups
         isLoading = config.providers.contains { lists[$0.id] == .loading }
+        somebodyListens = [config.transcriber, config.live].contains { !($0?.model ?? "").isEmpty }
 
         let ref = switch purpose {
         case .tasks: Optional(config.agent)

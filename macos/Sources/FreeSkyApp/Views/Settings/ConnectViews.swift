@@ -112,7 +112,8 @@ struct ConnectSheet: View {
         .onAppear {
             address = request.address
             switch service.way {
-            case .signIn, .local: start()
+            // Not again if it is under way or done. Only the owner's click opens another page.
+            case .signIn, .local: if viewModel.connectStep == nil { start() }
             case .key: focus = .key
             case .address: focus = address.isEmpty ? .address : .key
             }
@@ -138,7 +139,8 @@ struct ConnectSheet: View {
     }
 
     private func start() {
-        guard canStart, !viewModel.isConnecting else { return }
+        // A page that shows an error does not come back to us. The core gives the attempt before it up.
+        guard canStart, !viewModel.isConnecting || isInBrowser else { return }
         let key = key.isEmpty ? nil : key
         viewModel.connect(service == .server ? .server(address: address, key: key) : .service(service.id, key: key))
     }
@@ -149,6 +151,12 @@ struct ConnectSheet: View {
                 .foregroundStyle(.explanation)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            let listening = ModelMenu(.listening, config: viewModel.config, lists: viewModel.modelLists)
+            if isDone && !listening.somebodyListens {
+                Text(listening.detail(.listening))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let page = service.keyPage {
                 Link(Strings.Connect.getKey, destination: page)
             } else if isDone {
@@ -182,9 +190,12 @@ struct ConnectSheet: View {
     @ViewBuilder
     private var progress: some View {
         switch viewModel.connectStep {
-        case .browser(let url):
+        case .browser:
             waiting(Strings.Connect.inBrowser)
-            if let page = URL(string: url) { Link(Strings.Connect.openAgain, destination: page) }
+            Text(Strings.Connect.browserHelp(service))
+                .foregroundStyle(.explanation)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         case .checking:
             waiting(Strings.Connect.checking)
         case .failed(let message, let hint):
@@ -227,9 +238,15 @@ struct ConnectSheet: View {
                         .leadingButton()
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canStart || viewModel.isConnecting)
+                } else if isInBrowser {
+                    Button(Strings.Connect.tryAgain, action: start)
                 }
             }
         }
+    }
+
+    private var isInBrowser: Bool {
+        if case .browser = viewModel.connectStep { true } else { false }
     }
 
     private var hasFailed: Bool {

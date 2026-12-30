@@ -12,6 +12,12 @@ mkdir -p "$SHOTS"
 export GTK_A11Y=atspi
 export GDK_BACKEND=wayland
 
+# Without a browser, signing in shows only that there is none.
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$apps"
+printf '[Desktop Entry]\nType=Application\nName=Browser\nExec=true %%u\nMimeType=x-scheme-handler/https;\n' >"$apps/browser.desktop"
+printf '[Default Applications]\nx-scheme-handler/https=browser.desktop\n' >"$apps/mimeapps.list"
+
 # Ensure AT-SPI bus is running in the session.
 if ! busctl --user status org.a11y.Bus >/dev/null 2>&1; then
   /usr/libexec/at-spi-bus-launcher --launch-immediately >/tmp/atspi.log 2>&1 &
@@ -378,6 +384,12 @@ capture_theme() {
   grim "$SHOTS/sway_${mode}_connect_key.png"
   $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
   $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --gone --timeout 5
+  $ATSPI click-widget --window "FreeSky Settings" --name "Continue with ChatGPT: ChatGPT"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Does the page show an error" --timeout 5
+  sleep 0.45
+  grim "$SHOTS/sway_${mode}_connect_browser.png"
+  $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
+  $ATSPI wait-text --window "FreeSky Settings" --text "Does the page show an error" --gone --timeout 5
   # Not on the screen, but there.
   $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Your own server"
   $ATSPI wait-text --window "FreeSky Settings" --text "Connect a server" --timeout 5

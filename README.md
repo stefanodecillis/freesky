@@ -129,7 +129,7 @@ Settings, AI has one button for each:
 
 | | What you need |
 |---|---|
-| ChatGPT | your plan (Go, Plus or Pro): you sign in with your browser, and what FreeSky does counts towards the plan |
+| ChatGPT | a Plus or Pro plan: you sign in with your browser, and what FreeSky does counts towards the plan. A work or school account works if its administrator allows it |
 | OpenRouter | an account: you sign in with your browser |
 | Claude, Gemini, OpenAI | an API key |
 | Ollama, LM Studio | nothing, if it runs on the same computer |
@@ -138,9 +138,15 @@ Settings, AI has one button for each:
 Anthropic and Google do not let other applications use a Claude or Gemini subscription, so these two
 need a key. A server can be anything that speaks the protocol of OpenAI, Anthropic or Google, such as
 LiteLLM or vLLM. FreeSky finds out which, and for a server that speaks all of them it uses
-each model the way its maker meant it. Nothing is kept until the provider has answered.
+each model the way its maker meant it. Nothing is kept until the provider has answered. The right models
+are chosen for you, and you can change them at any time.
 
-A ChatGPT plan cannot listen or speak. For your voice, connect Gemini or OpenAI as well.
+If ChatGPT shows "Your organization restricts access to this open-source app", an administrator can allow
+it in the Global Admin Console: External access, All Open Source Software, Use ChatGPT plan. Then press
+*Try again*, or sign in with another account.
+
+OpenAI does not let other applications use a ChatGPT plan for listening or speaking. You can type your
+tasks. To speak them, connect Gemini or OpenAI as well.
 
 ![The page where an AI is connected](docs/screenshots/macos/settings-ai-dark.png)
 

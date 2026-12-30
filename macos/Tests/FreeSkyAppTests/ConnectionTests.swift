@@ -65,6 +65,22 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(Set(both.groups.map(\.id)).count, both.groups.count)
     }
 
+    func testWhoeverCanOnlyTypeIsToldHowToSpeak() {
+        var config = Config()
+        config.providers = [plan]
+        let tasks = ModelInfo(id: "a", name: "A", family: "GPT", purposes: [.tasks], recommended: [.tasks])
+        let ear = ModelInfo(id: "e", name: "E", family: "GPT", purposes: [.listening], recommended: [])
+        func detail(_ models: [ModelInfo]) -> String {
+            ModelMenu(.listening, config: config, lists: ["chatgpt": .known(models)]).detail(.listening)
+        }
+        XCTAssertEqual(detail([tasks]), Strings.Models.nobodyListens(isOffered: false))
+        XCTAssertEqual(detail([tasks, ear]), Strings.Models.nobodyListens(isOffered: true))
+        config.transcriber = ModelRef(provider: "chatgpt", model: "e")
+        XCTAssertEqual(detail([tasks, ear]), Strings.Models.detail(.listening))
+        (config.live, config.transcriber) = (config.transcriber, nil)
+        XCTAssertEqual(detail([tasks, ear]), Strings.Models.detail(.listening), "a voice model listens as well")
+    }
+
     func testConnectingOpensTheBrowserAndCanBeGivenUp() {
         let core = Core()
         let vm = AppViewModel(core: core)
@@ -78,12 +94,55 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(core.commands, [.connect(to: .service("chatgpt", key: nil)), .cancelConnect])
         XCTAssertNil(vm.connectStep)
 
+        // The browser showed an error, which nobody tells FreeSky. Trying again opens a new page.
+        vm.connect(.service("chatgpt", key: nil))
+        vm.apply(.connecting(step: .browser(url: "https://auth.example/y")))
+        vm.connect(.service("chatgpt", key: nil))
+        XCTAssertTrue(vm.isConnecting)
+        vm.apply(.connecting(step: .browser(url: "https://auth.example/z")))
+        XCTAssertEqual(pages.map(\.lastPathComponent), ["x", "y", "z"])
+        XCTAssertEqual(core.commands.count, 4)
+        vm.endConnecting()
+
         // Whoever has read what went wrong has nothing to cancel.
         vm.connect(.server(address: "nowhere", key: nil))
         vm.apply(.connecting(step: .failed(message: "Nothing answers.", hint: nil)))
         XCTAssertFalse(vm.isConnecting)
         vm.endConnecting()
-        XCTAssertEqual(core.commands.count, 3)
+        XCTAssertEqual(core.commands.count, 6)
+    }
+
+    /// Only the owner's click opens another page.
+    func testTheSheetBeginsOnceAndAgainOnlyWhenAsked() throws {
+        func sheet(_ step: ConnectStep?) -> (Core, AppViewModel, NSWindow) {
+            let core = Core()
+            let vm = AppViewModel(core: core)
+            if let step { vm.apply(.connecting(step: step)) }
+            return (core, vm, show(ConnectSheet(viewModel: vm, request: ConnectRequest(.chatGPT))))
+        }
+        let connect = Command.connect(to: .service("chatgpt", key: nil))
+        let browser = ConnectStep.browser(url: "https://auth.example")
+
+        let (core, vm, window) = sheet(nil)
+        defer { window.orderOut(nil) }
+        XCTAssertEqual(core.commands, [connect])
+        // Right of the middle, at the bottom. Before there is a page, Cancel is alone in the middle.
+        let tryAgain = NSPoint(x: 240, y: 36)
+        try click(window, at: tryAgain)
+        XCTAssertEqual(core.commands, [connect], "There is nothing to try again yet")
+        vm.apply(.connecting(step: browser))
+        settle()
+        window.setContentSize(try XCTUnwrap(window.contentView).fittingSize)
+        settle()
+        XCTAssertEqual(core.commands, [connect], "The page alone begins nothing")
+        try click(window, at: tryAgain)
+        XCTAssertEqual(core.commands, [connect, connect])
+
+        for step in [browser, .done(provider: "chatgpt")] {
+            let (core, _, window) = sheet(step)
+            defer { window.orderOut(nil) }
+            XCTAssertEqual(core.commands, [], "\(step)")
+        }
     }
 
     func testEachProviderIsAskedOnceForItsModels() {

@@ -216,6 +216,15 @@ fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
     let chosen = chosen(&state.config, purpose);
     let test = chosen.and_then(|model| state.tests.get(&(model.provider.clone(), model.model.clone())));
     let about = match test {
+        // Typing works without it, so nothing else would say why the microphone does not.
+        // A voice model listens as well, if nothing else does.
+        None if purpose == Purpose::Listening
+            && chosen.is_none()
+            && self::chosen(&state.config, Purpose::Voice).is_none() =>
+        {
+            let offered = choices.iter().any(|choice| matches!(choice.entry, Entry::Model(..)));
+            if offered { strings::LISTENING_NOT_CHOSEN } else { strings::LISTENING_NOT_CONNECTED }.into()
+        }
         None => strings::purpose_about(purpose).into(),
         Some(None) => strings::TESTING.into(),
         Some(Some(TestResult { error: Some(error), .. })) => error.clone(),
@@ -389,6 +398,21 @@ mod tests {
         s.config.transcriber = Some(ModelRef { provider: "old".into(), model: "ear".into(), coordinates: None });
         let row = View::of(&s).listening;
         assert_eq!((labels(&row), row.selected), (vec!["None", "ear · old", "Other…"], 1));
+    }
+
+    #[test]
+    fn whoever_can_only_type_is_told_how_to_speak() {
+        let mut s = state(&["chatgpt"]);
+        lists(&mut s, "chatgpt", vec![model("a", "A", TASKS, TASKS)]);
+        assert_eq!(View::of(&s).listening.about, strings::LISTENING_NOT_CONNECTED);
+        s.config.providers.push(freesky_providers::service("gemini").unwrap());
+        lists(&mut s, "gemini", vec![model("ear", "Ear", &[Purpose::Listening], &[])]);
+        assert_eq!(View::of(&s).listening.about, strings::LISTENING_NOT_CHOSEN);
+        for purpose in [Purpose::Listening, Purpose::Voice] {
+            let mut s = s.clone();
+            choose(&mut s.config, purpose, Some(("gemini".into(), "ear".into())));
+            assert_eq!(View::of(&s).listening.about, strings::purpose_about(Purpose::Listening));
+        }
     }
 
     #[test]

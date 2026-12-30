@@ -240,7 +240,16 @@ pub const GET_KEY: &str = "Get an API key";
 pub const CONNECTING: &str = "Connecting…";
 pub const CHECKING: &str = "Checking whether it works…";
 pub const IN_THE_BROWSER: &str = "Continue in your browser. FreeSky waits here until you are done.";
-pub const OPEN_AGAIN: &str = "Open the page again";
+/// What the browser shows never reaches us when it is an error.
+pub fn browser_help(service: &str) -> &'static str {
+    match service {
+        freesky_providers::CHATGPT => {
+            "Does the page show an error, or is it gone? Try again, or sign in with another account. A work or \
+             school account may need its administrator to allow FreeSky first."
+        }
+        _ => "Does the page show an error, or is it gone? Try again.",
+    }
+}
 pub const COPY_LINK: &str = "Copy the link";
 pub const NO_BROWSER: &str = "The browser did not open. Copy the link and open it yourself.";
 
@@ -259,6 +268,9 @@ pub fn purpose_about(purpose: Purpose) -> &'static str {
         Purpose::Voice => "Speaks with you",
     }
 }
+
+pub const LISTENING_NOT_CONNECTED: &str = "You can type your tasks. To speak them, also connect Gemini or OpenAI";
+pub const LISTENING_NOT_CHOSEN: &str = "You can type your tasks. To speak them, choose a model here";
 
 /// Several rows have the same button, and a screen reader reads only the button.
 pub fn button_of(button: &str, row: &str) -> String {
@@ -907,6 +919,10 @@ mod tests {
             GET_KEY,
             CHECKING,
             IN_THE_BROWSER,
+            browser_help(freesky_providers::CHATGPT),
+            browser_help("openrouter"),
+            LISTENING_NOT_CONNECTED,
+            LISTENING_NOT_CHOSEN,
             NO_BROWSER,
             DEMO_CONFIRM_DELETE_MSG,
             DEMO_CONFIRM_SEND_MSG,

@@ -200,7 +200,12 @@ public enum Strings {
         public static let address = "Address"
         public static let addressPrompt = "my-server:8080 or https://ai.example.org"
         public static let inBrowser = "Go on in your browser"
-        public static let openAgain = "Open the page again"
+        /// What the browser shows never reaches us when it is an error.
+        public static func browserHelp(_ service: AIService) -> String {
+            service == .chatGPT
+                ? "Does the page show an error, or is it gone? Try again, or sign in with another account. A work or school account may need its administrator to allow FreeSky first."
+                : "Does the page show an error, or is it gone? Try again."
+        }
         public static let checking = "Checking"
         public static let planInUse = "You're using your ChatGPT plan"
         public static let planInUseDetail =
@@ -231,6 +236,12 @@ public enum Strings {
             case .listening: "Writes down what you say."
             case .voice: "Answers you aloud."
             }
+        }
+        /// Typing works without it, so nothing else would say why the microphone does not.
+        public static func nobodyListens(isOffered: Bool) -> String {
+            isOffered
+                ? "You can type your tasks. To speak them, choose a model here."
+                : "You can type your tasks. To speak them, also connect Gemini or OpenAI."
         }
         public static let recommended = "Recommended"
         public static let all = "All models"

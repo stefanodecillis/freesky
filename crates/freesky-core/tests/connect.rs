@@ -21,6 +21,26 @@ fn server(address: &str, key: Option<&str>) -> Command {
     Command::Connect { to: Connection::Server { address: address.into(), key: key.map(String::from) } }
 }
 
+/// What a new user has who connects nothing but a ChatGPT plan, and what a key adds to it later.
+#[tokio::test(start_paused = true)]
+async fn a_plan_does_the_tasks_and_a_later_key_adds_the_voice() {
+    let mut rig = Rig::with(Config::default(), []);
+    rig.core.send(service("chatgpt", None));
+    outcome(&mut rig).await.0.unwrap();
+    let config = settings(&rig);
+    assert_eq!((config.agent.provider.as_str(), config.agent.model.as_str()), ("chatgpt", "eyes"));
+    assert_eq!((config.transcriber, config.live), (None, None), "nothing that would fail");
+
+    let all =
+        [offer("other", &[Purpose::Tasks]), offer("ear", &[Purpose::Listening]), offer("mouth", &[Purpose::Voice])];
+    *rig.models.offers.lock().unwrap() = Some(Ok(all.into()));
+    rig.core.send(service("openai", Some("sk-1")));
+    outcome(&mut rig).await.0.unwrap();
+    let config = settings(&rig);
+    assert_eq!(config.agent.provider, "chatgpt", "the choice before stays");
+    assert_eq!((config.transcriber.unwrap().model, config.live.unwrap().model), ("ear".into(), "mouth".into()));
+}
+
 /// The outcome, and the page of the browser if there was one.
 async fn outcome(rig: &mut Rig) -> (Result<String, String>, Option<String>) {
     let mut page = None;
@@ -181,6 +201,19 @@ async fn waiting_for_the_browser_can_be_given_up() {
         .await;
     rig.core.send(Command::CancelConnect);
     assert_eq!(outcome(&mut rig).await.0, Err("cancelled".into()));
+
+    // The browser showed an error, which nobody tells FreeSky, and the user tries again.
+    rig.core.send(service("chatgpt", None));
+    rig.until("the browser", |e| matches!(e, Event::Connecting { step: ConnectStep::Browser { .. } }).then_some(()))
+        .await;
+    rig.models.signs_in_never.store(false, SeqCst);
+    rig.core.send(service("chatgpt", None));
+    let (result, page) = outcome(&mut rig).await;
+    assert_eq!(result, Ok("chatgpt".into()));
+    assert!(page.is_some(), "a new page");
+    rig.core.send(Command::Disconnect { provider: "chatgpt".into() });
+    rig.eventually("forgotten", |r| secret(r, "chatgpt").is_none()).await;
+    rig.models.signs_in_never.store(true, SeqCst);
 
     // Something else instead.
     rig.core.send(service("chatgpt", None));

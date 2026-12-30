@@ -133,7 +133,7 @@ async fn connect(shared: &Arc<Shared>, to: &Connection) -> Result<Connected, Tro
 async fn sign_in(shared: &Arc<Shared>, service: &str) -> Result<String, Trouble> {
     let services = &shared.services;
     let name = services.name(service);
-    let failed = |error: ModelError| (format!("{name}: {error}."), Some("Press Connect to try again.".into()));
+    let failed = |error: ModelError| (format!("{name}: {error}."), Some("Try again, or use another account.".into()));
     let mut accounts = shared.store.accounts();
     if accounts.host.is_empty() {
         accounts.host = services.new_host().map_err(failed)?;
@@ -269,6 +269,9 @@ fn service_trouble(error: &ModelError, name: &str, provider: &Provider) -> Troub
             (format!("{name} is not running on this computer."), Some(format!("Start {name}, then try again.")))
         }
         ModelError::Network(_) => (format!("{name} cannot be reached."), Some("Check the internet connection.".into())),
+        ModelError::NoCredit(_) if provider.account.is_some() => {
+            (format!("{name}: {error}."), Some("Connect another account, or something else.".into()))
+        }
         error => (format!("{name}: {error}."), None),
     }
 }

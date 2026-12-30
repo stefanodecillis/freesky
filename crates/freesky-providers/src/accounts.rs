@@ -359,11 +359,12 @@ impl Door {
         let known = answer.get("state").map_or(answer.contains_key("error"), |given| given == state);
         let ours = url.path() == self.path && known;
         let (status, title, text) = match (ours, answer.contains_key("error")) {
+            (false, _) if url.path() == self.path => {
+                ("404 Not Found", "This page is too old", "FreeSky has opened a newer one since. Go on there.")
+            }
             (false, _) => ("404 Not Found", "Nothing here", ""),
             (true, false) => ("200 OK", "Connected", "You can close this page and go back to FreeSky."),
-            (true, true) => {
-                ("200 OK", "Not connected", "You can close this page. To try again, press Connect in FreeSky.")
-            }
+            (true, true) => ("200 OK", "Not connected", "You can close this page. To try again, go back to FreeSky."),
         };
         let page = PAGE.replace("{title}", title).replace("{text}", text);
         let reply = format!(
@@ -497,6 +498,7 @@ mod tests {
                     // Something else knocks first.
                     let stranger = reqwest::get(format!("{back}?code=evil&state=guess")).await.unwrap();
                     assert_eq!(stranger.status(), 404);
+                    assert!(stranger.text().await.unwrap().contains("too old"));
                     let page = reqwest::get(format!("{back}?state={}&{more}", query["state"])).await.unwrap();
                     assert!(page.text().await.unwrap().contains("You can close this page"));
                 });
