@@ -193,7 +193,11 @@ extension SparkleEngine: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        if isLettingGo { goOnLettingGo() } else { tell(outcome ?? result(error as NSError?)) }
+        if isLettingGo { return goOnLettingGo() }
+        // The installer may have ended by itself. What was ready can then not be put in place through this round any
+        // more, and to let go of it would wait for ever.
+        putInPlace = nil
+        tell(outcome ?? result(error as NSError?))
     }
 
     private func tell(_ event: UpdateEvent) {
