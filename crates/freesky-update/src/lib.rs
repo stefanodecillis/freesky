@@ -383,7 +383,7 @@ impl Work {
         // Another FreeSky may be at it, such as `freesky update` in a terminal.
         let home = self.home.clone();
         let lock = spawn_blocking(move || home.lock(true)).await.map_err(|_| Fault::NotPlaced)?;
-        let _lock = lock.map_err(|error| disk(&error, 0))?;
+        let lock = lock.map_err(|error| disk(&error, 0))?;
         if self.waiting().as_ref() == Some(&release.version) {
             return Ok(());
         }
@@ -408,8 +408,16 @@ impl Work {
         tell(had.min(release.bytes), false);
         download::fetch(&self.client, release, &part, self.pace.pause, tell).await.map_err(fault_of)?;
         let (home, running, version) = (self.home.clone(), self.running.clone(), release.version.clone());
-        let placed =
-            spawn_blocking(move || place(&home, &running, &version, &part)).await.map_err(|_| Fault::NotPlaced)?;
+        // This ends at once when the user changes their mind, and what puts it in place does not. So that has the lock,
+        // and sees by this whether somebody still waits for it.
+        let waits = Arc::new(());
+        let waiting = Arc::downgrade(&waits);
+        let placed = spawn_blocking(move || {
+            let _lock = lock;
+            place(&home, &running, &version, &part, || waiting.strong_count() > 0)
+        });
+        let placed = placed.await.map_err(|_| Fault::NotPlaced)?;
+        drop(waits);
         placed.map_err(|error| disk(&error, SPARE))?.then_some(()).ok_or_else(|| {
             let version = release.version.to_string();
             Fault::DoesNotStart { version }
@@ -423,7 +431,13 @@ impl Work {
 }
 
 /// Unpacks what has been checked, and lets the next start take it. `false` if it cannot be started here.
-fn place(home: &Home, running: &Version, version: &Version, archive: &std::path::Path) -> io::Result<bool> {
+fn place(
+    home: &Home,
+    running: &Version,
+    version: &Version,
+    archive: &std::path::Path,
+    is_wanted: impl Fn() -> bool,
+) -> io::Result<bool> {
     let dir = home.dir(version);
     let new = dir.with_file_name(".new");
     // Left behind by somebody who was interrupted.
@@ -447,7 +461,16 @@ fn place(home: &Home, running: &Version, version: &Version, archive: &std::path:
         home.refuse(version)?;
         return Ok(false);
     }
-    home.set_next(version)?;
+    if is_wanted() {
+        home.set_next(version)?;
+    }
+    // Also if that was at this very moment: whoever gives up a nightly looks for it only once.
+    if !is_wanted() {
+        if home.next().as_ref() == Some(version) {
+            home.drop_next();
+        }
+        return fs::remove_dir_all(dir).map(|()| true);
+    }
     let current = home.current();
     home.tidy(&[Some(running), Some(version), current.as_ref()].into_iter().flatten().collect::<Vec<_>>())?;
     Ok(true)

@@ -385,6 +385,30 @@ async fn the_nights_come_and_go_with_the_setting() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_changes_their_mind_while_it_is_put_in_place_does_not_get_it() {
+    let bench = bench().await;
+    let (at, begun) = ("0.1.1-nightly.20261231.1", bench.dir.path().join("begun"));
+    bench.server.publish("nightly", at, program(at, &format!("touch '{}'; sleep 1", begun.display())));
+    bench.updater.follow(Updates { automatic: true, channel: UpdateChannel::Nightly });
+    let has_begun = async {
+        while !begun.exists() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), has_begun).await.unwrap();
+    bench.updater.follow(AUTOMATIC);
+    sleep(Duration::from_millis(200)).await;
+    assert!(bench.home.lock(false).unwrap().is_none(), "it is still at it, and nobody may come between");
+    let home = bench.home.clone();
+    drop(spawn_blocking(move || home.lock(true)).await.unwrap().unwrap());
+    bench.nothing_has_changed();
+    // The next one had to wait for that, and is not disturbed by it.
+    bench.server.publish("stable", "0.1.1", program("0.1.1", ":"));
+    bench.ready("0.1.1").await;
+    assert_eq!(versions(&bench.home), ["0.1.0", "0.1.1"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_the_install_script_has_brought_only_needs_a_restart() {
     let bench = bench().await;
     crate::home::tests::add(bench.dir.path(), "0.1.1", "exit 0");
