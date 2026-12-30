@@ -1,7 +1,10 @@
 //! User settings, stored as TOML. Every field has a default, unknown fields are
 //! ignored, and keys are never stored here.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{IntoDeserializer, value},
+};
 
 use crate::{action::Risk, model::CoordinateSpace, telemetry::Signal};
 
@@ -27,6 +30,13 @@ pub struct Config {
     pub providers: Vec<Provider>,
 }
 
+/// A newer version may offer more to choose from. Whoever goes back from it loses this choice, and not all settings.
+/// Not for what protects the user: there a word that is not known has to be noticed.
+fn known_or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(deserializer: D) -> Result<T, D::Error> {
+    let word: value::StringDeserializer<value::Error> = String::deserialize(deserializer)?.into_deserializer();
+    Ok(T::deserialize(word).unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -39,6 +49,7 @@ pub struct General {
     pub launch_at_login: bool,
     pub onboarded: bool,
     /// Moves above the bar while the agent works.
+    #[serde(deserialize_with = "known_or_default")]
     pub working_animation: WorkingAnimation,
 }
 
@@ -104,7 +115,9 @@ impl ModelSpeed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Control {
+    #[serde(deserialize_with = "known_or_default")]
     pub action_speed: ActionSpeed,
+    #[serde(deserialize_with = "known_or_default")]
     pub model_speed: ModelSpeed,
     /// Leave the keyboard in FreeSky while the agent works. There is one keyboard focus, so
     /// the agent then has to click into a field before it can type.
@@ -308,6 +321,7 @@ pub struct Updates {
     /// FreeSky looks for a new version, gets it and puts it in place by itself, while nobody is using it.
     /// Otherwise only when the user asks for it.
     pub automatic: bool,
+    #[serde(deserialize_with = "known_or_default")]
     pub channel: UpdateChannel,
 }
 
