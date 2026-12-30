@@ -153,7 +153,7 @@ it in the Global Admin Console: External access, All Open Source Software, Use C
 OpenAI does not let other applications use a ChatGPT plan for listening or speaking. You can type your
 tasks. To speak them, let your computer listen, or connect Gemini or OpenAI as well.
 
-![The page where an AI is connected](docs/screenshots/sway_dark_settings.png)
+![The page where an AI is connected](docs/screenshots/macos/settings-ai-dark.png)
 
 ### Speaking without another account
 
