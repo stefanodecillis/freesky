@@ -59,8 +59,8 @@ everything() {
   refuses damaged "The download arrived damaged, so nothing was installed."
   refuses stranger "This version could not be verified, so nothing was installed."
   refuses sign-in "Is there a page to sign in to this network?"
-  refuses nights "There is no stable version of FreeSky at the moment."
-  refuses nowhere "There is no stable version of FreeSky at the moment."
+  FREESKY_CHANNEL=stable refuses nights "There is no stable version of FreeSky at the moment."
+  refuses nowhere "There is no $FREESKY_CHANNEL version of FreeSky at the moment."
   refuses busy "FreeSky's page could not be reached."
   if address=http://page:9 install good; then exit 1; fi
   says "FreeSky's page could not be reached. Check your connection, then try again."
@@ -311,7 +311,7 @@ case $mode in
     prepare wget
     if command -v curl; then exit 1; fi
     shell="sh"
-    refuses nowhere "There is no stable version of FreeSky at the moment."
+    refuses nowhere "There is no $FREESKY_CHANNEL version of FreeSky at the moment."
     refuses busy "FreeSky's page could not be reached."
     refuses cut "The download was interrupted, so nothing was installed."
     if XDG_DATA_HOME=/small install good; then exit 1; fi
