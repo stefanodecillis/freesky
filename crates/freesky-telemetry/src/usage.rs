@@ -31,7 +31,7 @@ use crate::{
     value::{Attributes, Value, rounded},
 };
 
-/// The project is in the EU, and so is what is sent.
+/// The project is in the EU, and what is sent is stored there.
 pub(crate) const HOST: &str = "https://eu.i.posthog.com";
 /// It can only add events, not read any. Every copy of FreeSky contains it, so it is no secret.
 const TOKEN: &str = "phc_yNXXywVPZt9xPUP7mQZ9aSbEnWCEbTzj3CsNxxGEsSBq";
