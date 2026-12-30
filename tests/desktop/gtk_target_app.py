@@ -20,7 +20,7 @@ def main() -> int:
         log_file.write(line + "\n")
         log_file.flush()
 
-    app = Gtk.Application(application_id="io.github.freesky.TestTarget")
+    app = Gtk.Application(application_id="dev.freesky.TestTarget")
 
     def on_activate(application: Gtk.Application) -> None:
         win = Gtk.ApplicationWindow(

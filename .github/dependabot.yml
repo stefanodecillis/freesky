@@ -1,0 +1,21 @@
+version: 2
+# Once a week, one pull request per kind, and never a version from this week: a bad one is usually found within days.
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { rust: { patterns: ["*"], update-types: [minor, patch] } }
+  - package-ecosystem: swift
+    directory: /macos
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: docker
+    directory: /docker
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

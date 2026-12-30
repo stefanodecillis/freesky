@@ -319,7 +319,7 @@ public final class NativeCore: FreeSkyCore, @unchecked Sendable {
     }
 
     #if FREESKY_LINK_CORE
-    /// `version`: only from the app that people use, see `AppVersion`. Without it no usage data is sent.
+    /// `version`: only from the app that people use, see `AppVersion.told`. Without it no usage data is sent.
     public convenience init(
         configDir: String,
         capabilities: Capabilities = .currentMacOS(),

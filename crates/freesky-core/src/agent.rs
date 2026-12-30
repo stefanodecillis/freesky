@@ -244,7 +244,7 @@ impl Run {
             Start::Instruct(ref text) | Start::Relayed(ref text) | Start::Heard(ref text, _) => {
                 (history.steps, history.usage) = (0, Usage::default());
                 // Without it, a model takes the news of today for those of yesterday.
-                let now = chrono::Local::now().format("%A, %-d %B %Y, %H:%M");
+                let now = jiff::ZonedDateTime::now().strftime("%A, %-d %B %Y, %H:%M");
                 {
                     let mut talk = self.talk.lock().unwrap();
                     if matches!(start, Start::Relayed(_)) { talk.relayed(text) } else { talk.user(text) }

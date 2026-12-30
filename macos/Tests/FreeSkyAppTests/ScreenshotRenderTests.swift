@@ -108,6 +108,8 @@ final class ScreenshotRenderTests: XCTestCase {
                 }
             }
 
+            if scheme == .light { try renderMenuBar() }
+
             // 3. Overlay (highlight, arrow, note with close button, agent cursor)
             try renderOverlay(name: "overlay-\(suffix).png", scheme: scheme)
 
@@ -117,10 +119,20 @@ final class ScreenshotRenderTests: XCTestCase {
                     makeSettingsViewModel(section: section), in: OutsideWindow(), forPicture: true
                 )
                 // These are longer than the window, and all of them is worth seeing.
-                if let height: CGFloat = [.general: 850, .privacy: 780, .diagnostics: 1519][section] {
+                if let height: CGFloat = [.general: 1262, .privacy: 780, .diagnostics: 1519][section] {
                     window.setContentSize(CGSize(width: SettingsView.size.width, height: height))
                 }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
+            }
+            for (name, updater) in [
+                ("ready", makeUpdater(.ready("0.1.2"))), ("failed", makeUpdater(.failed(.unreachable))),
+                ("ahead", makeUpdater(.nothingNew, version: "0.1.2-nightly.20261230.1")),
+                ("move", makeUpdater(place: .passing)),
+            ] {
+                let window = SettingsWindowController.makeWindow(
+                    makeSettingsViewModel(section: .general, updater: updater), in: OutsideWindow(), forPicture: true
+                )
+                try renderWindow(window, name: "settings-update-\(name)-\(suffix).png", scheme: scheme)
             }
             for (name, setup) in [
                 ("downloading", OnDeviceSetup.downloading(done: 85_000_000, bytes: DemoCore.download, waiting: false)),
@@ -348,6 +360,34 @@ final class ScreenshotRenderTests: XCTestCase {
         }
     }
 
+    /// The icon as usual, with a new version ready, and the same with its menu open: large, and as large as it is.
+    private func renderMenuBar() throws {
+        func icons(_ scheme: ColorScheme, enlarged: CGFloat) -> some View {
+            let ink = scheme == .dark ? Color.white : .black
+            return HStack(spacing: 14 * enlarged) {
+                ForEach(0..<3) { place in
+                    Image(nsImage: StatusBarController.icon(hasDot: place > 0))
+                        .resizable()
+                        .frame(width: 19 * enlarged, height: 19 * enlarged)
+                        .foregroundStyle(ink.opacity(0.9))
+                        .frame(width: 31 * enlarged, height: 24 * enlarged)
+                        .background(ink.opacity(place == 2 ? 0.16 : 0), in: Capsule(style: .circular))
+                }
+            }
+        }
+        let both = HStack(spacing: 0) {
+            ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
+                VStack(spacing: 20) {
+                    icons(scheme, enlarged: 5)
+                    icons(scheme, enlarged: 1)
+                }
+                .padding(24)
+                .background(scheme == .dark ? Color(white: 0.15) : Color(white: 0.93))
+            }
+        }
+        try renderDirect(both, name: "menu-bar-update.png", scheme: .light)
+    }
+
     /// As it is on the screen, though outside of it. Glass is missing, which only the window server
     /// draws: buttons have the style from before it, and the sidebar lies on the plain window.
     private func renderWindow(
@@ -489,7 +529,22 @@ final class ScreenshotRenderTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    private func makeSettingsViewModel(section: SettingsSection) -> AppViewModel {
+    /// As in the application that people download.
+    private func makeUpdater(
+        _ event: UpdateEvent = .nothingNew, version: String = "0.1.0", place: UpdatePlace = .good
+    ) -> Updater {
+        let file = NSTemporaryDirectory() + "freesky-tests-\(UUID().uuidString)", engine = SilentUpdateEngine()
+        defer { try? FileManager.default.removeItem(atPath: file + ".plist") }
+        let updater = Updater(
+            version: version, engine: place == .good ? engine : nil, place: place,
+            memory: UpdateMemory(UserDefaults(suiteName: file)!), now: { Date() - 2 * 60 * 60 }
+        )
+        engine.onEvent?(event)
+        return updater
+    }
+
+    private func makeSettingsViewModel(section: SettingsSection, updater: Updater? = nil) -> AppViewModel {
+        let updater = updater ?? makeUpdater()
         let config = Config(
             general: General(
                 shortcut: "ctrl+space",
@@ -513,7 +568,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 Provider(id: "ollama", style: .openaiChat, baseUrl: "http://localhost:11434/v1", keyless: true),
             ]
         )
-        let vm = AppViewModel(core: SilentCore(), loginItem: FakeLoginItem())
+        let vm = AppViewModel(core: SilentCore(), loginItem: FakeLoginItem(), updater: updater)
         vm.apply(.configChanged(config: config))
         for provider in config.providers { vm.apply(.keyStatus(provider: provider.id, present: true)) }
         vm.apply(.models(provider: "my-server", models: DemoCore.models, error: nil))
@@ -598,6 +653,14 @@ class OutsideWindow: NSWindow {
     override var canBecomeMain: Bool { false }
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
+}
+
+@MainActor
+private final class SilentUpdateEngine: UpdateEngine {
+    var onEvent: ((UpdateEvent) -> Void)?
+    func check(_ channel: UpdateChannel, gets: Bool) {}
+    func letGo() {}
+    func install() {}
 }
 
 /// Answers nothing, so that a picture shows what the test has put there.

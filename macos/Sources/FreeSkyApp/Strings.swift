@@ -381,6 +381,83 @@ public enum Strings {
         ]
     }
 
+    public enum About {
+        public static let heading = "About"
+        public static let terms = "Terms of Use"
+        public static let termsPage = URL(string: "https://freesky.dev/terms/")!
+        public static let privacy = "Privacy Policy"
+        public static let privacyPage = URL(string: "https://freesky.dev/privacy/")!
+        public static let source = "Source Code on GitHub (MIT Licence)"
+        public static let sourcePage = URL(string: "https://github.com/stefanodecillis/freesky")!
+    }
+
+    public enum Updates {
+        public static let heading = "Updates"
+        public static func version(_ version: String) -> String { "FreeSky \(version)" }
+        /// The state in one sentence.
+        public static func line(_ state: UpdateState, isAutomatic: Bool, now: Date) -> String {
+            switch state {
+            case .ownBuild: "This is a build of your own. It does not update itself."
+            case .misplaced(.locked): "FreeSky cannot update itself, because this account may not change it where it is."
+            case .misplaced: "To update itself, FreeSky has to be in the Applications folder."
+            case .current(nil): "Not checked yet"
+            case .current(let checked?):
+                "Up to date, checked \(Diagnostics.ago(max(0, Int(now.timeIntervalSince(checked) / 60))))"
+            case .checking: "Looking for a new version"
+            case .found(let version): "\(version) is available."
+            case .downloading(let version): "Downloading \(version)"
+            case .ready(let version) where isAutomatic:
+                "\(version) is ready. It is put in place when you are not using FreeSky."
+            case .ready(let version): "\(version) is ready. It is put in place when you quit FreeSky."
+            case .needsNewerSystem(let version): "\(version) is available, but it needs a newer macOS."
+            case .failed(.unreachable): "New versions cannot be reached at the moment."
+            case .failed(.notGenuine): "The update could not be verified, so it was not installed."
+            case .failed(.noRoom): "There is not enough room on this Mac for the new version."
+            case .failed(.notInstalled): "The new version could not be installed."
+            case .failed(.broken):
+                "The part of FreeSky that updates it does not start. Download FreeSky again to repair it."
+            }
+        }
+        public static let checkNow = "Check Now"
+        public static let download = "Download"
+        public static let restartNow = "Restart Now"
+        public static let automatic = "Update automatically"
+        public static let automaticDetail =
+            "FreeSky gets new versions by itself and puts them in place when you are not using it."
+        public static let versions = "Versions"
+        public static func name(_ channel: UpdateChannel) -> String {
+            switch channel {
+            case .stable: "Stable"
+            case .nightly: "Nightly, may have faults"
+            }
+        }
+        /// Below the choice, for whoever comes back from the nightly versions.
+        public static let ahead =
+            "This nightly version is newer than the last stable one. The next stable version will replace it."
+        public static let downloadStable = "Download the Last Stable Version"
+        public static let whatsNew = "What's new"
+        /// In the menu of the icon.
+        public static let check = "Check for Updates..."
+        public static let restart = "Restart to Update"
+        public static func found(_ version: String) -> String { "\(version) Is Available..." }
+        /// Of the icon itself, which has a dot then.
+        public static func iconReady(_ version: String) -> String { "\(appName), \(version) is ready" }
+        public static let restartDuringTask = "FreeSky is working. Restart now?"
+        public static let restartAnyway = "Restart"
+        public static let later = "Later"
+
+        public static let moveTitle = "Move FreeSky to the Applications folder?"
+        public static let moveDetail = "It can only update itself from there."
+        public static let moveDetailRunning =
+            "It can only update itself from there. The FreeSky that is running already is quit first."
+        public static let move = "Move"
+        public static let dontMove = "Not Now"
+        public static let moveFailed = "FreeSky could not be moved."
+        public static let moveQuitFirst =
+            "Another FreeSky is running and does not quit. Quit it, then open this one again."
+        public static let moveByHand = "Drag it to the Applications folder in Finder, then open it from there."
+    }
+
     public enum Lab {
         public static let intro = "Things that are still being tried out. They may change or go away."
         public static let insideApps = "Work inside apps"
@@ -500,7 +577,7 @@ public enum Strings {
             switch level {
             case .off: "Nothing is sent."
             case .minimal: "How tasks end, with which model, and how fast it answers."
-            case .full: "Also what FreeSky costs your Mac, where the time goes, and what goes wrong."
+            case .full: "Also what FreeSky costs your Mac, where the time goes and what goes wrong, linked by a random number."
             }
         }
         public static let setByEnvironment = "Set by the environment FreeSky was started in."
@@ -689,7 +766,7 @@ public enum Strings {
             let whole = Int(seconds.rounded())
             return whole % 60 == 0 ? "\(whole / 60)\u{A0}min" : "\(whole / 60)\u{A0}min \(whole % 60)\u{A0}s"
         }
-        private static func ago(_ minutes: Int) -> String {
+        static func ago(_ minutes: Int) -> String {
             switch minutes {
             case 0: "just now"
             case 1: "1 minute ago"
@@ -765,6 +842,11 @@ public enum Strings {
         public static let back = "Back"
         public static let next = "Continue"
         public static let skip = "Skip for Now"
+        /// In pieces, as two of them are links.
+        public static let terms = (
+            before: "By using FreeSky you accept the ", terms: "terms of use", between: ". The ", privacy: "privacy policy",
+            after: " says what leaves your computer."
+        )
         public static func step(_ number: Int, of all: Int) -> String { "Step \(number) of \(all)" }
     }
 }

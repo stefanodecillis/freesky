@@ -83,27 +83,15 @@ final class PanelMenuTests: XCTestCase {
 
     /// Combined to one text, the answer would have no button for VoiceOver.
     func testACommandInAnAnswerCanBeReadAndCopiedWithVoiceOver() {
-        // SwiftUI tells nothing before somebody like VoiceOver is there.
-        func tell(isThere: Bool) {
-            let set = NSSelectorFromString("accessibilitySetValue:forAttribute:")
-            _ = NSApplication.shared.perform(set, with: isThere as NSNumber, with: "AXEnhancedUserInterface")
+        withVoiceOver {
+            let command = "du -h -d 1 ~"
+            let window = show(DesktopWriting(content: DesktopText("This shows it:\n```\n\(command)\n```"), size: 24))
+            defer { window.orderOut(nil) }
+            let texts = told(.staticText, "accessibilityValue", in: window)
+            XCTAssertTrue(texts.contains("This shows it:") && texts.contains(command), "\(texts)")
+            let buttons = told(.button, "accessibilityLabel", in: window)
+            XCTAssertTrue(buttons.contains(Strings.Edit.copy), "\(buttons)")
         }
-        tell(isThere: true)
-        defer { tell(isThere: false) }
-        let command = "du -h -d 1 ~"
-        let window = show(DesktopWriting(content: DesktopText("This shows it:\n```\n\(command)\n```"), size: 24))
-        defer { window.orderOut(nil) }
-        // By name, as what SwiftUI has there does not say that it follows the protocol.
-        func all(_ role: NSAccessibility.Role, _ name: String, in element: NSObject?) -> [String] {
-            guard let element else { return [] }
-            let isOne = element.value(forKey: "accessibilityRole") as? String == role.rawValue
-            let below = element.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
-            return (isOne ? [element.value(forKey: name) as? String ?? ""] : []) + below.flatMap { all(role, name, in: $0) }
-        }
-        let texts = all(.staticText, "accessibilityValue", in: window.contentView)
-        XCTAssertTrue(texts.contains("This shows it:") && texts.contains(command), "\(texts)")
-        let buttons = all(.button, "accessibilityLabel", in: window.contentView)
-        XCTAssertTrue(buttons.contains(Strings.Edit.copy), "\(buttons)")
     }
 
     /// It changes many times a second, and nothing else has to be drawn again for it.

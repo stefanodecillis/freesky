@@ -18,6 +18,7 @@ struct GeneralSettingsView: View {
                     Button(Strings.General.openLoginItems) { viewModel.openLoginItemSettings() }
                 }
             }
+            UpdateSettings(viewModel: viewModel)
             Section {
                 AnimationPicker(choice: viewModel.binding(\.general.workingAnimation))
             } header: {
@@ -50,6 +51,11 @@ struct GeneralSettingsView: View {
                 ForEach(Strings.General.barKeys, id: \.keys) { row in
                     LabeledContent(row.does) { Text(row.keys).foregroundStyle(.explanation) }
                 }
+            }
+            Section(Strings.About.heading) {
+                Link(Strings.About.terms, destination: Strings.About.termsPage)
+                Link(Strings.About.privacy, destination: Strings.About.privacyPage)
+                Link(Strings.About.source, destination: Strings.About.sourcePage)
             }
         }
         .onAppear { viewModel.refreshLoginItem() }

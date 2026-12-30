@@ -14,12 +14,13 @@ moment you stop it.
 | `freesky-speech` | Writes down speech on the computer itself, and downloads what that needs | api |
 | `freesky-motion` | Draws the animations for a working agent | api |
 | `freesky-telemetry` | Measures, and passes on what the user allows | api |
+| `freesky-update` | Finds, checks and lays ready a new version on Linux, and watches its first start | api |
 | `freesky-linux` | Capture, input, accessibility, shortcuts, audio, key storage | api |
 | `freesky-gtk` | The Linux application, `freesky` | all of the above |
 | `freesky-ffi` | C interface for the Swift application | api, core, providers, speech, motion, telemetry |
 | `macos/` | The macOS application: AppKit, SwiftUI and the macOS platform layer | ffi |
 
-Core, providers, platforms, speech and telemetry never depend on each other. If two of them need to
+Core, providers, platforms, speech, telemetry and update never depend on each other. If two of them need to
 share something, it belongs in `freesky-api`.
 
 ## Two models, two jobs
@@ -386,6 +387,59 @@ any case after a while (`touched` in `session.rs`). If the agent has asked for t
 answer, and it goes on once the hand rests. Linux does not tell where the user has clicked, so there the
 mark waits for the next request or its time.
 
+## New versions of itself, on macOS
+
+[Sparkle](https://sparkle-project.org) looks, downloads and installs. When it does so is FreeSky's own decision, and
+what there is to see is in its own settings and menu.
+
+- **When** is in `UpdateRules`, plain functions with tests: a minute after the start and then every six hours, or after an
+  hour while the network is away. What was found is downloaded at once. FreeSky restarts for it only if nobody has used it
+  for five minutes: no task running, paused or asking, no question open, the bar and the menu closed and nothing typed, no
+  window of FreeSky open, no connecting, no download for listening. `AppUse` holds all of that, and is asked once more
+  when the application is about to end. Nor does it restart while a second FreeSky runs. If the user quits before, the new
+  version is put in place then.
+- **What is ready can be let go.** Sparkle keeps it until the end of the application, and its installer waits outside for
+  that end. It takes orders from one round of Sparkle at a time. So `SparkleEngine.letGo` ends the round, by saying that
+  FreeSky may not restart now, and the next one finds the installer and sends it away. That happens when
+  the user leaves the nightly versions while one of them is ready, and when somebody comes at the last moment before a
+  restart: the installer has its orders by then and would start FreeSky again after any later end. The version is got once
+  more after that.
+- **Whoever does not want to wait** sees a dot on the icon in the menu bar as soon as a new version is ready, and has
+  "Restart to Update" at the top of its menu. That restarts at once. Only a task is not ended without a question, and it
+  goes on until the answer.
+
+  ![The icon as usual, with a new version ready, and with its menu open](screenshots/macos/menu-bar-update.png)
+- **After such a restart nothing opens**, neither the bar nor the microphone, whatever the settings say. Whoever starts
+  FreeSky again after an update cannot tell it why, so it leaves itself a note before (`UpdateMemory`). The note counts
+  once, for five minutes, and only for another build than the one that has written it: if the last step failed, the user
+  opens the old one by hand and wants to see it.
+- **No password, ever.** `SparkleEngine` uses only the way that Sparkle has for updates nobody watches. That one never
+  asks, and what Sparkle would like to ask about is refused. Before that `UpdatePlace` tries whether FreeSky can be replaced
+  where it is. If not, because it runs from its disk image or belongs to another user, the settings say so, and nothing
+  is looked for. Opened from the disk image or from Downloads, it offers to move to the Applications folder until the
+  user has said no, and after that in the settings (`MoveOffer`). A FreeSky that runs from there is quit first: it would go
+  on from the Trash.
+- **Only what FreeSky's makers have signed.** The list of versions and the archive both carry an ed25519 signature, and
+  the public key is in `Info.plist`. The list has to be the one of this very application, and there is no time after which
+  FreeSky would do without a signature. A stable and a nightly list are at GitHub (`UpdateChannel.feed`). A nightly version
+  says in the signed list that it is one, so the nightly list in the place of the stable one brings nothing to those who
+  have not asked for it. What is newer is decided by `CFBundleVersion`, the time of the build, so changing from nightly to
+  stable waits for the next stable one. The settings say so, with a link to the last stable one.
+- **A failure is told by what the user can do about it**: wait for the network, make room, or download FreeSky again. An
+  answer without any signature is the login page of some network and counts as no answer. A wrong signature is said.
+- **Nothing is told.** The request says "FreeSky" and nothing else: no version, no profile of the computer.
+- **A build of your own never looks.** It has to be signed with a Developer ID, whose it is does not matter
+  (`BuildSignature`). Otherwise a new version would take the work of whoever has built it away from them.
+
+macOS ties permissions and the entries in the keychain to the bundle id and the team in the signature, not to the build.
+So an update keeps them, as long as both stay the same.
+
+`scripts/try-macos-update.sh` does a real update on a Mac, from one build to the next, in two minutes and without
+anybody: with a name, keys, settings and a list of its own. It also tries a login page, a list and an archive that
+somebody has changed, a nightly version for those who want none or no longer, a version that Sparkle would ask about, and
+somebody who comes at the last moment. It watches that no window comes, that nothing takes the keyboard, and that the
+microphone stays off.
+
 ## What is measured
 
 [telemetry.md](telemetry.md) lists everything, for people who want to know what leaves. How it is built:
@@ -405,7 +459,8 @@ mark waits for the next request or its time.
 - **The page in the settings is told, not asked.** While it is open (`WatchDiagnostics`), the core asks for a report every
   two seconds and passes it on (`Event::Diagnostics`). `diagnostics.rs` keeps the last hour for it, in memory only.
 - **Who sends is decided by the application**, not by the crate: only one that says which version it is
-  (`Options::version`) sends usage data. The tests and the tools do not.
+  (`Options::version`) sends usage data. The tests, the tools and debug builds do not, and on macOS no build without a
+  Developer ID (`AppVersion.told`).
 - **Resources are read when the state changes, and once a minute.** What was used since belongs to the state that has
   just ended (`Monitor`). About the window server and the others, macOS answers only `ps`, so they are asked for every
   five seconds at most. If neither the file, nor a receiver, nor Full wants it, nothing is read at all.

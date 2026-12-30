@@ -91,14 +91,25 @@ struct PermissionRow: View {
 
 private struct AppLabel: View {
     let app: AppCatalogEntry
+    @Environment(\.isStaticPreviewRender) private var isPicture
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: AppCatalog.icon(for: app)).resizable().interpolation(.high).frame(width: 26, height: 26)
-                .accessibilityHidden(true)
+            icon.frame(width: 26, height: 26).accessibilityHidden(true)
             Text(app.displayName)
         }
         .help(app.bundleID)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if isPicture {
+            // The real ones would tell what is installed where the picture is made.
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.gray.gradient).padding(1)
+                .overlay { Text(app.displayName.prefix(1)).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white) }
+        } else {
+            Image(nsImage: AppCatalog.icon(for: app)).resizable().interpolation(.high)
+        }
     }
 }
 

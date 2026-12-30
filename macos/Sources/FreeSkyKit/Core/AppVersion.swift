@@ -15,15 +15,24 @@ public enum AppVersion {
         return short + String(format: "+%04d%02d%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
     }
 
-    /// Nil for a build that is only for tests.
-    public static var current: String? {
-        #if FREESKY_TESTING
-        nil
+    /// "0.1.0", for the user.
+    public static var short: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
+
+    /// For usage data. Nil for every build that is not one of FreeSky's makers for everybody: what somebody tries out
+    /// with their own says nothing about it, and then no usage data is sent.
+    public static func told(
+        isRelease: Bool = isRelease, isForThePublic: Bool = BuildSignature.isForThePublic,
+        info: [String: Any]? = Bundle.main.infoDictionary
+    ) -> String? {
+        guard isRelease, isForThePublic else { return nil }
+        return name(short: info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String)
+    }
+
+    public static var isRelease: Bool {
+        #if DEBUG || FREESKY_TESTING
+        false
         #else
-        name(
-            short: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-            build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String
-        )
+        true
         #endif
     }
 }

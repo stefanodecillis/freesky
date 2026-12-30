@@ -175,7 +175,7 @@ struct Worker {
     health: Health,
     spent_before: BTreeMap<Phase, Spent>,
     summary_at: Instant,
-    active_at: Option<Instant>,
+    active_at: Option<Moment>,
     idle_before: Spent,
     alarms: HashMap<monitor::About, Instant>,
     faults: HashMap<(Part, Fault), (Instant, u32)>,
@@ -323,10 +323,10 @@ impl Worker {
         if self.level == UsageLevel::Off {
             self.active_at = None;
         } else if let Some(config) = &self.config
-            && self.active_at.is_none_or(|at| at.elapsed() >= DAY)
+            && self.active_at.is_none_or(|at| at.is_over(DAY))
         {
             self.tell(usage::active(config));
-            self.active_at = Some(Instant::now());
+            self.active_at = Some(Moment::now());
         }
     }
 

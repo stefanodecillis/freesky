@@ -103,7 +103,7 @@ public actor ScreenCaptureManager {
 
     public init(
         backend: any CaptureBackend,
-        ownBundleID: String = Bundle.main.bundleIdentifier ?? "io.github.freesky.FreeSky",
+        ownBundleID: String = Bundle.main.bundleIdentifier ?? "dev.freesky.FreeSky",
         restartBackoffNanoseconds: [UInt64] = [200_000_000, 500_000_000, 1_000_000_000]
     ) {
         self.backend = backend
@@ -808,7 +808,7 @@ public final class SystemScreenCaptureBackend: CaptureBackend, @unchecked Sendab
         config.showsCursor = WindowServer.shared == nil
         config.queueDepth = 2
 
-        let queue = DispatchQueue(label: "io.github.freesky.capture.\(display.id)", qos: .userInitiated)
+        let queue = DispatchQueue(label: "dev.freesky.capture.\(display.id)", qos: .userInitiated)
         let box = StreamBox(
             displayID: display.id,
             queue: queue,

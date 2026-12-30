@@ -20,6 +20,7 @@ use crate::{
         meter::Meter,
         monitor_rect_for_window,
         motion::{Motion, SIDE},
+        updates::UpdateChoice,
     },
 };
 
@@ -50,6 +51,7 @@ pub struct PanelCallbacks {
     pub on_read_answer: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
+    pub on_update: Rc<dyn Fn(UpdateChoice)>,
     pub on_quit: Box<dyn Fn()>,
     pub on_dismiss_note: Box<dyn Fn(u64)>,
     pub on_dismiss_gnome_notice: Box<dyn Fn()>,
@@ -143,6 +145,9 @@ pub struct PanelWindow {
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
     about_answer: [gio::SimpleAction; 2],
+    /// The entry about a version that waits, or nothing.
+    ready: gio::Menu,
+    look_for_updates: gio::SimpleAction,
     last_task: gio::Menu,
     last_task_shown: RefCell<Option<Vec<String>>>,
     mode: Rc<Cell<BarMode>>,
@@ -280,6 +285,14 @@ impl PanelWindow {
             entries.append(Some(label), Some(&format!("win.{name}")));
             action
         };
+        // Above everything else, once there is one.
+        let ready = gio::Menu::new();
+        let restart = gio::SimpleAction::new("restart-to-update", None);
+        restart.connect_activate({
+            let cb = callbacks.clone();
+            move |_, _| (cb.on_update)(UpdateChoice::Restart)
+        });
+        window.add_action(&restart);
         let show_answer = entry("show-answer", strings::MENU_LAST_ANSWER, |cb| (cb.on_show_answer)());
         let copy_answer = entry("copy-answer", strings::MENU_COPY_ANSWER, |cb| (cb.on_copy_answer)());
         [&show_answer, &copy_answer].iter().for_each(|entry| entry.set_enabled(false));
@@ -288,8 +301,20 @@ impl PanelWindow {
         entries.append_section(None, &last_task);
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
+        let look_for_updates = gio::SimpleAction::new("look-for-updates", None);
+        look_for_updates.connect_activate({
+            let cb = callbacks.clone();
+            move |_, _| (cb.on_update)(UpdateChoice::Look)
+        });
+        window.add_action(&look_for_updates);
+        let look = gio::MenuItem::new(Some(strings::MENU_CHECK_UPDATES), Some("win.look-for-updates"));
+        look.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        entries.append_item(&look);
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
-        text_view.set_extra_menu(Some(&entries));
+        let menu = gio::Menu::new();
+        menu.append_section(None, &ready);
+        menu.append_section(None, &entries);
+        text_view.set_extra_menu(Some(&menu));
 
         let handle = gtk4::WindowHandle::new();
         handle.set_child(Some(&pill));
@@ -407,6 +432,8 @@ impl PanelWindow {
             gnome_notes,
             noted: RefCell::default(),
             about_answer: [show_answer, copy_answer],
+            ready,
+            look_for_updates,
             last_task,
             last_task_shown: RefCell::default(),
             mode,
@@ -701,6 +728,12 @@ impl PanelWindow {
                 self.last_task.append_submenu(Some(strings::MENU_LAST_TASK), &menu);
             }
             self.last_task_shown.replace(last_task);
+        }
+        self.look_for_updates.set_enabled(state.can_look_for_updates());
+        if state.ready_version().is_none() {
+            self.ready.remove_all();
+        } else if self.ready.n_items() == 0 {
+            self.ready.append(Some(strings::MENU_RESTART), Some("win.restart-to-update"));
         }
         self.about_answer[0].set_enabled(state.can_show_last_answer());
         self.about_answer[1].set_enabled(state.last_answer.is_some());

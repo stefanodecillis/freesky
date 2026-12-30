@@ -40,13 +40,14 @@ export FREESKY_TELEMETRY=minimal FREESKY_USAGE_HOST=http://127.0.0.1:4318
 open_page 323 "Share usage data"
 sees "Set by the environment FreeSky was started in"
 within 20 grep -q app_active "$got" || fail "nothing has arrived"
-python3 - "$got" "$dir/usage-id" <<'PY'
+[[ ! -e $dir/usage-id ]] || fail "Minimal keeps a number on this computer"
+python3 - "$got" <<'PY'
 import json, sys
 lines = [json.loads(line) for line in open(sys.argv[1])]
 assert [line["path"] for line in lines] == ["/i/v1/analytics/events"], lines
 [event] = lines[0]["body"]["batch"]
 says = event["properties"]
-assert event["event"] == "app_active" and event["distinct_id"] == open(sys.argv[2]).read()
+assert event["event"] == "app_active" and len(event["distinct_id"]) == 36
 assert says["$ip"] == "0.0.0.0" and says["$geoip_disable"] is True and says["desktop"] == "sway"
 assert set(says) == {"os_type", "arch", "desktop", "usage_level", "$ip", "$geoip_disable"}, says
 PY

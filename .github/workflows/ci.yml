@@ -1,61 +1,164 @@
 name: CI
 
 on:
-  workflow_dispatch:
   pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # A release runs the same checks on the commit it is made of.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FREESKY_CPUS: "4"
+  FREESKY_MEMORY: 14g
+  CARGO_TERM_COLOR: always
 
 jobs:
-  linux:
-    name: Linux
+  lint:
+    name: Lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      FREESKY_CPUS: "4"
-      FREESKY_MEMORY: 12g
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - name: Build the test images
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Shell scripts
+        run: git ls-files '*.sh' | xargs shellcheck --severity=warning
+      - name: Release scripts and the pictures of the documents
         run: |
-          image() { docker build -t "freesky-dev:$1" --target "$1" -f docker/dev.Dockerfile docker; }
-          image base
-          image gnome & gnome=$!
-          image kde & kde=$!
-          wait "$gnome"; wait "$kde"
+          python3 -m unittest discover -s tests/release
+          python3 -m unittest discover -s tests/docs
+      - uses: ./.github/actions/dev-image
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/freesky-dev/cargo
+            target
+          key: lint-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
+          restore-keys: lint-
       - run: scripts/dev.sh cargo fmt --all --check
       - run: scripts/dev.sh scripts/icons.py --check
-      - run: scripts/dev.sh cargo clippy --workspace --all-targets -- -D warnings
-      - run: scripts/dev.sh cargo test --workspace
-      - run: scripts/dev.sh cargo build -p freesky-gtk
-      - name: Desktop tests
+      - run: scripts/dev.sh cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/dev-image
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/freesky-dev/cargo
+            target
+          key: test-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
+          restore-keys: test-
+      # First, because the desktop tests wait for it.
+      - run: scripts/dev.sh cargo build --locked -p freesky-gtk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: freesky-debug
+          path: target/debug/freesky
+          retention-days: 1
+          if-no-files-found: error
+      - run: scripts/dev.sh cargo test --locked --workspace
+
+  desktop:
+    name: Desktop, ${{ matrix.name }}
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Sway, image: base, session: sway.sh, tests: gtk_sway.sh gtk_canvas.sh }
+          - { name: Sway pages, image: base, session: sway.sh, tests: gtk_memory.sh gtk_listening.sh gtk_telemetry.sh gtk_update.sh }
+          - { name: KDE, image: kde, session: kde.sh, tests: gtk_kde.sh }
+          - { name: GNOME, image: gnome, session: gnome.sh, tests: gtk_gnome.sh }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/dev-image
+        with:
+          target: ${{ matrix.image }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: freesky-debug
+          path: target/debug
+      - name: Run the application on this desktop
+        env:
+          IMAGE: ${{ matrix.image }}
+          SESSION: ${{ matrix.session }}
+          TESTS: ${{ matrix.tests }}
         run: |
-          pids=()
-          scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_sway.sh & pids+=($!)
-          scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_canvas.sh & pids+=($!)
-          scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_memory.sh & pids+=($!)
-          scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_listening.sh & pids+=($!)
-          scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_telemetry.sh & pids+=($!)
-          scripts/dev.sh --image kde tests/desktop/kde.sh tests/desktop/gtk_kde.sh & pids+=($!)
-          scripts/dev.sh --image gnome tests/desktop/gnome.sh tests/desktop/gtk_gnome.sh & pids+=($!)
-          for pid in "${pids[@]}"; do wait "$pid"; done
+          chmod +x target/debug/freesky
+          for test in $TESTS; do
+            echo "::group::$test"
+            scripts/dev.sh --image "$IMAGE" "tests/desktop/$SESSION" "tests/desktop/$test"
+            echo "::endgroup::"
+          done
 
   macos:
     name: macOS
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo test -p freesky-api -p freesky-core -p freesky-providers -p freesky-speech -p freesky-app -p freesky-ffi
-      - run: cargo build --release -p freesky-ffi
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "14.0"
-      - run: swift test -Xswiftc -warnings-as-errors
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            macos/.build
+          key: macos-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}
+          restore-keys: macos-
+      - run: cargo test --locked -p freesky-api -p freesky-core -p freesky-providers -p freesky-speech -p freesky-app -p freesky-ffi
+      - run: cargo build --locked --release -p freesky-ffi
+      - run: swift test --disable-keychain -Xswiftc -warnings-as-errors
         working-directory: macos
+        # A test that waits for somebody at the screen would do so for an hour, and without the variable say nothing.
+        timeout-minutes: 20
+        env:
+          NSUnbufferedIO: "YES"
       - run: ./macos/build-app.sh
+      - name: No secret gets out of the release script
+        run: python3 -m unittest discover -s tests/release -p 'test_macos_*.py'
+
+  # The one check that the rules for main ask for, whatever the jobs above are called.
+  all:
+    name: All checks
+    if: always()
+    needs: [lint, test, desktop, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [[ $result == success ]]; done

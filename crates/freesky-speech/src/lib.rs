@@ -21,11 +21,11 @@ use install::{Installer, Pack, Site};
 /// Granite Speech 5.0 470M TurboCTC by IBM, Apache 2.0, in the format of transcribe.cpp. The page says how to
 /// make the same file, byte for byte, from the one of IBM.
 fn pack() -> Pack {
-    let page = "https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF";
-    let version = "88845afaa7beadca4b9ec545df0dd7332349ab88";
+    // Our own copy, with its licence beside it. It comes from huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF.
+    let page = "https://github.com/stefanodecillis/freesky/releases/download/speech-granite-5.0-470m";
     let file = "granite-speech-5.0-470m-turboctc-Q4_K_M.gguf";
     Pack {
-        url: format!("{page}/resolve/{version}/{file}"),
+        url: format!("{page}/{file}"),
         sha256: "959646de88d43100a82459da1c0c9d3a2b1a7536b54338b9c4fc9535bdb30970".into(),
         bytes: 279_170_720,
         file: file.into(),

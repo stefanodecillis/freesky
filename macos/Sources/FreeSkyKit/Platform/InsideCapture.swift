@@ -228,7 +228,7 @@ public final class SystemWindowCapture: WindowCaptureBackend, @unchecked Sendabl
         config.queueDepth = 2
         let box = Box(pid: window.pid, display: display, onFrame: onFrame, onStoppedWithError: onStoppedWithError)
         let stream = SCStream(filter: made.filter, configuration: config, delegate: box)
-        try stream.addStreamOutput(box, type: .screen, sampleHandlerQueue: DispatchQueue(label: "io.github.freesky.capture.window", qos: .userInitiated))
+        try stream.addStreamOutput(box, type: .screen, sampleHandlerQueue: DispatchQueue(label: "dev.freesky.capture.window", qos: .userInitiated))
         try await stream.startCapture()
         box.attach(stream, windows: made.windows)
         return box

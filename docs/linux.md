@@ -3,7 +3,7 @@
 `crates/freesky-linux` is the Linux platform layer. It needs Wayland: on X11 it
 returns an error that says so.
 
-| | Sway, Hyprland | GNOME 46+, Plasma 6.1+ |
+| | Sway, Hyprland | GNOME 48+, Plasma 6.1+ |
 |---|---|---|
 | Sees through | `wlr-screencopy`, one picture per change | the ScreenCast portal, over PipeWire |
 | Acts through | its own virtual pointer and keyboard | the RemoteDesktop portal, over libei |
@@ -73,6 +73,58 @@ With the real file, and a folder of recordings whose names are what is said in t
 
     FREESKY_TEST_SPEECH_MODEL=... FREESKY_TEST_RECORDINGS=... \
       cargo test --release -p freesky-speech -- --ignored --nocapture
+
+## Updates
+
+`crates/freesky-update` does the work, `updates.rs` and `ui/updates.rs` in `freesky-gtk` decide when and show it. macOS has
+Sparkle for this. `docs/releasing.md` says where the versions come from.
+
+    ~/.local/share/freesky/versions/0.1.1/bin/freesky
+                           current -> versions/0.1.1    has run well, and is what starts
+                           next -> versions/0.1.2       is complete, and waits for its first start
+                           refused                      the version that did not start here
+                           left                         the version that somebody has gone back from
+                           update.lock                  whoever changes something here holds it, install.sh too
+    ~/.local/bin/freesky -> ~/.local/share/freesky/current/bin/freesky
+
+**Only an installation of this kind is touched** (`Home::of`), which `scripts/install.sh` makes. A package of the system
+or a build of your own does not look for updates, and says so in the settings. Neither do debug builds and `--demo`.
+
+**What is trusted.** `latest-linux.json` names the version, and for each processor an address, a size and a SHA-256. Its
+signature (Ed25519) must fit the key in `feed.rs`, whoever has sent it. It also names its channel: *Stable* takes nothing
+else, *Nightly* takes both. It counts only if its version is newer than the one
+that runs, so an old feed with a good signature is no way back. Nothing is unpacked before size and hash are right, and
+only plain files and folders come out of the archive. The requests carry `freesky/<version>` as their user agent and
+nothing else about the computer.
+
+**When.** Within a minute of the start and then every six to seven hours, by the clock, so that a computer that sleeps a
+lot looks as well. With *Update automatically* off, only when somebody asks: in the settings, in the menu, or with
+`freesky update`. A download goes on where it has stopped.
+
+**It restarts by itself only while nobody uses FreeSky** (`rest.rs`): no task, no open question, bar, settings and setup
+closed, no words left unsent in the bar, nothing copied from it that could still be pasted, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
+background, without a bar and without the microphone. The last answer and the last task are gone from its menu then, as
+after every start.
+
+**Whoever does not want to wait** finds *Restart to update* at the top of the tray's menu, or of the bar's where there is no
+tray. From the moment a version is ready, the icon in the tray has a dot. During a task FreeSky asks first.
+
+**The first start of a version is watched by the one before it** (`trial.rs`). `freesky` still starts the old one. That sees
+`next`, starts it with the same arguments, and looks on: the new one has to come onto the session bus and answer from
+its main loop for ten seconds. Only then does `current` change. If it falls over or hangs, it is deleted, its name goes
+into `refused`, and the old one simply goes on. So nothing of the new version is needed to get back, and going back
+is not a step of its own that could fail. If the desktop has ended meanwhile, nobody is to blame, and it is tried again.
+Two versions are kept at most.
+
+**Going back by hand.** `FREESKY_VERSION=0.1.0 sh install.sh` puts an older version in place and notes the one it has left. The
+updater then waits for a version newer than that, or until somebody asks for updates. If FreeSky does not get as far as
+that, the version before is mostly still there: `ln -sfn versions/0.1.0 ~/.local/share/freesky/current`.
+
+A debug build looks for updates if it is told where, with `FREESKY_UPDATE_TEST_PAGE`, `FREESKY_UPDATE_TEST_KEY` and
+`FREESKY_UPDATE_TEST_QUIET` (seconds). It then takes the name of its folder for its version. `gtk_update.sh` goes the whole way like
+this, and `FREESKY_DEMO_UPDATE=ready freesky --demo settings` only shows it ("own", "downloading", "failed").
+
+    scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_update.sh
 
 ## Trying it
 

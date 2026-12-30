@@ -243,7 +243,7 @@ public final class AudioController: AudioBackend, @unchecked Sendable {
     /// Without echo cancellation the voice model would hear its own replies and interrupt itself.
     private var isDeafWhilePlaying = false
     private var restarts: [TimeInterval] = []
-    private let recoveryQueue = DispatchQueue(label: "io.github.freesky.audio-recovery")
+    private let recoveryQueue = DispatchQueue(label: "dev.freesky.audio-recovery")
     private let idleBeforeRelease: TimeInterval
     private var releaseRequest: UInt64 = 0
 
@@ -721,7 +721,7 @@ private final class DeviceWatch: @unchecked Sendable {
     private var changedAt: TimeInterval?
 
     init() {
-        let queue = DispatchQueue(label: "io.github.freesky.audio-devices")
+        let queue = DispatchQueue(label: "dev.freesky.audio-devices")
         for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
             var address = AudioObjectPropertyAddress(
                 mSelector: selector,

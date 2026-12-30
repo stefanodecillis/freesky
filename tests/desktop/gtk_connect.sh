@@ -49,7 +49,7 @@ press "Continue"; sees "Let FreeSky see and work"
 echo "PASS: with a model it goes on"
 [[ $(grep -c "11434 GET" /tmp/mock.log) == 1 ]] || fail "the list has been asked for more than once"
 
-pkill -f "$bin"; while pgrep -f "$bin" >/dev/null || busctl --user status io.github.freesky.FreeSky >/dev/null 2>&1; do sleep 0.05; done
+pkill -f "$bin"; while pgrep -f "$bin" >/dev/null || busctl --user status dev.freesky.FreeSky >/dev/null 2>&1; do sleep 0.05; done
 : >/tmp/mock.log
 window="FreeSky Settings"
 # The window is there before the settings have been read.

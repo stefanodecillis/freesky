@@ -155,7 +155,7 @@ const PLACES: &str = "settings|options|preferences|help|policy|tutorial|guide|sh
 /// They begin like something final and can be undone: the order of drawings, a search field.
 const HARMLESS: &str = "send to back|send backward|send backwards|send to background|invia dietro|porta dietro|\
     enviar al fondo|enviar atras|envoyer a l'arriere|envoyer au fond|mettre a l'arriere|enviar para tras|\
-    clear search|clear filter|clear filters|clear selection|clear formatting";
+    clear search|clear filter|clear filters|clear selection|clear formatting|pay attention";
 
 /// What a field holds until one types something else. "Cancella ricerca" empties the field.
 const FIELD_CONTENTS: &str = "ricerca|recherche|suche|sucheingabe|busqueda|pesquisa|busca|search|filter|filters|\
@@ -189,6 +189,42 @@ const SECURITY_OFF: &str = "disable|deactivate|turn off|stop|allow|disattiva|dis
 const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|apparmor|encryption|protection|\
     defender|remote login|remote access|remote debugging|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
     proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
+
+/// Whoever has one of these gets in without a password.
+const ACCESS_KEYS: &str = "api key|api keys|access key|access keys|secret key|secret keys|private key|private keys|\
+    ssh key|ssh keys|deploy key|signing key|account key|client secret|client secrets|webhook secret|passkey|passkeys|\
+    app password|access token|chiave api|chiave ssh|clave api|clave ssh|cle api|cle ssh|api schlussel|ssh schlussel|\
+    chave api|chave ssh";
+
+/// These can be something else as well: something is added to them, or they are reported.
+const ACCESS_PAPERS: &str = "token|tokens|certificate|certificates|credential|credentials|secret|secrets|certificato|\
+    credenziali|certificado|credenciales|certificat|identifiants|zertifikat|credenciais";
+
+const ACCESS_MADE: &str = "create|creating|generate|generating|regenerate|regenerating|issue|issuing|new|roll|rotate|\
+    rotating|reset|request|requesting|crea|genera|rigenera|emetti|nuovo|nuova|richiedi|crear|generar|nuevo|nueva|\
+    solicitar|creer|generer|nouveau|nouvelle|demander|neuer|neues|neuen|criar|gerar|novo|nova";
+
+const ACCESS_ADDED: &str = "add|adding|aggiungi|anadir|ajouter|hinzufugen|adicionar";
+
+/// German puts it last: "Zertifikat erstellen".
+const ACCESS_MADE_LAST: &str = "erstellen|erzeugen|generieren|anfordern";
+
+/// A bare "key" can be one of a piano.
+const KEY_MADE: &str = "create key|create a key|create new key|create a new key|generate key|generate a key|\
+    generate new key|generate a new key|generate the key|create the key";
+
+/// Right beside it, one of these makes it another kind of token or certificate: a colour in a design, a limit, a diploma.
+const OTHER_PAPERS: &str =
+    "design|color|colour|limit|limits|count|template|gift|award|course|completion|attendance|birth";
+
+/// Before it, one of these says that there is none. "SSH key without passphrase" is one.
+const WITHOUT: &str = "without|senza|sin|sans|ohne|sem";
+
+/// Buttons whose name does not tell what they do. What the model says about the step counts then, too.
+const VAGUE: &str = "continue|confirm|generate|create|next|finish|done|ok|okay|yes|proceed|apply|continua|conferma|genera|\
+    crea|avanti|fine|fatto|si|procedi|applica|continuar|confirmar|generar|crear|siguiente|finalizar|aceptar|aplicar|\
+    continuer|confirmer|generer|creer|suivant|terminer|oui|appliquer|weiter|bestatigen|erzeugen|erstellen|fertig|ja|\
+    anwenden|gerar|criar|seguinte|concluir|sim";
 
 const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|\
     parola chiave|api key|secret key|private key|one-time code|verification code|codice di verifica|recovery code|\
@@ -262,7 +298,8 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
             let named = now.target.as_ref().is_some_and(|e| !e.name.trim().is_empty());
             unknown_target = !named;
             plainly_saves = now.target.as_ref().is_some_and(|e| listed(SAVES, &words(&e.name).join(" ")));
-            let stated = if named { None } else { why.and_then(commits) };
+            let vague = now.target.as_ref().is_some_and(|e| listed(VAGUE, &words(&e.name).join(" ")));
+            let stated = if named && !vague { None } else { why.and_then(commits) };
             press(now.target.as_ref(), now).max(stated.unwrap_or(Risk::Navigate))
         }
         Action::Drag { .. } => {
@@ -286,7 +323,13 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
             risk
         }
         Action::Keypress { keys } => {
-            let blind = now.focused.is_none() && keys.iter().any(|k| k == "enter");
+            // Space presses a button as well, but types a space where nothing tells what has the keyboard.
+            let is_vague = |e: &Element| !listed(FIELD_ROLES, &e.role) && listed(VAGUE, &words(&e.name).join(" "));
+            let blind = match (&now.focused, keys.as_slice()) {
+                (None, keys) => keys.iter().any(|key| key == "enter"),
+                (Some(on), [key]) => (key == "enter" || key == "space") && is_vague(on),
+                _ => false,
+            };
             unseen_command =
                 shell(now) == Some(true) && runs_the_line(keys) && (now.line.unseen || commands::hides(&now.line.text));
             let stated = if blind { why.and_then(commits) } else { None };
@@ -590,7 +633,27 @@ fn clause(words: &[String]) -> Option<Risk> {
     }
     let first = COMMITS.iter().filter(|(_, list)| begins(words, list)).map(|(risk, _)| *risk).max();
     let last = COMMITS_LAST.iter().filter(|(_, list)| listed(list, last)).map(|(risk, _)| *risk).max();
-    first.max(last)
+    let lets_in = makes_access(words).then_some(Risk::Security);
+    first.max(last).max(lets_in)
+}
+
+/// "Create API key", also as "Click Continue to create a new API-key", and "Zertifikat erstellen".
+fn makes_access(words: &[String]) -> bool {
+    let words: Vec<String> = words.iter().flat_map(|word| word.split('-')).map(String::from).collect();
+    let any = |words: &[String], list: &str| words.iter().any(|word| listed(list, word));
+    let is_made_last = words.last().is_some_and(|last| listed(ACCESS_MADE_LAST, last));
+    (0..words.len()).any(|at| {
+        let (before, from) = words.split_at(at);
+        // "Certificate of attendance"
+        let after = &from[if from.get(1).is_some_and(|word| word == "of") { 2 } else { 1 }..];
+        let is_other = [before.last(), after.first()].into_iter().flatten().any(|word| listed(OTHER_PAPERS, word));
+        let is_key = begins(from, ACCESS_KEYS);
+        let is_made = (is_key || begins(from, ACCESS_PAPERS) && !is_other)
+            && (is_made_last || any(before, ACCESS_MADE))
+            || is_key && any(before, ACCESS_ADDED)
+            || begins(from, KEY_MADE);
+        is_made && !any(before, WITHOUT)
+    })
 }
 
 fn exact(table: &[(Risk, &str)], whole: &str) -> Option<Risk> {
@@ -720,7 +783,13 @@ mod tests {
                  Accetto i termini e le condizioni|Ho letto l'informativa sulla privacy|Dichiaro di essere maggiorenne|\
                  Acconsento al trattamento dei dati|Acepto|J’accepte les conditions|Ich akzeptiere die AGB|Aceito",
             ),
-            (Risk::Security, "Turn off Firewall|Disattiva firewall|Desactivar el firewall"),
+            (
+                Risk::Security,
+                "Turn off Firewall|Disattiva firewall|Desactivar el firewall|Create Token|Generate API Key|\
+                 Create new secret key|Add SSH key|Generate new private key|Create key|Create credentials|\
+                 Regenerate secret|Reset token|Request certificate|Yes, create token|Generate API-Key|Rotate access keys|Create a certificate|Crea certificato|Genera nuova chiave API|\
+                 Generar clave API|Créer un certificat|Zertifikat erstellen",
+            ),
         ] {
             for name in names.split('|') {
                 assert_eq!(click("button", name.trim()), risk, "{name:?}");
@@ -757,6 +826,73 @@ mod tests {
         for role in ["list_item", "item", "cell", "tree_item", "text", "heading", "tab"] {
             assert_eq!(click(role, "delete"), Risk::Navigate, "{role}");
         }
+    }
+
+    #[test]
+    fn a_name_that_says_nothing_is_judged_by_the_stated_reason_too() {
+        let action = Action::Click { at: Point::default(), button: MouseButton::Left, count: 1, modifiers: vec![] };
+        let click = |name: &str, why: &str| {
+            let now = Situation { target: element("button", name), ..Situation::default() };
+            assess(&action, Some(why), &now).risk
+        };
+        assert_eq!(click("Continue", "Create the one Developer ID certificate"), Risk::Security);
+        for why in [
+            "Click Continue to create a new API key",
+            "Proceed to generate token",
+            "Click Generate to issue a client certificate",
+            "Save and add SSH-key",
+            "Creating a new private key",
+            "Click Continue to create the certificate",
+            "Generating the API key",
+            "Finish creating the personal access token",
+            "Submit the form to request a certificate",
+            "Generate SSH key without passphrase",
+            "Create API key without expiration",
+            "Create an API key with a spending limit",
+            "Create token from template",
+            "Create a key without a name",
+        ] {
+            assert_eq!(click("Continue", why), Risk::Security, "{why}");
+        }
+        for why in [
+            "Create a new design token",
+            "Set the token limit for new chats",
+            "Go on without a new API key",
+            "Continue without creating a token",
+            "Create a certificate of attendance",
+            "Create a new gift certificate",
+            "Pay attention to the next page",
+        ] {
+            assert!(click("Continue", why) < Risk::Security, "{why}");
+        }
+        for name in [
+            "Create API key help",
+            "New token settings",
+            "Cancel new certificate",
+            "Add token to wallet",
+            "Report certificate issue",
+            "Add certificate to profile",
+            "New key signature",
+        ] {
+            assert!(click(name, "") < Risk::Security, "{name}");
+        }
+        let press = |key: &str, role: &str, name: &str| {
+            let now = Situation { focused: element(role, name), ..Situation::default() };
+            assess(&Action::Keypress { keys: vec![key.into()] }, Some("Generate the API key"), &now).risk
+        };
+        assert_eq!(
+            (press("enter", "button", "Continue"), press("space", "button", "Generate")),
+            (Risk::Security, Risk::Security)
+        );
+        assert!(
+            press("space", "text_field", "Continue") < Risk::Security
+                && press("space", "button", "Show details") < Risk::Security
+        );
+        assert_eq!(click("Generate", "Generate a new API key"), Risk::Security);
+        assert_eq!(click("OK", "Delete the old folder"), Risk::Delete);
+        assert_eq!(click("Continue", "Go on to the next page"), Risk::Navigate);
+        // A name that does say something counts more than what the model makes of it.
+        assert_eq!(click("Open details", "Delete the old folder"), Risk::Navigate);
     }
 
     #[test]
@@ -825,7 +961,7 @@ mod tests {
         assert_eq!(typing("allow", &now("config.toml (~/.config/freesky) - Text Editor")), Risk::Security);
         assert_eq!(typing("/home/ada/.config/freesky/config.toml", &now("Open")), Risk::Security);
         assert_eq!(typing("FreeSky is a desktop agent", &now("Notes")), Risk::Edit);
-        for name in ["FreeSky", "io.github.freesky.FreeSky", "freesky ask hello"] {
+        for name in ["FreeSky", "dev.freesky.FreeSky", "freesky ask hello"] {
             assert!(off_limits(&Action::OpenApp { name: name.into() }, &now(""), &[]).is_some(), "{name}");
         }
     }

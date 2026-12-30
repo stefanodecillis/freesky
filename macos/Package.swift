@@ -5,14 +5,19 @@ import PackageDescription
 
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let repoRoot = packageDir.deletingLastPathComponent()
-let rustReleaseDir = repoRoot.appendingPathComponent("target/release").path
-let rustLibPath = repoRoot.appendingPathComponent("target/release/libfreesky_ffi.a").path
+// Another processor than the one of this computer, as Rust calls it. `build-app.sh --universal` builds for both.
+let rustTarget = ProcessInfo.processInfo.environment["FREESKY_RUST_TARGET"].map { "\($0)/" } ?? ""
+let rustReleaseDir = repoRoot.appendingPathComponent("target/\(rustTarget)release").path
+let rustLibPath = rustReleaseDir + "/libfreesky_ffi.a"
 let skipRustLink = ProcessInfo.processInfo.environment["FREESKY_NO_RUST_CORE"] == "1"
 let linkRustCore = !skipRustLink && FileManager.default.fileExists(atPath: rustLibPath)
 
-let forTesting = ProcessInfo.processInfo.environment["FREESKY_TESTING"] == "1"
+// For trying a real update without the makers' certificate, see `scripts/try-macos-update.sh`.
+let forTestingUpdates = ProcessInfo.processInfo.environment["FREESKY_TEST_UPDATES"] == "1"
+let forTesting = forTestingUpdates || ProcessInfo.processInfo.environment["FREESKY_TESTING"] == "1"
 let coreSwiftSettings: [SwiftSetting] = (linkRustCore ? [.define("FREESKY_LINK_CORE")] : [])
     + (forTesting ? [.define("FREESKY_TESTING")] : [])
+    + (forTestingUpdates ? [.define("FREESKY_TEST_UPDATES")] : [])
 let coreLinkerSettings: [LinkerSetting] = linkRustCore
     ? [
         .unsafeFlags(["-L", rustReleaseDir, "-lfreesky_ffi"]),
@@ -35,6 +40,10 @@ let package = Package(
         .library(name: "FreeSkyKit", targets: ["FreeSkyKit"]),
         .executable(name: "FreeSkyApp", targets: ["FreeSkyApp"]),
     ],
+    dependencies: [
+        // It replaces the application, so never a version that nobody has looked at.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"),
+    ],
     targets: [
         .target(
             name: "CFreeSky",
@@ -50,10 +59,12 @@ let package = Package(
         ),
         .executableTarget(
             name: "FreeSkyApp",
-            dependencies: ["FreeSkyKit"],
+            dependencies: ["FreeSkyKit", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/FreeSkyApp",
             swiftSettings: coreSwiftSettings,
+            // In the application, Sparkle is where frameworks belong.
             linkerSettings: coreLinkerSettings
+                + [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         // Tries working inside an application on a real Mac. `build-app.sh` builds FreeSkyApp only.
         .executableTarget(

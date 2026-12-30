@@ -31,6 +31,7 @@ public final class SettingsWindowController {
         viewModel.loadModels(again: true)
         window.map(bringForward)
         viewModel.areSettingsOpen = true
+        viewModel.isSettingsWindowThere = true
         tracker.publishCurrentFrames()
     }
 
@@ -41,7 +42,10 @@ public final class SettingsWindowController {
             (NSWindow.didDeminiaturizeNotification, true),
         ] {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak viewModel] _ in
-                MainActor.assumeIsolated { viewModel?.areSettingsOpen = isOpen }
+                MainActor.assumeIsolated {
+                    viewModel?.areSettingsOpen = isOpen
+                    if name == NSWindow.willCloseNotification { viewModel?.isSettingsWindowThere = false }
+                }
             }
         }
     }

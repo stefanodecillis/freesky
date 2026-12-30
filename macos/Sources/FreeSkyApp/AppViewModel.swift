@@ -289,6 +289,11 @@ public final class AppViewModel {
         didSet { watchDiagnostics() }
     }
 
+    /// It may also wait in the Dock.
+    public var isSettingsWindowThere = false
+    /// The one of the icon in the menu bar.
+    public var isMenuOpen = false
+
     /// The window of the first setup can be seen.
     public var isSetupOpen = false
 
@@ -301,6 +306,10 @@ public final class AppViewModel {
     public var onExcludedAppsChanged: (([String]) -> Void)?
     public var onOpenPermissionSettings: ((Permission) -> Void)?
     public var onPollPermissions: (() async -> Void)?
+    /// Asks whether the task may end, and calls this if so.
+    public var onAskToRestart: ((@escaping @MainActor () -> Void) -> Void)?
+    /// To the Applications folder.
+    public var onMove: (() -> Void)?
     public var onQuit: (() -> Void)?
     public var onOpenPage: ((URL) -> Void)?
     /// While the owner presses the keys for a new shortcut, the old ones must not do anything.
@@ -323,6 +332,8 @@ public final class AppViewModel {
     /// Whether the Mac must stay on although nobody touches it.
     public var onStayAwake: ((Bool) -> Void)?
 
+    public let updater: Updater
+
     private let core: any FreeSkyCore
     private let takeover: (any TakeoverControlling)?
     private let loginItem: (any LoginItemControlling)?
@@ -337,14 +348,17 @@ public final class AppViewModel {
         core: any FreeSkyCore,
         takeover: (any TakeoverControlling)? = nil,
         loginItem: (any LoginItemControlling)? = nil,
+        updater: Updater? = nil,
         isInputControlPermitted: @escaping @Sendable () -> Bool = { false },
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.core = core
         self.takeover = takeover
         self.loginItem = loginItem
+        self.updater = updater ?? Updater()
         self.isInputControlPermitted = isInputControlPermitted
         self.clock = clock
+        self.updater.use = { [weak self] in self?.use ?? AppUse() }
     }
 
     public func startListeningToCore() {
@@ -379,6 +393,23 @@ public final class AppViewModel {
     /// With a pointer of its own, nothing the owner does with theirs pauses it.
     public var pausesForTheOwner: Bool { capabilities?.ownKeyboard == false }
     public var canWorkInsideApps: Bool { capabilities?.insideApps == true }
+
+    /// What an update has to wait for.
+    public var use: AppUse {
+        var use = AppUse()
+        use.session = sessionState
+        // The second stays there after the task, also while the bar is only its edge.
+        use.isAsking = pendingConfirmation != nil || word?.isQuestion == true
+        use.isCapturing = isCapturingAnything
+        use.isBarOpen = isPanelVisible
+        use.hasDraft = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        use.isMenuOpen = isMenuOpen
+        use.isSettingsOpen = isSettingsWindowThere
+        use.isSetupOpen = isSetupOpen
+        use.isConnecting = isConnecting
+        if case .downloading = onDevice { use.isDownloading = true }
+        return use
+    }
 
     public var isCapturingAnything: Bool {
         capturingScreen || capturingMicrophone
@@ -550,6 +581,7 @@ public final class AppViewModel {
             modelLists[provider] = error.map(ModelList.failed) ?? .known(models)
 
         case .configChanged(let newConfig):
+            updater.follow(newConfig.updates)
             // The same name may stand for something else now.
             for provider in lastConfirmedConfig?.providers ?? [] where !newConfig.providers.contains(provider) {
                 modelLists[provider.id] = nil
@@ -784,6 +816,18 @@ public final class AppViewModel {
         _ = core.send(.stop)
     }
 
+    /// The new version, now. A task would end with it, so that is asked first.
+    public func restartToUpdate() {
+        guard updater.readyVersion != nil else { return }
+        guard isTaskRunning else { return updater.restart() }
+        onAskToRestart? { [weak self] in
+            guard let self else { return }
+            // It may have ended while the question was there.
+            if isTaskRunning { stopTask() }
+            updater.restart()
+        }
+    }
+
     public func pauseTask() {
         _ = core.send(.pause)
     }
@@ -960,6 +1004,12 @@ public final class AppViewModel {
         if config.general.launchAtLogin != opens {
             updateConfig { $0.general.launchAtLogin = opens }
         }
+    }
+
+    /// Where the settings tell how far a new version is.
+    public func showUpdates() {
+        selectedSettingsSection = .general
+        onShowSettings?()
     }
 
     public func openLoginItemSettings() {

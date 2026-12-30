@@ -15,6 +15,8 @@ use freesky_api::{
     telemetry::{Diagnostics, Signal},
 };
 
+use freesky_update::{Status, rest::Use};
+
 use crate::{ai, strings};
 
 /// Maximum number of recent messages kept in memory (latest turn is shown
@@ -236,6 +238,8 @@ pub struct ViewState {
     pub token_refused: Option<String>,
     /// As it was told last. Nobody tells it while the page is closed.
     pub diagnostics: Diagnostics,
+    /// How far the next version is.
+    pub updates: Status,
     pub problem: Option<ProblemNotice>,
     pub own_windows: Vec<Rect>,
     pub demo_mode: bool,
@@ -309,6 +313,7 @@ impl ViewState {
             token_answers: 0,
             token_refused: None,
             diagnostics: Diagnostics::default(),
+            updates: Status::NotOurs,
             problem: None,
             own_windows: Vec::new(),
             demo_mode,
@@ -628,6 +633,35 @@ impl ViewState {
         )
     }
 
+    /// The version that a restart brings.
+    pub fn ready_version(&self) -> Option<&str> {
+        match &self.updates {
+            Status::Ready { version, .. } => Some(version),
+            _ => None,
+        }
+    }
+
+    /// Whether the menus offer to look for a new version.
+    pub fn can_look_for_updates(&self) -> bool {
+        matches!(self.updates, Status::UpToDate { .. } | Status::Failed { .. })
+    }
+
+    /// What somebody does with FreeSky at this moment.
+    pub fn in_use(&self, window_open: bool, copied: bool) -> Use {
+        Use {
+            session: self.session,
+            asks: self.confirmation.is_some() || self.word.as_ref().is_some_and(|word| word.is_question),
+            bar_open: self.panel_visible,
+            drafts: !self.draft_text.trim().is_empty(),
+            window_open,
+            records: self.is_capturing(),
+            connects: matches!(self.connecting, Some(ConnectStep::Browser { .. } | ConnectStep::Checking)),
+            // One that waits for the connection goes on after a restart as well as before.
+            downloads: matches!(self.on_device, OnDevice::Downloading { waiting: false, .. }),
+            copied,
+        }
+    }
+
     /// Esc minimises the panel only when idle.
     pub fn escape_should_minimise(&self) -> bool {
         matches!(self.session, SessionState::Idle | SessionState::Listening)
@@ -863,6 +897,61 @@ mod tests {
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
         assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
         assert_eq!(s.bar().caption, None, "the question itself is enough");
+    }
+
+    #[test]
+    fn it_knows_when_somebody_uses_it() {
+        let mut s = ViewState::new(true, false);
+        assert!(s.in_use(false, false).is_none());
+        assert!(!s.in_use(true, false).is_none(), "the settings are open");
+        assert!(!s.in_use(false, true).is_none(), "the last answer waits to be pasted");
+        s.panel_visible = true;
+        assert!(!s.in_use(false, false).is_none());
+        s.panel_visible = false;
+        s.set_draft("No, the other".into());
+        assert!(!s.in_use(false, false).is_none(), "half a sentence waits in the closed bar");
+        s.set_draft(" ".into());
+        let step = |step| Event::Connecting { step };
+        let down = |waiting| Event::OnDevice { setup: OnDevice::Downloading { done: 1, bytes: 2, waiting } };
+        let state = |state| Event::State { state };
+        // Each with what ends it.
+        for (begins, ends) in [
+            (state(SessionState::Executing), state(SessionState::Idle)),
+            (state(SessionState::HumanControl), state(SessionState::Idle)),
+            (step(ConnectStep::Browser { url: String::new() }), step(ConnectStep::Cancelled)),
+            (step(ConnectStep::Checking), step(ConnectStep::Done { provider: "a".into() })),
+            (down(false), down(true)),
+            (Event::Question { text: "Which one?".into() }, Event::SessionForgotten),
+            (
+                Event::Capturing { screen: false, microphone: true },
+                Event::Capturing { screen: false, microphone: false },
+            ),
+        ] {
+            let what = format!("{begins:?}");
+            s.apply_event(begins, 0);
+            assert!(!s.in_use(false, false).is_none(), "{what}");
+            s.apply_event(ends, 0);
+            assert!(s.in_use(false, false).is_none(), "after {what}");
+        }
+    }
+
+    #[test]
+    fn a_restart_is_offered_only_once_a_version_is_ready() {
+        let mut s = ViewState::new(true, false);
+        let load = Status::Downloading { version: "0.1.1".into(), done: 1, bytes: 2, waiting: false };
+        let ready = Status::Ready { version: "0.1.1".into(), notes: String::new() };
+        let failed = Status::Failed { why: freesky_update::Fault::NotPlaced };
+        for (status, version, can_look) in [
+            (Status::NotOurs, None, false),
+            (Status::UpToDate { checked: None }, None, true),
+            (Status::Checking, None, false),
+            (load, None, false),
+            (ready, Some("0.1.1"), false),
+            (failed, None, true),
+        ] {
+            s.updates = status;
+            assert_eq!((s.ready_version(), s.can_look_for_updates()), (version, can_look), "{:?}", s.updates);
+        }
     }
 
     #[test]

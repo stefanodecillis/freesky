@@ -96,6 +96,7 @@ fn guarded(config: &Config) -> impl PartialEq {
         safety,
         lab,
         telemetry,
+        updates,
         agent,
         live,
         transcriber,
@@ -104,7 +105,7 @@ fn guarded(config: &Config) -> impl PartialEq {
     let models = (agent, live, transcriber, providers);
     let limits = (control.max_turns, control.long_tasks);
     let shortcuts = (general.shortcut, general.stop_shortcut, general.mute_shortcut);
-    let rules = (general.custom_instructions, limits, shortcuts, lab);
+    let rules = (general.custom_instructions, limits, shortcuts, lab, updates);
     (safety, privacy, memory, telemetry, models, rules)
 }
 

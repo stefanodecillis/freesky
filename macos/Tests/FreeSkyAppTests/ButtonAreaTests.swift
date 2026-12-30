@@ -55,14 +55,22 @@ final class ButtonAreaTests: XCTestCase {
 
     /// From the lower left corner.
     static func click(at place: CGPoint, in window: NSWindow) {
-        for (number, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
-            let event = NSEvent.mouseEvent(
+        let events = [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated().compactMap { number, type in
+            NSEvent.mouseEvent(
                 with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 1
             )
-            if let event { window.sendEvent(event) }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
+        guard events.count == 2 else { return XCTFail("There is no such click") }
+        // Text that can be selected does not come back from the first before it has seen the second, so that has to be
+        // waiting already, as with a real mouse.
+        NSApplication.shared.postEvent(events[1], atStart: false)
+        window.sendEvent(events[0])
+        let up = NSApplication.shared.nextEvent(
+            matching: .leftMouseUp, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true
+        )
+        if let up { window.sendEvent(up) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
     }
 }
 

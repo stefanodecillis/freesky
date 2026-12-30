@@ -27,7 +27,7 @@ public enum TestHooks {
                 }
             }
         }
-        reader.name = "io.github.freesky.test-pipe"
+        reader.name = "dev.freesky.test-pipe"
         reader.start()
     }
 
@@ -43,5 +43,14 @@ public enum TestHooks {
         guard getline(&line, &capacity, file) > 0, let line else { return nil }
         return String(cString: line)
     }
+}
+#endif
+
+#if FREESKY_TEST_UPDATES
+/// Only in builds made with FREESKY_TEST_UPDATES=1, for a real update on a real Mac. They look for updates without
+/// a certificate from Apple, and `build-app.sh` writes into them where. They have settings and secrets of their own.
+public enum UpdateTrial {
+    public static let feed = Bundle.main.infoDictionary?["FreeSkyTrialFeed"] as? String
+    public static let folder = Bundle.main.infoDictionary?["FreeSkyTrialFolder"] as? String
 }
 #endif

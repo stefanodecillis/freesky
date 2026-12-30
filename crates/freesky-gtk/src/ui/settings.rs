@@ -9,7 +9,7 @@ use std::{
 
 use freesky_api::{
     Command, Config, SessionState,
-    config::{ActionSpeed, Decision, General, ModelSpeed, Telemetry, WorkingAnimation},
+    config::{ActionSpeed, Decision, General, ModelSpeed, Telemetry, Updates, WorkingAnimation},
 };
 use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
@@ -24,9 +24,12 @@ use crate::{
         diagnostics::DiagnosticsPage,
         memory::MemoryPage,
         motion::Motion,
+        open_page,
         recorder::{ShortcutRow, is_kept_by_gnome},
         telemetry::{Change, UsageGroup},
+        updates::{UpdateChoice, UpdateGroup},
     },
+    updates::command,
 };
 
 const SETTINGS_WIDTH: i32 = 760;
@@ -39,11 +42,13 @@ pub struct SettingsCallbacks {
     pub on_config_changed: Box<dyn Fn(Config)>,
     /// From the page about AI.
     pub on_command: Rc<dyn Fn(Command)>,
+    pub on_update: Rc<dyn Fn(UpdateChoice)>,
     pub on_geometry_changed: Box<dyn Fn()>,
 }
 
 pub struct SettingsWindow {
     window: libadwaita::Window,
+    pages: gtk4::ListBox,
     config: Rc<RefCell<Config>>,
     last_rendered_config: RefCell<Option<Config>>,
     times_configured: Cell<u32>,
@@ -52,6 +57,7 @@ pub struct SettingsWindow {
 
     ai: Rc<AiGroups>,
     memory: Rc<MemoryPage>,
+    updates: UpdateGroup,
 
     // Appearance page
     animations: Vec<(WorkingAnimation, gtk4::ToggleButton)>,
@@ -123,7 +129,17 @@ impl SettingsWindow {
         let ai = AiGroups::new(callbacks.on_command.clone());
         let ai_page = libadwaita::PreferencesPage::new();
         ai.groups().into_iter().for_each(|group| ai_page.add(group));
-        let (general_page, animations, launch_at_login_row) = build_general_page(&config, &syncing, &callbacks);
+        let change_updates = {
+            let (config, callbacks) = (config.clone(), callbacks.clone());
+            move |change: &dyn Fn(&mut Updates)| {
+                let mut next = config.borrow().clone();
+                change(&mut next.updates);
+                (callbacks.on_config_changed)(next);
+            }
+        };
+        let updates = UpdateGroup::new(Rc::new(change_updates), callbacks.on_update.clone());
+        let (general_page, animations, launch_at_login_row) =
+            build_general_page(&config, &syncing, &callbacks, &updates);
         let (
             control_page,
             action_speed_row,
@@ -161,6 +177,7 @@ impl SettingsWindow {
         ) = build_safety_page(&config, &syncing, &callbacks);
         let (shortcut_toggle_row, shortcut_stop_row, shortcut_mute_row, sway_code_label, hyprland_code_label) =
             add_shortcuts(&general_page, &config, &callbacks);
+        general_page.add(&build_about());
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
         let (lab_page, inside_row) = build_lab_page(&config, &syncing, &callbacks);
 
@@ -193,6 +210,8 @@ impl SettingsWindow {
         let sidebar_list = gtk4::ListBox::new();
         sidebar_list.add_css_class("navigation-sidebar");
         sidebar_list.set_selection_mode(gtk4::SelectionMode::Single);
+        // Tab goes on to the page, and not through all the others first.
+        sidebar_list.set_tab_behavior(gtk4::ListTabBehavior::Item);
 
         for (id, label, icon_name) in nav_items {
             let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
@@ -285,6 +304,7 @@ impl SettingsWindow {
 
         Rc::new(Self {
             window,
+            pages: sidebar_list,
             guarded: vec![
                 safety_page.upcast(),
                 instructions_page.upcast(),
@@ -300,6 +320,7 @@ impl SettingsWindow {
             callbacks,
             ai,
             memory,
+            updates,
             animations,
             action_speed_row,
             model_speed_row,
@@ -338,6 +359,18 @@ impl SettingsWindow {
         self.window.present();
     }
 
+    /// Where the updates are.
+    pub fn present_general(&self) {
+        let row = (0..).map_while(|n| self.pages.row_at_index(n)).find(|row| row.widget_name() == "general");
+        self.pages.select_row(row.as_ref());
+        self.present();
+    }
+
+    /// For a question about it.
+    pub fn window(&self) -> &libadwaita::Window {
+        &self.window
+    }
+
     pub fn is_visible(&self) -> bool {
         self.window.is_visible()
     }
@@ -348,6 +381,7 @@ impl SettingsWindow {
         self.memory.render(state);
         self.usage.render(state);
         self.diagnostics.render(state);
+        self.updates.render(state);
 
         let is_locked = state.session == SessionState::Executing;
         self.locked.set_revealed(is_locked);
@@ -420,8 +454,8 @@ impl SettingsWindow {
         self.shortcut_stop_row.show(&state.config.general.stop_shortcut);
         self.shortcut_mute_row.show(&state.config.general.mute_shortcut);
         self.launch_at_login_row.set_active(state.config.general.launch_at_login);
-        self.sway_code_label.set_text(&sway_snippet(&state.config.general));
-        self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general));
+        self.sway_code_label.set_text(&sway_snippet(&state.config.general, command()));
+        self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general, command()));
 
         // Lab. What is on can always be switched off.
         let (possible, on) = (state.capabilities.inside_apps, state.config.lab.inside_apps);
@@ -537,6 +571,7 @@ fn build_general_page(
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
+    updates: &UpdateGroup,
 ) -> (libadwaita::PreferencesPage, Vec<(WorkingAnimation, gtk4::ToggleButton)>, libadwaita::SwitchRow) {
     let page = libadwaita::PreferencesPage::new();
     let launch_row = libadwaita::SwitchRow::builder()
@@ -557,6 +592,7 @@ fn build_general_page(
     let start = libadwaita::PreferencesGroup::new();
     start.add(&launch_row);
     page.add(&start);
+    page.add(&updates.group);
     let group =
         libadwaita::PreferencesGroup::builder().title(strings::ANIMATION).description(strings::ANIMATION_ABOUT).build();
     let choices = gtk4::FlowBox::builder()
@@ -612,6 +648,22 @@ fn build_general_page(
     group.add(&choices);
     page.add(&group);
     (page, buttons, launch_row)
+}
+
+fn build_about() -> libadwaita::PreferencesGroup {
+    let group = libadwaita::PreferencesGroup::builder().title(strings::ABOUT).build();
+    for (title, address) in strings::ABOUT_PAGES {
+        let row = libadwaita::ActionRow::builder()
+            .title(title)
+            .activatable(true)
+            .tooltip_text(address)
+            .accessible_role(gtk4::AccessibleRole::Link)
+            .build();
+        row.add_suffix(&gtk4::Image::from_icon_name("adw-external-link-symbolic"));
+        row.connect_activated(move |row| open_page(row, address));
+        group.add(&row);
+    }
+    group
 }
 
 fn build_control_page(

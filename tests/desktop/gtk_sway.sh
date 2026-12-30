@@ -12,10 +12,12 @@ mkdir -p "$SHOTS"
 export GTK_A11Y=atspi
 export GDK_BACKEND=wayland
 
-# Without a browser, signing in shows only that there is none.
+# Without a browser, signing in shows only that there is none. This one writes down what it was asked to show.
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$apps"
-printf '[Desktop Entry]\nType=Application\nName=Browser\nExec=true %%u\nMimeType=x-scheme-handler/https;\n' >"$apps/browser.desktop"
+printf '#!/bin/sh\necho "$1" >>/tmp/opened\n' >/tmp/browser
+chmod +x /tmp/browser
+printf '[Desktop Entry]\nType=Application\nName=Browser\nExec=/tmp/browser %%u\nMimeType=x-scheme-handler/https;\n' >"$apps/browser.desktop"
 printf '[Default Applications]\nx-scheme-handler/https=browser.desktop\n' >"$apps/mimeapps.list"
 
 # Ensure AT-SPI bus is running in the session.
@@ -41,9 +43,29 @@ kill_freesky() {
   pkill -f "$BIN" 2>/dev/null || true
   for _ in $(seq 200); do
     # The bus may still hold its name for a moment, and the next one would talk to nobody.
-    pgrep -f "$BIN" >/dev/null 2>&1 || busctl --user status io.github.freesky.FreeSky >/dev/null 2>&1 || break
+    pgrep -f "$BIN" >/dev/null 2>&1 || busctl --user status dev.freesky.FreeSky >/dev/null 2>&1 || break
     sleep 0.05
   done
+}
+
+# Goes to something with the keyboard only: WINDOW NAME
+tab_to() {
+  for _ in $(seq 50); do
+    $ATSPI check-focus --window "$1" --expect "$2" >/dev/null && return
+    wtype -k Tab
+    sleep 0.05
+  done
+  echo "FAIL: the keyboard does not get to \"$2\""
+  exit 1
+}
+
+# Return opens a page in the browser: ADDRESS
+opens() {
+  rm -f /tmp/opened
+  wtype -k Return
+  for _ in $(seq 60); do grep -qx "$1" /tmp/opened 2>/dev/null && return; sleep 0.05; done
+  echo "FAIL: $1 did not open: $(cat /tmp/opened 2>/dev/null)"
+  exit 1
 }
 
 start_freesky() {
@@ -58,7 +80,7 @@ start_freesky() {
 # so Wayland clients hold a real wl_keyboard, just like a desktop with a physical keyboard.
 wtype -s 180000 "" >/dev/null 2>&1 &
 VKB_PID=$!
-PIDS+=($VKB_PID)
+PIDS+=("$VKB_PID")
 for _ in $(seq 40); do
   [[ "$(swaymsg -t get_seats | jq '.[0].capabilities // 0')" -ge 2 ]] && break
   sleep 0.05
@@ -68,14 +90,14 @@ echo "=== [Sway] Part 1: Focus, click-through, CLI, takeover, confirmation guard
 rm -f /tmp/target.log
 $TARGET --log /tmp/target.log >/tmp/target-err.log 2>&1 &
 TARGET_PID=$!
-PIDS+=($TARGET_PID)
+PIDS+=("$TARGET_PID")
 for _ in $(seq 200); do
-  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "io.github.freesky.TestTarget" and .focused? == true)' >/dev/null 2>&1; then
+  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "dev.freesky.TestTarget" and .focused? == true)' >/dev/null 2>&1; then
     break
   fi
   sleep 0.05
 done
-swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "io.github.freesky.TestTarget" and .focused? == true)' >/dev/null || { echo "FAIL: target app not focused in Sway"; exit 1; }
+swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "dev.freesky.TestTarget" and .focused? == true)' >/dev/null || { echo "FAIL: target app not focused in Sway"; exit 1; }
 
 # Start FreeSky --demo while target app is focused.
 start_freesky
@@ -203,7 +225,7 @@ echo "[PASS] Sway: the bar tells whether it still listens"
 $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
-"$BIN" mute | grep -q "The bar is closed" || { echo "FAIL: mute did not say that the bar is closed"; exit 1; }
+[[ $("$BIN" mute) == *"The bar is closed"* ]] || { echo "FAIL: mute did not say that the bar is closed"; exit 1; }
 $ATSPI wait-window --name "Capture status indicator" --gone --timeout 1
 "$BIN" toggle
 $ATSPI wait-window --name "FreeSky command bar" --timeout 5
@@ -355,6 +377,13 @@ capture_theme() {
   $ATSPI wait-text --window "FreeSky Settings" --text "Eye" --timeout 5
   sleep 2
   grim "$SHOTS/sway_${mode}_general.png"
+  tab_to "FreeSky Settings" "Terms of use"
+  opens https://freesky.dev/terms/
+  wtype -k Down; opens https://freesky.dev/privacy/
+  wtype -k Down; opens https://github.com/stefanodecillis/freesky
+  sleep 0.5
+  grim "$SHOTS/sway_${mode}_about.png"
+  echo "[PASS] Sway: the terms, the privacy policy and the source open with the keyboard"
   python3 /src/tests/desktop/wl_click.py 112 247
   $ATSPI wait-text --window "FreeSky Settings" --text "Learned by FreeSky" --timeout 5
   sleep 0.5
@@ -409,6 +438,11 @@ capture_theme() {
   $ATSPI wait-window --name "Set up FreeSky" --timeout 18
   sleep 0.35
   grim "$SHOTS/sway_${mode}_onboarding.png"
+  # A link in a text, and the next one in the same text.
+  tab_to "Set up FreeSky" "By using FreeSky you accept the terms of use."
+  opens https://freesky.dev/terms/
+  wtype -k Tab; opens https://freesky.dev/privacy/
+  echo "[PASS] Sway: the first setup leads to the terms and the privacy policy"
   kill_freesky
   rm -rf "$tmpcfg"
 }

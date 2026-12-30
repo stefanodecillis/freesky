@@ -50,6 +50,30 @@ extension XCTestCase {
         return ((view as? Control).map { [$0] } ?? []) + view.subviews.flatMap { all(Control.self, in: $0) }
     }
 
+    /// As with VoiceOver on: SwiftUI tells nothing before somebody like that is there.
+    func withVoiceOver(_ test: () throws -> Void) rethrows {
+        func tell(isThere: Bool) {
+            let set = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+            _ = NSApplication.shared.perform(set, with: isThere as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        tell(isThere: true)
+        defer { tell(isThere: false) }
+        try test()
+    }
+
+    /// By name, as what SwiftUI has there does not say that it follows the protocol.
+    func elements(_ role: NSAccessibility.Role, in element: NSObject?) -> [NSObject] {
+        guard let element else { return [] }
+        let isOne = element.value(forKey: "accessibilityRole") as? String == role.rawValue
+        let below = element.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
+        return (isOne ? [element] : []) + below.flatMap { elements(role, in: $0) }
+    }
+
+    /// What VoiceOver says of them: `accessibilityValue` for texts, `accessibilityLabel` for the rest.
+    func told(_ role: NSAccessibility.Role, _ name: String, in window: NSWindow) -> [String] {
+        elements(role, in: window.contentView).map { $0.value(forKey: name) as? String ?? "" }
+    }
+
     func anyField(_ example: String, in window: NSWindow) -> NSTextField? {
         all(NSTextField.self, in: window.contentView).first {
             $0.placeholderString == example || $0.placeholderAttributedString?.string == example

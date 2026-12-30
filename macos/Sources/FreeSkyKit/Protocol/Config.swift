@@ -350,6 +350,35 @@ public struct Lab: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public enum UpdateChannel: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case stable
+    /// Every day on which something has changed.
+    case nightly
+}
+
+/// How new versions of FreeSky get here.
+public struct Updates: Codable, Equatable, Hashable, Sendable {
+    /// FreeSky looks for a new version, gets it and puts it in place by itself, while nobody is using it.
+    public var automatic: Bool
+    public var channel: UpdateChannel
+
+    public init(automatic: Bool = true, channel: UpdateChannel = .stable) {
+        self.automatic = automatic
+        self.channel = channel
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case automatic
+        case channel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        automatic = try container.decodeIfPresent(Bool.self, forKey: .automatic) ?? true
+        channel = try container.decodeIfPresent(UpdateChannel.self, forKey: .channel) ?? .stable
+    }
+}
+
 /// How much goes to FreeSky's makers.
 public enum UsageLevel: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case off
@@ -540,6 +569,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
     public var safety: Safety
     public var lab: Lab
     public var telemetry: Telemetry
+    public var updates: Updates
     public var agent: ModelRef
     public var live: ModelRef?
     public var transcriber: ModelRef?
@@ -554,6 +584,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         safety: Safety = Safety(),
         lab: Lab = Lab(),
         telemetry: Telemetry = Telemetry(),
+        updates: Updates = Updates(),
         agent: ModelRef = ModelRef(),
         live: ModelRef? = nil,
         transcriber: ModelRef? = nil,
@@ -567,6 +598,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         self.safety = safety
         self.lab = lab
         self.telemetry = telemetry
+        self.updates = updates
         self.agent = agent
         self.live = live
         self.transcriber = transcriber
@@ -582,6 +614,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         case safety
         case lab
         case telemetry
+        case updates
         case agent
         case live
         case transcriber
@@ -598,6 +631,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         safety = try container.decodeIfPresent(Safety.self, forKey: .safety) ?? Safety()
         lab = try container.decodeIfPresent(Lab.self, forKey: .lab) ?? Lab()
         telemetry = try container.decodeIfPresent(Telemetry.self, forKey: .telemetry) ?? Telemetry()
+        updates = try container.decodeIfPresent(Updates.self, forKey: .updates) ?? Updates()
         agent = try container.decodeIfPresent(ModelRef.self, forKey: .agent) ?? ModelRef()
         live = try container.decodeIfPresent(ModelRef.self, forKey: .live)
         transcriber = try container.decodeIfPresent(ModelRef.self, forKey: .transcriber)
@@ -614,6 +648,7 @@ public struct Config: Codable, Equatable, Hashable, Sendable {
         try container.encode(safety, forKey: .safety)
         try container.encode(lab, forKey: .lab)
         try container.encode(telemetry, forKey: .telemetry)
+        try container.encode(updates, forKey: .updates)
         try container.encode(agent, forKey: .agent)
         try container.encode(live, forKey: .live)
         try container.encode(transcriber, forKey: .transcriber)

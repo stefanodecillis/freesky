@@ -32,6 +32,11 @@ impl Moment {
         Self { at: Instant::now(), wall: SystemTime::now() }
     }
 
+    /// Also while the computer slept, when the one clock stands still, and if somebody has set the other one back.
+    pub fn is_over(self, time: Duration) -> bool {
+        self.at.elapsed() >= time || self.wall.elapsed().is_err() || self.wall.elapsed().is_ok_and(|gone| gone >= time)
+    }
+
     pub fn before(self, time: Duration) -> SystemTime {
         self.wall.checked_sub(time).unwrap_or(self.wall)
     }

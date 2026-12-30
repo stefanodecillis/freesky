@@ -348,7 +348,7 @@ def approve_control():
     if desktop == "kde":
         store = "org.freedesktop.impl.portal.PermissionStore"
         subprocess.run(["busctl", "--user", "call", store, "/" + store.replace(".", "/"), store, "SetPermission",
-                        "sbssas", "kde-authorized", "true", "remote-desktop", "io.github.freesky.FreeSky", "1", "yes"],
+                        "sbssas", "kde-authorized", "true", "remote-desktop", "dev.freesky.FreeSky", "1", "yes"],
                        check=True, stdout=subprocess.DEVNULL)
     getattr(approve, desktop)()
 

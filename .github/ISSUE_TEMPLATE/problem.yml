@@ -1,0 +1,33 @@
+name: Something does not work
+description: FreeSky did the wrong thing, or nothing.
+labels: [bug]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What did you ask for, and what happened?
+      description: Your words, and what FreeSky did instead. A picture or a short recording helps. Hide what is private.
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS, GNOME, KDE Plasma, Sway, Hyprland, Another one]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version of FreeSky and of the system
+      description: It is in Settings, General.
+      placeholder: "0.1.0, macOS 15.3"
+    validations: { required: true }
+  - type: input
+    id: model
+    attributes:
+      label: Which AI does the tasks?
+      placeholder: "Claude Sonnet with an API key"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Does it happen every time? What does Settings, Diagnostics say went wrong?

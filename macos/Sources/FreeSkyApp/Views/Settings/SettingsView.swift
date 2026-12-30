@@ -27,7 +27,7 @@ public struct SettingsView: View {
             }
             .searchable(text: $search, placement: .sidebar, prompt: Strings.Settings.search)
             .onChange(of: search) {
-                if !found.contains(viewModel.selectedSettingsSection), let first = found.first, !search.isEmpty {
+                if !found.contains(viewModel.selectedSettingsSection), let first = SettingsSection.found(search), !search.isEmpty {
                     viewModel.selectedSettingsSection = first
                 }
             }
@@ -102,6 +102,13 @@ extension SettingsSection {
         return wanted.isEmpty || ([title] + content).contains { $0.localizedCaseInsensitiveContains(wanted) }
     }
 
+    /// Where a search leads: a page of that name comes before one that only has it somewhere.
+    static func found(_ words: String) -> SettingsSection? {
+        let wanted = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = allCases.filter { $0.has(wanted) }
+        return all.first { $0.title.localizedCaseInsensitiveContains(wanted) } ?? all.first
+    }
+
     private var content: [String] {
         switch self {
         case .ai:
@@ -111,6 +118,8 @@ extension SettingsSection {
             [Strings.General.openAtLogin, Strings.General.shortcuts, Strings.General.toggleShortcut, Strings.General.stopShortcut,
              Strings.General.muteShortcut, Strings.General.animation] + Strings.General.barKeys.flatMap { [$0.does, $0.keys] } + [Strings.General.inTheBar, Strings.General.escapeTwice]
                 + WorkingAnimation.allCases.map(Strings.General.name)
+                + [Strings.Updates.heading, Strings.Updates.automatic, Strings.Updates.automaticDetail, Strings.Updates.versions,
+                   Strings.Updates.whatsNew, Strings.About.heading, Strings.About.terms, Strings.About.privacy, Strings.About.source]
         case .tasks:
             [Strings.Tasks.speed, Strings.Tasks.fastModel, Strings.Tasks.length, Strings.Tasks.long, Strings.Tasks.longDetail,
              Strings.Tasks.most, Strings.Tasks.together, Strings.Tasks.takeover, Strings.Tasks.keepFocus,

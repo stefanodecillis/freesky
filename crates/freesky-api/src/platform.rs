@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// FreeSky's own bundle identifier and Wayland app id. The agent may not type into it.
-pub const APP_ID: &str = "io.github.freesky.FreeSky";
+pub const APP_ID: &str = "dev.freesky.FreeSky";
 
 /// Key names accepted in actions, beside any single printable character.
 /// `mod` is Command on macOS and Control elsewhere.

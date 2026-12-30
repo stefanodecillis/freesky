@@ -39,8 +39,8 @@ on your own machine.
 - **It opens what you use.** Your default browser, not the one the model has heard of most. If you switch the
   memory on, it also knows which profile you use for what, how you like things done and what to write into
   a form.
-- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them. Once you
-  have clicked, the mark goes and it shows you the next step.
+- **It can teach.** Ask "how do I…" and it points at the controls instead of pressing them. On
+  macOS it sees that you have clicked there, and shows you the next step. On Linux you tell it to go on.
 - **The AI you already have.** Sign in with your ChatGPT plan or OpenRouter, paste a key for Claude,
   Gemini or OpenAI, use Ollama or LM Studio, or give it the address of your own server.
 
@@ -53,10 +53,11 @@ on your own machine.
 
 ## What works where
 
-| | Sway, Hyprland | KDE Plasma 6 | GNOME 46+ | macOS 14+ |
+| | Sway, Hyprland | KDE Plasma 6.1+ | GNOME 48+ | macOS 14+ |
 |---|---|---|---|---|
 | See, click, type, scroll, drag | yes | yes | yes | yes, with its own pointer |
-| Highlights, arrows, notes and answers on screen | yes | yes | notes below the bar | built, not yet tried live |
+| Answers across the whole screen | yes | yes | yes | built, not yet tried live |
+| Highlights, arrows and notes on screen | yes | yes | notes below the bar | built, not yet tried live |
 | Pauses when you use the mouse | at once | at once | within about 0.3 s | no, it has its own |
 | Escape twice stops everything | with access to `/dev/input` | same | same | yes |
 | Stop shortcut | bind `freesky stop` | yes | yes | yes |
@@ -90,21 +91,26 @@ does not work from inside. "In the background" or "on my screen" decides it for 
 
 ## Install
 
-There are no packages yet. On Linux, build it from source in the container that holds
-everything it needs:
+    curl -fsSL https://freesky.dev/install.sh | sh
 
-    git clone <this repository> freesky && cd freesky
-    scripts/dev.sh cargo build --release -p freesky-gtk
-    install -Dm755 target/release/freesky ~/.local/bin/freesky
-    install -Dm644 crates/freesky-gtk/data/io.github.freesky.FreeSky.desktop \
-      ~/.local/share/applications/io.github.freesky.FreeSky.desktop
-    cp -r crates/freesky-gtk/data/icons ~/.local/share/
+Works on macOS and Linux, asks for no password, and can be run again at any time. Or download it yourself:
 
-It needs GTK 4.16, libadwaita 1.7, gtk4-layer-shell, PipeWire and librsvg at run time, and
-is built on Debian 13, so it runs there and on newer systems. On macOS, with Xcode, Rust and CMake installed: `./macos/build-app.sh`, then open
-`macos/.build/FreeSky.app`.
+| | |
+|---|---|
+| **macOS 14 or newer** | [FreeSky.dmg](https://github.com/stefanodecillis/freesky/releases/latest/download/FreeSky.dmg) |
+| **Linux**, x86_64 | [freesky-linux-x86_64.tar.gz](https://github.com/stefanodecillis/freesky/releases/latest/download/freesky-linux-x86_64.tar.gz) |
+| **Linux**, arm64 | [freesky-linux-aarch64.tar.gz](https://github.com/stefanodecillis/freesky/releases/latest/download/freesky-linux-aarch64.tar.gz) |
 
-`freesky --demo` (on macOS, `open macos/.build/FreeSky.app --args --demo`) shows the
+All versions, with everything that has changed in them, are on the [page of the releases](https://github.com/stefanodecillis/freesky/releases).
+On Linux it needs Wayland, GTK 4.18, libadwaita 1.7, PipeWire and librsvg, so Debian 13, Ubuntu 25.04, Fedora 42 or
+anything newer. The install script says what is missing.
+
+**FreeSky updates itself** while you are not using it. In Settings, General you can switch that off, or choose the
+nightly versions, which may have faults.
+
+To build it from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+`freesky --demo` (on macOS, `open -a FreeSky --args --demo`) shows the
 interface without a key and without touching anything.
 
 ## Use
@@ -120,7 +126,7 @@ The first start asks which AI you want to connect. Keys go into your system's ke
 | Settings, position, quit | the icon in the menu bar or tray; without a tray, as on GNOME, a right click on the text field |
 | Stop | the Stop button or the stop shortcut; Escape twice on macOS; `freesky stop` on Linux |
 
-Sway and Hyprland do not let applications register shortcuts. Settings, Shortcuts shows
+Sway and Hyprland do not let applications register shortcuts. Settings, General shows
 the three lines for your configuration.
 
 ### Connecting an AI
@@ -148,7 +154,7 @@ it in the Global Admin Console: External access, All Open Source Software, Use C
 OpenAI does not let other applications use a ChatGPT plan for listening or speaking. You can type your
 tasks. To speak them, let your computer listen, or connect Gemini or OpenAI as well.
 
-![The page where an AI is connected](docs/screenshots/sway_dark_settings.png)
+![The page where an AI is connected](docs/screenshots/macos/settings-ai-dark.png)
 
 ### Speaking without another account
 
@@ -207,7 +213,8 @@ limit, so FreeSky asks after 1,000 steps, and when it keeps trying the same thin
 While FreeSky works, pictures of your screen go to the provider of the agent model, and with
 the microphone on, your speech goes to the provider of the transcription model, or of the
 voice model if replies are spoken or nothing else is chosen for listening. If your own computer listens, the recording stays there, and only the words go to
-the agent model. With a local model, none of that leaves. FreeSky has no server.
+the agent model. With a local model, none of that leaves. FreeSky has no server. To update itself it asks GitHub a few times a day which
+version is the newest, and says nothing about you or your computer there.
 Pictures, sound and conversations are never written to disk, and forgotten
 five minutes after you have closed FreeSky. If you switch the memory on, its entries lie in a file on your
 computer that is not encrypted, and go to the provider of the agent model with every task. The screen is captured only while FreeSky works,
@@ -226,7 +233,8 @@ of the first setup:
   why it failed, which model did it and how fast that answered. Nothing is sent before you have finished the setup.
 - **Full**: also what FreeSky costs your computer and what kind of computer that is, where the time goes, and what goes wrong.
 
-It is numbers, words from fixed lists and the names of public models, linked by a random number that Off deletes. It never
+It is numbers, words from fixed lists and the names of public models. Minimal keeps nothing on your computer that would tell
+it from others; Full links its events by a random number that goes when you choose less. It never
 contains what you say, type or see, nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
 names every single field.
 
@@ -271,7 +279,7 @@ real model real tasks.
 
 Listening on your own computer is the work of others: [Granite Speech](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc)
 by IBM (Apache 2.0), in a [smaller form](https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF) made by
-vladers and downloaded from Hugging Face, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT).
+vladers, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT).
 
 MIT licence. FreeSky is an independent project and is not affiliated with any of the services it can be
 connected to. Their

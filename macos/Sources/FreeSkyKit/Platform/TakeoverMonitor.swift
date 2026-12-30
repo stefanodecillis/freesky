@@ -213,6 +213,8 @@ public protocol TakeoverControlling: AnyObject, Sendable {
 
 /// Manages the lifecycle of a `TakeoverMonitoring` event tap so it can be tried at launch,
 /// retried when Accessibility is granted, and verified before every session activation.
+/// Without the permission it is not even tried: macOS answers that with a dialog of its own, also at a start
+/// that nobody has asked for, and without it FreeSky cannot use the mouse that somebody would take over.
 public final class TakeoverCoordinator: TakeoverControlling, @unchecked Sendable {
     private let monitor: any TakeoverMonitoring
     private let onActivity: @Sendable (HumanActivity) -> Void
@@ -240,11 +242,15 @@ public final class TakeoverCoordinator: TakeoverControlling, @unchecked Sendable
             if currentState == .running {
                 return .running
             }
+            guard inputControlGranted else {
+                currentState = .waitingForPermission
+                return currentState
+            }
             do {
                 try monitor.start(onActivity: onActivity, onEmergencyStop: onEmergencyStop)
                 currentState = .running
             } catch {
-                currentState = inputControlGranted ? .failed : .waitingForPermission
+                currentState = .failed
             }
             return currentState
         }
@@ -391,7 +397,7 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
             }
             retained.release()
         }
-        worker.name = "io.github.freesky.takeover-tap"
+        worker.name = "dev.freesky.takeover-tap"
         worker.qualityOfService = .userInteractive
 
         lock.withLock {

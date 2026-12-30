@@ -10,6 +10,7 @@ pub enum CliAction {
     Mute,
     Ask(String),
     Settings,
+    Update,
     Help,
     Version,
 }
@@ -78,6 +79,7 @@ where
         Some("stop") if positional.len() == 1 => CliAction::Stop,
         Some("mute") if positional.len() == 1 => CliAction::Mute,
         Some("settings") if positional.len() == 1 => CliAction::Settings,
+        Some("update") if positional.len() == 1 => CliAction::Update,
         Some("ask") => {
             let text = positional[1..].join(" ").trim().to_string();
             if text.is_empty() {
@@ -107,6 +109,7 @@ mod tests {
         assert_eq!(parse_args(["freesky", "stop"]).unwrap().action, CliAction::Stop);
         assert_eq!(parse_args(["freesky", "mute"]).unwrap().action, CliAction::Mute);
         assert_eq!(parse_args(["freesky", "settings"]).unwrap().action, CliAction::Settings);
+        assert_eq!(parse_args(["freesky", "update"]).unwrap().action, CliAction::Update);
         assert_eq!(parse_args(["freesky", "ask", "Open Files"]).unwrap().action, CliAction::Ask("Open Files".into()));
         assert_eq!(
             parse_args(["freesky", "ask", "Open", "Files"]).unwrap().action,
