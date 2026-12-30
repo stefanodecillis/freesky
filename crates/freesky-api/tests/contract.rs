@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
-    config::{Decision, Safety, UsageLevel},
+    config::{Decision, ModelRef, Safety, UsageLevel},
     protocol::{MemoryEntry, Picture},
+    speech::{OnDevice, SetupFault},
     telemetry::{Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Timing, Who},
 };
 
@@ -119,6 +120,28 @@ fn json_shapes_the_swift_shell_relies_on() {
     assert_eq!(read, Event::Diagnostics { report: Box::new(report) });
     let test: Command = serde_json::from_str(r#"{"type":"test_telemetry","signal":"metrics","endpoint":"x"}"#).unwrap();
     assert_eq!(test, Command::TestTelemetry { signal: Signal::Metrics, endpoint: "x".into() });
+    let bytes = 279;
+    for (setup, state) in [
+        (OnDevice::Unsupported, r#"{"state":"unsupported"}"#),
+        (OnDevice::Absent { bytes }, r#"{"state":"absent","bytes":279}"#),
+        (
+            OnDevice::Downloading { done: 85, bytes, waiting: true },
+            r#"{"state":"downloading","done":85,"bytes":279,"waiting":true}"#,
+        ),
+        (
+            OnDevice::Failed { why: SetupFault::NoRoom, needed: 400, bytes },
+            r#"{"state":"failed","why":"no_room","needed":400,"bytes":279}"#,
+        ),
+        (OnDevice::Ready { bytes }, r#"{"state":"ready","bytes":279}"#),
+    ] {
+        assert_eq!(json(&Event::OnDevice { setup }), format!(r#"{{"type":"on_device","setup":{state}}}"#));
+    }
+    assert_eq!(json(&Event::OnDeviceNeeded), r#"{"type":"on_device_needed"}"#);
+    let listen: Command = serde_json::from_str(r#"{"type":"listen_on_device"}"#).unwrap();
+    let remove: Command = serde_json::from_str(r#"{"type":"remove_on_device"}"#).unwrap();
+    assert_eq!((listen, remove), (Command::ListenOnDevice, Command::RemoveOnDevice));
+    let chosen = r#"{"provider":"on_device","model":"granite-speech-5.0","coordinates":null}"#;
+    assert_eq!(serde_json::to_string(&ModelRef::on_device()).unwrap(), chosen);
     let click: Action = serde_json::from_str(r#"{"type":"click","at":{"x":1,"y":2},"count":1}"#).unwrap();
     assert!(click.is_input());
 }

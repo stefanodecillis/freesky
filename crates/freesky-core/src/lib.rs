@@ -34,6 +34,7 @@ use freesky_api::{
     model::{LiveModel, ModelError, Transcriber, VisionModel},
     platform::{Element, Platform, PlatformError, SecretStore, WindowInfo},
     protocol::{ConnectStep, Hearing, OverlayItem, OverlayShape},
+    speech::{OnDevice, OnDeviceSpeech},
     telemetry::{Fault, Measure, Part, Telemetry},
 };
 use tokio::{
@@ -80,6 +81,7 @@ pub struct Parts {
     pub secrets: Arc<dyn SecretStore>,
     pub models: Arc<dyn ModelFactory>,
     pub services: Arc<dyn Services>,
+    pub speech: Arc<dyn OnDeviceSpeech>,
     pub config_dir: PathBuf,
     pub telemetry: Arc<dyn Telemetry>,
 }
@@ -133,6 +135,7 @@ impl CoreHandle {
 }
 
 const ASK_FOR_NAME: usize = 3;
+const THIS_COMPUTER: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
 /// A hand that has moved within this time is still at it.
 const BUSY: Duration = Duration::from_millis(1500);
 /// Going into an application takes longer than this only if somebody is being asked.
@@ -146,6 +149,7 @@ struct Shared {
     secrets: Arc<dyn SecretStore>,
     models: Arc<dyn ModelFactory>,
     services: Arc<dyn Services>,
+    speech: Arc<dyn OnDeviceSpeech>,
     /// One renewal at a time: each makes the one before worthless.
     renewing: tokio::sync::Mutex<()>,
     gate: Arc<Gate>,
@@ -351,7 +355,8 @@ impl Shared {
             watching_since: Mutex::default(),
         }));
         let gate = Arc::new(Gate::default());
-        let (store, config, trouble) = Store::open(parts.config_dir);
+        let (store, mut config, trouble) = Store::open(parts.config_dir);
+        possible(&mut config, *parts.speech.state().borrow());
         events.0.telemetry.configure(&config);
         Self {
             executor: Arc::new(Executor::new(parts.platform.clone(), gate.clone(), events.clone())),
@@ -361,6 +366,7 @@ impl Shared {
             secrets: parts.secrets,
             models: parts.models,
             services: parts.services,
+            speech: parts.speech,
             renewing: tokio::sync::Mutex::default(),
             gate,
             events,
@@ -450,13 +456,40 @@ impl Shared {
         let config = self.config();
         let account = config.providers.iter().any(|known| known.id == provider && known.account.is_some());
         match error {
+            // It has no key, no address and no limit.
+            ModelError::Server(why) | ModelError::BadRequest(why) if provider == ModelRef::ON_DEVICE => {
+                let hint = "Try again, or choose another way to listen in the settings.";
+                (format!("{THIS_COMPUTER} cannot write down what you say: {why}."), Some(hint.into()))
+            }
             ModelError::Unauthorized if account => signed_out(&self.services.name(provider)),
             error => trouble(error, &self.called(provider)),
         }
     }
 
+    fn on_device(&self) -> OnDevice {
+        *self.speech.state().borrow()
+    }
+
+    /// Whether the transcriber can listen now: this computer may still have to be set up for it.
+    fn can_write_down(&self) -> bool {
+        let config = self.config();
+        config.transcriber.as_ref().is_some_and(|model| !model.is_on_device() || self.on_device().is_ready())
+    }
+
+    async fn transcriber(&self, model: &ModelRef) -> Result<Arc<dyn Transcriber>, Trouble> {
+        if model.is_on_device() {
+            return self.speech.transcriber().await.map_err(|error| self.trouble(&error, &model.provider));
+        }
+        let provider = self.provider(model, "for speech")?;
+        let key = self.key(&provider).await?;
+        self.models.transcriber(&provider, model, key.as_deref()).map_err(|error| self.trouble(&error, &provider.id))
+    }
+
     /// A provider as people know it. A server of the user's own has only the name they see in the settings.
     fn called(&self, id: &str) -> String {
+        if id == ModelRef::ON_DEVICE {
+            return THIS_COMPUTER.into();
+        }
         let config = self.config();
         let used = config.providers.iter().find(|provider| provider.id == id);
         let known = self.services.service(id).zip(used).is_some_and(|(known, used)| known.base_url == used.base_url);
@@ -629,6 +662,11 @@ fn used_up(error: &ModelError) -> Option<Duration> {
 }
 
 /// "50 minutes", "2 hours 50 minutes", "3 days". Rounded up.
+/// Settings from another computer may have chosen what this one cannot do.
+fn possible(config: &mut Config, on_device: OnDevice) {
+    config.transcriber.take_if(|model| model.is_on_device() && on_device == OnDevice::Unsupported);
+}
+
 fn in_words(time: Duration) -> String {
     let many = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
     let minutes = time.as_secs().div_ceil(60);

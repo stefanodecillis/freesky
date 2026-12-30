@@ -52,7 +52,8 @@ the real one there.
 
 - `result` is "ignored" if a task ended without an action, an answer or a remark: FreeSky thought that it was not meant.
   If you speak again within 30 seconds, the next task has `tried_again`. Many of those mean that FreeSky misses requests.
-- `service` is one of the services FreeSky knows by address, or "own_server".
+- `service` is one of the services FreeSky knows by address, "on_device" if the computer itself listens, or
+  "own_server".
 - `answer_ms` is how long the model took for one answer, on average. Answers that were cut short do not count.
 - `fault` is why a task failed (network, rate_limited, no_credit, …). It is missing if FreeSky did not get as far as
   asking a model, for example without a key.

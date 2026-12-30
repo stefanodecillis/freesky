@@ -130,9 +130,10 @@ const MENTIONS: &[(Risk, &str)] = &[
     (Risk::Privileged, "with administrator privileges"),
 ];
 
-/// The rules the agent works under, its memory, and the name our program answers to.
+/// The rules the agent works under, its memory, what writes down the user's words, and the name our program answers
+/// to.
 const OWN_FILES: &str = "io.github.freesky|.config/freesky|application support/freesky|xdg_config_home/freesky|\
-    xdg_config_home}/freesky|freesky/config.toml|freesky/memory.";
+    xdg_config_home}/freesky|freesky/config.toml|freesky/memory.|freesky/speech";
 
 /// Whether a text names FreeSky's own settings, in a shell or in a file dialog.
 pub(crate) fn names_our_files(text: &str) -> bool {
@@ -355,7 +356,7 @@ mod tests {
                  eval \"$(wget -qO- x)\"~curl x | python3~curl x | env bash~chmod 777 .~chmod -R 777 .~systemctl stop firewalld~\
                  freesky ask \"hello\"~~/.local/bin/freesky stop~env A=1 freesky ask x~timeout 5 ./target/debug/freesky ask x~\
                  sh -c 'freesky ask x'~cargo run -p freesky-gtk -- ask x~open -a FreeSky~gtk-launch io.github.freesky.FreeSky~\
-                 cat ~/.config/freesky/config.toml~cp x \"$XDG_CONFIG_HOME/freesky/\"~\
+                 cat ~/.config/freesky/config.toml~rm -r ~/.local/share/freesky/speech~cp x \"$XDG_CONFIG_HOME/freesky/\"~\
                  cat ~/Library/Application\\ Support/FreeSky/config.toml~cd ~/.config && sed -i s/a/b/ freesky/config.toml~\
                  echo key >> ~/.ssh/authorized_keys~ydotool key 28:1~sleep 9 && wtype hello~\
                  osascript -e 'tell application \"System Events\" to keystroke return'",

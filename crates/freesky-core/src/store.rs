@@ -11,7 +11,7 @@ use std::{
 
 use freesky_api::{
     Config,
-    config::{Telemetry, UsageLevel},
+    config::{ModelRef, Telemetry, UsageLevel},
     protocol::MemoryEntry,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -261,11 +261,16 @@ pub(crate) fn check(config: &Config) -> Result<(), String> {
         if provider.id.trim().is_empty() {
             return Err("A provider has no name.".into());
         }
+        if provider.id == ModelRef::ON_DEVICE {
+            return Err(format!("A provider cannot be called \"{}\".", provider.id));
+        }
         if config.providers[..i].iter().any(|other| other.id == provider.id) {
             return Err(format!("Two providers are called \"{}\".", provider.id));
         }
     }
-    let chosen = [Some(&config.agent), config.live.as_ref(), config.transcriber.as_ref()];
+    // This computer listens, and does nothing else by itself.
+    let transcriber = config.transcriber.as_ref().filter(|model| !model.is_on_device());
+    let chosen = [Some(&config.agent), config.live.as_ref(), transcriber];
     for model in chosen.into_iter().flatten().filter(|m| !m.provider.is_empty()) {
         if !config.providers.iter().any(|p| p.id == model.provider) {
             return Err(format!("The provider \"{}\" is selected but not set up.", model.provider));

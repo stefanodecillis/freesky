@@ -15,6 +15,7 @@ use freesky_api::{
     model::{LiveSetup, ModelError, ModelEvent, ModelRequest, Part, Turn},
     platform::{HumanActivity, Permission},
     protocol::{ConnectStep, OverlayItem, OverlayShape, Speaker},
+    speech::OnDevice,
     telemetry::{self, Fault, Measure, Overruled, TaskEnd, Trigger},
 };
 use futures_util::StreamExt;
@@ -33,6 +34,7 @@ use crate::{
     gate::Closure,
     history::History,
     perception::Perception,
+    possible,
     store::{self, Store},
     voice::{self, Heard, Note, Voice},
 };
@@ -179,6 +181,10 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
         diagnostics: None,
     };
     session.announce();
+    let setup = tokio::spawn(tell_on_device(session.shared.clone()));
+    if session.listens_here() {
+        session.shared.speech.install();
+    }
     loop {
         let resume = session.resume_at();
         let forget = session.closed_at.map(|at| at + REMEMBERED);
@@ -200,8 +206,20 @@ pub(crate) async fn run(shared: Arc<Shared>, mut inbox: mpsc::UnboundedReceiver<
     session.watch_diagnostics(false);
     session.go_idle();
     watcher.abort();
+    setup.abort();
     session.shared.forget_apps().await;
     session.shared.events.0.telemetry.close().await;
+}
+
+async fn tell_on_device(shared: Arc<Shared>) {
+    let mut state = shared.speech.state();
+    loop {
+        let setup = *state.borrow_and_update();
+        shared.events.emit(Event::OnDevice { setup });
+        if state.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Closes the gate itself instead of leaving that to the session's queue.
@@ -369,6 +387,22 @@ impl Session {
                 connect::forget(&self.shared, found);
             }
             Command::ListModels { provider } => connect::list(&self.shared, provider),
+            Command::ListenOnDevice | Command::RemoveOnDevice if self.state == SessionState::Executing => {
+                self.refuse_while_working();
+            }
+            Command::ListenOnDevice => {
+                if !self.listens_here() {
+                    // This begins the download.
+                    return self.choose_transcriber(Some(ModelRef::on_device())).await;
+                }
+                self.shared.speech.install();
+            }
+            Command::RemoveOnDevice => {
+                if self.listens_here() {
+                    self.choose_transcriber(None).await;
+                }
+                self.shared.speech.remove();
+            }
             Command::SetOwnWindows { rects } => self.shared.executor.set_own_windows(rects),
             Command::DismissOverlay { id } => {
                 self.shared.change_overlays(|items| items.retain(|item| item.id != id));
@@ -465,7 +499,7 @@ impl Session {
             self.capture_turn.clone(),
         )));
         self.set_state(SessionState::Listening);
-        if config.voice.listen_on_open && (config.live.is_some() || config.transcriber.is_some()) {
+        if config.voice.listen_on_open && self.somebody_can_listen() {
             self.set_microphone(true);
         }
     }
@@ -944,11 +978,8 @@ impl Session {
             self.voice = None;
         }
         if self.voice.is_none() {
-            let config = self.shared.config();
-            if config.live.is_none() && config.transcriber.is_none() {
-                let hint =
-                    "You can type instead. To speak, connect Gemini or OpenAI in the settings, or choose what listens.";
-                return self.shared.events.problem(("Nothing is set up to listen to you.".into(), Some(hint.into())));
+            if !self.somebody_can_listen() {
+                return self.ask_for_ears();
             }
             self.voice = Some(Voice::start(self.shared.clone(), self.voice_turn.clone()));
         }
@@ -957,7 +988,33 @@ impl Session {
         }
     }
 
+    fn somebody_can_listen(&self) -> bool {
+        voice::live_listens(&self.shared).is_some() || self.shared.can_write_down()
+    }
+
+    /// The user has chosen this computer itself.
+    fn listens_here(&self) -> bool {
+        self.shared.config().transcriber.as_ref().is_some_and(ModelRef::is_on_device)
+    }
+
+    fn ask_for_ears(&self) {
+        // Without a model for tasks there would be nobody to pass on what was said.
+        let has_agent = !self.shared.config().agent.model.is_empty();
+        if self.shared.on_device() != OnDevice::Unsupported && (self.listens_here() || has_agent) {
+            return self.shared.events.emit(Event::OnDeviceNeeded);
+        }
+        let hint = "You can type instead. To speak, connect Gemini or OpenAI in the settings, or choose what listens.";
+        self.shared.events.problem(("Nothing is set up to listen to you.".into(), Some(hint.into())));
+    }
+
+    async fn choose_transcriber(&mut self, transcriber: Option<ModelRef>) {
+        let mut config = (*self.shared.config()).clone();
+        config.transcriber = transcriber;
+        self.set_config(config).await;
+    }
+
     async fn set_config(&mut self, mut config: Config) {
+        possible(&mut config, self.shared.on_device());
         for provider in &mut config.providers {
             provider.base_url = provider.base_url.trim().trim_end_matches('/').into();
         }
@@ -981,8 +1038,15 @@ impl Session {
             self.shared.events.emit(Event::ConfigChanged { config: Box::new((*old).clone()) });
             return self.refuse_while_working();
         }
+        let listened_here = self.listens_here();
         *self.shared.config.write().unwrap() = Arc::new(config.clone());
         self.shared.events.0.telemetry.configure(&config);
+        // Not with every change of anything, or a download that has failed would begin again.
+        match (listened_here, self.listens_here()) {
+            (false, true) => self.shared.speech.install(),
+            (true, false) => self.shared.speech.cancel(),
+            _ => {}
+        }
         self.watch_over();
         let (shared, saved) = (self.shared.clone(), config.clone());
         let saved = spawn_blocking(move || shared.store.save(&saved)).await.unwrap_or_else(|e| Err(e.to_string()));
@@ -1087,6 +1151,10 @@ async fn test_model(shared: &Shared, provider: &str, model: &str) -> Result<(), 
     let cancel = CancellationToken::new();
     let _abort = cancel.clone().drop_guard();
     let wanted = ModelRef { provider: provider.into(), model: model.into(), coordinates: None };
+    if wanted.is_on_device() {
+        let transcriber = shared.transcriber(&wanted).await.map_err(text)?;
+        return transcriber.transcribe(16_000, vec![0; 16_000], cancel).await.map(drop).map_err(failed);
+    }
     let found = shared.provider(&wanted, "under that name").map_err(text)?;
     let key = shared.key(&found).await.map_err(text)?;
     let test = async {

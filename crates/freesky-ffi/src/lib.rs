@@ -64,6 +64,8 @@ fn start(config_dir: &str, capabilities: &str, version: Option<&str>, host: Free
         platform.clone(),
         platform.clone(),
         PathBuf::from(config_dir),
+        // On macOS this is the place for both.
+        PathBuf::from(config_dir),
         version.map(String::from),
     );
     let shell = platform.clone();

@@ -20,7 +20,8 @@ pub struct Config {
     pub agent: ModelRef,
     /// The model that talks, if replies are spoken.
     pub live: Option<ModelRef>,
-    /// Writes down what the user says to the agent. Without one, the live model listens silently.
+    /// Writes down what the user says to the agent. Without one, the live model listens silently. It can be
+    /// [`ModelRef::on_device`].
     pub transcriber: Option<ModelRef>,
     pub providers: Vec<Provider>,
 }
@@ -334,6 +335,20 @@ pub struct ModelRef {
     pub model: String,
     /// Overrides the guess made from the model's name.
     pub coordinates: Option<CoordinateSpace>,
+}
+
+impl ModelRef {
+    /// Stands where a provider would, if this computer itself listens. No provider can have this name.
+    pub const ON_DEVICE: &'static str = "on_device";
+
+    /// See [`crate::speech`]. There is only one, so nobody looks at its name.
+    pub fn on_device() -> Self {
+        Self { provider: Self::ON_DEVICE.into(), model: "granite-speech-5.0".into(), coordinates: None }
+    }
+
+    pub fn is_on_device(&self) -> bool {
+        self.provider == Self::ON_DEVICE
+    }
 }
 
 /// The wire format, not the company: a proxy or local server picks the one it speaks.

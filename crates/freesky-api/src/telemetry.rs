@@ -206,6 +206,8 @@ named! {
         OpenRouter = "openrouter",
         Ollama = "ollama",
         LmStudio = "lm_studio",
+        /// No service: the computer itself listens.
+        OnDevice = "on_device",
         Own = "own_server",
     }
 }
@@ -275,7 +277,7 @@ impl ModelName {
             Service::OpenRouter => (name.as_str(), true),
             Service::Gemini => (name.strip_prefix("models/").unwrap_or(&name), false),
             Service::ChatGpt | Service::OpenAi | Service::Anthropic => (name.as_str(), false),
-            Service::Ollama | Service::LmStudio | Service::Own => return None,
+            Service::Ollama | Service::LmStudio | Service::OnDevice | Service::Own => return None,
         };
         let plain = |part: &str| {
             part.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -315,7 +317,11 @@ pub struct Model {
 
 impl Model {
     pub fn of(chosen: &ModelRef, providers: &[Provider]) -> Self {
-        let service = providers.iter().find(|p| p.id == chosen.provider).map_or(Service::Own, Service::of);
+        let service = match providers.iter().find(|p| p.id == chosen.provider) {
+            Some(provider) => Service::of(provider),
+            None if chosen.is_on_device() => Service::OnDevice,
+            None => Service::Own,
+        };
         let public = ModelName::of(service, &chosen.model);
         let name = chosen.model.to_ascii_lowercase();
         let has = |word: &str| name.contains(word);
@@ -656,6 +662,8 @@ mod tests {
         assert_eq!(Service::of(&provider("x", "https://api.openai.com.evil.example/v1")), Service::Own);
         assert_eq!(Service::of(&provider("x", "http://localhost:11434/v1")), Service::Ollama);
         assert_eq!(Service::of(&provider("x", "http://192.168.1.20:11434/v1")), Service::Own);
+        let here = Model::of(&ModelRef::on_device(), &[]);
+        assert_eq!((here.service.name(), here.name), ("on_device", None));
         let mut plan = provider("x", "https://chatgpt.com/backend-api");
         plan.account = Some(Account::Chatgpt);
         assert_eq!(Service::of(&plan), Service::ChatGpt);

@@ -11,6 +11,7 @@ use crate::{
     geometry::{Point, Rect},
     model::{ModelInfo, Usage},
     platform::{Capabilities, Permission, PermissionStatus},
+    speech::OnDevice,
     telemetry::{Diagnostics, Signal},
 };
 
@@ -70,6 +71,10 @@ pub enum Command {
     ListModels {
         provider: String,
     },
+    /// Chooses this computer itself for listening, and downloads what that needs, again after a failure.
+    ListenOnDevice,
+    /// Removes the download, and the choice with it.
+    RemoveOnDevice,
     /// Where FreeSky's own windows are. The agent may not click there.
     SetOwnWindows {
         rects: Vec<Rect>,
@@ -341,6 +346,13 @@ pub enum Event {
         models: Vec<ModelInfo>,
         error: Option<String>,
     },
+    /// How far listening on this computer is, at the start and after each change.
+    OnDevice {
+        setup: OnDevice,
+    },
+    /// The user has wanted the microphone, but nobody could listen before this computer has been set up for it.
+    /// How far that is, [`Event::OnDevice`] says.
+    OnDeviceNeeded,
     /// The session was closed some time ago, and what was said and answered in it is gone.
     SessionForgotten,
     /// Whether the display and the computer must stay on although nobody touches them, because of a
