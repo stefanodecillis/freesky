@@ -5,7 +5,7 @@ while it was idle. There are two ways out, and they do not know each other:
 
 | | For whom | At first | Where |
 |---|---|---|---|
-| [Usage data](#usage-data) | FreeSky's makers | Minimal | PostHog, in the EU |
+| [Usage data](#usage-data) | FreeSky's makers | Minimal | PostHog, stored in the EU |
 | [Your own measurements](#your-own-measurements) | you | a file on this computer | that file, and your own OpenTelemetry receivers if you name them |
 
 The first is in the settings under Privacy, the second under Diagnostics.
@@ -47,6 +47,9 @@ your computer and says nothing about you or it.
   events of one copy. Choosing less deletes it, and choosing Full again makes up a new one.
 
 (Until version 0.1.0 it stayed the same at Minimal, too. An old one is deleted.)
+
+PostHog stores the data in the EU. It and the companies that work for it also process it in other countries, among them
+the United States; the [privacy policy](https://freesky.dev/privacy/) says under which rules.
 
 PostHog is told not to make a profile (`process_person_profile`) and not to look up a place (`$geoip_disable`). Like every
 server, it sees the address a request comes from. `$ip` is always sent as 0.0.0.0, because PostHog would otherwise store

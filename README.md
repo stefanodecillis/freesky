@@ -235,7 +235,7 @@ of the first setup:
 
 It is numbers, words from fixed lists and the names of public models. Minimal keeps nothing on your computer that would tell
 it from others; Full links its events by a random number that goes when you choose less. It never
-contains what you say, type or see, nor the name of an app, a file, a server or a person. It goes to PostHog in the EU. [docs/telemetry.md](docs/telemetry.md)
+contains what you say, type or see, nor the name of an app, a file, a server or a person. It goes to PostHog, which stores it in the EU. [docs/telemetry.md](docs/telemetry.md)
 names every single field.
 
 The same kind of numbers is there for you, in more detail: Settings, Diagnostics shows where the time goes, what went
