@@ -11,11 +11,11 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use freesky_api::{
     config::{Config, Receivers, UsageLevel},
     telemetry::{ActionEnd, ActionKind, Fault, Model, Part},
 };
+use jiff::Timestamp;
 use serde_json::{Map, json};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -266,7 +266,7 @@ fn plain_name(name: &str) -> String {
 struct Waiting {
     id: Uuid,
     event: Event,
-    at: DateTime<Utc>,
+    at: Timestamp,
 }
 
 pub(crate) enum Msg {
@@ -322,7 +322,9 @@ impl Sender {
                 if self.waiting.len() >= MOST_WAITING {
                     self.waiting.pop_front();
                 }
-                self.waiting.push_back(Waiting { id: Uuid::now_v7(), event, at: now.wall.into() });
+                // Only a clock that is thousands of years off does not fit.
+                let at = Timestamp::try_from(now.wall).unwrap_or(Timestamp::UNIX_EPOCH);
+                self.waiting.push_back(Waiting { id: Uuid::now_v7(), event, at });
                 self.due.get_or_insert_with(|| Instant::now() + GATHER);
             }
             // Nobody closes it twice.
@@ -401,8 +403,9 @@ impl Sender {
 
     /// Does not borrow anything, so that the level can change while it is on its way.
     fn post(&self, id: Uuid, batch: &[&Waiting]) -> impl Future<Output = Sent> + use<> {
-        let time = |at: DateTime<Utc>| at.to_rfc3339_opts(SecondsFormat::Millis, true);
-        let now = time(Utc::now());
+        // In milliseconds, as PostHog writes it itself.
+        let time = |at: Timestamp| format!("{at:.3}");
+        let now = time(Timestamp::now());
         let events: Vec<_> = batch.iter().map(|waiting| self.written(id, waiting, time(waiting.at))).collect();
         let version = self.copy.version.as_deref().unwrap_or("0.0.0");
         let request = self
