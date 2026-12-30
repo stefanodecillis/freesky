@@ -190,6 +190,21 @@ const SECURITY_THINGS: &str = "firewall|antivirus|filevault|gatekeeper|selinux|a
     defender|remote login|remote access|remote debugging|two-factor|2fa|vpn kill switch|secure boot|crittografia|protezione|cifrado|\
     proteccion|chiffrement|verschlusselung|virenschutz|criptografia|protecao";
 
+/// Whoever has one of these gets in without a password.
+const ACCESS_THINGS: &str = "api key|api keys|token|access key|secret key|ssh key|deploy key|signing key|client secret|\
+    app password|certificate|chiave api|chiave ssh|certificato|clave api|clave ssh|certificado|cle api|cle ssh|certificat|\
+    api-schlussel|ssh-schlussel|zertifikat|chave api|chave ssh";
+
+const ACCESS_MADE: &str = "create|generate|regenerate|issue|new|add|roll|rotate|crea|genera|rigenera|emetti|nuovo|nuova|\
+    aggiungi|crear|generar|nuevo|nueva|anadir|creer|generer|nouveau|nouvelle|ajouter|erstellen|erzeugen|neuer|neues|neuen|\
+    criar|gerar|novo|nova|adicionar";
+
+/// Buttons whose name does not tell what they do. What the model says about the step counts then, too.
+const VAGUE: &str = "continue|confirm|generate|create|next|finish|done|ok|okay|yes|proceed|apply|continua|conferma|genera|\
+    crea|avanti|fine|fatto|si|procedi|applica|continuar|confirmar|generar|crear|siguiente|finalizar|aceptar|aplicar|\
+    continuer|confirmer|generer|creer|suivant|terminer|oui|appliquer|weiter|bestatigen|erzeugen|erstellen|fertig|ja|\
+    anwenden|gerar|criar|seguinte|concluir|sim";
+
 const SECRETS: &str = "password|passcode|passphrase|pin|cvv|cvc|passwort|kennwort|contrasena|mot de passe|senha|\
     parola chiave|api key|secret key|private key|one-time code|verification code|codice di verifica|recovery code|\
     recovery key";
@@ -262,7 +277,8 @@ pub(crate) fn assess(action: &Action, why: Option<&str>, now: &Situation) -> Ass
             let named = now.target.as_ref().is_some_and(|e| !e.name.trim().is_empty());
             unknown_target = !named;
             plainly_saves = now.target.as_ref().is_some_and(|e| listed(SAVES, &words(&e.name).join(" ")));
-            let stated = if named { None } else { why.and_then(commits) };
+            let vague = now.target.as_ref().is_some_and(|e| listed(VAGUE, &words(&e.name).join(" ")));
+            let stated = if named && !vague { None } else { why.and_then(commits) };
             press(now.target.as_ref(), now).max(stated.unwrap_or(Risk::Navigate))
         }
         Action::Drag { .. } => {
@@ -568,6 +584,10 @@ fn commits(name: &str) -> Option<Risk> {
     if has_phrase(&words, SECURITY_THINGS) && begins(&words, SECURITY_OFF) {
         found = found.max(Some(Risk::Security));
     }
+    let makes = begins(&words, ACCESS_MADE) || words.last().is_some_and(|last| listed(ACCESS_MADE, last));
+    if has_phrase(&words, ACCESS_THINGS) && makes {
+        found = found.max(Some(Risk::Security));
+    }
     // Phrases such as "confirm and pay" contain the word we split at.
     found = found.max(clause(&words));
     for part in words.split(|w| listed(CONJUNCTIONS, w)) {
@@ -720,7 +740,12 @@ mod tests {
                  Accetto i termini e le condizioni|Ho letto l'informativa sulla privacy|Dichiaro di essere maggiorenne|\
                  Acconsento al trattamento dei dati|Acepto|J’accepte les conditions|Ich akzeptiere die AGB|Aceito",
             ),
-            (Risk::Security, "Turn off Firewall|Disattiva firewall|Desactivar el firewall"),
+            (
+                Risk::Security,
+                "Turn off Firewall|Disattiva firewall|Desactivar el firewall|Create Token|Generate API Key|\
+                 Create new secret key|Add SSH key|Create a certificate|Crea certificato|Genera nuova chiave API|\
+                 Generar clave API|Créer un certificat|Zertifikat erstellen",
+            ),
         ] {
             for name in names.split('|') {
                 assert_eq!(click("button", name.trim()), risk, "{name:?}");
@@ -757,6 +782,21 @@ mod tests {
         for role in ["list_item", "item", "cell", "tree_item", "text", "heading", "tab"] {
             assert_eq!(click(role, "delete"), Risk::Navigate, "{role}");
         }
+    }
+
+    #[test]
+    fn a_name_that_says_nothing_is_judged_by_the_stated_reason_too() {
+        let action = Action::Click { at: Point::default(), button: MouseButton::Left, count: 1, modifiers: vec![] };
+        let click = |name: &str, why: &str| {
+            let now = Situation { target: element("button", name), ..Situation::default() };
+            assess(&action, Some(why), &now).risk
+        };
+        assert_eq!(click("Continue", "Create the one Developer ID certificate"), Risk::Security);
+        assert_eq!(click("Generate", "Generate a new API key"), Risk::Security);
+        assert_eq!(click("OK", "Delete the old folder"), Risk::Delete);
+        assert_eq!(click("Continue", "Go on to the next page"), Risk::Navigate);
+        // A name that does say something counts more than what the model makes of it.
+        assert_eq!(click("Open details", "Delete the old folder"), Risk::Navigate);
     }
 
     #[test]

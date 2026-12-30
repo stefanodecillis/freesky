@@ -81,8 +81,8 @@ pub(crate) fn specs(
             let what = "Leave out for ordinary clicks, typing and saving. communicate: sends or publishes something to \
                         other people. agree: accepts terms, a contract, consent or tracking, signs, or declares something \
                         in the user's name; other checkboxes do not count. delete: destroys something for good. purchase: spends money. credential: enters or \
-                        shows a secret. security: weakens a protection of the computer or of an account; inviting people or sharing \
-                        something does not count. privileged: acts as administrator";
+                        shows a secret. security: weakens a protection of the computer or of an account, or makes a key, token or \
+                        certificate that lets somebody in; inviting people or sharing something does not count. privileged: acts as administrator";
             properties.insert("risk".into(), json!({"type": "string", "enum": names, "description": what}));
         }
         ToolSpec {
