@@ -567,7 +567,7 @@ public struct DesktopWindowCandidate: Equatable, Sendable {
 
 /// Pure front-to-back window selector for `window_at`.
 public enum WindowAtSelector {
-    public static let defaultOwnBundleID = "io.github.freesky.FreeSky"
+    public static let defaultOwnBundleID = "dev.freesky.FreeSky"
 
     /// Returns the topmost ordinary window containing `point`, including FreeSky's own panels
     /// and dialogs, while skipping fully transparent windows, desktop elements, system status

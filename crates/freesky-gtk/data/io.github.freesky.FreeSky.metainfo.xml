@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.freesky.FreeSky</id>
+  <id>dev.freesky.FreeSky</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>FreeSky</name>
@@ -15,9 +15,9 @@
       screen. Risky actions stop and ask for approval before running.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.freesky.FreeSky.desktop</launchable>
-  <url type="homepage">https://github.com/freesky/freesky</url>
-  <developer id="io.github.freesky">
+  <launchable type="desktop-id">dev.freesky.FreeSky.desktop</launchable>
+  <url type="homepage">https://freesky.dev</url>
+  <developer id="dev.freesky">
     <name>FreeSky Contributors</name>
   </developer>
   <content_rating type="oars-1.1"/>

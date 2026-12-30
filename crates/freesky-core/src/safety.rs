@@ -825,7 +825,7 @@ mod tests {
         assert_eq!(typing("allow", &now("config.toml (~/.config/freesky) - Text Editor")), Risk::Security);
         assert_eq!(typing("/home/ada/.config/freesky/config.toml", &now("Open")), Risk::Security);
         assert_eq!(typing("FreeSky is a desktop agent", &now("Notes")), Risk::Edit);
-        for name in ["FreeSky", "io.github.freesky.FreeSky", "freesky ask hello"] {
+        for name in ["FreeSky", "dev.freesky.FreeSky", "freesky ask hello"] {
             assert!(off_limits(&Action::OpenApp { name: name.into() }, &now(""), &[]).is_some(), "{name}");
         }
     }

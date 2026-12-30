@@ -13,7 +13,7 @@ use freesky_api::{
 };
 
 pub const APP_NAME: &str = "FreeSky";
-pub const APP_ID: &str = "io.github.freesky.FreeSky";
+pub const APP_ID: &str = "dev.freesky.FreeSky";
 
 // CLI
 pub const CLI_HELP: &str = "\

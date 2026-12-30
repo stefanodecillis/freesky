@@ -654,7 +654,7 @@ private final class MouseHold: @unchecked Sendable {
             CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
             CFRunLoopRun()
         }
-        thread.name = "io.github.freesky.mouse-hold"
+        thread.name = "dev.freesky.mouse-hold"
         thread.qualityOfService = .userInteractive
         thread.start()
         ready.wait()

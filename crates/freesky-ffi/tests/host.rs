@@ -146,7 +146,7 @@ async fn the_window_under_the_pointer_is_known() {
     let (shell, platform) = start(
         |request| {
             (request == r#"{"type":"window_at","at":{"x":5.0,"y":6.0}}"#).then_some(
-            r#"{"ok":{"app_id":"io.github.freesky.FreeSky","app_name":"FreeSky","title":"Settings","bounds":null}}"#,
+            r#"{"ok":{"app_id":"dev.freesky.FreeSky","app_name":"FreeSky","title":"Settings","bounds":null}}"#,
         )
         },
         0,

@@ -212,7 +212,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
         let d2 = DisplayInfo(id: 2, name: "External", bounds: Rect(x: 1512, y: 0, w: 2560, h: 1440), scale: 2, primary: false)
         let backend = FakeCaptureBackend(displays: [d1])
-        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "dev.freesky.FreeSky")
 
         final class FrameCollector: @unchecked Sendable {
             let lock = NSLock()
@@ -231,7 +231,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         let activeBefore = await manager.activeDisplayIDs
         XCTAssertEqual(activeBefore, [1])
         let stream1 = await backend.streams[1]
-        XCTAssertEqual(stream1?.currentExcluded, ["io.github.freesky.FreeSky", "com.1password.1password"])
+        XCTAssertEqual(stream1?.currentExcluded, ["dev.freesky.FreeSky", "com.1password.1password"])
 
         // Unrelated app launch does not trigger filter churn; excluded app launch updates filter.
         await manager.handleAppLaunched(bundleID: "com.apple.TextEdit")
@@ -268,7 +268,7 @@ final class PlatformSubsystemsTests: XCTestCase {
     func testStopCaptureDuringSuspendedStartStreamLeavesNoStreamRunning() async throws {
         let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
         let backend = FakeCaptureBackend(displays: [d1])
-        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "dev.freesky.FreeSky")
 
         await backend.suspendNextStart(for: 1)
         let startTask = Task {
@@ -292,7 +292,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         let bounds = Rect(x: 0, y: 0, w: 1512, h: 982)
         let displays = [1, 2].map { DisplayInfo(id: $0, name: "D", bounds: bounds, scale: 2, primary: $0 == 1) }
         let backend = FakeCaptureBackend(displays: displays)
-        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "dev.freesky.FreeSky")
         let sample = CapturedFrame(display: 1, seq: 0, width: 2, height: 2, stride: 8, pixels: Data(count: 16), cursor: nil)
         await backend.sendWhileStarting(sample)
 
@@ -340,7 +340,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         let d2 = DisplayInfo(id: 2, name: "Broken", bounds: Rect(x: 1512, y: 0, w: 1920, h: 1080), scale: 1, primary: false)
         let backend = FakeCaptureBackend(displays: [d1, d2])
         await backend.setFailingDisplays([2])
-        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "dev.freesky.FreeSky")
 
         do {
             try await manager.startCapture(options: CaptureOptions(maxFps: 30, excludedApps: [])) { _ in }
@@ -377,8 +377,8 @@ final class PlatformSubsystemsTests: XCTestCase {
         // once filter updates and covers it, frames resume; unhide also refreshes filter.
         let d1 = DisplayInfo(id: 1, name: "Built-in", bounds: Rect(x: 0, y: 0, w: 1512, h: 982), scale: 2, primary: true)
         let backend = FakeCaptureBackend(displays: [d1])
-        await backend.setCoverage(onStart: ["io.github.freesky.FreeSky"], onUpdate: [], failUpdate: true)
-        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "io.github.freesky.FreeSky")
+        await backend.setCoverage(onStart: ["dev.freesky.FreeSky"], onUpdate: [], failUpdate: true)
+        let manager = ScreenCaptureManager(backend: backend, ownBundleID: "dev.freesky.FreeSky")
 
         final class Counter: @unchecked Sendable {
             let lock = NSLock()
@@ -409,8 +409,8 @@ final class PlatformSubsystemsTests: XCTestCase {
 
         // Now allow filter update to succeed and cover 1Password, then trigger unhide refresh.
         await backend.setCoverage(
-            onStart: ["io.github.freesky.FreeSky"],
-            onUpdate: ["io.github.freesky.FreeSky", "com.1password.1password"],
+            onStart: ["dev.freesky.FreeSky"],
+            onUpdate: ["dev.freesky.FreeSky", "com.1password.1password"],
             failUpdate: false
         )
         await manager.handleAppUnhidden(bundleID: "com.1password.1password")
@@ -425,7 +425,7 @@ final class PlatformSubsystemsTests: XCTestCase {
         let backend = FakeCaptureBackend(displays: [d1])
         let manager = ScreenCaptureManager(
             backend: backend,
-            ownBundleID: "io.github.freesky.FreeSky",
+            ownBundleID: "dev.freesky.FreeSky",
             restartBackoffNanoseconds: [10_000_000, 20_000_000]
         )
 
@@ -1763,7 +1763,7 @@ final class PlatformSubsystemsTests: XCTestCase {
             ignoredWindowIDs: ignored,
             resolveAppInfo: resolve
         ))
-        XCTAssertEqual(hitPanel.appId, "io.github.freesky.FreeSky")
+        XCTAssertEqual(hitPanel.appId, "dev.freesky.FreeSky")
         XCTAssertEqual(hitPanel.bounds, ownPanel.bounds)
 
         // 4. Point over FreeSky's confirmation panel (screenSaver layer 1000) returns FreeSky.
@@ -1774,7 +1774,7 @@ final class PlatformSubsystemsTests: XCTestCase {
             ignoredWindowIDs: ignored,
             resolveAppInfo: resolve
         ))
-        XCTAssertEqual(hitConfirm.appId, "io.github.freesky.FreeSky")
+        XCTAssertEqual(hitConfirm.appId, "dev.freesky.FreeSky")
         XCTAssertEqual(hitConfirm.title, "Confirm action")
 
         // 5. Point over empty desktop / status bar only (layer 25 + negative wallpaper) returns nil.

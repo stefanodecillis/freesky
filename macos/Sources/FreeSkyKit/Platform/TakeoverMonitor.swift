@@ -391,7 +391,7 @@ public final class SystemTakeoverMonitor: TakeoverMonitoring, @unchecked Sendabl
             }
             retained.release()
         }
-        worker.name = "io.github.freesky.takeover-tap"
+        worker.name = "dev.freesky.takeover-tap"
         worker.qualityOfService = .userInteractive
 
         lock.withLock {

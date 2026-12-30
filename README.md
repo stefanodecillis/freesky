@@ -96,8 +96,8 @@ everything it needs:
     git clone <this repository> freesky && cd freesky
     scripts/dev.sh cargo build --release -p freesky-gtk
     install -Dm755 target/release/freesky ~/.local/bin/freesky
-    install -Dm644 crates/freesky-gtk/data/io.github.freesky.FreeSky.desktop \
-      ~/.local/share/applications/io.github.freesky.FreeSky.desktop
+    install -Dm644 crates/freesky-gtk/data/dev.freesky.FreeSky.desktop \
+      ~/.local/share/applications/dev.freesky.FreeSky.desktop
     cp -r crates/freesky-gtk/data/icons ~/.local/share/
 
 It needs GTK 4.16, libadwaita 1.7, gtk4-layer-shell, PipeWire and librsvg at run time, and

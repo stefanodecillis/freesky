@@ -9,7 +9,7 @@ import ctypes, pathlib, re, sys, tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"
 HICOLOR = ROOT / "crates/freesky-gtk/data/icons/hicolor"
-APP = "io.github.freesky.FreeSky"
+APP = "dev.freesky.FreeSky"
 
 
 def spaced(svg):

@@ -27,7 +27,7 @@ public enum TestHooks {
                 }
             }
         }
-        reader.name = "io.github.freesky.test-pipe"
+        reader.name = "dev.freesky.test-pipe"
         reader.start()
     }
 

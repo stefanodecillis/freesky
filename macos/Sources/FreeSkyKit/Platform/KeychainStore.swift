@@ -32,7 +32,7 @@ public actor InMemorySecretStore: SecretStorage {
 public final class KeychainSecretStore: SecretStorage, Sendable {
     public let service: String
 
-    public init(service: String = "io.github.freesky.FreeSky") {
+    public init(service: String = "dev.freesky.FreeSky") {
         self.service = service
     }
 

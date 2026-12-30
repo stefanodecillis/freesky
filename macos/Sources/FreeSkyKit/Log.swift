@@ -1,11 +1,11 @@
 import os
 
-/// What FreeSky does, for Console and `log stream --predicate 'subsystem == "io.github.freesky.FreeSky"'`.
+/// What FreeSky does, for Console and `log stream --predicate 'subsystem == "dev.freesky.FreeSky"'`.
 /// Never what the user says, types or sees, and never a key.
 public enum Log {
-    public static let audio = Logger(subsystem: "io.github.freesky.FreeSky", category: "audio")
-    public static let session = Logger(subsystem: "io.github.freesky.FreeSky", category: "session")
-    public static let input = Logger(subsystem: "io.github.freesky.FreeSky", category: "input")
+    public static let audio = Logger(subsystem: "dev.freesky.FreeSky", category: "audio")
+    public static let session = Logger(subsystem: "dev.freesky.FreeSky", category: "session")
+    public static let input = Logger(subsystem: "dev.freesky.FreeSky", category: "input")
 }
 
 extension Command {

@@ -37,7 +37,7 @@ mod tests {
     #[test]
     fn the_entry_appears_and_goes() {
         let folder = std::env::temp_dir().join(format!("freesky-autostart-{}", std::process::id()));
-        let file = folder.join("io.github.freesky.FreeSky.desktop");
+        let file = folder.join("dev.freesky.FreeSky.desktop");
         set(&folder, Path::new("/opt/my apps/100%/freesky"), true).unwrap();
         let entry = fs::read_to_string(&file).unwrap();
         assert!(entry.contains("Exec=\"/opt/my apps/100%%/freesky\" --background\n"), "{entry}");

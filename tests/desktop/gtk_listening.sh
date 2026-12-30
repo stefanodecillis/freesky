@@ -19,7 +19,7 @@ picture() { sleep 0.5; grim "$shots/sway_${mode}_$1.png"; }
 # How the download goes, then what to open.
 start() {
   pkill -f "$bin" || true
-  while pgrep -f "$bin" >/dev/null || busctl --user status io.github.freesky.FreeSky >/dev/null 2>&1; do sleep 0.05; done
+  while pgrep -f "$bin" >/dev/null || busctl --user status dev.freesky.FreeSky >/dev/null 2>&1; do sleep 0.05; done
   env FREESKY_DEMO_DOWNLOAD="$1" "${@:3}" "$bin" --demo ${2:+"$2"} >/tmp/freesky.log 2>&1 &
 }
 

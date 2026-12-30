@@ -41,7 +41,7 @@ kill_freesky() {
   pkill -f "$BIN" 2>/dev/null || true
   for _ in $(seq 200); do
     # The bus may still hold its name for a moment, and the next one would talk to nobody.
-    pgrep -f "$BIN" >/dev/null 2>&1 || busctl --user status io.github.freesky.FreeSky >/dev/null 2>&1 || break
+    pgrep -f "$BIN" >/dev/null 2>&1 || busctl --user status dev.freesky.FreeSky >/dev/null 2>&1 || break
     sleep 0.05
   done
 }
@@ -70,12 +70,12 @@ $TARGET --log /tmp/target.log >/tmp/target-err.log 2>&1 &
 TARGET_PID=$!
 PIDS+=($TARGET_PID)
 for _ in $(seq 200); do
-  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "io.github.freesky.TestTarget" and .focused? == true)' >/dev/null 2>&1; then
+  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "dev.freesky.TestTarget" and .focused? == true)' >/dev/null 2>&1; then
     break
   fi
   sleep 0.05
 done
-swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "io.github.freesky.TestTarget" and .focused? == true)' >/dev/null || { echo "FAIL: target app not focused in Sway"; exit 1; }
+swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == "dev.freesky.TestTarget" and .focused? == true)' >/dev/null || { echo "FAIL: target app not focused in Sway"; exit 1; }
 
 # Start FreeSky --demo while target app is focused.
 start_freesky

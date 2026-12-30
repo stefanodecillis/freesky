@@ -1,6 +1,6 @@
 # freesky-gtk
 
-Linux desktop application (`freesky`, app ID `io.github.freesky.FreeSky`) built with GTK4, libadwaita, and gtk4-layer-shell.
+Linux desktop application (`freesky`, app ID `dev.freesky.FreeSky`) built with GTK4, libadwaita, and gtk4-layer-shell.
 
 ## Runtime dependencies
 
