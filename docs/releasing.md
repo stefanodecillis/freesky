@@ -146,7 +146,9 @@ packed. Everything lies in a folder `freesky`:
 | `LICENSE`, `THIRD-PARTY-LICENCES` | the second is collected by `scripts/release/licences.py` from the sources that were built in |
 
 - The version is the one in `Cargo.toml`. `Cargo.lock` has to agree, and `scripts/set-version.sh` sees to both.
-- Files carry the time of the commit. Without `.git`, as in the container of a worktree, set `SOURCE_DATE_EPOCH`.
+- Files carry the time of the commit. Without `.git`, as in the container of a worktree, set `SOURCE_DATE_EPOCH`. The same
+  commit gives the same archive as long as the container is the same: its packages are Debian's of the day it was made.
+- The script fails if the program names the folders it was built in, or needs a newer glibc than `install.sh` lets in.
 - It is built on Debian 13 and needs glibc 2.39, GTK 4.18, libadwaita 1.7, PipeWire, xkbcommon and Wayland.
 
 | Runs on | |
@@ -160,7 +162,7 @@ There is no `.deb`. Without a repository of our own nobody would ever update it.
 
 ### The feed
 
-    FREESKY_VERSION=0.1.1 FREESKY_DOWNLOADS=https://github.com/…/releases/download/v0.1.1 \
+    FREESKY_VERSION=0.1.1 FREESKY_CHANNEL=stable FREESKY_DOWNLOADS=https://github.com/…/releases/download/v0.1.1 \
       FREESKY_NOTES_URL=https://github.com/…/releases/tag/v0.1.1 UPDATE_SIGNING_KEY=… scripts/release/linux-feed.sh out
 
 writes `latest-linux.json` and `latest-linux.json.sig` for both archives in `out`. It refuses a key that is not the other half of the one
@@ -168,9 +170,12 @@ in `crates/freesky-update/src/feed.rs`. `install.sh` reads the feed with `sed`, 
 
 ### install.sh
 
-Checks the signature if there is OpenSSL 3, and the hash always. Its tests need Docker and an archive:
+Checks the hash always, and the signature if there is OpenSSL 3. Many systems do not have that, a Mac never. Then the
+encrypted connection to GitHub has to do, over which the script itself has come as well. On a Mac, Apple's signature has to be
+that of our team, and the version the one that was announced. Its tests need Docker and an archive:
 
     tests/release/install.sh out/freesky-linux-x86_64.tar.gz                             # everything, on Debian 13
+                                                                                         # with dash, BusyBox and wget
     tests/release/install.sh out/freesky-linux-x86_64.tar.gz fedora:43 archlinux:latest  # only whether it starts there
 
 The part for macOS runs there with stand-ins for Apple's commands.

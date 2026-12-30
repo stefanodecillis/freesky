@@ -83,13 +83,16 @@ Sparkle for this. `docs/releasing.md` says where the versions come from.
                            current -> versions/0.1.1    has run well, and is what starts
                            next -> versions/0.1.2       is complete, and waits for its first start
                            refused                      the version that did not start here
+                           left                         the version that somebody has gone back from
+                           update.lock                  whoever changes something here holds it, install.sh too
     ~/.local/bin/freesky -> ~/.local/share/freesky/current/bin/freesky
 
 **Only an installation of this kind is touched** (`Home::of`), which `scripts/install.sh` makes. A package of the system
 or a build of your own does not look for updates, and says so in the settings. Neither do debug builds and `--demo`.
 
 **What is trusted.** `latest-linux.json` names the version, and for each processor an address, a size and a SHA-256. Its
-signature (Ed25519) must fit the key in `feed.rs`, whoever has sent it. It counts only if its version is newer than the one
+signature (Ed25519) must fit the key in `feed.rs`, whoever has sent it. It also names its channel: *Stable* takes nothing
+else, *Nightly* takes both. It counts only if its version is newer than the one
 that runs, so an old feed with a good signature is no way back. Nothing is unpacked before size and hash are right, and
 only plain files and folders come out of the archive. The requests carry `freesky/<version>` as their user agent and
 nothing else about the computer.
@@ -99,8 +102,9 @@ lot looks as well. With *Update automatically* off, only when somebody asks: in 
 `freesky update`. A download goes on where it has stopped.
 
 **It restarts by itself only while nobody uses FreeSky** (`rest.rs`): no task, no open question, bar, settings and setup
-closed, no words left unsent in the bar, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
-background, without a bar and without the microphone.
+closed, no words left unsent in the bar, nothing copied from it that could still be pasted, nothing recorded, no sign-in and no other download, and all that for five minutes. Then it is there again in the
+background, without a bar and without the microphone. The last answer and the last task are gone from its menu then, as
+after every start.
 
 **Whoever does not want to wait** finds *Restart to update* at the top of the tray's menu, or of the bar's where there is no
 tray. From the moment a version is ready, the icon in the tray has a dot. During a task FreeSky asks first.
@@ -111,6 +115,10 @@ its main loop for ten seconds. Only then does `current` change. If it falls over
 into `refused`, and the old one simply goes on. So nothing of the new version is needed to get back, and going back
 is not a step of its own that could fail. If the desktop has ended meanwhile, nobody is to blame, and it is tried again.
 Two versions are kept at most.
+
+**Going back by hand.** `FREESKY_VERSION=0.1.0 sh install.sh` puts an older version in place and notes the one it has left. The
+updater then waits for a version newer than that, or until somebody asks for updates. If FreeSky does not get as far as
+that, the version before is mostly still there: `ln -sfn versions/0.1.0 ~/.local/share/freesky/current`.
 
 A debug build looks for updates if it is told where, with `FREESKY_UPDATE_TEST_PAGE`, `FREESKY_UPDATE_TEST_KEY` and
 `FREESKY_UPDATE_TEST_QUIET` (seconds). It then takes the name of its folder for its version. `gtk_update.sh` goes the whole way like
