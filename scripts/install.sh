@@ -40,17 +40,48 @@ megabytes() {
   echo "$((($1 + 500000) / 1000000))"
 }
 
-# get ADDRESS FILE. 44 if there is nothing at the address.
+# run COMMAND: something that takes a while. It ends with this script, and what it writes to $file is counted.
+run() {
+  "$@" &
+  pid=$!
+  while [ -n "$progress" ] && kill -0 "$pid" 2>/dev/null; do
+    done=0
+    if [ -f "$file" ]; then done=$(wc -c <"$file"); fi
+    step "$progress: $(megabytes "$done") of $(megabytes "$size") MB"
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+  result=0
+  wait "$pid" || result=$?
+  pid=
+  return "$result"
+}
+
+# Only for run: they take the place of the shell, so that stopping it stops them.
+with_curl() {
+  # shellcheck disable=SC2086
+  exec curl -sSL $only_https --connect-timeout 15 --speed-limit 1 --speed-time 30 -w '%{http_code}' -o "$2" "$1" \
+    >"$work/code" 2>"$work/trouble"
+}
+
+with_wget() {
+  # GNU's says nothing about what went wrong if it is told to be quiet, and BusyBox knows only that.
+  case $(wget --version 2>/dev/null) in *GNU*) quiet=-nv ;; *) quiet=-q ;; esac
+  exec wget "$quiet" -T 30 -O "$2" "$1" 2>"$work/trouble"
+}
+
+# get ADDRESS FILE. 44 if there is nothing at the address, 28 if the disk is full.
 get() {
+  file=$2 code=0
   if has curl; then
-    code=$(curl -sSL --connect-timeout 15 -w '%{http_code}' -o "$2" "$1" 2>"$work/trouble") || return 1
-    case $code in 2??) return 0 ;; 404) return 44 ;; *) return 1 ;; esac
+    run with_curl "$1" "$2" || code=$?
+    if [ "$code" -eq 23 ]; then return 28; fi
+    if [ "$code" -ne 0 ]; then return 1; fi
+    case $(cat "$work/code") in 2??) return 0 ;; 404) return 44 ;; *) return 1 ;; esac
   elif has wget; then
-    code=0
-    wget -q -O "$2" "$1" 2>"$work/trouble" || code=$?
+    run with_wget "$1" "$2" || code=$?
     if [ "$code" -eq 0 ]; then return 0; fi
-    # GNU's says it with a number, the one of BusyBox in words.
-    if [ "$code" -eq 8 ] || grep -q 404 "$work/trouble"; then return 44; fi
+    if grep -qi 'no space' "$work/trouble"; then return 28; fi
+    if grep -q ' 404 \| 404:' "$work/trouble"; then return 44; fi
     return 1
   fi
   fail "FreeSky needs curl or wget to be downloaded. Install one of them, then try again."
@@ -61,30 +92,18 @@ fetch() {
   for pause in 1 3 0; do
     result=0
     get "$1" "$2" || result=$?
-    if [ "$result" -eq 0 ] || [ "$result" -eq 44 ]; then return "$result"; fi
+    case $result in 0 | 44) return "$result" ;; 28) fail "There is not enough room on this disk for FreeSky, so nothing was installed." ;; esac
     sleep "$pause"
   done
   return 1
 }
 
-# download ADDRESS FILE BYTES NAME, and says how far it is.
+# download ADDRESS FILE NAME, and says how far it is, if $size is known.
 download() {
-  if [ -z "$terminal" ]; then
-    say "Downloading $4, $(megabytes "$3") MB"
-    fetch "$1" "$2"
-    return
-  fi
-  fetch "$1" "$2" &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    done=0
-    if [ -f "$2" ]; then done=$(wc -c <"$2"); fi
-    step "Downloading $4: $(megabytes "$done") of $(megabytes "$3") MB"
-    sleep 0.2 2>/dev/null || sleep 1
-  done
+  if [ -n "$terminal" ] && [ -n "$size" ]; then progress="Downloading $3"; else step "Downloading $3"; fi
   result=0
-  wait "$pid" || result=$?
-  pid=
+  fetch "$1" "$2" || result=$?
+  progress=
   return "$result"
 }
 
@@ -124,22 +143,36 @@ read_feed() {
   if [ "$result" -ne 0 ]; then
     fail "FreeSky's page could not be reached. Check your connection, then try again."
   fi
+  version=$(sed -n 's/^{"version":"\([0-9A-Za-z.+-]*\)",.*/\1/p' "$work/feed")
+  # Before anybody looks for a signature on it.
+  if [ -z "$version" ]; then
+    fail "FreeSky's page has answered with something else. Is there a page to sign in to this network? Then try again."
+  fi
   if can_verify; then
     fetch "$from/latest-linux.json.sig" "$work/signature.txt" ||
       fail "The signature of this version could not be downloaded, so nothing was installed. Try again."
     printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$public_key" >"$work/key"
     if ! openssl base64 -d -A -in "$work/signature.txt" -out "$work/signature" 2>/dev/null ||
       ! openssl pkeyutl -verify -rawin -pubin -inkey "$work/key" -in "$work/feed" -sigfile "$work/signature" >/dev/null 2>&1; then
-      fail "This version is not signed by FreeSky's makers, so nothing was installed."
+      fail "This version could not be verified, so nothing was installed."
     fi
   fi
-  version=$(sed -n 's/^{"version":"\([0-9A-Za-z.+-]*\)",.*/\1/p' "$work/feed")
   about=$(sed -n "s/.*\"$arch\":{\([^}]*\)}.*/\1/p" "$work/feed")
   url=$(printf '%s\n' "$about" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
   hash=$(printf '%s\n' "$about" | sed -n 's/.*"sha256":"\([0-9a-f]*\)".*/\1/p')
   size=$(printf '%s\n' "$about" | sed -n 's/.*"size":\([0-9]*\).*/\1/p')
-  if [ -z "$version" ]; then
-    fail "FreeSky's page has answered with something else. Is there a page to sign in to this network? Then try again."
+  if [ -z "$wanted" ]; then
+    # Each channel gets what it is for, whatever stands at its address.
+    case $channel:$version:$(sed -n 's/^{"version":"[^"]*","channel":"\([a-z]*\)",.*/\1/p' "$work/feed") in
+      stable:*-*:* | stable:*:nightly) fail "There is no stable version of FreeSky at the moment. See $releases" ;;
+      *:stable | nightly:*:nightly) ;;
+      *) fail "This script is too old for the versions of today. Get it again from https://freesky.dev/install.sh" ;;
+    esac
+  elif [ "$version" != "$wanted" ]; then
+    fail "There is no version $wanted of FreeSky. See $releases"
+  fi
+  if [ -n "$only_https" ]; then
+    case $url in "" | https://*) ;; *) fail "This version could not be verified, so nothing was installed." ;; esac
   fi
 }
 
@@ -153,7 +186,9 @@ can_verify() {
 
 set_places() {
   data=${XDG_DATA_HOME:-$HOME/.local/share}
+  data=${data%/}
   config=${XDG_CONFIG_HOME:-$HOME/.config}
+  config=${config%/}
   root=$data/freesky
   bin=$HOME/.local/bin
   entry=$data/applications/$id.desktop
@@ -213,7 +248,9 @@ package_of() {
     apt:libadwaita-1.*) echo libadwaita-1-0 ;;
     apt:libpipewire-0.3.*) echo libpipewire-0.3-0t64 ;;
     apt:libxkbcommon.*) echo libxkbcommon0 ;;
-    apt:libstdc++.*) echo libstdc++6 ;;
+    apt:libstdc++.* | zypper:libstdc++.*) echo libstdc++6 ;;
+    dnf:libstdc++.*) echo libstdc++ ;;
+    pacman:libstdc++.*) echo gcc-libs ;;
     dnf:libgtk-4.* | pacman:libgtk-4.*) echo gtk4 ;;
     dnf:libadwaita-1.* | pacman:libadwaita-1.*) echo libadwaita ;;
     dnf:libpipewire-0.3.*) echo pipewire-libs ;;
@@ -254,9 +291,12 @@ how_to_get() {
   esac
 }
 
-# A desktop wants a path in quotes, and four characters and % in them marked.
+# A desktop wants a path in quotes, and four characters and % in them marked. A backslash takes four: once for the
+# entry, and once more for the quotes.
 as_command() {
-  printf '%s' "$1" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g; s/^/"/; s/$/"/'
+  # GLib looks for the program before it turns %% into %, and finds only this one.
+  case $1 in *%*) printf 'env ' ;; esac
+  printf '%s' "$1" | sed 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g; s/^/"/; s/$/"/'
 }
 
 # point NAME VERSION: nobody ever finds nothing there.
@@ -274,13 +314,40 @@ is_ours() {
   case $(readlink "$1" 2>/dev/null) in "$root"/*) return 0 ;; *) return 1 ;; esac
 }
 
-# The numbers of the processes that run from our folder.
+# running [VERSION]: the numbers of the processes that run from our folder.
 running() {
   if [ ! -d "$root/versions" ]; then return 0; fi
   real=$(cd "$root/versions" && pwd -P)
   for process in /proc/[0-9]*; do
-    case $(readlink "$process/exe" 2>/dev/null) in "$real"/*) echo "${process#/proc/}" ;; esac
+    case $(readlink "$process/exe" 2>/dev/null) in "$real"/${1:-*}/bin/freesky*) echo "${process#/proc/}" ;; esac
   done
+}
+
+# The updater holds this while it changes something, and the first start of a version does, too.
+lock() {
+  if ! has flock; then return 0; fi
+  exec 9>>"$root/update.lock"
+  tries=0
+  until flock -n 9; do
+    if [ "$tries" -eq 0 ]; then step "Waiting for FreeSky, which is just updating itself"; fi
+    if [ "$tries" -eq 90 ]; then fail "FreeSky is just updating itself. Try again in a few minutes."; fi
+    tries=$((tries + 1))
+    sleep 1
+  done
+}
+
+# put NEW PLACE. If that version is there already, it is renewed file by file, because FreeSky may run from there.
+put() {
+  if [ ! -d "$2" ]; then
+    mkdir -p "${2%/*}"
+    mv "$1" "$2"
+    return
+  fi
+  (cd "$1" && find . -type d) | while IFS= read -r folder; do mkdir -p "$2/$folder"; done
+  (cd "$1" && find . -type f) | while IFS= read -r name; do
+    if [ ! -f "$2/$name" ] || [ "$(hash_of "$1/$name")" != "$(hash_of "$2/$name")" ]; then mv -f "$1/$name" "$2/$name"; fi
+  done
+  chmod 755 "$2/bin/freesky"
 }
 
 install_on_linux() {
@@ -298,13 +365,14 @@ install_on_linux() {
   step "Looking for the newest version"
   read_feed
   [ -n "$url" ] || fail "FreeSky $version has no build for this kind of processor ($arch)."
-  mkdir -p "$root/versions"
+  mkdir -p "$root"
   staging=$(mktemp -d "$root/.install-XXXXXX")
-  download "$url" "$staging/archive" "$size" "FreeSky $version" ||
+  download "$url" "$staging/archive" "FreeSky $version" ||
     fail "The download was interrupted, so nothing was installed. Try again."
   step "Checking the download"
   right_or_fail "$staging/archive" "$hash"
-  tar -xzf "$staging/archive" -C "$staging" || fail "FreeSky could not be unpacked in $root. Is the disk full?"
+  # Not with -C: tar takes a backslash in the name of a folder for something else.
+  (cd "$staging" && tar -xzf archive) || fail "FreeSky could not be unpacked in $root. Is the disk full?"
   new=$staging/freesky
   find_missing "$new/bin/freesky"
   if [ -z "$missing$unknown" ] && [ "$("$new/bin/freesky" --version 2>"$work/trouble")" != "FreeSky $version" ]; then
@@ -313,16 +381,28 @@ install_on_linux() {
   fi
   find_missing_icons
 
+  lock
   was_running=$(running)
   old=$(readlink "$root/current" 2>/dev/null | sed 's|^versions/||') || old=
-  if [ -e "$root/versions/$version" ]; then mv "$root/versions/$version" "$staging/replaced"; fi
-  mv "$new" "$root/versions/$version"
+  put "$new" "$root/versions/$version"
+  # So that a computer that loses its power now does not find half of it.
+  sync "$root/versions/$version/bin/freesky" 2>/dev/null || true
   point current "$version"
   # Whatever the updater has had in mind, this is newer, or what the user wants instead.
-  rm -f "${root:?}/next" "${root:?}/refused"
+  rm -f "${root:?}/next" "${root:?}/refused" "${root:?}/left"
+  # Whoever names a version does not want to have the one before back tomorrow. The updater waits for the next one.
+  if [ -n "$wanted" ] && [ -n "$old" ] && [ "$old" != "$version" ]; then printf '%s\n' "$old" >"$root/left"; fi
   rm -rf "${root:?}/download"
+  # What a script that was killed has left behind.
+  for other in "${root:?}"/.install-*; do
+    if [ "$other" != "$staging" ]; then rm -rf "${other:?}"; fi
+  done
   for other in "${root:?}"/versions/*; do
-    case ${other##*/} in "$version" | "$old") ;; *) rm -rf "${other:?}" ;; esac
+    case ${other##*/} in
+      "$version" | "$old") ;;
+      # Only versions, and none that is still at work.
+      [0-9]*.[0-9]*.[0-9]*) if [ -z "$(running "${other##*/}")" ]; then rm -rf "${other:?}"; fi ;;
+    esac
   done
   mkdir -p "$bin" "${entry%/*}" "${icon%/*}" "${small_icon%/*}"
   ln -sfn "$root/current/bin/freesky" "$bin/freesky"
@@ -333,9 +413,9 @@ install_on_linux() {
       Exec=freesky*) printf 'Exec=%s%s\n' "$program" "${line#Exec=freesky}" ;;
       *) printf '%s\n' "$line" ;;
     esac
-  done <"$share/applications/$id.desktop" >"$staging/entry"
-  chmod 644 "$staging/entry"
-  mv "$staging/entry" "$entry"
+  done <"$share/applications/$id.desktop" >"$entry.new"
+  chmod 644 "$entry.new"
+  mv -f "$entry.new" "$entry"
   cp "$share/icons/hicolor/scalable/apps/$id.svg" "$icon"
   cp "$share/icons/hicolor/symbolic/apps/$id-symbolic.svg" "$small_icon"
   cp "$share/icons/hicolor/symbolic/apps/$id-update-symbolic.svg" "$ready_icon"
@@ -344,16 +424,23 @@ install_on_linux() {
   say "${good}FreeSky $version is installed.$plain"
   echo >&2
   if [ -n "$missing" ]; then
-    say "It still needs something from $system: $strong$(how_to_get "$missing")$plain"
+    say "FreeSky needs some more packages: $strong$(how_to_get "$missing")$plain"
   fi
-  if [ -n "$unknown" ]; then say "These libraries are missing. Install the packages that contain them:$unknown"; fi
+  # The packages bring most of the others along. If not, this says so the next time.
+  if [ -z "$missing" ] && [ -n "$unknown" ]; then say "These libraries are missing. Install the packages that contain them:$unknown"; fi
   if [ -n "$hint" ]; then say "$hint"; fi
   if [ -n "$was_running" ]; then
     say "FreeSky is running. This version begins when you quit it and open it again."
   else
     say "Open FreeSky from your applications, or run ${strong}freesky$plain."
   fi
-  case ":$PATH:" in *":$bin:"*) ;; *) tell_about_path ;; esac
+  first=$(command -v freesky 2>/dev/null) || first=
+  case ":$PATH:" in
+    *":$bin:"*)
+      if [ "$first" != "$bin/freesky" ]; then say "In a terminal, another FreeSky comes first: $first"; fi
+      ;;
+    *) tell_about_path ;;
+  esac
   echo >&2
 }
 
@@ -362,32 +449,40 @@ tell_about_path() {
   line='export PATH="$HOME/.local/bin:$PATH"'
   case ${SHELL:-} in
     */fish) say "Your terminal does not find it yet. Run: ${strong}fish_add_path ~/.local/bin$plain" ;;
-    */zsh) say "Your terminal does not find it yet. Run: ${strong}echo '$line' >> ~/.zshrc$plain and open a new one." ;;
-    *) say "Your terminal does not find it yet. Run: ${strong}echo '$line' >> ~/.bashrc$plain and open a new one." ;;
+    */zsh) say "Your terminal does not find it yet. Run: ${strong}echo '$line' >> ~/.zshrc$plain and open a new terminal." ;;
+    *) say "Your terminal does not find it yet. Run: ${strong}echo '$line' >> ~/.bashrc$plain and open a new terminal." ;;
   esac
 }
 
 uninstall_on_linux() {
   set_places
-  if [ ! -d "$root/versions" ]; then
+  # Not only a folder, which a download that was interrupted could have left.
+  if [ ! -L "$root/current" ]; then
     say "FreeSky is not installed here, at least not by this script."
     return
   fi
   for process in $(running); do kill "$process" 2>/dev/null || true; done
+  for _ in 1 2 3 4 5; do
+    if [ -z "$(running)" ]; then break; fi
+    sleep 1
+  done
+  for process in $(running); do kill -9 "$process" 2>/dev/null || true; done
   if is_ours "$bin/freesky"; then rm -f "${bin:?}/freesky"; fi
-  rm -rf "${root:?}/versions" "${root:?}/download"
-  rm -f "${root:?}/current" "${root:?}/next" "${root:?}/refused" "${root:?}/update.lock"
+  rm -rf "${root:?}/versions" "${root:?}/download" "${root:?}"/.install-*
+  rm -f "${root:?}/current" "${root:?}/next" "${root:?}/refused" "${root:?}/left" "${root:?}/update.lock"
   rm -f "${entry:?}" "${icon:?}" "${small_icon:?}" "${ready_icon:?}" "${config:?}/autostart/$id.desktop"
   if has update-desktop-database; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
   # Only if nothing else is in there.
   rmdir "$root" 2>/dev/null || true
   say "FreeSky is removed."
   if [ -d "$config/freesky" ]; then say "Your settings are still in $config/freesky, and your keys in the keyring."; fi
-  if [ -d "$root/speech" ]; then say "What it had downloaded to listen on this computer is still in $root/speech."; fi
+  if [ -d "$root/speech" ]; then say "The download of the speech recognition is still in $root/speech."; fi
   echo >&2
 }
 
 # ---------------------------------------------------------------------------------------------- macOS
+
+not_allowed="macOS does not let this terminal replace FreeSky. Allow it in System Settings, Privacy & Security, App Management, then try again."
 
 find_app() {
   app=/Applications/FreeSky.app
@@ -395,11 +490,13 @@ find_app() {
 }
 
 quit_on_macos() {
-  if ! pgrep -x FreeSky >/dev/null 2>&1; then return 0; fi
+  # Somebody else on this Mac may have it open.
+  me=$(id -u)
+  if ! pgrep -u "$me" -x FreeSky >/dev/null 2>&1; then return 0; fi
   step "Closing FreeSky"
   osascript -e "quit app id \"$id\"" >/dev/null 2>&1 || true
   waited=0
-  while pgrep -x FreeSky >/dev/null 2>&1; do
+  while pgrep -u "$me" -x FreeSky >/dev/null 2>&1; do
     if [ "$waited" -eq 10 ]; then fail "FreeSky is still open. Quit it, then try again."; fi
     waited=$((waited + 1))
     sleep 1
@@ -426,36 +523,43 @@ install_on_macos() {
     fail "FreeSky's page could not be reached. Check your connection, then try again."
   hash=$(sed -n 's/^\([0-9a-f]*\) [ *]FreeSky-macos\.zip$/\1/p' "$work/sums")
   [ -n "$hash" ] || fail "FreeSky $version has no build for macOS."
-  step "Downloading FreeSky $version"
-  fetch "$from/FreeSky-macos.zip" "$work/app.zip" ||
+  # The feed tells the size for Linux.
+  size=
+  download "$from/FreeSky-macos.zip" "$work/app.zip" "FreeSky $version" ||
     fail "The download was interrupted, so nothing was installed. Try again."
   step "Checking the download"
   right_or_fail "$work/app.zip" "$hash"
   ditto -x -k "$work/app.zip" "$work/app" || fail "FreeSky could not be unpacked. Is the disk full?"
   signed_or_fail "$work/app/FreeSky.app"
+  # An older version has the right signature, too.
+  [ "$(plutil -extract CFBundleShortVersionString raw -o - "$work/app/FreeSky.app/Contents/Info.plist")" = "$version" ] ||
+    fail "This is not FreeSky $version, so it was not installed. Try again."
   find_app
   quit_on_macos
   mkdir -p "${app%/*}"
-  if [ -e "$app" ]; then mv "$app" "$work/replaced.app"; fi
-  if ! ditto "$work/app/FreeSky.app" "$app"; then
-    rm -rf "${app:?}"
-    if [ -e "$work/replaced.app" ]; then mv "$work/replaced.app" "$app"; fi
-    fail "FreeSky could not be put into ${app%/*}. Is the disk full?"
-  fi
+  # Both beside the old one, so that only names change in the end.
+  rm -rf "${app%/*}"/.FreeSky-??????
+  staging=$(mktemp -d "${app%/*}/.FreeSky-XXXXXX") || fail "$not_allowed"
+  ditto "$work/app/FreeSky.app" "$staging/FreeSky.app" || fail "FreeSky could not be put into ${app%/*}. Is the disk full?"
+  if [ -e "$app" ]; then mv "$app" "$staging/old.app" 2>/dev/null || fail "$not_allowed"; fi
+  mv "$staging/FreeSky.app" "$app" 2>/dev/null || fail "$not_allowed"
   say "${good}FreeSky $version is installed$plain in ${app%/*}."
+  if [ "$app" != /Applications/FreeSky.app ] && [ -e /Applications/FreeSky.app ]; then
+    say "The other one, in /Applications, belongs to somebody else on this Mac and was left as it is."
+  fi
   echo >&2
   if [ -z "${FREESKY_NO_OPEN:-}" ]; then open "$app"; fi
 }
 
 uninstall_on_macos() {
-  removed=
+  removed='' kept=
   for app in /Applications/FreeSky.app "$HOME/Applications/FreeSky.app"; do
     if [ -d "$app" ]; then
       quit_on_macos
-      rm -rf "${app:?}" || fail "$app could not be removed. Move it to the Trash yourself."
-      removed=yes
+      if rm -rf "${app:?}" 2>/dev/null; then removed=yes; else kept="$kept $app"; fi
     fi
   done
+  if [ -n "$kept" ]; then fail "This could not be removed. Move it to the Trash yourself:$kept"; fi
   if [ -z "$removed" ]; then
     say "FreeSky is not installed here."
     return
@@ -471,7 +575,13 @@ uninstall_on_macos() {
 clean_up() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
   rm -rf "${work:?}"
-  if [ -n "$staging" ]; then rm -rf "${staging:?}"; fi
+  if [ -n "$staging" ]; then
+    # On macOS, stopped between the two steps: the old one goes back.
+    if [ -e "$staging/old.app" ] && [ ! -e "$app" ]; then mv "$staging/old.app" "$app"; fi
+    rm -rf "${staging:?}"
+    # The folder around it, if there was none before.
+    rmdir "${staging%/*}" 2>/dev/null || true
+  fi
 }
 
 main() {
@@ -485,7 +595,9 @@ main() {
   wanted=${FREESKY_VERSION:-}
   wanted=${wanted#v}
   sessions=/usr/share/wayland-sessions
-  terminal='' plain='' strong='' dim='' good='' staging='' pid=
+  only_https=
+  case $releases in https://*) only_https="--proto =https" ;; esac
+  terminal='' plain='' strong='' dim='' good='' staging='' pid='' progress='' size='' file=
   if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
     terminal=yes
     if [ -z "${NO_COLOR:-}" ]; then
@@ -497,7 +609,12 @@ main() {
   if [ -n "${SUDO_USER:-}" ]; then
     fail "Run this without sudo. FreeSky is installed for you alone, and needs no administrator."
   fi
+  if [ "$(id -u)" -eq 0 ]; then
+    fail "Run this as yourself, and not as root. FreeSky is installed for one user, and needs no administrator."
+  fi
+  if [ "$#" -gt 1 ]; then fail "That is too much. The only option is --uninstall."; fi
   [ -n "${HOME:-}" ] || fail "HOME is not set, so there is no place to install FreeSky in."
+  HOME=${HOME%/}
   kernel=$(uname -s)
   case $kernel in Darwin | Linux) ;; *) fail "There is no FreeSky for $kernel, only for macOS and Linux." ;; esac
 
@@ -515,5 +632,5 @@ main() {
   esac
 }
 
-# Last, so that nothing happens if only half of this has arrived.
-main "$@"
+# Last, so that nothing happens if only half of this has arrived. Without the second brace nothing of it runs.
+{ main "$@"; }
