@@ -442,9 +442,13 @@ public enum Strings {
 
         public static let moveTitle = "Move FreeSky to the Applications folder?"
         public static let moveDetail = "It can only update itself from there."
+        public static let moveDetailRunning =
+            "It can only update itself from there. The FreeSky that is running already is quit first."
         public static let move = "Move"
         public static let dontMove = "Not Now"
         public static let moveFailed = "FreeSky could not be moved."
+        public static let moveQuitFirst =
+            "Another FreeSky is running and does not quit. Quit it, then open this one again."
         public static let moveByHand = "Drag it to the Applications folder in Finder, then open it from there."
     }
 

@@ -308,6 +308,8 @@ public final class AppViewModel {
     public var onPollPermissions: (() async -> Void)?
     /// Asks whether the task may end, and calls this if so.
     public var onAskToRestart: ((@escaping @MainActor () -> Void) -> Void)?
+    /// To the Applications folder.
+    public var onMove: (() -> Void)?
     public var onQuit: (() -> Void)?
     public var onOpenPage: ((URL) -> Void)?
     /// While the owner presses the keys for a new shortcut, the old ones must not do anything.

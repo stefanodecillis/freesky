@@ -408,7 +408,9 @@ what there is to see is in its own settings and menu.
 - **No password, ever.** `SparkleEngine` uses only the way that Sparkle has for updates nobody watches. That one never
   asks, and what Sparkle would like to ask about is refused. Before that `UpdatePlace` tries whether FreeSky can be replaced
   where it is. If not, because it runs from its disk image or belongs to another user, the settings say so, and nothing
-  is looked for. Opened from the disk image or from Downloads, it offers once to move to the Applications folder.
+  is looked for. Opened from the disk image or from Downloads, it offers to move to the Applications folder until the
+  user has said no, and after that in the settings (`MoveOffer`). A FreeSky that runs from there is quit first: it would go
+  on from the Trash.
 - **Only what FreeSky's makers have signed.** The list of versions and the archive both carry an ed25519 signature, and
   the public key is in `Info.plist`. The list has to be the one of this very application, and there is no time after which
   FreeSky would do without a signature. A stable and a nightly list are at GitHub (`UpdateChannel.feed`). What is newer is

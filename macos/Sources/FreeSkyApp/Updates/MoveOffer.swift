@@ -1,24 +1,69 @@
 import AppKit
 import FreeSkyKit
 
-/// Offers once to go to the Applications folder, before anything else is there: updates need a place where FreeSky
-/// can be replaced.
+/// Offers to go to the Applications folder, before anything else is there: updates need a place where FreeSky can be
+/// replaced. Until the user has said no or it is there.
 @MainActor
-enum MoveOffer {
+struct MoveOffer {
+    var isWanted: @MainActor () -> Bool
+    var isOtherRunning: @MainActor () -> Bool
+    /// Whether none of them is left.
+    var quitOthers: @MainActor () -> Bool
+    var ask: @MainActor (_ detail: String) -> Bool
+    var move: @MainActor () throws -> Void
+    var tell: @MainActor (_ detail: String) -> Void
+
     /// Whether FreeSky is about to start again from there.
-    static func make(_ memory: UpdateMemory) -> Bool {
-        let files = FileManager.default
-        let isWanted = UpdatePlace.isWorthMoving(
-            Bundle.main.bundleURL, downloads: files.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        )
-        guard isWanted, !memory.wasMoveOffered else { return false }
-        memory.wasMoveOffered = true
-        NSApp.activate(ignoringOtherApps: true)
-        let offer = Question.make(
-            Strings.Updates.moveTitle, Strings.Updates.moveDetail, yes: Strings.Updates.move, no: Strings.Updates.dontMove
-        )
-        guard offer.runModal() == .alertFirstButtonReturn else { return false }
+    func make(_ memory: UpdateMemory) -> Bool {
+        guard isWanted(), !memory.wasMoveOffered else { return false }
+        guard ask(isOtherRunning() ? Strings.Updates.moveDetailRunning : Strings.Updates.moveDetail) else {
+            memory.wasMoveOffered = true
+            return false
+        }
+        return go(memory)
+    }
+
+    /// The user has asked for it in the settings, perhaps long after they did not want it.
+    func makeOnRequest(_ memory: UpdateMemory) -> Bool {
+        guard !isOtherRunning() || ask(Strings.Updates.moveDetailRunning) else { return false }
+        return go(memory)
+    }
+
+    private func go(_ memory: UpdateMemory) -> Bool {
+        // The one in the Applications folder would go on from the Trash, and be the one that comes when somebody opens
+        // FreeSky.
+        guard quitOthers() else {
+            tell(Strings.Updates.moveQuitFirst)
+            return false
+        }
         do {
+            try move()
+        } catch {
+            Log.updates.error("Not moved: \(error.localizedDescription, privacy: .public)")
+            tell(Strings.Updates.moveByHand)
+            return false
+        }
+        memory.wasMoveOffered = true
+        return true
+    }
+}
+
+extension MoveOffer {
+    /// To the user of this Mac.
+    static let real = MoveOffer(
+        isWanted: {
+            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            return UpdatePlace.isWorthMoving(Bundle.main.bundleURL, downloads: downloads)
+        },
+        isOtherRunning: { !OtherCopies.running.isEmpty },
+        quitOthers: OtherCopies.quit,
+        ask: { detail in
+            NSApp.activate(ignoringOtherApps: true)
+            return Question.make(
+                Strings.Updates.moveTitle, detail, yes: Strings.Updates.move, no: Strings.Updates.dontMove
+            ).runModal() == .alertFirstButtonReturn
+        },
+        move: {
             let new = try UpdatePlace.move(Bundle.main.bundleURL, to: folder())
             // `open` waits until this one is gone, or macOS would only bring this one to the front.
             let opener = Process()
@@ -28,13 +73,9 @@ enum MoveOffer {
                 "\(ProcessInfo.processInfo.processIdentifier)", new.path,
             ]
             try opener.run()
-            return true
-        } catch {
-            Log.updates.error("Not moved: \(error.localizedDescription, privacy: .public)")
-            Question.make(Strings.Updates.moveFailed, Strings.Updates.moveByHand, yes: Strings.Connect.gotIt).runModal()
-            return false
-        }
-    }
+        },
+        tell: { Question.make(Strings.Updates.moveFailed, $0, yes: Strings.Connect.gotIt).runModal() }
+    )
 
     /// The one for everybody, or the user's own if they may not write there.
     private static func folder() throws -> URL {
@@ -42,5 +83,23 @@ enum MoveOffer {
         let everybodys = URL(fileURLWithPath: "/Applications", isDirectory: true)
         if files.isWritableFile(atPath: everybodys.path) { return everybodys }
         return try files.url(for: .applicationDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    }
+}
+
+/// Every other FreeSky that runs for this user, from wherever.
+@MainActor
+enum OtherCopies {
+    static var running: [NSRunningApplication] {
+        guard let id = Bundle.main.bundleIdentifier else { return [] }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0 != .current }
+    }
+
+    /// False if one does not want to.
+    static func quit() -> Bool {
+        running.forEach { $0.terminate() }
+        let end = Date(timeIntervalSinceNow: 10)
+        // Only while the run loop goes on, macOS tells who has gone.
+        while !running.isEmpty, Date() < end { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1)) }
+        return running.isEmpty
     }
 }

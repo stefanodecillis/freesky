@@ -45,6 +45,9 @@ struct UpdateSettings: View {
             Button(Strings.Connect.tryAgain) { updater.check() }
         case .current, .needsNewerSystem:
             Button(Strings.Updates.checkNow) { updater.check() }
+        case .misplaced(.passing):
+            // It starts again from there.
+            Button(Strings.Updates.move) { viewModel.onMove?() }.disabled(viewModel.isTaskRunning)
         case .ownBuild, .misplaced:
             EmptyView()
         }

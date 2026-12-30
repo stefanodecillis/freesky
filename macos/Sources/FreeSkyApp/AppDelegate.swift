@@ -68,7 +68,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let updateMemory = UpdateMemory()
         let isPublic = Self.updatesItself
-        if isPublic, MoveOffer.make(updateMemory) {
+        if isPublic, MoveOffer.real.make(updateMemory) {
             NSApp.terminate(nil)
             return
         }
@@ -309,6 +309,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 Strings.Updates.restartDuringTask, yes: Strings.Updates.restartAnyway, no: Strings.Updates.later
             ), tracker: windowTracker, onYes: restart)
         }
+        vm.onMove = { if MoveOffer.real.makeOnRequest(updateMemory) { NSApp.terminate(nil) } }
         vm.onQuit = {
             NSApp.terminate(nil)
         }
