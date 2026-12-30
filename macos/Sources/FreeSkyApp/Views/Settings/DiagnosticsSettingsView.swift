@@ -25,7 +25,7 @@ private struct NowSection: View {
         let processes = viewModel.diagnostics?.processes ?? []
         Section {
             if processes.isEmpty {
-                Text(Strings.Diagnostics.measuring).foregroundStyle(.secondary)
+                Text(Strings.Diagnostics.measuring).foregroundStyle(.explanation)
             }
             ForEach(processes, id: \.who) { process in
                 LabeledContent {
@@ -44,7 +44,7 @@ private struct NowSection: View {
         } header: {
             Text(Strings.Diagnostics.now)
         } footer: {
-            Text(Strings.Diagnostics.nowAbout).foregroundStyle(.secondary)
+            Text(Strings.Diagnostics.nowAbout).foregroundStyle(.explanation)
         }
     }
 }
@@ -56,7 +56,7 @@ private struct LastHourSection: View {
         let hour = LastHour(viewModel.diagnostics?.minutes ?? [])
         Section {
             if hour.isEmpty {
-                Text(Strings.Diagnostics.noMinuteYet).foregroundStyle(.secondary)
+                Text(Strings.Diagnostics.noMinuteYet).foregroundStyle(.explanation)
             } else {
                 LastHourChart(hour: hour).padding(.vertical, 4)
             }
@@ -64,7 +64,7 @@ private struct LastHourSection: View {
             Text(Strings.Diagnostics.lastHour)
         } footer: {
             Text(viewModel.isLastHourKept ? Strings.Diagnostics.lastHourAbout : Strings.Diagnostics.onlyWhileOpen)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.explanation)
         }
     }
 }
@@ -76,7 +76,7 @@ private struct TimingsSection: View {
         let timings = viewModel.diagnostics?.timings ?? []
         Section(Strings.Diagnostics.timings) {
             if timings.isEmpty {
-                Text(Strings.Diagnostics.noTimings).foregroundStyle(.secondary)
+                Text(Strings.Diagnostics.noTimings).foregroundStyle(.explanation)
             }
             ForEach(timings, id: \.what) { timing in
                 LabeledContent {
@@ -101,7 +101,7 @@ private struct IncidentsSection: View {
         let incidents = (viewModel.diagnostics?.incidents ?? []).prefix(Self.most)
         Section(Strings.Diagnostics.incidents) {
             if incidents.isEmpty {
-                Text(Strings.Diagnostics.noIncidents).foregroundStyle(.secondary)
+                Text(Strings.Diagnostics.noIncidents).foregroundStyle(.explanation)
             }
             ForEach(Array(incidents.enumerated()), id: \.offset) { _, incident in
                 RowLabel(Strings.Diagnostics.title(incident), Strings.Diagnostics.detail(incident))

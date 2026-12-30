@@ -42,7 +42,7 @@ enum PanelMenu {
         status.isEnabled = false
         menu.addItem(status)
         if viewModel.isTaskRunning || viewModel.isCapturingAnything {
-            add(Strings.MenuBar.stopSession) { viewModel.stopTask() }
+            add(Strings.MenuBar.stopSession) { viewModel.stopTask() }.show(viewModel.config.general.stopShortcut)
         }
         if viewModel.sessionState == .executing {
             add(Strings.Panel.pause) { viewModel.pauseTask() }
@@ -50,9 +50,29 @@ enum PanelMenu {
             add(Strings.Panel.resume) { viewModel.resumeTask() }
         }
         menu.addItem(.separator())
-        add(viewModel.isPanelVisible ? Strings.MenuBar.hidePanel : Strings.MenuBar.showPanel) { viewModel.togglePanel() }
-        if viewModel.lastAnswer != nil {
+        let general = viewModel.config.general
+        add(viewModel.isPanelVisible ? Strings.MenuBar.hidePanel : Strings.MenuBar.showPanel) {
+            viewModel.isPanelVisible ? viewModel.minimisePanel() : viewModel.showPanel()
+        }
+        .show(general.shortcut)
+        if viewModel.isPanelVisible {
+            add(viewModel.capturingMicrophone ? Strings.Panel.mute : Strings.Panel.unmute) { viewModel.toggleMicrophone() }
+                .show(general.muteShortcut)
+        }
+        if viewModel.canShowLastAnswer {
             add(Strings.Panel.showLastAnswer) { viewModel.showLastAnswer() }
+        }
+        if viewModel.lastAnswer != nil {
+            add(Strings.Panel.copyLastAnswer) { viewModel.copyLastAnswer() }
+        }
+        if let lastTask = viewModel.lastTask {
+            let details = NSMenu()
+            details.autoenablesItems = false
+            for (number, line) in lastTask.enumerated() {
+                if number == 1 { details.addItem(.separator()) }
+                details.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
+            }
+            menu.addItem(withTitle: Strings.MenuBar.lastTask, action: nil, keyEquivalent: "").submenu = details
         }
         let places = NSMenu()
         for (title, corner) in [
@@ -69,5 +89,22 @@ enum PanelMenu {
         add(Strings.Panel.openFirstRun) { viewModel.onShowFirstRun?() }
         menu.addItem(.separator())
         add(Strings.Panel.quit, key: "q") { viewModel.onQuit?() }
+    }
+}
+
+private extension NSMenuItem {
+    /// Says which keys do the same everywhere.
+    func show(_ shortcut: String) {
+        guard let spec = ShortcutSpec.parse(shortcut) else { return }
+        let named: [String: String] = [
+            "space": " ", "escape": "\u{1B}", "enter": "\r", "tab": "\t", "backspace": "\u{8}", "delete": "\u{7F}",
+            "up": "\u{F700}", "down": "\u{F701}", "left": "\u{F702}", "right": "\u{F703}",
+        ]
+        guard let key = named[spec.key] ?? (spec.key.count == 1 ? spec.key : nil) else { return }
+        keyEquivalent = key
+        keyEquivalentModifierMask = [
+            spec.modifiers.contains(.command) ? .command : [], spec.modifiers.contains(.control) ? .control : [],
+            spec.modifiers.contains(.option) ? .option : [], spec.modifiers.contains(.shift) ? .shift : [],
+        ]
     }
 }

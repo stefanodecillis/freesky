@@ -218,7 +218,7 @@ pub(crate) fn forget(shared: &Arc<Shared>, provider: Provider) {
         // First, so that it does not hit what is stored if the user connects it again at once.
         if let Err(error) = shared.secrets.delete(&provider.id).await {
             let hint = "Unlock the system's credential store and try again.";
-            let message = format!("The key for {} could not be deleted: {error}.", provider.id);
+            let message = format!("The key for {} could not be deleted: {error}.", shared.called(&provider.id));
             shared.events.problem((message, Some(hint.into())));
         }
         if provider.account.is_some()

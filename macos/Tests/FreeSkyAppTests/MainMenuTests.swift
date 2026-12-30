@@ -92,13 +92,14 @@ final class MainMenuTests: XCTestCase {
         try check(write("a key", into: field(Strings.Connect.keyPrompt, in: window), of: window), of: window)
     }
 
-    func testTheKeysReachTheBarAndItsOwnKeysStillWork() throws {
-        final class Told { var sent = 0, escaped = 0, toggled = 0 }
+    private final class Told { var sent = 0, escaped = 0, toggled = 0 }
+
+    private func showBar() throws -> (Told, NSWindow, NSTextView) {
         let told = Told()
         var text = ""
         let bar = InstructionTextField(
             text: Binding { text } set: { text = $0 }, hint: "", isFocusAllowed: true, onPress: {},
-            onSend: { told.sent += 1 }, onEscape: { told.escaped += 1 }, onToggleVoice: { told.toggled += 1 },
+            onSend: { told.sent += 1 }, onEscape: { told.escaped += 1 }, onRead: {}, onFiles: { _ in }, onFilesOver: { _ in }, onToggleVoice: { told.toggled += 1 },
             onDragChanged: {}, onDragEnded: {}
         )
         let panel = FreeSkyNSPanel(
@@ -106,9 +107,14 @@ final class MainMenuTests: XCTestCase {
         )
         panel.allowsKeyFocus = false
         let window = show(bar.frame(width: 300), in: panel)
-        defer { window.orderOut(nil) }
         let editor = try XCTUnwrap(all(NSTextView.self, in: window.contentView).first)
         XCTAssertTrue(window.makeFirstResponder(editor))
+        return (told, window, editor)
+    }
+
+    func testTheKeysReachTheBarAndItsOwnKeysStillWork() throws {
+        let (told, window, editor) = try showBar()
+        defer { window.orderOut(nil) }
         editor.insertText("open the notes", replacementRange: editor.selectedRange())
         try check(editor, of: window)
 
@@ -119,6 +125,24 @@ final class MainMenuTests: XCTestCase {
         try press("escape", [], in: window)
         XCTAssertEqual(told.escaped, 1)
         XCTAssertEqual(editor.string, "open the notes")
+    }
+
+    /// Return takes what it proposes, and Escape takes it away.
+    func testAnInputMethodHasTheKeysWhileItProposesSomething() throws {
+        let (told, window, editor) = try showBar()
+        defer { window.orderOut(nil) }
+        for key in ["enter", "escape"] {
+            editor.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: editor.selectedRange())
+            settle()
+            XCTAssertTrue(editor.hasMarkedText(), key)
+            try press(key, [], in: window)
+            XCTAssertEqual([told.sent, told.escaped], [0, 0], key)
+            editor.unmarkText()
+        }
+        try press("enter", [], in: window)
+        XCTAssertEqual([told.sent, told.escaped], [1, 0])
+        try press("escape", [], in: window)
+        XCTAssertEqual([told.sent, told.escaped], [1, 1])
     }
 
     /// Whoever wants one of these keys for FreeSky can have it, and the field they wrote in before does not notice.

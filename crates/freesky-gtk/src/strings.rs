@@ -39,6 +39,8 @@ pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for u
 // Panel header & controls
 pub const HINT_IDLE: &str = "Ask FreeSky";
 pub const HINT_TALK: &str = "Talk or type";
+pub const HINT_PAUSED: &str = "Paused";
+pub const RETURN_SENDS: &str = "Return sends the correction";
 pub const HINT_SPEECH: &str = "Listening";
 pub const HINT_UNDERSTANDING: &str = "One moment";
 pub const STATUS_WORKING: &str = "Working";
@@ -76,6 +78,19 @@ pub const MENU_SHOW: &str = "Show FreeSky";
 pub const MENU_HIDE: &str = "Hide FreeSky";
 pub const MENU_STOP: &str = "Stop session";
 pub const MENU_LAST_ANSWER: &str = "Show last answer";
+pub const MENU_COPY_ANSWER: &str = "Copy last answer";
+pub const MENU_LAST_TASK: &str = "Last task";
+pub const TASK_ENDED_EARLY: &str = "It ended before it was done.";
+pub fn step_failed(step: &str) -> String {
+    format!("{step} (failed)")
+}
+pub fn step_refused(step: &str) -> String {
+    format!("{step} (not allowed)")
+}
+pub fn step_interrupted(step: &str) -> String {
+    format!("{step} (interrupted)")
+}
+pub const FINISHED: &str = "FreeSky has finished";
 pub const MENU_SETTINGS: &str = "Settings";
 pub const MENU_FIRST_RUN: &str = "First-run setup";
 pub const MENU_QUIT: &str = "Quit";
@@ -92,26 +107,28 @@ pub const NOT_CAPTURING: &str = "Nothing is recorded";
 // Confirmation card
 pub const CANVAS_TITLE: &str = "FreeSky canvas";
 pub const CANVAS_CLOSE: &str = "Close";
+pub const CANVAS_COPY: &str = "Copy";
+pub const CANVAS_COPIED: &str = "Copied";
 
 pub const CONFIRM_TITLE: &str = "Approval required";
 pub const CONFIRM_DENY: &str = "Don't allow";
 pub const CONFIRM_ALLOW_ONCE: &str = "Allow once";
-pub const CONFIRM_GUARD_HINT: &str = "Review the action before responding";
+pub const CONFIRM_BY_KEYS: &str = "Tab goes to the other button, Return presses it.";
 pub const CONFIRM_BY_VOICE: &str = "Say yes or no, or choose here.";
 pub const A11Y_CONFIRM_WINDOW: &str = "Action approval request";
 
 pub fn risk_title(risk: Risk) -> &'static str {
     match risk {
-        Risk::Observe => "Observation",
-        Risk::Navigate => "Navigation",
+        Risk::Observe => "Look",
+        Risk::Navigate => "Navigate",
         Risk::Edit => "Edit",
-        Risk::Communicate => "Communication — confirmation required",
-        Risk::Agree => "Agreement — confirmation required",
-        Risk::Delete => "Delete action — high risk",
-        Risk::Purchase => "Purchase — high risk",
-        Risk::Credential => "Credentials — high risk",
-        Risk::Security => "Security setting — high risk",
-        Risk::Privileged => "Administrator action — high risk",
+        Risk::Communicate => "Send",
+        Risk::Agree => "Agree",
+        Risk::Delete => "Delete",
+        Risk::Purchase => "Buy",
+        Risk::Credential => "Passwords",
+        Risk::Security => "Security settings",
+        Risk::Privileged => "Administrator",
     }
 }
 
@@ -132,14 +149,16 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
+pub const SETTINGS_LOCKED: &str = "Some of this cannot be changed while FreeSky is working. Press Stop first.";
+pub const SETTINGS_SEARCH: &str = "Search the settings";
+pub const SETTINGS_NOTHING_FOUND: &str = "Nothing of that name.";
 pub const NAV_AI: &str = "AI";
-pub const NAV_APPEARANCE: &str = "Appearance";
+pub const NAV_GENERAL: &str = "General";
 pub const NAV_CONTROL: &str = "Tasks";
 pub const NAV_VOICE: &str = "Voice";
 pub const NAV_MEMORY: &str = "Memory";
 pub const NAV_PRIVACY: &str = "Privacy";
 pub const NAV_SAFETY: &str = "Safety";
-pub const NAV_SHORTCUTS: &str = "Shortcuts";
 pub const NAV_INSTRUCTIONS: &str = "Instructions";
 pub const NAV_LAB: &str = "Lab";
 
@@ -163,7 +182,7 @@ pub fn status_waiting(app: &str) -> String {
 /// What the picture beside a question shows, for those who cannot see it.
 pub const INSIDE_PICTURE: &str = "The window it is about";
 
-// Settings -> Appearance
+// Settings -> General
 pub const ANIMATION: &str = "While it works";
 pub const ANIMATION_ABOUT: &str = "Moves above the bar for as long as FreeSky works.";
 
@@ -192,7 +211,7 @@ pub const OTHER_MODEL_USE: &str = "Use";
 pub const TEST: &str = "Test";
 pub const TESTING: &str = "Testing…";
 
-pub const SERVICE_CHATGPT: &str = "Use your plan. Sign in with your browser.";
+pub const SERVICE_CHATGPT: &str = "Quickest, if you have a plan. Sign in with your browser.";
 pub const SERVICE_CLAUDE: &str = "Needs an API key. Anthropic does not let other apps use a Claude subscription.";
 pub const SERVICE_GEMINI: &str = "Needs an API key. Google does not let other apps use a Gemini subscription.";
 pub const SERVICE_OPENAI: &str = "Needs an API key. You pay for what you use.";
@@ -274,31 +293,33 @@ pub fn disconnect_title(name: &str) -> String {
 }
 
 // Settings -> Control
-pub const CONTROL_GROUP: &str = "Execution control";
-pub const CONTROL_ACTION_SPEED: &str = "Action speed";
-pub const CONTROL_ACTION_SPEED_SUB: &str = "How fast the agent moves and clicks";
-pub const CONTROL_MODEL_SPEED: &str = "Model speed";
-pub const CONTROL_MODEL_SPEED_SUB: &str = "Trade deeper reasoning for faster responses";
-pub const CONTROL_KEEP_FOCUS: &str = "Keep keyboard focus in FreeSky";
+pub const CONTROL_GROUP: &str = "Speed and steps";
+pub const CONTROL_ACTION_SPEED: &str = "Speed";
+pub const CONTROL_ACTION_SPEED_SUB: &str = "How fast it moves and clicks";
+pub const CONTROL_MODEL_SPEED: &str = "Quick answers from the model";
+pub const CONTROL_MODEL_SPEED_SUB: &str =
+    "It thinks less, and a faster tier is used where there is one. That can cost more";
+pub const CONTROL_KEEP_FOCUS: &str = "Keep the keyboard in the bar";
 pub const CONTROL_KEEP_FOCUS_SUB: &str =
     "Type corrections while the agent works. It then has to click into a field before it can type.";
-pub const CONTROL_RESUME_AFTER: &str = "Resume after manual input";
-pub const CONTROL_RESUME_AFTER_SUB: &str = "How long to wait after you stop touching the mouse or keyboard";
+pub const CONTROL_RESUME_AFTER: &str = "When you take over";
+pub const CONTROL_RESUME_AFTER_SUB: &str =
+    "FreeSky shares your pointer, so it pauses while you use the mouse or keyboard";
 pub const CONTROL_LONG_TASKS: &str = "Long tasks";
 pub const CONTROL_LONG_TASKS_SUB: &str = "Work on without stopping at the limit below, and keep the computer awake and unlocked meanwhile. Uses more of your model's limit. FreeSky still asks after 1,000 turns.";
 pub const LONG_TASK_RUNS: &str = "FreeSky is working on a long task";
-pub const CONTROL_MAX_TURNS: &str = "Maximum turns per task";
-pub const CONTROL_MAX_TURNS_SUB: &str = "Stop and ask if a task takes more model turns than this";
-pub const RESUME_MANUAL: &str = "Wait for manual resume";
+pub const CONTROL_MAX_TURNS: &str = "Most steps";
+pub const CONTROL_MAX_TURNS_SUB: &str = "After that it asks whether to go on";
+pub const RESUME_MANUAL: &str = "Wait for Resume";
 
 pub fn resume_after_seconds(secs: u32) -> String {
-    format!("After {secs} s")
+    format!("Go on after {secs} seconds")
 }
 
 pub fn action_speed_label(speed: ActionSpeed) -> &'static str {
     match speed {
-        ActionSpeed::Deliberate => "Deliberate",
-        ActionSpeed::Balanced => "Balanced",
+        ActionSpeed::Deliberate => "Slow",
+        ActionSpeed::Balanced => "Normal",
         ActionSpeed::Fast => "Fast",
     }
 }
@@ -311,23 +332,28 @@ pub fn model_speed_label(speed: ModelSpeed) -> &'static str {
 }
 
 // Settings -> Voice
-pub const VOICE_GROUP: &str = "Voice input and replies";
-pub const VOICE_LISTEN_ON_OPEN: &str = "Listen when bar opens";
-pub const VOICE_LISTEN_ON_OPEN_SUB: &str = "Turn on the microphone immediately when you open FreeSky";
+pub const VOICE_GROUP: &str = "Speaking";
+pub const VOICE_LISTEN_ON_OPEN: &str = "Listen when the bar opens";
+pub const VOICE_LISTEN_ON_OPEN_SUB: &str = "Turns the microphone on each time you open FreeSky";
 pub const VOICE_SPEAK_REPLIES: &str = "Speak replies aloud";
 pub const VOICE_SPEAK_REPLIES_SUB: &str = "Off: FreeSky only listens, and what you wanted to know appears on the screen. On: the voice \
     model tells you answers and asks you questions, and you can answer and approve by voice";
-pub const VOICE_NAME: &str = "Voice name";
+pub const VOICE_NAME: &str = "Voice";
 pub const VOICE_NAME_PLACEHOLDER: &str = "Provider default";
 
 // Settings -> Privacy
-pub const PRIVACY_EXCLUDED_GROUP: &str = "Excluded applications";
-pub const PRIVACY_EXCLUDED_DESC_BLANK: &str = "These applications are blanked from screenshots and never typed into.";
+pub const PRIVACY_EXCLUDED_GROUP: &str = "Apps FreeSky never sees";
+pub const PRIVACY_EXCLUDED_DESC_BLANK: &str = "They are left out of what it sees, and it never types into them.";
 pub const PRIVACY_EXCLUDED_DESC_PAUSE: &str =
-    "On this desktop, capture pauses completely while any of these applications is in front.";
-pub const PRIVACY_ADD_APP: &str = "Application ID (for example org.keepassxc.KeePassXC)";
-pub const PRIVACY_ADD_BTN: &str = "Add";
-pub const PRIVACY_REMOVE_APP: &str = "Remove application";
+    "It never types into them. On this desktop it sees nothing at all while one of them is in front.";
+pub const PRIVACY_ADD_APP: &str = "Add app…";
+pub const PRIVACY_CHOOSE: &str = "Add app";
+pub const PRIVACY_SEARCH: &str = "Search";
+pub const PRIVACY_NOTHING_FOUND: &str = "No app of that name. An application ID works too.";
+pub fn privacy_add(id: &str) -> String {
+    format!("Add {id}")
+}
+pub const PRIVACY_REMOVE_APP: &str = "Remove";
 
 pub const USAGE_GROUP: &str = "Usage data";
 pub const USAGE_ABOUT: &str = "Helps to make FreeSky better. Only numbers and words from a fixed list: never what you \
@@ -576,39 +602,52 @@ pub fn memory_remove(entry: &str) -> String {
 }
 
 // Settings -> Safety
-pub const SAFETY_LEGEND_GROUP: &str = "Policy levels";
-pub const SAFETY_LEGEND_ALLOW: &str = "Allow: the agent performs the action without asking.";
-pub const SAFETY_LEGEND_AUTOMATIC: &str =
-    "Automatic: the agent goes ahead with what you asked for in your own words, and asks about everything else.";
-pub const SAFETY_LEGEND_ASK: &str = "Ask: the agent pauses and waits for your approval.";
-pub const SAFETY_LEGEND_DENY: &str = "Deny: the agent is blocked from performing the action.";
-pub const SAFETY_ACTIONS_GROUP: &str = "Actions requiring approval";
-pub const SAFETY_COMMUNICATE: &str = "Send messages or emails";
-pub const SAFETY_AGREE: &str = "Accept terms, sign or give consent";
-pub const SAFETY_DELETE: &str = "Delete files or data";
-pub const SAFETY_PURCHASE: &str = "Make purchases";
-pub const SAFETY_CREDENTIAL: &str = "Enter passwords or read secrets";
-pub const SAFETY_SECURITY: &str = "Change security settings";
-pub const SAFETY_PRIVILEGED: &str = "Run administrator commands";
-pub const SAFETY_UNKNOWN_TARGETS: &str = "Ask before clicking unlabelled controls";
-pub const SAFETY_UNKNOWN_TARGETS_SUB: &str = "Confirm when a button or control has no accessible name";
+pub const SAFETY_ABOUT: &str =
+    "Automatic goes ahead with what you asked for in your own words, and asks about everything else.";
+pub const SAFETY_ACTIONS_GROUP: &str = "Before it does something that counts";
+/// What it is called, and what counts as it.
+pub const SAFETY_COMMUNICATE: (&str, &str) = ("Send", "Emails, messages, invitations and posts");
+pub const SAFETY_AGREE: (&str, &str) = ("Agree", "Accept terms, sign, or consent in your name");
+pub const SAFETY_DELETE: (&str, &str) = ("Delete", "What cannot be brought back");
+pub const SAFETY_PURCHASE: (&str, &str) = ("Buy", "Place orders, or transfer money");
+pub const SAFETY_CREDENTIAL: (&str, &str) = ("Passwords", "Type into password fields, or show secrets");
+pub const SAFETY_SECURITY: (&str, &str) =
+    ("Security settings", "Change permissions, the firewall, or the security of an account");
+pub const SAFETY_PRIVILEGED: (&str, &str) = ("Administrator", "Run commands or installers that need an administrator");
+pub const SAFETY_UNKNOWN_TARGETS: &str = "Ask before unknown buttons";
+pub const SAFETY_UNKNOWN_TARGETS_SUB: &str = "When an app does not say what a button is called";
 
 pub fn decision_label(decision: Decision) -> &'static str {
     match decision {
-        Decision::Deny => "Deny",
-        Decision::Confirm => "Ask",
+        Decision::Deny => "Never",
+        Decision::Confirm => "Always ask",
         Decision::Automatic => "Automatic",
-        Decision::Allow => "Allow",
+        Decision::Allow => "Always allow",
     }
 }
 
-// Settings -> Shortcuts
-pub const SHORTCUTS_GROUP: &str = "Keyboard shortcuts";
-pub const SHORTCUTS_TOGGLE: &str = "Toggle bar";
-pub const SHORTCUTS_STOP: &str = "Stop task";
+// Settings -> General, shortcuts
+pub const SHORTCUTS_GROUP: &str = "Shortcuts";
+pub const SHORTCUTS_TOGGLE: &str = "Open or close FreeSky";
+pub const SHORTCUTS_STOP: &str = "Stop at once";
 pub const SHORTCUTS_MUTE: &str = "Mute or unmute while the bar is open";
-pub const SHORTCUTS_LAUNCH_AT_LOGIN: &str = "Start FreeSky at login";
-pub const SHORTCUTS_LAUNCH_AT_LOGIN_SUB: &str = "Run in the background so the shortcut opens instantly";
+pub const SHORTCUTS_LAUNCH_AT_LOGIN: &str = "Open FreeSky at login";
+pub const SHORTCUTS_LAUNCH_AT_LOGIN_SUB: &str = "It waits in the background, so that the shortcut opens it at once";
+pub const SHORTCUTS_CHANGE: &str = "Change";
+pub const SHORTCUTS_PRESS: &str = "Press the new keys. Escape keeps the old ones.";
+pub const SHORTCUTS_TAKEN: &str = "FreeSky uses these keys already. Press others.";
+pub const SHORTCUTS_GNOME: &str = "GNOME keeps these keys for itself. Press others.";
+pub const BAR_KEYS_GROUP: &str = "In the bar";
+/// What can be pressed, and what it does.
+pub const BAR_KEYS: [(&str, &str); 7] = [
+    ("Enter", "Send"),
+    ("Shift+Enter", "New line"),
+    ("Ctrl+D", "Microphone on or off"),
+    ("Escape", "Take away an answer, then close the bar"),
+    ("F6", "Read an answer with the keyboard"),
+    ("Right click", "All options, and the last task"),
+    ("Drop a file", "Write its path, for FreeSky to work with"),
+];
 pub const SHORTCUTS_WM_GROUP: &str = "Sway and Hyprland bindings";
 pub const SHORTCUTS_WM_DESC: &str =
     "Tiling compositors manage global shortcuts in their config file. Add these lines to bind FreeSky.";
@@ -626,23 +665,48 @@ pub const INSTRUCTIONS_DESC: &str =
 pub const ONBOARDING_TITLE: &str = "Set up FreeSky";
 pub const ONBOARDING_STEP_1_TITLE: &str = "Connect an AI";
 pub const ONBOARDING_STEP_1_SUB: &str = "FreeSky works with one you already use. You can change this later.";
-pub const ONBOARDING_STEP_2_TITLE: &str = "Allow screen and input control";
+pub const ONBOARDING_STEP_2_TITLE: &str = "Let FreeSky see and work";
 pub const ONBOARDING_STEP_2_SUB: &str =
     "FreeSky needs permission to see the screen and send clicks or keystrokes. Your system will ask to confirm.";
-pub const ONBOARDING_STEP_3_TITLE: &str = "Try a first task";
-pub const ONBOARDING_STEP_3_SUB: &str = "Pick an example or type a short request.";
+pub const ONBOARDING_STEP_3_TITLE: &str = "Try it";
 pub const ONBOARDING_BACK: &str = "Back";
 pub const ONBOARDING_CONTINUE: &str = "Continue";
 pub const ONBOARDING_SKIP: &str = "Skip for now";
-pub const ONBOARDING_RUN_TASK: &str = "Run task";
+pub const ONBOARDING_RUN_TASK: &str = "Start";
 pub const ONBOARDING_USAGE_ABOUT: &str = "Only numbers and words from a fixed list: never what you say, type or see. You can \
     change it at any time in the settings, under Privacy.";
-pub const ONBOARDING_FINISH: &str = "Open bar";
+pub const ONBOARDING_FINISH: &str = "Later";
 pub const ONBOARDING_ALLOW: &str = "Allow";
-pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "For example: Open Calculator";
+pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "What should FreeSky do?";
 
 pub const ONBOARDING_EXAMPLES: &[&str] =
     &["Open Calculator", "Check what is on my screen", "Organise recent downloads"];
+
+/// "Super+Alt+Space" from "super+alt+space", as it stands in the settings.
+pub fn keys(shortcut: &str) -> String {
+    let name = |key: &str| {
+        let mut letters = key.chars();
+        letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
+    };
+    shortcut.split('+').map(name).collect::<Vec<_>>().join("+").replace('_', " ")
+}
+
+pub fn onboarding_try(shortcut: &str, is_connected: bool) -> String {
+    if !is_connected {
+        return "You have not connected an AI yet. Go back to do that, or later in the settings.".into();
+    }
+    if shortcut.is_empty() {
+        return "Pick an example, or type something.".into();
+    }
+    format!("Pick an example, or type something. Later, {} opens FreeSky.", keys(shortcut))
+}
+
+/// What has been typed so far, with the paths of the files that were dropped on it.
+pub fn with_files(text: &str, paths: &[std::path::PathBuf]) -> String {
+    let paths = paths.iter().map(|path| format!("\"{}\"", path.display()));
+    let words = Some(text.trim_end().to_string()).filter(|text| !text.is_empty());
+    words.into_iter().chain(paths).collect::<Vec<_>>().join(" ") + " "
+}
 
 pub fn onboarding_step_label(step: usize, total: usize) -> String {
     format!("Step {step} of {total}")
@@ -689,7 +753,15 @@ pub const DEMO_CONFIRM_DELETE_MSG: &str = "FreeSky wants to delete 14 screenshot
 pub const DEMO_ANSWER: &str = "This week in your calendar:\n\n- **Monday 10:00**: planning with Ada\n- **Tuesday**: \
     nothing, a good day to write\n- **Wednesday 14:30**: dentist, Via Roma 12\n- **Friday 18:00**: train to Bologna, \
     platform not known yet";
-pub const DEMO_SHORT_ANSWER: &str = "It is **21 °C** in Milan, and it stays dry until Sunday.";
+pub const DEMO_FACT: &str = "21 °C, and dry until Sunday";
+pub const DEMO_REASON: &str = "The train is late because **a signal has failed** near Piacenza, and trains can use only one \
+    of the two tracks there.\n\nThe railway expects it to be repaired by **18:30**. Until then, trains to Bologna leave up \
+    to 40 minutes later than planned.";
+pub const DEMO_TABLE: &str = "What the two plans have:\n| | Free | Team |\n|---|---|---|\n| **Price** | 0 € | 12 € a month |\n\
+    | **Projects** | 3 | As many as you like |\n| **Support** | Forum | By email, within a day |";
+pub const DEMO_WHERE: &str = "**Export** is in the menu File, below Print.";
+pub const DEMO_WHERE_LABEL: &str = "Here";
+pub const DEMO_CODE: &str = "This shows what takes up the most room:\n```\ndu -h --max-depth=1 ~ | sort -h | tail\n```";
 pub const DEMO_QUESTION: &str = "There are two files called \"Report\". Do you want the one from today?";
 pub const DEMO_SENT: &str = "The message to Ada is sent.";
 pub const DEMO_CONFIRM_SEND_MSG: &str = "Send the draft message to the project channel.";
@@ -728,6 +800,14 @@ mod tests {
         assert_eq!([64 << 20, 1300 << 20].map(memory), ["64 MB", "1.3 GB"]);
         assert_eq!([0, 313, 2090, 62_400].map(time), ["0 ms", "313 ms", "2.1 s", "1 min 2 s"]);
         assert_eq!((times(1, 0), times(128, 2)), ("Once".into(), "128 times, 2 failed".into()));
+    }
+
+    #[test]
+    fn keys_and_files_are_written_as_people_read_them() {
+        assert_eq!(keys("super+alt+page_up"), "Super+Alt+Page up");
+        let paths = ["/home/ada/My notes.txt".into(), "/tmp/a".into()];
+        assert_eq!(with_files("Print ", &paths), "Print \"/home/ada/My notes.txt\" \"/tmp/a\" ");
+        assert_eq!(with_files("", &paths[1..]), "\"/tmp/a\" ");
     }
 
     #[test]
@@ -773,6 +853,7 @@ mod tests {
             CLI_UNKNOWN_COMMAND,
             HINT_IDLE,
             HINT_TALK,
+            HINT_PAUSED,
             HINT_SPEECH,
             HINT_UNDERSTANDING,
             STATUS_WORKING,
@@ -788,16 +869,14 @@ mod tests {
             CONFIRM_TITLE,
             CONFIRM_DENY,
             CONFIRM_ALLOW_ONCE,
-            CONFIRM_GUARD_HINT,
-            SAFETY_LEGEND_ALLOW,
-            SAFETY_LEGEND_ASK,
-            SAFETY_LEGEND_AUTOMATIC,
-            SAFETY_LEGEND_DENY,
+            CONFIRM_BY_KEYS,
+            FINISHED,
+            TASK_ENDED_EARLY,
+            SAFETY_ABOUT,
             SHORTCUTS_WM_DESC,
             INSTRUCTIONS_DESC,
             ONBOARDING_STEP_1_SUB,
             ONBOARDING_STEP_2_SUB,
-            ONBOARDING_STEP_3_SUB,
             USAGE_ABOUT,
             SET_BY_ENVIRONMENT,
             usage_level_about(UsageLevel::Off),
@@ -832,7 +911,9 @@ mod tests {
             DEMO_CONFIRM_DELETE_MSG,
             DEMO_CONFIRM_SEND_MSG,
             DEMO_ANSWER,
-            DEMO_SHORT_ANSWER,
+            DEMO_FACT,
+            DEMO_REASON,
+            DEMO_TABLE,
             DEMO_QUESTION,
             DEMO_SENT,
         ];

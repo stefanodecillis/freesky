@@ -6,7 +6,7 @@ import SwiftUI
 public enum OverlayNoteGeometry {
     public static let maxCardWidth: CGFloat = 240
     public static let minCardWidth: CGFloat = 140
-    public static let closeButtonSize: CGFloat = 22
+    public static let closeButtonSize: CGFloat = 26
     public static let cardPadding: CGFloat = 10
     public static let edgeMargin: CGFloat = 12
 
@@ -74,10 +74,10 @@ public struct OverlayView: View {
         if intersects {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    .fill(Color.ownersAccent.opacity(colorScheme == .dark ? 0.18 : 0.12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: contrast == .increased ? 3.0 : 2.2)
+                            .strokeBorder(Color.ownersAccent, lineWidth: contrast == .increased ? 3.0 : 2.2)
                     )
                     .frame(width: max(8, local.width), height: max(8, local.height))
                     .offset(x: local.origin.x, y: local.origin.y)
@@ -88,12 +88,14 @@ public struct OverlayView: View {
                     let badgeX = max(8, min(local.origin.x, displaySize.width - 140))
                     Text(label)
                         .font(.system(size: 11.5, weight: .semibold))
+                        // Not on the accent colour, on many of which white is hard to read.
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
                             Capsule()
-                                .fill(Color.accentColor)
+                                .fill(BarStyle.surface)
+                                .overlay(Capsule().strokeBorder(Color.ownersAccent, lineWidth: 1.5))
                         )
                         .shadow(color: Color.black.opacity(0.25), radius: 4, y: 2)
                         .offset(x: badgeX, y: badgeY)
@@ -113,23 +115,23 @@ public struct OverlayView: View {
                 path.move(to: localFrom)
                 path.addLine(to: localTo)
             }
-            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
+            .stroke(Color.ownersAccent, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
 
             ArrowHeadShape(from: localFrom, to: localTo, length: 12, width: 9)
-                .fill(Color.accentColor)
+                .fill(Color.ownersAccent)
 
             if let label, !label.isEmpty {
                 let midX = (localFrom.x + localTo.x) / 2
                 let midY = (localFrom.y + localTo.y) / 2
                 Text(label)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(palette.primaryText)
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
                         Capsule()
-                            .fill(palette.panelSurface)
-                            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: 1.25))
+                            .fill(BarStyle.surface)
+                            .overlay(Capsule().strokeBorder(Color.ownersAccent, lineWidth: 1.5))
                     )
                     .shadow(color: Color.black.opacity(0.22), radius: 4, y: 2)
                     .position(x: midX, y: midY - 14)

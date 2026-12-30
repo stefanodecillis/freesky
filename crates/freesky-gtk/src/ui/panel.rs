@@ -15,6 +15,7 @@ use crate::{
     state::{BarMode, CaptionKind, PanelKeyboardPolicy, ViewState},
     strings, style,
     ui::{
+        canvas::Part,
         keyboard::Keyboard,
         meter::Meter,
         monitor_rect_for_window,
@@ -30,6 +31,8 @@ const MARGIN: i32 = 14;
 const LIFT: i32 = 40;
 /// Where the pill ends during a task in its usual height, counted from the top of the screen.
 pub const BAR_BOTTOM: i32 = MARGIN + LIFT + 40;
+/// Longer than it takes to cross the small bar on the way to a button.
+const RESTING: Duration = Duration::from_millis(220);
 /// The same as in the style sheet.
 const CLOSING: Duration = Duration::from_millis(180);
 
@@ -42,6 +45,9 @@ pub struct PanelCallbacks {
     pub on_minimise: Box<dyn Fn()>,
     pub on_escape: Box<dyn Fn()>,
     pub on_show_answer: Box<dyn Fn()>,
+    pub on_copy_answer: Box<dyn Fn()>,
+    /// Gives an answer on the screen the keyboard.
+    pub on_read_answer: Box<dyn Fn()>,
     pub on_open_settings: Box<dyn Fn()>,
     pub on_open_first_run: Box<dyn Fn()>,
     pub on_quit: Box<dyn Fn()>,
@@ -104,14 +110,19 @@ pub struct PanelWindow {
     text_view: gtk4::TextView,
     hint: gtk4::Label,
     scroll: gtk4::ScrolledWindow,
+    /// The text field with the hint over it.
+    input: gtk4::Overlay,
     /// The pill and what is below it. The class `lifted` moves it down.
     body: gtk4::Box,
     motion: Rc<Motion>,
-    hovered: Cell<bool>,
+    /// The pointer rests on the words of the small bar, or did, and is still at the bar.
+    opened: Rc<Cell<bool>>,
     hint_text: Cell<&'static str>,
     status: RefCell<String>,
     /// Whether the user is heard, and heard out. There while the microphone is on.
     meter: Rc<Meter>,
+    /// The button beside the microphone stops. This is how a correction is sent.
+    returns: gtk4::Label,
     /// Mutes and unmutes, whatever else is going on. Never filled like the main button: nobody has to
     /// press it to talk.
     mic: gtk4::Button,
@@ -127,7 +138,9 @@ pub struct PanelWindow {
     gnome_notice: gtk4::Box,
     gnome_notes: gtk4::Box,
     noted: RefCell<Vec<(u64, String)>>,
-    show_answer: gio::SimpleAction,
+    about_answer: [gio::SimpleAction; 2],
+    last_task: gio::Menu,
+    last_task_shown: RefCell<Option<Vec<String>>>,
     mode: Rc<Cell<BarMode>>,
     escape_can_minimise: Rc<Cell<bool>>,
     last_policy: Rc<Cell<PanelKeyboardPolicy>>,
@@ -204,6 +217,12 @@ impl PanelWindow {
 
         let meter = Meter::new();
         pill.append(meter.widget());
+        let returns = gtk4::Label::new(Some("↩"));
+        returns.add_css_class("bar-returns");
+        returns.set_tooltip_text(Some(strings::RETURN_SENDS));
+        returns.update_property(&[gtk4::accessible::Property::Label(strings::RETURN_SENDS)]);
+        returns.set_visible(false);
+        pill.append(&returns);
 
         let mic = gtk4::Button::from_icon_name(MIC_OFF);
         mic.add_css_class("bar-button");
@@ -258,7 +277,11 @@ impl PanelWindow {
             action
         };
         let show_answer = entry("show-answer", strings::MENU_LAST_ANSWER, |cb| (cb.on_show_answer)());
-        show_answer.set_enabled(false);
+        let copy_answer = entry("copy-answer", strings::MENU_COPY_ANSWER, |cb| (cb.on_copy_answer)());
+        [&show_answer, &copy_answer].iter().for_each(|entry| entry.set_enabled(false));
+        // GNOME has no tray to look it up in.
+        let last_task = gio::Menu::new();
+        entries.append_section(None, &last_task);
         entry("open-settings", strings::MENU_SETTINGS, |cb| (cb.on_open_settings)());
         entry("open-first-run", strings::MENU_FIRST_RUN, |cb| (cb.on_open_first_run)());
         entry("quit-app", strings::MENU_QUIT, |cb| (cb.on_quit)());
@@ -348,12 +371,14 @@ impl PanelWindow {
             text_view,
             hint,
             scroll,
+            input,
             body,
             motion,
-            hovered: Cell::default(),
+            opened: Rc::default(),
             hint_text: Cell::new(strings::HINT_IDLE),
             status: RefCell::new(strings::STATUS_WORKING.into()),
             meter,
+            returns,
             mic,
             listening,
             main,
@@ -367,7 +392,9 @@ impl PanelWindow {
             gnome_notice,
             gnome_notes,
             noted: RefCell::default(),
-            show_answer,
+            about_answer: [show_answer, copy_answer],
+            last_task,
+            last_task_shown: RefCell::default(),
             mode,
             escape_can_minimise,
             last_policy,
@@ -394,7 +421,11 @@ impl PanelWindow {
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         keys.connect_key_pressed({
             let (text_view, cb) = (self.text_view.clone(), self.callbacks.clone());
-            move |_, key, _, modifiers| {
+            move |keys, key, _, modifiers| {
+                // It may accept what an input method proposes, for instance for Japanese.
+                if keys.current_event().is_some_and(|event| text_view.im_context_filter_keypress(&event)) {
+                    return glib::Propagation::Stop;
+                }
                 let is_enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
                 if is_enter && !modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
                     submit(&text_view, &cb);
@@ -416,6 +447,10 @@ impl PanelWindow {
                     (cb.on_escape)();
                     return glib::Propagation::Stop;
                 }
+                if key == gdk::Key::F6 {
+                    (cb.on_read_answer)();
+                    return glib::Propagation::Stop;
+                }
                 let is_d = matches!(key, gdk::Key::d | gdk::Key::D);
                 if is_d && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                     (cb.on_toggle_mic)(!listening.get());
@@ -426,22 +461,45 @@ impl PanelWindow {
         });
         self.window.add_controller(keys);
 
-        // Whoever comes to the small pill finds the whole bar.
-        let pointer = gtk4::EventControllerMotion::new();
-        for is_inside in [true, false] {
+        // Whoever rests on the words of the small pill finds the whole bar. Not whoever is on the way to
+        // its buttons, which would move away from under the pointer.
+        let words = gtk4::EventControllerMotion::new();
+        words.connect_enter({
             let this = Rc::downgrade(self);
-            let changed = move || {
-                let Some(this) = this.upgrade() else { return };
-                this.hovered.set(is_inside);
-                this.arrange();
-            };
-            if is_inside {
-                pointer.connect_enter(move |_, _, _| changed());
-            } else {
-                pointer.connect_leave(move |_| changed());
+            move |words, _, _| {
+                let (this, words) = (this.clone(), words.clone());
+                glib::timeout_add_local_once(RESTING, move || {
+                    let Some(this) = this.upgrade().filter(|_| words.contains_pointer()) else { return };
+                    this.opened.set(true);
+                    this.arrange();
+                });
             }
-        }
+        });
+        self.input.add_controller(words);
+        let pointer = gtk4::EventControllerMotion::new();
+        pointer.connect_leave({
+            let this = Rc::downgrade(self);
+            move |_| {
+                let Some(this) = this.upgrade() else { return };
+                this.opened.set(false);
+                this.arrange();
+            }
+        });
         self.top.add_controller(pointer);
+
+        // The agent opens files by their path.
+        let files = gtk4::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        files.connect_drop({
+            let buffer = self.text_view.buffer();
+            move |_, dropped, _, _| {
+                let Ok(files) = dropped.get::<gdk::FileList>() else { return false };
+                let paths: Vec<_> = files.files().iter().filter_map(|file| file.path()).collect();
+                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+                buffer.set_text(&strings::with_files(&text, &paths));
+                !paths.is_empty()
+            }
+        });
+        self.pill.add_controller(files);
 
         // Closed by the compositor is put away, too.
         self.window.connect_close_request({
@@ -479,8 +537,32 @@ impl PanelWindow {
         });
     }
 
+    /// The same for whoever lies over the bar, counted from its middle.
+    pub fn outline(&self) -> Vec<Part> {
+        // Elsewhere nobody knows where it is.
+        if !self.open.get() || !self.layer_shell {
+            return Vec::new();
+        }
+        let middle = f64::from(self.window.width()) / 2.0;
+        let corners = |widget: &gtk4::Widget, height: f64| {
+            if *widget == *self.corner.upcast_ref::<gtk4::Widget>() {
+                return self.top.state_flags().contains(gtk4::StateFlags::PRELIGHT).then_some(height as f32 / 2.0);
+            }
+            Some(if *widget == *self.pill.upcast_ref::<gtk4::Widget>() { height as f32 / 2.0 } else { 13.0 })
+        };
+        let part = |(widget, r): (gtk4::Widget, Rect)| Part {
+            place: Rect::new(r.x - middle, r.y, r.w, r.h),
+            corners: corners(&widget, r.h.min(42.0)),
+        };
+        self.widgets().into_iter().map(part).collect()
+    }
+
     /// What there is to click, in the coordinates of the window.
     fn parts(&self) -> Vec<Rect> {
+        self.widgets().into_iter().map(|(_, place)| place).collect()
+    }
+
+    fn widgets(&self) -> Vec<(gtk4::Widget, Rect)> {
         let widgets: [&gtk4::Widget; 5] = [
             self.pill.upcast_ref(),
             self.corner.upcast_ref(),
@@ -496,7 +578,7 @@ impl PanelWindow {
         let rect = |b: gtk4::graphene::Rect| {
             Rect::new(f64::from(b.x()), f64::from(b.y()), f64::from(b.width()), f64::from(b.height()))
         };
-        widgets.into_iter().filter(shown).filter_map(place).map(rect).collect()
+        widgets.into_iter().filter(shown).filter_map(|widget| Some((widget.clone(), rect(place(widget)?)))).collect()
     }
 
     pub fn window(&self) -> &gtk4::ApplicationWindow {
@@ -578,6 +660,7 @@ impl PanelWindow {
         ] {
             set_class(&self.pill, class, mode == bar.mode);
         }
+        set_class(&self.pill, "high-risk", state.confirmation.as_ref().is_some_and(|asked| asked.is_high_risk()));
         self.hint_text.set(bar.hint);
         self.status.replace(bar.status);
         self.motion.set_animation(state.config.general.working_animation);
@@ -591,9 +674,30 @@ impl PanelWindow {
         let what_it_does = if state.capturing_mic { strings::A11Y_MIC_STOP } else { strings::A11Y_MIC_START };
         self.mic.set_tooltip_text(Some(what_it_does));
         self.mic.update_property(&[gtk4::accessible::Property::Label(what_it_does)]);
-        self.show_answer.set_enabled(state.last_answer.is_some());
+        let last_task = state.last_task();
+        if *self.last_task_shown.borrow() != last_task {
+            self.last_task.remove_all();
+            if let Some([end, steps @ ..]) = last_task.as_deref() {
+                let (menu, below) = (gio::Menu::new(), gio::Menu::new());
+                // Without an action they can only be read.
+                let add = |to: &gio::Menu, line: &String| to.append(Some(&line.replace('_', "__")), Some("win.none"));
+                add(&menu, end);
+                steps.iter().for_each(|step| add(&below, step));
+                menu.append_section(None, &below);
+                self.last_task.append_submenu(Some(strings::MENU_LAST_TASK), &menu);
+            }
+            self.last_task_shown.replace(last_task);
+        }
+        self.about_answer[0].set_enabled(state.can_show_last_answer());
+        self.about_answer[1].set_enabled(state.last_answer.is_some());
 
         if let Some(caption) = &bar.caption {
+            // It comes up outside of what a screen reader is reading.
+            if self.caption_text.text() != caption.text || !self.caption.reveals_child() {
+                let words = [Some(caption.text.as_str()), caption.detail.as_deref()];
+                let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
+                self.window.announce(&words, gtk4::AccessibleAnnouncementPriority::High);
+            }
             self.caption_text.set_text(&caption.text);
             self.caption_detail.set_text(caption.detail.as_deref().unwrap_or_default());
             self.caption_detail.set_visible(caption.detail.is_some());
@@ -636,7 +740,7 @@ impl PanelWindow {
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
         let is_small = self.mode.get() == BarMode::Working
             && self.last_policy.get() == PanelKeyboardPolicy::None
-            && !self.hovered.get()
+            && !self.opened.get()
             && text.is_empty();
         set_class(&self.pill, "small", is_small);
         self.scroll.set_visible(!is_small);
@@ -650,7 +754,9 @@ impl PanelWindow {
             set_class(&self.hint, "new-b", !odd);
         }
 
-        let action = Main::of(self.mode.get(), !text.trim().is_empty());
+        let has_text = !text.trim().is_empty();
+        self.returns.set_visible(has_text && self.mode.get() == BarMode::Working);
+        let action = Main::of(self.mode.get(), has_text);
         self.action.set(action);
         let was_there = self.main.is_visible();
         self.main.set_visible(action.is_some());

@@ -40,7 +40,7 @@ struct OwnMeasurementsSection: View {
         } header: {
             Text(Strings.Telemetry.ownHeading)
         } footer: {
-            Text(Strings.Telemetry.ownAbout).foregroundStyle(.secondary)
+            Text(Strings.Telemetry.ownAbout).foregroundStyle(.explanation)
         }
         .disabled(viewModel.areProtectedSettingsLocked)
     }
@@ -148,7 +148,7 @@ private struct TokenRow: View {
                 } else {
                     Text(isKept ? Strings.Telemetry.tokenKept : Strings.Telemetry.tokenAbout)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.explanation)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -187,7 +187,7 @@ private struct StateLine: View {
             default: EmptyView()
             }
             Text(Strings.Telemetry.state(state))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.explanation)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.callout)

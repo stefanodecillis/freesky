@@ -1,5 +1,22 @@
 import SwiftUI
 
+extension ShapeStyle where Self == Color {
+    /// For what explains a setting. macOS's own secondary colour has too little contrast on light forms for
+    /// small text: 3.9 to 1, and 4.5 is the least that is easy to read.
+    static var explanation: Color { Color(nsColor: .labelColor).opacity(0.74) }
+
+    /// The one that `onAccent` is made for. SwiftUI's own is blue in a picture, whatever the owner has chosen.
+    static var ownersAccent: Color { Color(nsColor: .controlAccentColor) }
+
+    /// For text on the owner's accent colour. White cannot be read on yellow or orange.
+    static var onAccent: Color {
+        guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return .white }
+        let linear = { (part: CGFloat) in part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4) }
+        let light = 0.2126 * linear(accent.redComponent) + 0.7152 * linear(accent.greenComponent) + 0.0722 * linear(accent.blueComponent)
+        return 1.05 / (light + 0.05) >= 3 ? .white : .black
+    }
+}
+
 private struct StaticPreviewRenderKey: EnvironmentKey {
     static let defaultValue: Bool = false
 }

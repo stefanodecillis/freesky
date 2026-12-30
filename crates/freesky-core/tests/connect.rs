@@ -7,7 +7,7 @@ use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 use common::*;
 use freesky_api::{
     Command, Config, Event, SessionState,
-    config::ApiStyle,
+    config::{ApiStyle, Provider},
     model::{ModelError, Purpose},
     protocol::{ConnectStep, Connection},
 };
@@ -233,4 +233,27 @@ async fn the_models_of_a_provider_can_be_listed_again() {
     assert!(list(&mut rig, "gone").await.1.unwrap().contains("not connected"));
     *rig.models.offers.lock().unwrap() = Some(Err(ModelError::Network("refused".into())));
     assert!(list(&mut rig, "mock").await.1.unwrap().contains("could not reach"));
+}
+
+/// Whoever reads "openai" thinks of a file, not of whom they pay.
+#[tokio::test(start_paused = true)]
+async fn a_provider_is_called_what_people_call_it() {
+    let provider = |id: &str, base_url: &str| Provider {
+        id: id.into(),
+        style: ApiStyle::Openai,
+        base_url: base_url.into(),
+        key_env: None,
+        keyless: false,
+        account: None,
+    };
+    let providers = vec![provider("openai", "https://openai.example/v1"), provider("chatgpt", "https://my.server/v1")];
+    let mut rig = Rig::with(Config { providers, ..Config::default() }, []);
+    for (id, name) in [("openai", "The openai"), ("chatgpt", "chatgpt")] {
+        rig.core.send(Command::ListModels { provider: id.into() });
+        let error = rig.until("a refusal", |e| match e {
+            Event::Models { error, .. } => error.clone(),
+            _ => None,
+        });
+        assert_eq!(error.await, format!("There is no API key for {name}."));
+    }
 }

@@ -5,6 +5,7 @@ public struct SettingsView: View {
     public static let size = CGSize(width: 820, height: 640)
 
     @Bindable var viewModel: AppViewModel
+    @State private var search = ""
 
     public init(viewModel: AppViewModel) {
         self.viewModel = viewModel
@@ -12,13 +13,23 @@ public struct SettingsView: View {
 
     public var body: some View {
         NavigationSplitView {
-            List(SettingsSection.allCases, selection: section) { section in
+            let found = SettingsSection.allCases.filter { $0.has(search) }
+            List(found, selection: section) { section in
                 Label {
-                    Text(section.title)
+                    SectionTitle(title: section.title)
                 } icon: {
                     IconTile(look: section.look, size: 24)
                 }
                 .tag(section)
+            }
+            .overlay {
+                if found.isEmpty { Text(Strings.Settings.nothingFound).foregroundStyle(.explanation) }
+            }
+            .searchable(text: $search, placement: .sidebar, prompt: Strings.Settings.search)
+            .onChange(of: search) {
+                if !found.contains(viewModel.selectedSettingsSection), let first = found.first, !search.isEmpty {
+                    viewModel.selectedSettingsSection = first
+                }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
             .toolbar(removing: .sidebarToggle)
@@ -52,6 +63,21 @@ public struct SettingsView: View {
     }
 }
 
+/// Black where the system would write in white on an accent colour as light as orange.
+private struct SectionTitle: View {
+    let title: String
+    /// Only while the chosen row has the accent colour. It turns grey when something else gets the keyboard.
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        if prominence == .increased, Color.onAccent == .black {
+            Text(title).foregroundStyle(Color.black)
+        } else {
+            Text(title)
+        }
+    }
+}
+
 private extension SettingsSection {
     var look: IconTile.Look {
         switch self {
@@ -65,6 +91,49 @@ private extension SettingsSection {
         case .instructions: .init(icon: .instructions, top: Color(hex: 0xFFB04A), bottom: Color(hex: 0xEE7F12))
         case .diagnostics: .init(icon: .diagnostics, top: Color(hex: 0xE070C8), bottom: Color(hex: 0xB03A98))
         case .lab: .init(icon: .lab, top: Color(hex: 0x3FC6D8), bottom: Color(hex: 0x1291A8))
+        }
+    }
+}
+
+extension SettingsSection {
+    /// Whether there is something of that name on the page.
+    func has(_ words: String) -> Bool {
+        let wanted = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        return wanted.isEmpty || ([title] + content).contains { $0.localizedCaseInsensitiveContains(wanted) }
+    }
+
+    private var content: [String] {
+        switch self {
+        case .ai:
+            [Strings.Models.heading, Strings.Models.test, Strings.Connect.connected, Strings.Connect.another, Strings.Connect.disconnect] + AIService.allCases.map(\.name)
+                + Purpose.allCases.flatMap { [Strings.Models.title($0), Strings.Models.detail($0)] }
+        case .general:
+            [Strings.General.openAtLogin, Strings.General.shortcuts, Strings.General.toggleShortcut, Strings.General.stopShortcut,
+             Strings.General.muteShortcut, Strings.General.animation] + Strings.General.barKeys.flatMap { [$0.does, $0.keys] } + [Strings.General.inTheBar, Strings.General.escapeTwice]
+                + WorkingAnimation.allCases.map(Strings.General.name)
+        case .tasks:
+            [Strings.Tasks.speed, Strings.Tasks.fastModel, Strings.Tasks.length, Strings.Tasks.long, Strings.Tasks.longDetail,
+             Strings.Tasks.most, Strings.Tasks.together, Strings.Tasks.takeover, Strings.Tasks.keepFocus,
+             Strings.Tasks.steps]
+        case .voice:
+            [Strings.Voice.listenOnOpen, Strings.Voice.listenOnOpenDetail, Strings.Voice.repliesAloud, Strings.Voice.repliesAloudDetail,
+             Strings.Voice.voice]
+        case .memory:
+            [Strings.Memory.enabled, Strings.Memory.enabledDetail, Strings.Memory.known, Strings.Memory.forgetTitle]
+        case .safety:
+            [Strings.Safety.heading, Strings.Safety.sensitive, Strings.Safety.communicate, Strings.Safety.communicateDetail, Strings.Safety.agree,
+             Strings.Safety.agreeDetail, Strings.Safety.delete, Strings.Safety.purchase, Strings.Safety.purchaseDetail,
+             Strings.Safety.credential, Strings.Safety.security, Strings.Safety.securityDetail, Strings.Safety.privileged,
+             Strings.Safety.unknown]
+        case .privacy:
+            [Strings.Permissions.heading, Strings.Privacy.excluded, Strings.Privacy.excludedDetail, Strings.Privacy.add,
+             Strings.Privacy.staysHere, Strings.Telemetry.usageHeading, Strings.Telemetry.usage]
+                + [Permission.screenCapture, .accessibility, .microphone].map(Strings.Permissions.title)
+        case .instructions: [Strings.Settings.instructionsDetail]
+        case .diagnostics:
+            [Strings.Diagnostics.now, Strings.Diagnostics.lastHour, Strings.Diagnostics.timings, Strings.Diagnostics.incidents,
+             Strings.Telemetry.ownHeading, Strings.Telemetry.keep, Strings.Telemetry.receivers, Strings.Telemetry.token]
+        case .lab: [Strings.Lab.insideApps, Strings.Lab.insideAppsDetail]
         }
     }
 }
@@ -85,7 +154,7 @@ struct RowLabel: View {
             if let detail {
                 Text(detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.explanation)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -100,7 +169,7 @@ struct LockedNotice: View {
         if viewModel.areProtectedSettingsLocked {
             Section {
                 Label(Strings.Settings.lockedWhileWorking, systemImage: "lock.fill")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.explanation)
             }
         }
     }

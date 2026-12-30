@@ -23,7 +23,7 @@ struct GeneralSettingsView: View {
             } header: {
                 Text(Strings.General.animation)
             } footer: {
-                Text(Strings.General.animationDetail).foregroundStyle(.secondary)
+                Text(Strings.General.animationDetail).foregroundStyle(.explanation)
             }
             Section {
                 LabeledContent(Strings.General.toggleShortcut) {
@@ -43,12 +43,12 @@ struct GeneralSettingsView: View {
             } header: {
                 Text(Strings.General.shortcuts)
             } footer: {
-                Text(Strings.General.escapeTwice).foregroundStyle(.secondary)
+                Text(Strings.General.escapeTwice).foregroundStyle(.explanation)
             }
             .disabled(viewModel.areProtectedSettingsLocked)
             Section(Strings.General.inTheBar) {
                 ForEach(Strings.General.barKeys, id: \.keys) { row in
-                    LabeledContent(row.does) { Text(row.keys).foregroundStyle(.secondary) }
+                    LabeledContent(row.does) { Text(row.keys).foregroundStyle(.explanation) }
                 }
             }
         }

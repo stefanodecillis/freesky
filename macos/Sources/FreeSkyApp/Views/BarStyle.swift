@@ -12,29 +12,71 @@ enum BarStyle {
     static let red = Color(red: 1.0, green: 0.38, blue: 0.35)
     static let ink = Color(red: 0.11, green: 0.11, blue: 0.125)
 
-    static func border(_ mode: BarState.Mode, isKey: Bool) -> Color {
+    static func border(_ mode: BarState.Mode, isKey: Bool, isHighRisk: Bool = false) -> Color {
         switch mode {
         case .idle, .working: isKey ? violet.opacity(0.75) : line
         case .listening: violet
-        case .paused, .asking: amber
+        case .paused: amber
+        // The same as the question that hangs from it.
+        case .asking: isHighRisk ? red : amber
         }
     }
 }
 
 /// Reacts over its whole outline. `.plain` reacts only where something is drawn, so that a click
 /// beside the text of a button does nothing.
-struct AreaButtonStyle<Area: Shape>: ButtonStyle {
-    let area: Area
+struct AreaButtonStyle<Look: Shape>: ButtonStyle {
+    /// What it looks like.
+    let look: Look
+    /// What lies over it while the pointer is there.
+    let light: Color
+    /// So far beside it a click still counts.
+    var reach: CGFloat = 0
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .contentShape(area)
-            .opacity(configuration.isPressed ? 0.65 : 1)
+        AreaButton(configuration: configuration, style: self)
+    }
+
+    private struct AreaButton: View {
+        let configuration: Configuration
+        let style: AreaButtonStyle
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .overlay {
+                    style.look.fill(style.light).opacity(isHovered && isEnabled ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+                }
+                .overlay {
+                    if isFocused {
+                        style.look.stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3).allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Rectangle().inset(by: -style.reach))
+                .opacity(configuration.isPressed ? 0.65 : 1)
+                .onPointer { isHovered = $0 }
+        }
     }
 }
 
-extension ButtonStyle where Self == AreaButtonStyle<Rectangle> {
-    static var area: Self { AreaButtonStyle(area: Rectangle()) }
+extension ButtonStyle where Self == AreaButtonStyle<RoundedRectangle> {
+    /// For rows and tiles in a window.
+    static var area: Self {
+        AreaButtonStyle(look: RoundedRectangle(cornerRadius: 8, style: .continuous), light: Color.primary.opacity(0.07))
+    }
+}
+
+extension ButtonStyle where Self == AreaButtonStyle<Capsule> {
+    /// For what lies on the dark of the bar. `isFilled`: it is white itself.
+    static func onDark(isFilled: Bool, reach: CGFloat = 0) -> Self {
+        let light = isFilled ? BarStyle.violet.opacity(0.24) : Color.white.opacity(0.16)
+        return AreaButtonStyle(look: Capsule(), light: light, reach: reach)
+    }
 }
 
 /// The small cross at the corner of what FreeSky shows, for whoever reaches for it.
@@ -44,6 +86,7 @@ struct CornerButton: View {
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         Button(action: action) {
@@ -53,14 +96,14 @@ struct CornerButton: View {
                 .frame(width: 19, height: 19)
                 .background(Circle().fill(Color(white: 0.27)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
-                .contentShape(Circle())
         }
-        .buttonStyle(.area)
+        .buttonStyle(.onDark(isFilled: false, reach: 4))
+        .focused($isFocused)
         .help(label)
         .accessibilityLabel(label)
         // Out of sight, but still there for VoiceOver, which skips what is quite invisible.
-        .opacity(isShown ? 1 : 0.002)
-        .allowsHitTesting(isShown)
+        .opacity(isShown || isFocused ? 1 : 0.002)
+        .allowsHitTesting(isShown || isFocused)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isShown)
     }
 }

@@ -50,6 +50,62 @@ final class PanelMenuTests: XCTestCase {
         XCTAssertNil(area.hitTest(NSPoint(x: 5, y: 5)))
     }
 
+    /// Stop would move away from under whoever is about to click it.
+    func testTheSmallBarOpensForWhoeverRestsOnItsWordAndNotOnTheWayToStop() throws {
+        let vm = AppViewModel(core: DemoCore())
+        vm.apply(.state(state: .executing))
+        let window = PointedWindow()
+        _ = show(FloatingPanelView(viewModel: vm).frame(height: 120), in: window)
+        defer { window.orderOut(nil) }
+        let isOpen = { !self.all(NSTextView.self, in: window.contentView).isEmpty }
+        // The buttons are as wide as they are high, and the word is wider.
+        let areas = { self.all(PointerArea.Area.self, in: window.contentView).map { $0.convert($0.bounds, to: nil) } }
+        let word = try XCTUnwrap(areas().first { $0.height == 24 && $0.width > 24 })
+        let stop = try XCTUnwrap(areas().filter { $0.size == CGSize(width: 24, height: 24) }.max { $0.maxX < $1.maxX })
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+        window.point(at: CGPoint(x: stop.midX, y: stop.midY))
+        wait(0.5)
+        XCTAssertFalse(isOpen())
+        XCTAssertTrue(areas().contains(stop), "It is where it was")
+        window.point(at: CGPoint(x: word.midX, y: word.midY))
+        wait(0.05)
+        window.point(at: CGPoint(x: stop.midX, y: stop.midY))
+        wait(0.5)
+        XCTAssertFalse(isOpen(), "The pointer has only passed over the word")
+        window.point(at: CGPoint(x: word.midX, y: word.midY))
+        wait(0.8)
+        XCTAssertTrue(isOpen())
+        window.point(at: .zero)
+        wait(0.8)
+        XCTAssertFalse(isOpen())
+    }
+
+    /// Combined to one text, the answer would have no button for VoiceOver.
+    func testACommandInAnAnswerCanBeReadAndCopiedWithVoiceOver() {
+        // SwiftUI tells nothing before somebody like VoiceOver is there.
+        func tell(isThere: Bool) {
+            let set = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+            _ = NSApplication.shared.perform(set, with: isThere as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        tell(isThere: true)
+        defer { tell(isThere: false) }
+        let command = "du -h -d 1 ~"
+        let window = show(DesktopWriting(content: DesktopText("This shows it:\n```\n\(command)\n```"), size: 24))
+        defer { window.orderOut(nil) }
+        // By name, as what SwiftUI has there does not say that it follows the protocol.
+        func all(_ role: NSAccessibility.Role, _ name: String, in element: NSObject?) -> [String] {
+            guard let element else { return [] }
+            let isOne = element.value(forKey: "accessibilityRole") as? String == role.rawValue
+            let below = element.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
+            return (isOne ? [element.value(forKey: name) as? String ?? ""] : []) + below.flatMap { all(role, name, in: $0) }
+        }
+        let texts = all(.staticText, "accessibilityValue", in: window.contentView)
+        XCTAssertTrue(texts.contains("This shows it:") && texts.contains(command), "\(texts)")
+        let buttons = all(.button, "accessibilityLabel", in: window.contentView)
+        XCTAssertTrue(buttons.contains(Strings.Edit.copy), "\(buttons)")
+    }
+
     /// It changes many times a second, and nothing else has to be drawn again for it.
     func testTheMicrophoneLevelDoesNotRedrawThePanel() {
         let vm = AppViewModel(core: DemoCore())
@@ -103,6 +159,25 @@ final class PanelMenuTests: XCTestCase {
             panel.allowsKeyFocus = false
             panel.giveUpKeyboard()
             XCTAssertNil(NSApp.keyWindow)
+        }
+    }
+}
+
+/// Has a pointer of its own, so that a test needs neither the owner's nor a screen.
+private final class PointedWindow: OutsideWindow {
+    private var pointer = CGPoint.zero
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
+
+    /// Tells what the window server would tell.
+    func point(at place: CGPoint) {
+        func areas(in view: NSView) -> [PointerArea.Area] {
+            ((view as? PointerArea.Area).map { [$0] } ?? []) + view.subviews.flatMap(areas)
+        }
+        let before = pointer
+        pointer = place
+        for area in contentView.map(areas) ?? [] {
+            let frame = area.convert(area.bounds, to: nil)
+            if frame.contains(before) != frame.contains(place) { area.report(frame.contains(place)) }
         }
     }
 }

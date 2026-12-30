@@ -9,7 +9,7 @@ struct LabSettingsView: View {
             LockedNotice(viewModel: viewModel)
             Section {
                 Text(Strings.Lab.intro)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.explanation)
             }
             Section {
                 Toggle(isOn: viewModel.binding(\.lab.insideApps)) {

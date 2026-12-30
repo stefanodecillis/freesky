@@ -451,8 +451,16 @@ impl Shared {
         let account = config.providers.iter().any(|known| known.id == provider && known.account.is_some());
         match error {
             ModelError::Unauthorized if account => signed_out(&self.services.name(provider)),
-            error => trouble(error, provider),
+            error => trouble(error, &self.called(provider)),
         }
+    }
+
+    /// A provider as people know it. A server of the user's own has only the name they see in the settings.
+    fn called(&self, id: &str) -> String {
+        let config = self.config();
+        let used = config.providers.iter().find(|provider| provider.id == id);
+        let known = self.services.service(id).zip(used).is_some_and(|(known, used)| known.base_url == used.base_url);
+        if known { self.services.name(id) } else { id.into() }
     }
 
     async fn key(&self, provider: &Provider) -> Result<Option<String>, Trouble> {
@@ -473,10 +481,10 @@ impl Shared {
                     Some(name) => format!("Set {name} before starting FreeSky, or enter the key in the settings."),
                     None => "Enter the key in the settings.".into(),
                 };
-                Err((format!("There is no API key for {}.", provider.id), Some(hint)))
+                Err((format!("There is no API key for {}.", self.called(&provider.id)), Some(hint)))
             }
             Err(error) => Err((
-                format!("The key for {} could not be read: {error}.", provider.id),
+                format!("The key for {} could not be read: {error}.", self.called(&provider.id)),
                 Some("Unlock the system's credential store and try again.".into()),
             )),
         }
@@ -665,8 +673,8 @@ mod tests {
     #[test]
     fn a_used_up_limit_says_when_it_ends() {
         let after = |secs| ModelError::RateLimited { retry_after: Some(Duration::from_secs(secs)) };
-        let (message, hint) = trouble(&after(10_176), "openai");
-        assert_eq!(message, "openai: the usage limit has been reached.");
+        let (message, hint) = trouble(&after(10_176), "OpenAI");
+        assert_eq!(message, "OpenAI: the usage limit has been reached.");
         assert!(hint.unwrap().starts_with("It can be used again in 2 hours 50 minutes."));
         for (minutes, words) in [
             (3, "3 minutes"),

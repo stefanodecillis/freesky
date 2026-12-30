@@ -69,28 +69,28 @@ final class ScreenshotRenderTests: XCTestCase {
                 }
                 try renderBar(name: "bar-problem.png") {
                     $0.apply(.problem(
-                        message: "openai: the usage limit has been reached.",
-                        hint: "It can be used again in 50 minutes. Until then, gemini writes down what you say."
+                        message: "OpenAI: the usage limit has been reached.",
+                        hint: "It can be used again in 50 minutes. Until then, Google Gemini writes down what you say."
                     ))
                 }
-                try renderBar(
-                    name: "bar-asking.png",
-                    question: PendingConfirmation(
-                        id: 1,
-                        message: "FreeSky wants to click \"Delete\" in Finder.\nThis may delete something for good.\nThe agent says: Remove the 14 old export files",
-                        risk: .delete,
-                        presentedAt: 0
-                    )
-                ) {
-                    $0.apply(.state(state: .awaitingConfirmation))
-                    $0.apply(.capturing(screen: true, microphone: false))
+                let question = PendingConfirmation(
+                    id: 1,
+                    message: "FreeSky wants to click \"Delete\" in Finder.\nThis may delete something for good.\nThe agent says: Remove the 14 old export files",
+                    risk: .delete,
+                    presentedAt: 0
+                )
+                for (name, hasKeyboard) in [("bar-asking.png", false), ("bar-asking-keyboard.png", true)] {
+                    try renderBar(name: name, question: question, hasKeyboard: hasKeyboard) {
+                        $0.apply(.confirmationNeeded(id: 1, message: question.message, risk: question.risk))
+                        $0.apply(.state(state: .awaitingConfirmation))
+                        $0.apply(.capturing(screen: true, microphone: false))
+                    }
                 }
-                try renderDesktopText(DesktopText("""
-                Le notizie principali di oggi:
-                - **Neve al Nord**, diverse strade chiuse e treni in ritardo
-                - **Elezioni**, i primi risultati attesi in serata
-                - **Milano**, apre il nuovo museo, gratis per una settimana
-                """), name: "desktop-text-answer.png")
+                for (name, answer) in Self.answers { try renderDesktopText(DesktopText(answer), name: "answer-\(name).png") }
+                try renderDesktopText(
+                    DesktopText("**Export** is in the menu File, below Print."), name: "answer-pointing.png",
+                    drawing: OverlayItem(id: 1, shape: .highlight(bounds: Rect(x: 1010, y: 640, w: 180, h: 44), label: "Here"))
+                )
                 try renderBar(name: "bar-question.png") {
                     $0.apply(.state(state: .listening))
                     $0.apply(.capturing(screen: false, microphone: true))
@@ -107,7 +107,7 @@ final class ScreenshotRenderTests: XCTestCase {
                     makeSettingsViewModel(section: section), in: OutsideWindow(), forPicture: true
                 )
                 // These are longer than the window, and all of them is worth seeing.
-                if let height: CGFloat = [.privacy: 780, .diagnostics: 1519][section] {
+                if let height: CGFloat = [.general: 850, .privacy: 780, .diagnostics: 1519][section] {
                     window.setContentSize(CGSize(width: SettingsView.size.width, height: height))
                 }
                 try renderWindow(window, name: "settings-\(section.rawValue)-\(suffix).png", scheme: scheme)
@@ -120,7 +120,7 @@ final class ScreenshotRenderTests: XCTestCase {
             )
             for (step, name) in [(FirstRunStep.ai, "ai"), (.permissions, "permissions"), (.task, "task")] {
                 let window = FirstRunWindowController.makeWindow(
-                    makeFirstRunViewModel(), step: step, in: OutsideWindow(), forPicture: true
+                    makeFirstRunViewModel(isConnected: step == .task), step: step, in: OutsideWindow(), forPicture: true
                 ) { _ in }
                 try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
             }
@@ -149,7 +149,7 @@ final class ScreenshotRenderTests: XCTestCase {
 
     /// At the top of a white page, where it has to stand out most.
     private func renderBar(
-        name: String, question: PendingConfirmation? = nil, _ prepare: (AppViewModel) -> Void
+        name: String, question: PendingConfirmation? = nil, hasKeyboard: Bool = false, _ prepare: (AppViewModel) -> Void
     ) throws {
         let vm = AppViewModel(core: DemoCore(stepDelayNanoseconds: 0))
         prepare(vm)
@@ -167,6 +167,7 @@ final class ScreenshotRenderTests: XCTestCase {
             if let question {
                 ConfirmationCardView(
                     confirmation: question, isInteractive: true, isListening: vm.capturingMicrophone,
+                    choice: hasKeyboard ? .dontAllow : nil, shortcut: "⌥Space",
                     onDontAllow: {}, onAllowOnce: {}
                 )
             }
@@ -182,11 +183,37 @@ final class ScreenshotRenderTests: XCTestCase {
         try renderDirect(picture, name: name, scheme: .light)
     }
 
+    /// One of each kind. The question decides which it is.
+    private static let answers = [
+        ("fact", "21 °C, and dry until Sunday"),
+        ("reason", """
+        The train is late because **a signal has failed** near Piacenza, and trains can use only one of the two tracks there.
+
+        The railway expects it to be repaired by **18:30**. Until then, trains to Bologna leave up to 40 minutes later than planned.
+        """),
+        ("list", """
+        Le notizie principali di oggi:
+        - **Neve al Nord**, diverse strade chiuse e treni in ritardo
+        - **Elezioni**, i primi risultati attesi in serata
+        - **Milano**, apre il nuovo museo, gratis per una settimana
+        """),
+        ("table", """
+        What the two plans have:
+        | | Free | Team |
+        |---|---|---|
+        | **Price** | 0 € | 12 € a month |
+        | **Projects** | 3 | As many as you like |
+        | **Support** | Forum | By email, within a day |
+        """),
+        ("code", "This shows what takes up the most room:\n```\ndu -h -d 1 ~ | sort -h | tail\n```"),
+    ]
+
     /// On a white page full of black text, which is the hardest thing to write over.
-    private func renderDesktopText(_ content: DesktopText, name: String) throws {
+    private func renderDesktopText(_ content: DesktopText, name: String, drawing: OverlayItem? = nil) throws {
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let (view, size) = DesktopTextController.fitted(content, in: screen.size)
-        let frame = DesktopTextController.frame(size, in: screen, besides: .topRight)
+        let (writing, size) = DesktopTextController.fitted(content, in: screen.size)
+        let place = DesktopTextController.place(in: screen, besides: .topCentre, drawings: drawing != nil)
+        let frame = drawing == nil ? screen : DesktopTextController.frame(size, in: screen, besides: .topCentre)
         let page = HStack(alignment: .top, spacing: 30) {
             ForEach(0..<3, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 10) {
@@ -204,8 +231,16 @@ final class ScreenshotRenderTests: XCTestCase {
         let desktop = ZStack(alignment: .topLeading) {
             Color.white
             page.frame(width: screen.width, height: screen.height, alignment: .top).clipped()
-            view.frame(width: size.width, height: size.height)
+            if let drawing {
+                OverlayView(displayBounds: Rect(x: 0, y: 0, w: screen.width, h: screen.height), items: [drawing])
+            }
+            DesktopTextView(writing: writing, place: place) {}
+                .frame(width: frame.width, height: frame.height)
                 .offset(x: frame.minX, y: screen.height - frame.maxY)
+            // As it lies above it on the screen.
+            FloatingPanelView(viewModel: AppViewModel(core: SilentCore()))
+                .frame(height: FloatingPanelView.pillHeight + 2 * FloatingPanelView.margin)
+                .frame(maxWidth: .infinity)
         }
         .frame(width: screen.width, height: screen.height)
         .clipped()
@@ -318,8 +353,11 @@ final class ScreenshotRenderTests: XCTestCase {
         if let sidebar {
             let list = try bitmap(sidebar.bounds.size)
             sidebar.cacheDisplay(in: sidebar.bounds, to: list)
-            if scheme == .dark { lightenText(of: list) }
+            if scheme == .dark { lightenText(of: list, except: sidebar.rect(ofRow: sidebar.selectedRow)) }
             list.draw(in: sidebar.convert(sidebar.bounds, to: view))
+        }
+        if scheme == .dark {
+            for field in all(NSSearchField.self, in: view) { try drawSearch(field, in: view) }
         }
         appearance.performAsCurrentDrawingAppearance {
             NSColor.windowBackgroundColor.setFill()
@@ -342,10 +380,12 @@ final class ScreenshotRenderTests: XCTestCase {
         return picture
     }
 
-    /// Text on dark glass is drawn in black, and the window server makes it light.
-    private func lightenText(of picture: NSBitmapImageRep) {
+    /// Text on dark glass is drawn in black, and the window server makes it light. The chosen row is not of
+    /// glass, and black there is meant to be black.
+    private func lightenText(of picture: NSBitmapImageRep, except chosen: NSRect) {
         guard let data = picture.bitmapData else { return }
-        for y in 0..<picture.pixelsHigh {
+        let rows = Int(chosen.minY * 2)..<Int(chosen.maxY * 2)
+        for y in 0..<picture.pixelsHigh where !rows.contains(y) {
             for x in 0..<picture.pixelsWide {
                 let pixel = data + y * picture.bytesPerRow + x * 4
                 if pixel[3] > 0, pixel[0] == 0, pixel[1] == 0, pixel[2] == 0 {
@@ -353,6 +393,25 @@ final class ScreenshotRenderTests: XCTestCase {
                     for part in 0..<3 { pixel[part] = UInt8(Int(pixel[3]) * 9 / 10) }
                 }
             }
+        }
+    }
+
+    /// A search field is of glass itself. Without the window server only its shape is there, which is white,
+    /// as is the text on it.
+    private func drawSearch(_ field: NSSearchField, in view: NSView) throws {
+        let place = field.convert(field.bounds, to: view)
+        NSColor.clear.setFill()
+        place.fill(using: .copy)
+        NSColor(white: 1, alpha: 0.1).setFill()
+        NSBezierPath(roundedRect: place, xRadius: place.height / 2, yRadius: place.height / 2).fill()
+        // The first part is the shape, with the sign on it. The others are the text.
+        for part in all(NSButton.self, in: field) as [NSView] + field.subviews.dropFirst() {
+            let drawn = try bitmap(part.bounds.size)
+            part.cacheDisplay(in: part.bounds, to: drawn)
+            drawn.draw(
+                in: part.convert(part.bounds, to: view), from: .zero, operation: .sourceOver, fraction: 1,
+                respectFlipped: true, hints: nil
+            )
         }
     }
 
@@ -486,8 +545,14 @@ final class ScreenshotRenderTests: XCTestCase {
         )
     }
 
-    private func makeFirstRunViewModel() -> AppViewModel {
+    private func makeFirstRunViewModel(isConnected: Bool) -> AppViewModel {
         let vm = AppViewModel(core: SilentCore())
+        if isConnected {
+            var config = vm.config
+            config.providers = [Provider(id: "chatgpt", style: .openai, baseUrl: "https://api.openai.com/v1", account: .chatgpt)]
+            config.agent = ModelRef(provider: "chatgpt", model: DemoCore.models[1].id)
+            vm.apply(.configChanged(config: config))
+        }
         vm.apply(.permission(permission: .screenCapture, status: .granted))
         vm.apply(.permission(permission: .accessibility, status: .notDetermined))
         vm.apply(.permission(permission: .microphone, status: .notDetermined))

@@ -12,6 +12,10 @@ public enum Strings {
         public static let understanding = "One moment"
         /// The only thing it says of itself.
         public static let working = "Working"
+        public static let paused = "Paused"
+        public static let returnSends = "Return sends the correction"
+        /// Only for VoiceOver.
+        public static let finished = "FreeSky has finished"
     }
 
     public enum Panel {
@@ -31,6 +35,7 @@ public enum Strings {
             }
         }
         public static let showLastAnswer = "Show Last Answer"
+        public static let copyLastAnswer = "Copy Last Answer"
         public static let position = "Position"
         public static let left = "Left"
         public static let centre = "Centre"
@@ -55,7 +60,16 @@ public enum Strings {
         public static let title = "Confirm action"
         public static let dontAllow = "Don't Allow"
         public static let allowOnce = "Allow Once"
-        public static let byVoice = "Say yes or no, or choose here."
+        /// How to answer, besides with the pointer. `shortcut` opens and closes the bar at other times.
+        public static func how(byVoice: Bool, hasKeyboard: Bool, shortcut: String?) -> String? {
+            let keys = hasKeyboard ? "Tab goes to the other button, Return presses it." : shortcut.map { "\($0) brings the keyboard here." }
+            let parts = [byVoice ? "Say yes or no, or choose here." : nil, keys].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
+        }
+        /// For VoiceOver.
+        public static func announcement(_ message: String, shortcut: String?) -> String {
+            ([message] + (shortcut.map { ["Press \($0) to answer with the keyboard."] } ?? [])).joined(separator: "\n")
+        }
 
         public static func explanationLine(_ risk: Risk) -> String {
             let label: String
@@ -86,7 +100,12 @@ public enum Strings {
         public static let capturingMic = "Listening on microphone"
         public static let capturingBoth = "Capturing screen and microphone"
         public static let idleStatus = "Not capturing"
-        public static let stopSession = "Stop session"
+        public static let stopSession = "Stop Session"
+        public static let lastTask = "Last Task"
+        public static func failed(_ step: String) -> String { "\(step) (failed)" }
+        public static func refused(_ step: String) -> String { "\(step) (not allowed)" }
+        public static func interrupted(_ step: String) -> String { "\(step) (interrupted)" }
+        public static let endedEarly = "It ended before it was done."
     }
 
     public enum Edit {
@@ -95,12 +114,15 @@ public enum Strings {
         public static let redo = "Redo"
         public static let cut = "Cut"
         public static let copy = "Copy"
+        public static let copied = "Copied"
         public static let paste = "Paste"
         public static let selectAll = "Select All"
     }
 
     public enum Settings {
         public static let windowTitle = "FreeSky Settings"
+        public static let search = "Search"
+        public static let nothingFound = "Nothing of that name"
         public static let lockedWhileWorking =
             "Cannot be changed while the agent is working. Press Stop first."
         public static let instructionsDetail =
@@ -146,7 +168,7 @@ public enum Strings {
         /// In the list.
         public static func detail(_ service: AIService) -> String {
             switch service {
-            case .chatGPT: "Use your ChatGPT plan. Sign in with your browser."
+            case .chatGPT: "Quickest, if you have a plan. Sign in with your browser."
             case .claude: "With an API key from Anthropic."
             case .gemini: "With an API key from Google, which has a free tier."
             case .openAI: "With an API key, paid for by use."
@@ -268,6 +290,9 @@ public enum Strings {
             ("⇧↩", "New line"),
             ("⌘D", "Microphone on or off"),
             ("⎋", "Take away an answer, then close the bar"),
+            ("F6", "Read an answer with the keyboard"),
+            ("Right-click", "All options, and the last task"),
+            ("Drop a file", "Write its path, for FreeSky to work with"),
         ]
     }
 
@@ -643,13 +668,18 @@ public enum Strings {
         public static let permissionsHeading = "Let FreeSky see and work"
         public static let permissionsSubtitle = "The microphone is up to you. The other two it needs."
         public static let taskHeading = "Try it"
-        public static let taskSubtitle = "Type something, or open FreeSky later with your shortcut."
+        public static func taskSubtitle(_ shortcut: String?) -> String {
+            guard let shortcut else { return "Pick an example, or type something." }
+            return "Pick an example, or type something. Later, \(shortcut) opens FreeSky."
+        }
+        public static let notConnected = "You have not connected an AI yet. Go back to do that, or later in the settings."
         public static let taskPlaceholder = "What should FreeSky do?"
         public static let examples = ["Show me what is on my screen", "Open Calculator and work out 18% of 240", "Show me where I can change the wallpaper"]
         public static let run = "Start"
         public static let finish = "Later"
         public static let back = "Back"
         public static let next = "Continue"
+        public static let skip = "Skip for Now"
         public static func step(_ number: Int, of all: Int) -> String { "Step \(number) of \(all)" }
     }
 }

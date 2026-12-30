@@ -25,9 +25,9 @@ struct FloatingPanelView: View {
         static let full = Measures(
             width: FloatingPanelView.pillWidth, height: FloatingPanelView.pillHeight, button: 28
         )
-        static let small = Measures(width: 126, height: 30, button: 20)
+        static let small = Measures(width: 134, height: 30, button: 24)
         /// With the meter in it.
-        static let smallListening = Measures(width: 160, height: 30, button: 20)
+        static let smallListening = Measures(width: 168, height: 30, button: 24)
 
         /// The small bar is as wide as its one word needs. Inside an application it says more than
         /// "Working", but never more than the open bar has room for.
@@ -59,6 +59,11 @@ struct FloatingPanelView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
     @State private var isHovered = false
+    /// The pointer rests on the word of the small bar, or did, and is still at the bar.
+    @State private var isOpened = false
+    /// A file is about to be dropped on it.
+    @State private var isFileOver = false
+    @State private var resting: Task<Void, Never>?
 
     init(
         viewModel: AppViewModel,
@@ -88,7 +93,10 @@ struct FloatingPanelView: View {
                 .opacity(isOpen ? 1 : 0)
                 // With the button at its corner, but not with the empty room beside the small one.
                 .padding(Self.reach)
-                .onPointer { isHovered = $0 }
+                .onPointer { isInside in
+                    isHovered = isInside
+                    if !isInside { close() }
+                }
                 .padding(-Self.reach)
             if let caption = bar.caption, isOpen {
                 captionLabel(caption)
@@ -99,16 +107,32 @@ struct FloatingPanelView: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(Self.margin)
         .frame(width: Self.width, alignment: .top)
-        .onChange(of: isOpen) { if !isOpen { isHovered = false } }
+        .onChange(of: isOpen) { if !isOpen { isHovered = false; close() } }
         .animation(motion(.easeOut(duration: 0.18)), value: bar.caption)
         .environment(\.colorScheme, .dark)
         // The window may be higher than this for a moment. The pill stays at the top of it.
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    /// Whoever comes to its word needs all of it. Not whoever is on the way to its buttons, which would move
+    /// away from under the pointer.
+    private func rest(isInside: Bool) {
+        resting?.cancel()
+        guard isInside else { return }
+        resting = Task {
+            try? await Task.sleep(for: .seconds(0.22))
+            if !Task.isCancelled { isOpened = true }
+        }
+    }
+
+    private func close() {
+        resting?.cancel()
+        isOpened = false
+    }
+
     /// Whoever comes to it, or is typing, needs all of it.
     private var isSmall: Bool {
-        viewModel.bar.mode == .working && !isHovered && viewModel.draftText.isEmpty && !viewModel.canPanelKeepFocus
+        viewModel.bar.mode == .working && !isOpened && viewModel.draftText.isEmpty && !viewModel.canPanelKeepFocus
     }
 
     private var isAnimated: Bool { !reduceMotion && !isStaticPreviewRender }
@@ -137,6 +161,9 @@ struct FloatingPanelView: View {
                     onPress: { viewModel.startTyping() },
                     onSend: { viewModel.submitDraft() },
                     onEscape: { viewModel.escape() },
+                    onRead: { viewModel.onReadAnswer?() },
+                    onFiles: { viewModel.add(files: $0) },
+                    onFilesOver: { isFileOver = $0 },
                     onToggleVoice: { viewModel.toggleMicrophone() },
                     onDragChanged: { onDragChanged?() },
                     onDragEnded: { onDragEnded?() }
@@ -148,6 +175,15 @@ struct FloatingPanelView: View {
                 ListeningMeter(viewModel: viewModel)
                     .frame(height: measures.button)
                     .transition(.swap(isAnimated: isAnimated))
+            }
+            if bar.mode == .working, hasText {
+                // The button beside the microphone stops. This is how a correction is sent.
+                Text("↩")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .frame(height: measures.button)
+                    .help(Strings.Bar.returnSends)
+                    .accessibilityLabel(Strings.Bar.returnSends)
             }
             microphoneButton(size: measures.button)
             if let action = bar.action(hasText: hasText) {
@@ -162,8 +198,13 @@ struct FloatingPanelView: View {
         .frame(width: presentation.isOpen ? measures.width : 56)
         .clipShape(shape)
         .background(shape.fill(BarStyle.surface).shadow(color: .black.opacity(0.35), radius: 6, y: 2))
-        .overlay(shape.strokeBorder(BarStyle.border(bar.mode, isKey: isKey), lineWidth: 1.25))
+        .overlay(shape.strokeBorder(
+            isFileOver ? BarStyle.lightViolet
+                : BarStyle.border(bar.mode, isKey: isKey, isHighRisk: viewModel.pendingConfirmation?.risk.isHigh == true),
+            lineWidth: isFileOver ? 3 : 1.25
+        ))
         .contentShape(shape)
+        .modifier(FileDrop(onFiles: { viewModel.add(files: $0) }, onHover: { isFileOver = $0 }))
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { _ in onDragChanged?() }
@@ -186,6 +227,7 @@ struct FloatingPanelView: View {
             .frame(height: height)
             .overlay(PassingShade())
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onPointer(rest)
             .transition(.swap(isAnimated: isAnimated))
             // For whoever has no pointer to come with.
             .accessibilityAddTraits(.isButton)
@@ -226,14 +268,14 @@ struct FloatingPanelView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size * (symbol == "stop.fill" ? 0.4 : 0.5), weight: .semibold))
+                .font(.system(size: (size < 28 ? 20 : size) * (symbol == "stop.fill" ? 0.4 : 0.5), weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(isFilled ? BarStyle.ink : Color.white)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.white.opacity(isFilled ? 1 : 0)))
-                .contentShape(Circle())
         }
-        .buttonStyle(.area)
+        // Up to the edge of the small bar, because whoever wants to stop is in a hurry.
+        .buttonStyle(.onDark(isFilled: isFilled, reach: size < 28 ? 3 : 0))
         .help(label)
         .accessibilityLabel(label)
     }
@@ -268,7 +310,7 @@ struct FloatingPanelView: View {
                     .foregroundStyle(Color.white)
                     .frame(width: 16, height: 16)
             }
-            .buttonStyle(.area)
+            .buttonStyle(.onDark(isFilled: false, reach: 5))
             .accessibilityLabel(Strings.Panel.dismissProblem)
         }
         .padding(.horizontal, 11)
@@ -281,5 +323,23 @@ struct FloatingPanelView: View {
         .frame(maxWidth: Self.pillWidth - 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bar-caption")
+    }
+}
+
+/// Not in a picture, which would show a yellow sign in its place.
+private struct FileDrop: ViewModifier {
+    let onFiles: ([URL]) -> Void
+    let onHover: (Bool) -> Void
+    @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
+
+    func body(content: Content) -> some View {
+        if isStaticPreviewRender {
+            content
+        } else {
+            content.dropDestination(for: URL.self) { files, _ in
+                onFiles(files)
+                return files.contains(where: \.isFileURL)
+            } isTargeted: { onHover($0) }
+        }
     }
 }

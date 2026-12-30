@@ -10,6 +10,18 @@ final class FreeSkyNSPanel: NSPanel {
     weak var field: NSView?
     /// The keyboard went somewhere else.
     var onResignKey: (() -> Void)?
+    /// The options, for whoever clicks on the bar with the other button.
+    var options: (() -> NSMenu)?
+
+    override func sendEvent(_ event: NSEvent) {
+        let isOther = event.type == .rightMouseDown
+            || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+        if isOther, let options, let contentView {
+            NSMenu.popUpContextMenu(options(), with: event, for: contentView)
+        } else {
+            super.sendEvent(event)
+        }
+    }
 
     override var canBecomeKey: Bool {
         allowsKeyFocus
@@ -127,6 +139,11 @@ public final class FloatingPanelController {
             onDragEnded: { [weak self] in self?.endDrag() }
         )
 
+        panel.options = { [weak viewModel] in
+            let menu = NSMenu()
+            if let viewModel { PanelMenu.fill(menu, for: viewModel) }
+            return menu
+        }
         panel.onResignKey = { [weak viewModel] in viewModel?.endTyping() }
         tracker.register(panel)
         snapToCorner(viewModel.panelCorner, animated: false)

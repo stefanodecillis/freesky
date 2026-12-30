@@ -17,10 +17,10 @@ use crate::{
     state::ViewState,
     strings, style,
     ui::{
-        canvas::CanvasView,
+        canvas::{Around, CanvasView},
         confirmation::ConfirmationCard,
         indicator::CaptureIndicator,
-        layer_shell_supported,
+        keep_the_last_window_known, layer_shell_supported,
         onboarding::{OnboardingCallbacks, OnboardingWindow},
         overlay::OverlayManager,
         panel::{PanelCallbacks, PanelWindow},
@@ -152,6 +152,12 @@ impl AppRuntime {
         self.report_own_windows();
     }
 
+    fn copy_answer(&self) {
+        if let Some(answer) = &self.state.borrow().last_answer {
+            self.panel.window().clipboard().set_text(&crate::answer::to_copy(answer));
+        }
+    }
+
     /// Nobody is there who could want to be heard, and nothing can be done on a locked screen.
     fn screen_was_locked(&self) {
         if self.state.borrow().is_task_active() {
@@ -175,7 +181,8 @@ impl AppRuntime {
         let place = snapshot.inside.picture.as_ref().filter(|_| snapshot.inside.app.is_some());
         self.confirmation.render(snapshot.confirmation.as_ref(), snapshot.capturing_mic, place);
         let working = snapshot.session == SessionState::Executing;
-        self.canvas.render(snapshot.visible_canvas(), self.panel.monitor(), working);
+        let around = Around { monitor: self.panel.monitor(), drawn: !snapshot.visible_overlays().is_empty() };
+        self.canvas.render(snapshot.visible_canvas(), around, working);
         self.tray.render(&snapshot);
         self.overlays.render(&snapshot);
         self.settings.render(&snapshot);
@@ -202,9 +209,9 @@ impl AppRuntime {
 
     fn report_own_windows(&self) {
         let mut rects = Vec::new();
-        if let Some(r) = self.panel.desktop_rect() {
-            rects.push(r);
-        }
+        let bar = self.panel.desktop_rect();
+        self.canvas.leave_out(self.panel.outline());
+        rects.extend(bar);
         if let Some(r) = self.indicator.desktop_rect() {
             rects.push(r);
         }
@@ -337,6 +344,8 @@ fn init_runtime(
         let slot_escape = runtime_slot.clone();
         let slot_submit = runtime_slot.clone();
         let slot_quit = runtime_slot.clone();
+        let slot_copy = runtime_slot.clone();
+        let slot_read = runtime_slot.clone();
         let app_quit = app.clone();
         let render = render_now.clone();
         let geom = report_geom.clone();
@@ -396,6 +405,19 @@ fn init_runtime(
                         render();
                     })
                 },
+                on_copy_answer: Box::new(move || {
+                    if let Some(rt) = slot_copy.borrow().as_ref() {
+                        rt.copy_answer();
+                    }
+                }),
+                on_read_answer: Box::new(move || {
+                    let slot = slot_read.borrow();
+                    // Without an answer the bar keeps the keyboard, or the next keys would go elsewhere.
+                    if let Some(rt) = slot.as_ref().filter(|rt| rt.state.borrow().visible_canvas().is_some()) {
+                        rt.panel.let_go_of_keyboard();
+                        rt.canvas.take_keyboard();
+                    }
+                }),
                 on_open_settings: Box::new(move || {
                     if let Some(rt) = slot_settings.borrow().as_ref() {
                         rt.open_settings();
@@ -479,7 +501,7 @@ fn init_runtime(
             },
             {
                 let state = hovered;
-                move |on| state.borrow_mut().hover_canvas(on, started_at.elapsed().as_millis() as u64)
+                move |on| state.borrow_mut().read_canvas(on, started_at.elapsed().as_millis() as u64)
             },
             {
                 let geom = report_geom.clone();
@@ -562,6 +584,7 @@ fn init_runtime(
         )
     };
 
+    keep_the_last_window_known();
     let (tray, mut choices) = Tray::start();
     let rt = Rc::new(AppRuntime {
         backend: backend.clone(),
@@ -600,6 +623,9 @@ fn init_runtime(
                 rt.backend.send(Command::Deactivate);
             }
             rt.render_all();
+            if let Some(words) = effects.say {
+                rt.panel.window().announce(words, gtk4::AccessibleAnnouncementPriority::Medium);
+            }
             if effects.config_changed {
                 rt.follow_autostart();
             }
@@ -647,6 +673,7 @@ fn init_runtime(
                     }
                     rt.render_all();
                 }
+                TrayChoice::CopyAnswer => rt.copy_answer(),
                 TrayChoice::Settings => rt.open_settings(),
                 TrayChoice::FirstRun => rt.open_onboarding(),
                 TrayChoice::Quit => {

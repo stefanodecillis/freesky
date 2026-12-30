@@ -1,6 +1,7 @@
 //! GTK4 / libadwaita UI surfaces for FreeSky.
 
 pub mod ai;
+mod apps;
 pub mod canvas;
 pub mod confirmation;
 mod connect;
@@ -14,12 +15,14 @@ mod motion;
 pub mod onboarding;
 pub mod overlay;
 pub mod panel;
+mod recorder;
 pub mod settings;
+mod shade;
 pub mod telemetry;
 pub mod tray;
 
 use freesky_api::Rect;
-use gtk4::{gdk, prelude::*};
+use gtk4::{gdk, gio, prelude::*};
 
 /// Checks once whether the active Wayland compositor supports `wlr-layer-shell`.
 pub fn layer_shell_supported() -> bool {
@@ -49,4 +52,40 @@ pub fn window_size(window: &impl IsA<gtk4::Window>) -> Option<(f64, f64)> {
     let w = win.width();
     let h = win.height();
     if w > 0 && h > 0 { Some((f64::from(w), f64::from(h))) } else { None }
+}
+
+/// A screen reader asks for the windows one by one. If one has closed since it counted them, GTK (4.18,
+/// `gtkatspiroot.c`) answers with the last window there is, seen or not, and crashes if that has no place in the
+/// accessibility tree. A window gets one when something about it changes, and loses it when it is hidden.
+///
+/// To be called when the windows are there that may never be shown.
+pub fn keep_the_last_window_known() {
+    fn know(windows: &gio::ListModel) {
+        let last = windows.n_items().checked_sub(1).and_then(|n| windows.item(n)).and_downcast::<gtk4::Window>();
+        if let Some(window) = last.filter(|window| !window.is_visible()) {
+            if !window.is_realized() {
+                WidgetExt::realize(&window);
+            }
+            let was = window.is_focusable();
+            window.set_focusable(!was);
+            window.set_focusable(was);
+        }
+    }
+    let follow = |windows: &gio::ListModel, from: u32, count: u32| {
+        let new =
+            (from..from + count).filter_map(|n| windows.item(n)).filter_map(|w| w.downcast::<gtk4::Window>().ok());
+        for window in new {
+            let windows = windows.downgrade();
+            window.connect_visible_notify(move |_| windows.upgrade().iter().for_each(know));
+        }
+    };
+    let windows = gtk4::Window::toplevels();
+    follow(&windows, 0, windows.n_items());
+    know(&windows);
+    windows.connect_items_changed(move |windows, from, gone, new| {
+        follow(windows, from, new);
+        if gone > 0 && new == 0 {
+            know(windows);
+        }
+    });
 }

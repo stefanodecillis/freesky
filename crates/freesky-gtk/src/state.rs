@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use freesky_api::{
-    Command, Config, Event, Point, Rect, Risk, SessionState,
+    Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::UsageLevel,
     model::ModelInfo,
     platform::{Capabilities, Permission, PermissionStatus},
-    protocol::{ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
+    protocol::{ActionOutcome, ConnectStep, Hearing, MemoryEntry, OverlayItem, OverlayShape, Picture, Speaker},
     telemetry::{Diagnostics, Signal},
 };
 
@@ -38,6 +38,13 @@ pub struct PendingConfirmation {
     pub message: String,
     pub risk: Risk,
     pub opened_at_ms: u64,
+}
+
+impl PendingConfirmation {
+    /// Whether it is red, also at the bar.
+    pub fn is_high_risk(&self) -> bool {
+        matches!(self.risk, Risk::Delete | Risk::Purchase | Risk::Credential | Risk::Security | Risk::Privileged)
+    }
 }
 
 /// What the user wanted to know, written on the desktop until it has been read, they close it, or go on.
@@ -142,6 +149,8 @@ pub struct StateEffects {
     pub capture_changed: bool,
     /// The task has ended while the bar was closed, and nothing is left to do.
     pub session_over: bool,
+    /// For a screen reader only: whoever sees the screen sees it.
+    pub say: Option<&'static str>,
 }
 
 /// The application the agent works inside, behind what the user does.
@@ -171,6 +180,11 @@ pub struct ViewState {
     pub draft_text: String,
     pub messages: Vec<PanelMessage>,
     pub last_task_summary: Option<String>,
+    /// What it did in that task, for whoever looks for it. By the number of the action.
+    last_steps: Vec<(u64, String)>,
+    running_step: Option<(u64, String)>,
+    /// The task has not done anything yet.
+    is_new_task: bool,
     pub canvas: Option<Canvas>,
     /// When it goes by itself. Not while the pointer is on it.
     canvas_until: Option<u64>,
@@ -243,6 +257,9 @@ impl ViewState {
             draft_text: String::new(),
             messages: Vec::new(),
             last_task_summary: None,
+            last_steps: Vec::new(),
+            running_step: None,
+            is_new_task: false,
             canvas: None,
             last_answer: None,
             canvas_until: None,
@@ -318,6 +335,12 @@ impl ViewState {
 
         match event {
             Event::State { state } => {
+                let was_active = self.is_task_active();
+                // What is known of the one before stays until this one has done something.
+                self.is_new_task |= state == SessionState::Executing && !was_active;
+                if state == SessionState::HumanControl && self.session == SessionState::Executing {
+                    effects.say = Some(strings::HINT_PAUSED);
+                }
                 effects.session_over = self.is_task_active() && state == SessionState::Listening && !self.panel_visible;
                 self.session = state;
                 if state == SessionState::Executing {
@@ -346,7 +369,38 @@ impl ViewState {
             Event::Inside { app, waiting } => self.inside = Inside { app, waiting, picture: None },
             Event::InsidePicture { picture } => self.inside.picture = Some(picture),
             // The pointer shows it.
-            Event::ActionStarted { .. } | Event::ActionFinished { .. } => {}
+            Event::ActionStarted { id, action, summary } => {
+                const MOST: usize = 12;
+                // Nothing has become of the others.
+                let counts = matches!(
+                    action,
+                    Action::Click { .. }
+                        | Action::Drag { .. }
+                        | Action::Type { .. }
+                        | Action::Keypress { .. }
+                        | Action::OpenApp { .. }
+                );
+                if counts {
+                    self.begin_record();
+                    // Until it is over, it has not been done.
+                    self.last_steps.push((id, strings::step_interrupted(&shortened(&summary, STEP))));
+                    let excess = self.last_steps.len().saturating_sub(MOST);
+                    self.last_steps.drain(..excess);
+                    self.running_step = Some((id, shortened(&summary, STEP)));
+                }
+            }
+            Event::ActionFinished { id, outcome } => {
+                if let Some((_, summary)) = self.running_step.take_if(|(running, _)| *running == id)
+                    && let Some((_, step)) = self.last_steps.iter_mut().find(|(known, _)| *known == id)
+                {
+                    *step = match outcome {
+                        ActionOutcome::Done => summary,
+                        ActionOutcome::Failed { .. } => strings::step_failed(&summary),
+                        ActionOutcome::Refused { .. } => strings::step_refused(&summary),
+                        ActionOutcome::Cancelled => strings::step_interrupted(&summary),
+                    };
+                }
+            }
             Event::Overlays { items } => {
                 if !self.layer_shell_available && !items.is_empty() && !self.gnome_overlay_notice_dismissed {
                     self.gnome_overlay_notice_pending = true;
@@ -392,8 +446,14 @@ impl ViewState {
                 } else if let Some(text) = note.filter(something) {
                     let until = Some(now_ms + reading_ms(8_000, &text));
                     self.word = Some(Word { is_question: false, text, until });
+                } else {
+                    effects.say = Some(strings::FINISHED);
                 }
-                self.last_task_summary = Some(summary);
+                // Words that were not meant for FreeSky end here too, and leave nothing.
+                if !self.is_new_task || !summary.trim().is_empty() {
+                    self.begin_record();
+                    self.last_task_summary = Some(summary);
+                }
                 self.agent_cursor = None;
                 effects.cursor_changed = true;
             }
@@ -421,6 +481,8 @@ impl ViewState {
             }
             Event::SessionForgotten => {
                 (self.canvas, self.last_answer, self.word) = (None, None, None);
+                self.is_new_task = true;
+                self.begin_record();
                 self.messages.clear();
             }
             Event::StayAwake { on } => self.stays_awake = on,
@@ -477,6 +539,7 @@ impl ViewState {
             (Hearing::Speech, _) => strings::HINT_SPEECH,
             (Hearing::Understanding, _) => strings::HINT_UNDERSTANDING,
             (Hearing::Nothing, BarMode::Idle) => strings::HINT_IDLE,
+            (Hearing::Nothing, BarMode::Paused) => strings::HINT_PAUSED,
             (Hearing::Nothing, _) => strings::HINT_TALK,
         };
         // Otherwise nothing would show that it does anything.
@@ -576,17 +639,42 @@ impl ViewState {
 
     fn write(&mut self, text: String, now_ms: u64) {
         self.canvas = Some(Canvas { id: now_ms, text });
-        self.hover_canvas(false, now_ms);
+        self.read_canvas(false, now_ms);
     }
 
     pub fn show_last_answer(&mut self, now_ms: u64) {
-        if let Some(text) = self.last_answer.clone() {
+        if let Some(text) = self.last_answer.clone().filter(|_| self.can_show_last_answer()) {
             self.write(text, now_ms);
         }
     }
 
-    /// Whoever has the pointer on it is still reading.
-    pub fn hover_canvas(&mut self, on: bool, now_ms: u64) {
+    fn begin_record(&mut self) {
+        if std::mem::take(&mut self.is_new_task) {
+            (self.last_task_summary, self.last_steps, self.running_step) = (None, Vec::new(), None);
+        }
+    }
+
+    /// How the last task ended and what was done in it, for whoever looks for it. Nobody is told on their own.
+    pub fn last_task(&self) -> Option<Vec<String>> {
+        let summary = self.last_task_summary.as_deref().map(str::trim);
+        if self.is_task_active() || (summary.unwrap_or_default().is_empty() && self.last_steps.is_empty()) {
+            return None;
+        }
+        let end = match summary {
+            None => strings::TASK_ENDED_EARLY.into(),
+            Some("") => strings::FINISHED.into(),
+            Some(text) => shortened(text, 90),
+        };
+        Some(std::iter::once(end).chain(self.last_steps.iter().map(|(_, step)| step.clone())).collect())
+    }
+
+    /// While it works, a screen full of text would be in its way.
+    pub fn can_show_last_answer(&self) -> bool {
+        self.last_answer.is_some() && self.session != SessionState::Executing
+    }
+
+    /// Whoever has the pointer on it, or the keyboard in it, is still reading.
+    pub fn read_canvas(&mut self, on: bool, now_ms: u64) {
         let read = self.canvas.as_ref().filter(|_| !on);
         self.canvas_until = read.map(|canvas| now_ms + reading_ms(30_000, &canvas.text));
     }
@@ -670,6 +758,16 @@ impl ViewState {
     }
 }
 
+/// So many letters of a step are shown.
+const STEP: usize = 60;
+
+fn shortened(text: &str, longest: usize) -> String {
+    match text.char_indices().nth(longest) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.into(),
+    }
+}
+
 /// Computes the exact logical desktop rectangle of a top-center anchored layer surface.
 pub fn top_center_layer_rect(monitor: Rect, margin_top: f64, width: f64, height: f64) -> Rect {
     Rect::new(monitor.x + (monitor.w - width) / 2.0, monitor.y + margin_top, width, height)
@@ -678,7 +776,7 @@ pub fn top_center_layer_rect(monitor: Rect, margin_top: f64, width: f64, height:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freesky_api::{Action, model::Usage};
+    use freesky_api::model::Usage;
 
     #[test]
     fn the_bar_only_ever_asks_for_words_and_shows_what_can_be_done() {
@@ -701,11 +799,73 @@ mod tests {
         assert!(s.is_task_active());
 
         s.apply_event(Event::State { state: SessionState::HumanControl }, 300);
-        assert_eq!(shows(&s), (BarMode::Paused, "Talk or type"));
+        assert_eq!(shows(&s), (BarMode::Paused, "Paused"));
 
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
         assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
         assert_eq!(s.bar().caption, None, "the question itself is enough");
+    }
+
+    #[test]
+    fn what_was_done_can_be_looked_up_and_is_not_told() {
+        let mut s = ViewState::new(true, false);
+        s.panel_visible = true;
+        let state = |state| Event::State { state };
+        let step = |id, summary: &str, outcome: Option<ActionOutcome>| {
+            let action = Action::Type { text: String::new() };
+            let started = Event::ActionStarted { id, action, summary: summary.into() };
+            std::iter::once(started).chain(outcome.map(|outcome| Event::ActionFinished { id, outcome }))
+        };
+        let done = |answer: Option<&str>| Event::TaskFinished {
+            summary: "Sorted the downloads.".into(),
+            note: None,
+            answer: answer.map(String::from),
+            usage: Usage::default(),
+        };
+        assert_eq!(s.last_task(), None);
+        s.apply_event(state(SessionState::Executing), 0);
+        let refused = ActionOutcome::Refused { message: "no".into() };
+        let failed = ActionOutcome::Failed { message: "no".into() };
+        let steps = [("Open Files", ActionOutcome::Done), ("Delete a", refused), ("Click", failed)];
+        for (id, (summary, outcome)) in (1..).zip(steps) {
+            for event in step(id, summary, Some(outcome)) {
+                s.apply_event(event, 1);
+            }
+        }
+        let wait = Event::ActionStarted { id: 9, action: Action::Wait { ms: 1 }, summary: "Wait".into() };
+        s.apply_event(wait, 1);
+        assert_eq!(s.apply_event(state(SessionState::HumanControl), 2).say, Some("Paused"));
+        s.apply_event(state(SessionState::Executing), 3);
+        assert_eq!(s.last_task(), None, "it is not over yet");
+        assert_eq!(s.apply_event(done(None), 4).say, Some(strings::FINISHED));
+        s.apply_event(state(SessionState::Listening), 5);
+        assert_eq!(
+            s.last_task().unwrap(),
+            ["Sorted the downloads.", "Open Files", "Delete a (not allowed)", "Click (failed)"]
+        );
+        assert_eq!(s.bar().caption, None);
+
+        s.apply_event(state(SessionState::Executing), 6);
+        s.apply_event(state(SessionState::Listening), 6);
+        assert!(s.last_task().unwrap()[0].starts_with("Sorted"), "a task that did nothing takes nothing away");
+        s.apply_event(state(SessionState::Executing), 6);
+        assert_eq!(s.apply_event(done(Some("42")), 7).say, None, "the answer itself is read out");
+        s.apply_event(state(SessionState::Listening), 8);
+        assert!(s.can_show_last_answer());
+        s.apply_event(state(SessionState::Executing), 9);
+        assert!(!s.can_show_last_answer());
+        s.show_last_answer(10);
+        assert_eq!(s.visible_canvas(), None, "it would lie over what the agent works on");
+        for event in step(20, &"x".repeat(70), None) {
+            s.apply_event(event, 11);
+        }
+        s.apply_event(state(SessionState::Idle), 12);
+        assert_eq!(
+            s.last_task().unwrap(),
+            [strings::TASK_ENDED_EARLY.into(), format!("{}… (interrupted)", "x".repeat(60))]
+        );
+        s.apply_event(Event::SessionForgotten, 13);
+        assert_eq!(s.last_task(), None, "it goes with everything else that was said and done");
     }
 
     #[test]
@@ -789,9 +949,9 @@ mod tests {
         s.panel_visible = true;
         s.write("It is 12.".into(), 0);
         assert!(!s.expire(31_000));
-        s.hover_canvas(true, 31_000);
+        s.read_canvas(true, 31_000);
         assert!(!s.expire(500_000), "still being read");
-        s.hover_canvas(false, 500_000);
+        s.read_canvas(false, 500_000);
         assert!(!s.expire(531_000) && s.expire(532_000));
         assert_eq!(s.visible_canvas(), None);
 

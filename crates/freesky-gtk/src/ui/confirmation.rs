@@ -2,7 +2,7 @@
 //! default focus on "Don't allow".
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -25,7 +25,8 @@ const MARGIN_TOP: i32 = BAR_BOTTOM + 6 - SHADOW;
 
 struct ActiveCard {
     id: u64,
-    opened_at: Instant,
+    /// Or when a key was pressed that was not meant for it.
+    opened_at: Cell<Instant>,
 }
 
 /// `None` if it cannot be read.
@@ -44,7 +45,6 @@ pub struct ConfirmationCard {
     /// The window it wants to do it in, if it works behind the user's. They may not see it.
     place: gtk4::Picture,
     voice_label: gtk4::Label,
-    guard_label: gtk4::Label,
     deny_btn: gtk4::Button,
     allow_btn: gtk4::Button,
     active: Rc<RefCell<Option<ActiveCard>>>,
@@ -120,13 +120,15 @@ impl ConfirmationCard {
         let voice_label = gtk4::Label::new(Some(strings::CONFIRM_BY_VOICE));
         voice_label.add_css_class("freesky-confirm-sub");
         voice_label.set_xalign(0.0);
+        voice_label.set_wrap(true);
         card.append(&voice_label);
 
-        let guard_label = gtk4::Label::new(Some(strings::CONFIRM_GUARD_HINT));
-        guard_label.add_css_class("dim-label");
-        guard_label.add_css_class("caption");
-        guard_label.set_xalign(0.0);
-        card.append(&guard_label);
+        // The card has the keyboard. Nobody would know how to use it.
+        let keys_label = gtk4::Label::new(Some(strings::CONFIRM_BY_KEYS));
+        keys_label.add_css_class("freesky-confirm-sub");
+        keys_label.set_xalign(0.0);
+        keys_label.set_wrap(true);
+        card.append(&keys_label);
 
         let actions = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         actions.set_halign(gtk4::Align::End);
@@ -141,9 +143,10 @@ impl ConfirmationCard {
         deny_btn.set_sensitive(false);
         deny_btn.update_property(&[gtk4::accessible::Property::Label(strings::CONFIRM_DENY)]);
 
-        // Place "Don't allow" as default focused safe option alongside "Allow once".
-        actions.append(&deny_btn);
+        // The safe one has the keyboard, and stands where the hand goes first. The same order as on macOS:
+        // whoever uses both must not press the wrong one by habit.
         actions.append(&allow_btn);
+        actions.append(&deny_btn);
         card.append(&actions);
 
         window.set_child(Some(&card));
@@ -179,7 +182,9 @@ impl ConfirmationCard {
                 let Some(card_state) = guard.as_ref() else {
                     return glib::Propagation::Proceed;
                 };
-                if card_state.opened_at.elapsed() < Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS) {
+                if card_state.opened_at.get().elapsed() < Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS) {
+                    // Somebody is typing for another window. Nothing counts until they have paused.
+                    card_state.opened_at.set(Instant::now());
                     return glib::Propagation::Stop;
                 }
                 if key == gdk::Key::Escape {
@@ -231,7 +236,6 @@ impl ConfirmationCard {
             explanation_label,
             place,
             voice_label,
-            guard_label,
             deny_btn,
             allow_btn,
             active,
@@ -254,17 +258,20 @@ impl ConfirmationCard {
             return;
         }
 
-        let high_risk =
-            matches!(conf.risk, Risk::Delete | Risk::Purchase | Risk::Credential | Risk::Security | Risk::Privileged);
-        if high_risk {
+        if conf.is_high_risk() {
             self.card.add_css_class("high-risk");
             self.risk_badge.add_css_class("high-risk");
-            self.risk_icon.set_icon_name(Some("security-high-symbolic"));
         } else {
             self.card.remove_css_class("high-risk");
             self.risk_badge.remove_css_class("high-risk");
-            self.risk_icon.set_icon_name(Some("dialog-warning-symbolic"));
         }
+        self.risk_icon.set_icon_name(Some(match conf.risk {
+            Risk::Delete => "user-trash-symbolic",
+            Risk::Communicate => "mail-send-symbolic",
+            Risk::Credential => "dialog-password-symbolic",
+            Risk::Security | Risk::Privileged => "security-high-symbolic",
+            _ => "dialog-warning-symbolic",
+        }));
 
         let place = place.and_then(texture);
         self.place.set_visible(place.is_some());
@@ -275,28 +282,27 @@ impl ConfirmationCard {
         self.message_label.set_text(what);
         let explanation = strings::risk_explanation(conf.risk);
         self.explanation_label.set_text(format!("{details}\n{explanation}").trim_start());
-        self.guard_label.set_visible(true);
         self.deny_btn.set_sensitive(false);
         self.allow_btn.set_sensitive(false);
 
         let id = conf.id;
-        *self.active.borrow_mut() = Some(ActiveCard { id, opened_at: Instant::now() });
+        *self.active.borrow_mut() = Some(ActiveCard { id, opened_at: Cell::new(Instant::now()) });
 
         self.window.present();
+        self.window.announce(&conf.message, gtk4::AccessibleAnnouncementPriority::High);
 
-        let active = self.active.clone();
-        let deny_btn = self.deny_btn.clone();
-        let allow_btn = self.allow_btn.clone();
-        let guard_label = self.guard_label.clone();
-        glib::timeout_add_local_once(Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS), move || {
-            let still_same = active.borrow().as_ref().is_some_and(|a| a.id == id);
-            if !still_same {
-                return;
+        let (active, deny, allow) = (self.active.clone(), self.deny_btn.clone(), self.allow_btn.clone());
+        glib::timeout_add_local(Duration::from_millis(40), move || {
+            if active.borrow().as_ref().is_none_or(|card| card.id != id) {
+                return glib::ControlFlow::Break;
             }
-            guard_label.set_visible(false);
-            deny_btn.set_sensitive(true);
-            allow_btn.set_sensitive(true);
-            deny_btn.grab_focus();
+            if ready_id(&active).is_none() {
+                return glib::ControlFlow::Continue;
+            }
+            deny.set_sensitive(true);
+            allow.set_sensitive(true);
+            deny.grab_focus();
+            glib::ControlFlow::Break
         });
     }
 
@@ -313,5 +319,9 @@ impl ConfirmationCard {
 fn ready_id(active: &RefCell<Option<ActiveCard>>) -> Option<u64> {
     let guard = active.borrow();
     let card = guard.as_ref()?;
-    if card.opened_at.elapsed() >= Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS) { Some(card.id) } else { None }
+    if card.opened_at.get().elapsed() >= Duration::from_millis(CONFIRMATION_INPUT_GUARD_MS) {
+        Some(card.id)
+    } else {
+        None
+    }
 }

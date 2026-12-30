@@ -223,12 +223,19 @@ pub(crate) fn specs(
                     "answer",
                     text(
                         "If the user wanted to know something: the answer, in their language. FreeSky writes it in large \
-                         letters across their screen, so it has to be taken in at a glance. The first line says the \
-                         essential, or names the subject in a few words. Several things follow on lines of their own that \
-                         begin with \"- \", the most important first, about ten words each and at most six, unless they \
-                         want more. Put the words that matter in **bold**. Only what you have really seen. No \
-                         source, unless they ask for it. Only for a question they have asked: leave empty if they \
-                         wanted something done, and never use it to report what you did",
+                         letters across their whole screen, so it has to be taken in at a glance. The question decides what \
+                         it looks like. Do not make a list of what is not one:\n\
+                         - A single fact, such as a time, a price, a name, or yes or no: one short line, and nothing else.\n\
+                         - How or why something is, or what a text says: one to three short paragraphs, the essential first.\n\
+                         - Several things of one kind: a line with the subject, then a line for each that begins with \"- \", \
+                         the most important first, about ten words each and at most six, unless they want more.\n\
+                         - What to do in order: lines that begin with \"1. \", \"2. \" and so on.\n\
+                         - The same facts about two or more things: a Markdown table of at most four columns, with a few words \
+                         in each cell.\n\
+                         - A command, code, or words to use as they are: between two lines of ```.\n\
+                         Put the words that matter in **bold**, but not all of a line. Only what you have really seen. No \
+                         source, unless they ask for it, then as a last line in _italics_. Only for a question they have \
+                         asked: leave empty if they wanted something done, and never use it to report what you did",
                     ),
                 ),
                 (
@@ -242,7 +249,10 @@ pub(crate) fn specs(
                 ),
                 (
                     "summary",
-                    text("What was achieved, in one short sentence. For your own memory, the user does not see it"),
+                    text(
+                        "What was achieved, in one short sentence in their language. For your own memory. They see it only \
+                         if they look for it",
+                    ),
                 ),
             ]),
             Kind::Other,
