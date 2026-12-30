@@ -77,8 +77,8 @@ everything() {
   says ".bashrc"
   is_whole
   # As it is after some weeks: another version beside it, one that waits, and one that failed.
-  cp -r "$data/freesky/versions/$VERSION" "$data/freesky/versions/0.0.1"
-  cp -r "$data/freesky/versions/$VERSION" "$data/freesky/versions/0.0.2"
+  cp -R "$data/freesky/versions/$VERSION" "$data/freesky/versions/0.0.1"
+  cp -R "$data/freesky/versions/$VERSION" "$data/freesky/versions/0.0.2"
   ln -sfn versions/0.0.2 "$data/freesky/current"
   ln -s versions/0.0.1 "$data/freesky/next"
   echo 9.9.9 >"$data/freesky/refused"

@@ -89,7 +89,7 @@ jobs:
       matrix:
         include:
           - { name: Sway, image: base, session: sway.sh, tests: gtk_sway.sh gtk_canvas.sh }
-          - { name: Sway pages, image: base, session: sway.sh, tests: gtk_memory.sh gtk_listening.sh gtk_telemetry.sh }
+          - { name: Sway pages, image: base, session: sway.sh, tests: gtk_memory.sh gtk_listening.sh gtk_telemetry.sh gtk_update.sh }
           - { name: KDE, image: kde, session: kde.sh, tests: gtk_kde.sh }
           - { name: GNOME, image: gnome, session: gnome.sh, tests: gtk_gnome.sh }
     steps:

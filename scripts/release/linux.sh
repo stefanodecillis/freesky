@@ -50,7 +50,7 @@ check=$work/check
 mkdir "$check"
 tar -xzf "$archive" -C "$check"
 [[ $("$check/freesky/bin/freesky" --version) == "FreeSky $version" ]] || { echo "It does not say that it is $version." >&2; exit 1; }
-ldd "$check/freesky/bin/freesky" | grep -qF "$check/freesky/bin/../lib/libgtk4-layer-shell.so.0" ||
+grep -qF "$check/freesky/bin/../lib/libgtk4-layer-shell.so.0" <<< "$(ldd "$check/freesky/bin/freesky")" ||
   { echo "It does not find the library that it brings along." >&2; exit 1; }
 if ldd "$check/freesky/bin/freesky" | grep -F "$PWD"; then echo "It needs something from where it was built." >&2; exit 1; fi
 echo "$archive: FreeSky $version, $(stat -c %s "$archive") bytes"

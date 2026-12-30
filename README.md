@@ -101,7 +101,7 @@ Works on macOS and Linux, asks for no password, and can be run again at any time
 | **Linux**, arm64 | [freesky-linux-aarch64.tar.gz](https://github.com/stefanodecillis/freesky/releases/latest/download/freesky-linux-aarch64.tar.gz) |
 
 All versions, with everything that has changed in them, are on the [page of the releases](https://github.com/stefanodecillis/freesky/releases).
-On Linux it needs Wayland, GTK 4.16, libadwaita 1.7, PipeWire and librsvg, so Debian 13, Ubuntu 25.04, Fedora 42 or
+On Linux it needs Wayland, GTK 4.18, libadwaita 1.7, PipeWire and librsvg, so Debian 13, Ubuntu 25.04, Fedora 42 or
 anything newer. The install script says what is missing.
 
 **FreeSky updates itself** while you are not using it. In Settings, General you can switch that off, or choose the

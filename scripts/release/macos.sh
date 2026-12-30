@@ -116,7 +116,7 @@ open_keychain() {
         || fail "codesign cannot be allowed to use the certificate."
     # codesign looks for the certificate of Apple between ours and the root only in these.
     security list-keychains -d user -s "${KEYCHAIN}" ${KEYCHAINS[@]+"${KEYCHAINS[@]}"}
-    if ! security find-identity -v -p codesigning "${KEYCHAIN}" | grep -q '"Developer ID Application: '; then
+    if ! grep -q '"Developer ID Application: ' <<<"$(security find-identity -v -p codesigning "${KEYCHAIN}")"; then
         # A certificate that was exported alone comes without it.
         local authority
         for authority in DeveloperIDG2CA DeveloperIDCA; do

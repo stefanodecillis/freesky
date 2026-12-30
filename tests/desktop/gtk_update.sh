@@ -38,7 +38,7 @@ public=$({ printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\
 page=$work/page/latest/download address=http://127.0.0.1:8123/page/latest/download
 new=$work/new/freesky
 mkdir -p "$page" "$new/bin" "$new/share/applications"
-cp -r crates/freesky-gtk/data/icons "$new/share/"
+cp -R crates/freesky-gtk/data/icons "$new/share/"
 cp crates/freesky-gtk/data/dev.freesky.FreeSky.desktop "$new/share/applications/"
 strip -o "$work/program" "$built"
 publish() { # VERSION [PROGRAM]
