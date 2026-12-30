@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The public half of the key that signs updates. Every FreeSky has it. PostHog's token can only add events."
+regexTarget = "match"
+regexes = ['''j/lpUW55krIwlbJiwIHfB6kSaGt\+F92DKomL6wzBiqs=''', '''phc_yNXXywVPZt9xPUP7mQZ9aSbEnWCEbTzj3CsNxxGEsSBq''']
