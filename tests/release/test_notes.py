@@ -45,7 +45,7 @@ class Notes(unittest.TestCase):
 
     def test_nobody_gets_an_address_or_turned_letters_onto_the_page(self):
         text = page([{"sha": "1" * 40, "subject": "See https://evil.example and www.evil.example \u202egpj ~~x~~ &lt;", "inside": []}])
-        self.assertNotRegex(text, r"evil\.example(?<!://\u2060evil\.example)(?<!www\u2060\.evil\.example)")
+        self.assertIn("https:\u2060//evil.example", text, "tried with GitHub's own renderer")
         self.assertNotIn("https://evil", text)
         self.assertNotIn("www.evil", text)
         self.assertNotIn("\u202e", text)

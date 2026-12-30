@@ -33,19 +33,15 @@ class Plan(unittest.TestCase):
             made(channel="stable", tags=["v0.1.0"])
         with self.assertRaisesRegex(plan.Refused, "from main only"):
             made(channel="stable", ref="refs/heads/other")
-        with self.assertRaisesRegex(plan.Refused, "Cargo.toml says 0.1.0"):
-            made(event="push", ref="refs/tags/v0.2.0")
-        self.assertEqual(made(event="push", ref="refs/tags/v0.1.0", tags=["v0.1.0"])["tag"], "v0.1.0")
+        with self.assertRaisesRegex(plan.Refused, "CHANGELOG"):
+            made(channel="stable", is_new=lambda version: False)
+        self.assertEqual(made(channel="stable")["tag"], "v0.1.0")
 
-    def test_a_tag_counts_only_for_what_has_been_merged_and_only_once(self):
-        tag = {"event": "push", "ref": "refs/tags/v0.1.0", "tags": ["v0.1.0"]}
-        with self.assertRaisesRegex(plan.Refused, "not in main"):
-            made(**tag, on_main=False)
-        with self.assertRaisesRegex(plan.Refused, "out already"):
-            made(**tag, is_out=lambda tag: tag == "v0.1.0")
-        with self.assertRaisesRegex(plan.Refused, "out already"):
-            made(channel="stable", everywhere=["v0.1.0"])
-        self.assertEqual(made(everywhere=["v0.1.0"])["version"], "0.1.1-nightly.20261231.12")
+    def test_an_old_run_that_is_started_again_does_not_become_the_newest(self):
+        for channel in ("stable", "nightly"):
+            with self.assertRaisesRegex(plan.Refused, "older than v0.1.1-nightly.20261230.10"):
+                made(channel=channel, version="0.1.1", tags=["v0.1.0"], everywhere=["v0.1.1-nightly.20261230.10", "v0.1.1-nightly.20261230.9"])
+        self.assertTrue(made(channel="preview", everywhere=["v0.1.0", "nightly"])["version"].startswith("0.1.1-preview"))
 
     def test_an_older_version_never_takes_the_place_of_a_newer_one(self):
         out = ["v0.1.0", "v0.2.0", "v0.2.1-nightly.20261230.9", "nightly", "speech-granite-5.0-470m"]

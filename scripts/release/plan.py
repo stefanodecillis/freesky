@@ -13,6 +13,9 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+from notes import changelog
 
 STABLE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 NIGHTLY = re.compile(r"v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)")
@@ -40,26 +43,28 @@ def newest(tag, out):
     return {"latest": str(bool(stable)).lower(), "nightly": str(all(order(old) < order(tag) for old in others)).lower()}
 
 
-def plan(event, ref, channel, run, version, tags, new_commits, now, on_main=True, everywhere=(), is_out=lambda tag: False):
-    """`tags` are those that lead here, `everywhere` all. `new_commits(tag)` is the number of commits since that tag."""
+def plan(event, ref, channel, run, version, tags, new_commits, now, everywhere=(), is_new=lambda version: True):
+    """`tags` are those that lead here, `everywhere` all. `new_commits(tag)` is the number of commits since that tag, and
+    `is_new(version)` says whether CHANGELOG.md tells what is new in it."""
     everywhere = {*tags, *everywhere}
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise Refused(f"The version in Cargo.toml has to look like 1.2.3, not {version}.")
     if event == "schedule":
         channel = "nightly"
-    elif event == "push":
-        channel = "stable"
-    if channel in ("stable", "nightly") and event != "push" and ref != "refs/heads/main":
-        raise Refused(f"A {channel} version is made from main only. For another branch choose preview.")
+    if channel in ("stable", "nightly"):
+        if ref != "refs/heads/main":
+            raise Refused(f"A {channel} version is made from main only. For another branch choose preview.")
+        # A run of last week that is started again gets the number of today, but has the code of last week.
+        ahead = [tag for tag in everywhere if order(tag) and tag not in tags]
+        if ahead:
+            raise Refused(f"This commit is older than {max(ahead, key=order)}, which is out. Start a new run, not an old one again.")
 
     if channel == "stable":
         tag = f"v{version}"
-        if event == "push" and ref != f"refs/tags/{tag}":
-            raise Refused(f"The tag is {ref.removeprefix('refs/tags/')}, but Cargo.toml says {version}.")
-        if not on_main:
-            raise Refused(f"{tag} is at a commit that is not in main. Only what has been merged is released.")
-        if is_out(tag) or (event != "push" and tag in everywhere):
+        if tag in everywhere:
             raise Refused(f"{version} is out already. Raise it with scripts/set-version.sh in a pull request first.")
+        if not is_new(version):
+            raise Refused(f"CHANGELOG.md has nothing below \"## {version}\". It is what people read first.")
     else:
         # Cargo.toml says what comes next. Until it is raised after a release, that is one more than the release.
         major, minor, patch = map(int, version.split("."))
@@ -89,12 +94,6 @@ def git(*arguments):
     return subprocess.run(["git", *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def is_out(tag):
-    """Published, not only begun. A draft of a run that broke off does not count."""
-    found = subprocess.run(["gh", "release", "view", tag, "--json", "isDraft", "--jq", ".isDraft"], capture_output=True, text=True)
-    return found.stdout.strip() == "false"
-
-
 def main():
     if sys.argv[1:2] == ["--newest"]:
         print("\n".join(f"{name}={value}" for name, value in newest(sys.argv[2], sys.stdin.read().split()).items()))
@@ -111,9 +110,8 @@ def main():
             tags=git("tag", "--merged", "HEAD").split(),
             new_commits=lambda tag: int(git("rev-list", "--count", f"{tag}..HEAD")),
             now=time.time(),
-            on_main=subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"]).returncode == 0,
             everywhere=git("tag").split(),
-            is_out=is_out,
+            is_new=lambda version: bool(changelog(Path("CHANGELOG.md").read_text(encoding="utf-8"), version)),
         )
     except Refused as refused:
         sys.exit(f"::error::{refused}")

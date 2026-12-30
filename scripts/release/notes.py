@@ -11,6 +11,8 @@ import argparse
 import json
 import re
 import subprocess
+import sys
+import time
 import unicodedata
 
 # GitHub refuses more than 125,000 characters.
@@ -64,7 +66,7 @@ def escape(text):
     text = "".join(c for c in text if c == " " or not unicodedata.category(c).startswith(("C", "Z")) or c == "\u00a0")
     text = re.sub(r"([\\`*_~\[\]<>|&])", r"\\\1", text)
     # An invisible joint: GitHub sees no address, name or number any more.
-    text = re.sub(r"(?i)(://|www(?=\.))", "\\1\u2060", text)
+    text = re.sub(r"(?i)(:(?=//)|www(?=\.))", "\\1\u2060", text)
     return re.sub(r"([@#])(?=\w)", "\\1\u2060", text)
 
 
@@ -132,9 +134,14 @@ def read_commits(previous, commit):
 def ask_github(repo, number, sha):
     """The pull request with this number, if it was merged by this commit. A subject can also name an issue, or the pull
     request of a stranger that nobody has merged."""
-    found = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}"], capture_output=True, text=True)
-    if found.returncode and "HTTP 404" not in found.stderr:
-        raise RuntimeError(f"GitHub does not say what #{number} is: {found.stderr.strip()[-200:]}")
+    for pause in (2, 10, 0):
+        found = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}"], capture_output=True, text=True)
+        if not found.returncode or "HTTP 404" in found.stderr:
+            break
+        time.sleep(pause)
+    else:
+        # Everything is built and signed by now, and the commit is on the page anyway.
+        print(f"::warning::GitHub does not say what #{number} is: {found.stderr.strip()[-200:]}", file=sys.stderr)
     pull = json.loads(found.stdout) if not found.returncode else {}
     if not pull.get("merged_at") or pull.get("merge_commit_sha") != sha:
         return None

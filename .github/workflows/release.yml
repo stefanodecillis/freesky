@@ -2,8 +2,6 @@ name: Release
 
 # docs/releasing.md explains the channels and what has to be set up once.
 on:
-  push:
-    tags: ["v*.*.*", "!v*-nightly.*"]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -46,6 +44,8 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        # Named, or a refusal would get lost in the pipe, and the run would look as if all were well.
+        shell: bash
         run: python3 scripts/release/plan.py | tee -a "$GITHUB_OUTPUT"
 
   checks:
@@ -91,14 +91,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  macos:
-    name: macOS
+  # What hundreds of others have written runs here, and there is no secret within reach.
+  macos-build:
+    name: macOS, build
     needs: plan
     if: needs.plan.outputs.due == 'true'
     runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      FREESKY_VERSION: ${{ needs.plan.outputs.version }}
+      FREESKY_BUILD_NUMBER: ${{ needs.plan.outputs.build }}
+      FREESKY_CHANNEL: ${{ needs.plan.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/set-version.sh "$FREESKY_VERSION"
+      - run: scripts/release/macos.sh build unsigned
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-macos
+          path: unsigned/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Builds nothing. A preview has no environment, and so nothing to sign with: what it is for is the job above.
+  macos:
+    name: macOS, sign
+    needs: [plan, macos-build]
+    if: needs.plan.outputs.tag != ''
+    runs-on: macos-26
     timeout-minutes: 90
-    # Holds the certificate and the keys, and lets only main and version tags have them.
-    environment: ${{ needs.plan.outputs.channel != 'preview' && 'release' || '' }}
+    # Holds the certificate and the keys, and lets only main have them.
+    environment: release
     env:
       FREESKY_VERSION: ${{ needs.plan.outputs.version }}
       FREESKY_BUILD_NUMBER: ${{ needs.plan.outputs.build }}
@@ -109,17 +134,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/set-version.sh "$FREESKY_VERSION"
-      - name: Build, sign and notarize
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-macos
+          path: unsigned
+      - name: Sign and notarize
         env:
-          FREESKY_ALLOW_UNSIGNED: ${{ needs.plan.outputs.channel == 'preview' && '1' || '' }}
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: scripts/release/macos.sh out
+        run: scripts/release/macos.sh sign unsigned out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos
