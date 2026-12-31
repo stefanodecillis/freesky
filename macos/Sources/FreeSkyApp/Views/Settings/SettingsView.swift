@@ -170,6 +170,22 @@ struct RowLabel: View {
     }
 }
 
+/// With the button halfway up. By itself, macOS puts it beside the first line, too high for a name with an
+/// explanation below it.
+struct HalfwayRowStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label
+            Spacer(minLength: 8)
+            configuration.content
+        }
+    }
+}
+
+extension LabeledContentStyle where Self == HalfwayRowStyle {
+    static var halfway: Self { Self() }
+}
+
 /// At the top of a page of which something cannot be changed just now.
 struct LockedNotice: View {
     let viewModel: AppViewModel

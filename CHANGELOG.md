@@ -4,6 +4,8 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
 
 ## Next
 
+- Buttons beside a setting with an explanation are halfway up.
+
 ## 0.1.0
 
 The first version for everybody.

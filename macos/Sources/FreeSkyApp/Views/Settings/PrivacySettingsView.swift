@@ -68,24 +68,28 @@ struct PermissionRow: View {
 
     var body: some View {
         let status = viewModel.permissions[permission] ?? .notDetermined
+        let title = Strings.Permissions.title(permission)
         LabeledContent {
             switch status {
             case .granted:
-                Label {
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
                     Text(Strings.Permissions.granted)
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
             case .denied:
                 Button(Strings.Permissions.openSettings) { viewModel.openPermissionSettings(permission) }
+                    .accessibilityLabel("\(Strings.Permissions.openSettings): \(title)")
             case .notDetermined:
-                Button(Strings.Permissions.allow) { viewModel.requestPermission(permission) }.leadingButton()
+                Button(Strings.Permissions.allow) { viewModel.requestPermission(permission) }
+                    .leadingButton()
+                    .accessibilityLabel("\(Strings.Permissions.allow): \(title)")
             case .unavailable:
                 Text(Strings.Permissions.unavailable).foregroundStyle(.explanation)
             }
         } label: {
-            RowLabel(Strings.Permissions.title(permission), Strings.Permissions.detail(permission))
+            RowLabel(title, Strings.Permissions.detail(permission))
         }
+        .labeledContentStyle(.halfway)
     }
 }
 

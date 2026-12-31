@@ -38,6 +38,7 @@ struct GeneralSettingsView: View {
                 } label: {
                     RowLabel(Strings.General.muteShortcut, Strings.General.muteShortcutDetail)
                 }
+                .labeledContentStyle(.halfway)
                 if let warning = viewModel.hotKeyWarning {
                     Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
