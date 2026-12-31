@@ -390,14 +390,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard viewModel?.updater.holdsEnd(until: { [weak self] in self?.endNow() }) == true else { return .terminateNow }
+        // It ends in any case. macOS waits in a mode of its own, which has only the common timers.
+        let limit = Timer(timeInterval: 5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.endNow() } }
+        RunLoop.main.add(limit, forMode: .common)
         // For the user it has ended. What is left to do is only to send the installer away. The core comes last: with
         // something under way, it takes a second.
         statusBarController?.remove()
         NSApp.windows.forEach { $0.orderOut(nil) }
         shutDown()
-        // It ends in any case, and macOS now waits in a mode of its own, which has only the common timers.
-        let limit = Timer(timeInterval: 5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.endNow() } }
-        RunLoop.main.add(limit, forMode: .common)
+        // The rest happens on the main queue. So nobody may call `terminate` from a block or a task on it.
         return .terminateLater
     }
 
