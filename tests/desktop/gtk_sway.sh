@@ -192,6 +192,23 @@ wtype -M ctrl -k a -m ctrl -k BackSpace
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 echo "[PASS] Sway: the arrow is there only while nothing works, and Stop only while something does"
 
+# A space that got into it by accident cannot be seen, so the bar has to look as if it were empty.
+wtype " "
+sleep 0.3
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 1
+"$BIN" ask "Open Files and check budget"
+$ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 5
+"$BIN" stop >/dev/null
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+"$BIN" toggle
+$ATSPI wait-window --name "FreeSky command bar" --timeout 5
+sleep 0.15
+wtype -M ctrl -k a -m ctrl -k BackSpace
+$ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
+echo "[PASS] Sway: a stray space neither hides the hint nor keeps the bar large during a task"
+
 # 5. `toggle` hides panel + shows floating capture pill; second `toggle` restores panel + hides pill.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10

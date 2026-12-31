@@ -406,7 +406,7 @@ public final class AppViewModel {
         use.isAsking = pendingConfirmation != nil || word?.isQuestion == true
         use.isCapturing = isCapturingAnything
         use.isBarOpen = isPanelVisible
-        use.hasDraft = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        use.hasDraft = hasDraft
         use.isMenuOpen = isMenuOpen
         use.isSettingsOpen = isSettingsWindowThere
         use.isSetupOpen = isSetupOpen
@@ -427,6 +427,17 @@ public final class AppViewModel {
     /// (safety, privacy, models, keys, custom instructions, max_turns, long_tasks).
     public var areProtectedSettingsLocked: Bool {
         sessionState == .executing
+    }
+
+    /// Whether there is anything to send. A space that got into the bar by accident cannot be seen, so nothing
+    /// may look different for it.
+    public var hasDraft: Bool {
+        !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// While the agent works the bar says only that, unless somebody types or has begun to.
+    public var isOnlyWorking: Bool {
+        bar.mode == .working && !hasDraft && !canPanelKeepFocus
     }
 
     public var canPanelKeepFocus: Bool {

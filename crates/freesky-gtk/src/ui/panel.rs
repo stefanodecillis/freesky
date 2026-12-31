@@ -456,7 +456,6 @@ impl PanelWindow {
             move |buffer| {
                 let Some(this) = this.upgrade() else { return };
                 let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
-                this.hint.set_visible(text.is_empty());
                 (this.callbacks.on_draft_changed)(text);
                 this.arrange();
             }
@@ -779,7 +778,6 @@ impl PanelWindow {
         if buffer.text(&buffer.start_iter(), &buffer.end_iter(), false) != state.draft_text {
             buffer.set_text(&state.draft_text);
         }
-        self.hint.set_visible(state.draft_text.is_empty());
         self.arrange();
     }
 
@@ -793,10 +791,13 @@ impl PanelWindow {
     fn arrange(&self) {
         let buffer = self.text_view.buffer();
         let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        // A space that got into it by accident cannot be seen, so nothing may look different for it.
+        let has_text = !text.trim().is_empty();
+        self.hint.set_visible(!has_text);
         let is_small = self.mode.get() == BarMode::Working
             && self.last_policy.get() == PanelKeyboardPolicy::None
             && !self.opened.get()
-            && text.is_empty();
+            && !has_text;
         set_class(&self.pill, "small", is_small);
         self.scroll.set_visible(!is_small);
         let status = self.status.borrow();
@@ -809,7 +810,6 @@ impl PanelWindow {
             set_class(&self.hint, "new-b", !odd);
         }
 
-        let has_text = !text.trim().is_empty();
         self.returns.set_visible(has_text && self.mode.get() == BarMode::Working);
         let action = Main::of(self.mode.get(), has_text);
         self.action.set(action);

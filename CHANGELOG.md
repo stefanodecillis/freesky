@@ -4,6 +4,8 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
 
 ## 0.1.2
 
+- **The bar is small again while FreeSky works.** A stray space in its text field could keep it wide and blank, without
+  "Working".
 - **macOS: Quit always means quit.** FreeSky no longer opens again when you quit it right after it has put off a restart
   for an update.
 - Linux: when FreeSky has shown you where to click, it asks you to say when you are done. Until now it could wait for a

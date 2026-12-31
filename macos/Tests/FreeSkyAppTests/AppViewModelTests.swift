@@ -147,6 +147,23 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertFalse(vm.isTyping)
     }
 
+    func testASpaceNobodySeesDoesNotKeepTheBarLargeDuringATask() {
+        let vm = AppViewModel(core: RecordingCore())
+        for nothing in ["", " ", "\u{A0}", "\n", " \n "] {
+            vm.draftText = nothing
+            vm.apply(.state(state: .listening))
+            XCTAssertFalse(vm.isOnlyWorking)
+            vm.apply(.state(state: .executing))
+            XCTAssertFalse(vm.hasDraft)
+            XCTAssertTrue(vm.isOnlyWorking, "\(nothing.debugDescription) is no correction")
+        }
+        vm.draftText = " no"
+        XCTAssertFalse(vm.isOnlyWorking, "A correction that was begun stays in sight")
+        vm.draftText = ""
+        vm.startTyping()
+        XCTAssertFalse(vm.isOnlyWorking, "Whoever has clicked into it needs all of it")
+    }
+
     func testBelowTheBarIsOnlyWhatTheOwnerHasToKnow() {
         let vm = AppViewModel(core: RecordingCore())
         func caption() -> [String] { [vm.bar.caption.map { "\($0.kind)" } ?? "-", vm.bar.caption?.text ?? ""] }
