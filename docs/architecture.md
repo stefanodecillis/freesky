@@ -236,6 +236,15 @@ picture 30 times a second. So a new animation is one function in `objects.rs`, a
 of the loop, or it jumps at the end; a test looks for that. `cargo run -p freesky-motion --example
 look` draws them all on light and dark.
 
+The cloud has a file of its own, `cloud.rs`. It is not made of shapes: for every pixel it is worked out how deep
+it lies in seven balls that melt into each other, and its colour follows from that. The website draws the same
+cloud on the graphics card, only with a larger pointer, so a change to one belongs into the other.
+Its rim is slightly transparent and takes on the colour of what lies behind it.
+
+An animation stands in front of the bar and 12 of its 64 points reach over the bar's upper edge, the empty edge of
+the picture included (`overlap` in `WorkingWindow.swift`, `DROP` in `panel.rs`). A test looks that each of
+them always touches the bar and never covers the word in it.
+
 It is no obstacle. Clicks go through it, those of the agent too, and only the bar itself counts as a
 window of FreeSky.
 

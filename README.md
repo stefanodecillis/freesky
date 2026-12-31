@@ -17,7 +17,7 @@ on your own machine.
 - **Or let it work behind your windows.** Experimental, and off until you switch it on in Settings, Lab: FreeSky
   can then [work inside one app](#work-inside-apps) while you go on with something else, also on Linux.
 - **One small bar.** Type or speak, whichever you like. While FreeSky works, the bar shrinks to a
-  small sign with a microphone and a stop button, and a blue cloud drifts above it. Move the pointer to it, and the
+  small sign with a microphone and a stop button, and a glass cloud drifts above it. Move the pointer to it, and the
   whole bar is back for a correction. Close it and FreeSky stops listening. Everything else is in the
   menu of its icon in the menu bar or tray.
 - **Your screen is its canvas.** What you wanted to know is written across the whole screen in large letters,
