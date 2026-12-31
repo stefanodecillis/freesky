@@ -1012,6 +1012,30 @@ async fn a_click_on_what_is_pointed_at_answers_the_question() {
     assert!(rig.told().contains("clicked where you pointed"));
 }
 
+/// As on Linux: no click is ever reported, so the user has to be asked for a word, and that has to do.
+#[tokio::test(start_paused = true)]
+async fn where_clicks_are_not_noticed_the_user_says_when_they_are_done() {
+    for notices_clicks in [true, false] {
+        let ask = Say::Call("ask_user", json!({"question": "Click there, and tell me when you are done."}));
+        let mut rig = Rig::new([vec![draw_there(), ask], vec![finish()]]);
+        rig.desktop.capabilities.lock().unwrap().notices_clicks = notices_clicks;
+        rig.begin("show me how to invite somebody");
+        rig.until("a question", |e| matches!(e, Event::Question { .. }).then_some(())).await;
+        rig.state(SessionState::Listening).await;
+        let system = rig.models.requests.lock().unwrap()[0].system.clone();
+        assert_eq!(system.contains("Once they have clicked what you point at"), notices_clicks);
+        assert_eq!(system.contains("to tell you when they are done"), !notices_clicks);
+
+        sleep(Duration::from_secs(60)).await;
+        assert_eq!((drawn(&mut rig), rig.requests()), (1, 1), "nobody has said anything yet");
+        rig.instruct("Done");
+        rig.finished().await;
+        assert_eq!((drawn(&mut rig), rig.requests()), (0, 2));
+        let told = rig.told();
+        assert!(told.contains("show me how to invite somebody") && told.contains("The user says: Done"), "{told}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn drawings_do_not_outstay_their_use() {
     // Scrolling moves what they point at.

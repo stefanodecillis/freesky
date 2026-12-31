@@ -102,6 +102,7 @@ impl Desktop {
                 overlays: true,
                 own_keyboard: false,
                 inside_apps: false,
+                notices_clicks: true,
             }),
             displays: Mutex::new(vec![display(1, 0.0)]),
             started: AtomicU32::new(0),

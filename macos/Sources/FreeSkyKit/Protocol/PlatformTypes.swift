@@ -279,6 +279,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
     public var ownKeyboard: Bool
     /// The agent can also work inside one application, behind what the user does.
     public var insideApps: Bool
+    /// What the owner clicks while something is drawn on the screen is passed on, see `Command.touched`.
+    public var noticesClicks: Bool
 
     public init(
         desktop: String,
@@ -288,7 +290,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         excludesApps: Bool,
         overlays: Bool,
         ownKeyboard: Bool = false,
-        insideApps: Bool = false
+        insideApps: Bool = false,
+        noticesClicks: Bool = false
     ) {
         self.desktop = desktop
         self.detectsTakeover = detectsTakeover
@@ -298,6 +301,7 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         self.overlays = overlays
         self.ownKeyboard = ownKeyboard
         self.insideApps = insideApps
+        self.noticesClicks = noticesClicks
     }
 
     public init(from decoder: Decoder) throws {
@@ -308,9 +312,10 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         hidesOwnWindows = try container.decode(Bool.self, forKey: .hidesOwnWindows)
         excludesApps = try container.decode(Bool.self, forKey: .excludesApps)
         overlays = try container.decode(Bool.self, forKey: .overlays)
-        // Both came later, and an older core does not send them.
+        // These came later, and an older core does not send them.
         ownKeyboard = try container.decodeIfPresent(Bool.self, forKey: .ownKeyboard) ?? false
         insideApps = try container.decodeIfPresent(Bool.self, forKey: .insideApps) ?? false
+        noticesClicks = try container.decodeIfPresent(Bool.self, forKey: .noticesClicks) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -322,6 +327,7 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
         case overlays
         case ownKeyboard = "own_keyboard"
         case insideApps = "inside_apps"
+        case noticesClicks = "notices_clicks"
     }
 
     public static func currentMacOS() -> Capabilities {
@@ -336,7 +342,8 @@ public struct Capabilities: Codable, Equatable, Hashable, Sendable {
             overlays: true,
             ownKeyboard: WindowServer.shared != nil,
             // It needs the agent's own pointer and keyboard, and one function more to post with.
-            insideApps: WindowServer.shared != nil && InsideEvents.shared != nil
+            insideApps: WindowServer.shared != nil && InsideEvents.shared != nil,
+            noticesClicks: true
         )
     }
 }

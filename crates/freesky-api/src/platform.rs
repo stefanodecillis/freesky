@@ -176,6 +176,10 @@ pub struct Capabilities {
     /// The agent can also work inside one application, see [`Platform::work_inside`].
     #[serde(default)]
     pub inside_apps: bool,
+    /// What the user clicks while something is drawn on the screen is reported, with
+    /// [`crate::Command::Touched`]. Without it, only their own words tell the agent that they are done.
+    #[serde(default)]
+    pub notices_clicks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

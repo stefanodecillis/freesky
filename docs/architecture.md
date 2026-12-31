@@ -394,7 +394,8 @@ What is drawn on the screen points at places, so it goes as soon as they have be
 with a click on the place, when the page is scrolled, when the agent acts, with the next request, and in
 any case after a while (`touched` in `session.rs`). If the agent has asked for the click, that is the
 answer, and it goes on once the hand rests. Linux does not tell where the user has clicked, so there the
-mark waits for the next request or its time.
+mark waits for the next request or its time. The capability `notices_clicks` says which of the two it is, and
+the instructions to the model follow it: without it, the agent asks the user to say when they are done.
 
 ## New versions of itself, on macOS
 

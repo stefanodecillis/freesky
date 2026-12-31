@@ -25,7 +25,7 @@ class Task:
                  after="action", strict=False, long=False, follow=False, memory=None, keeps=None, may_remark=False, place=None):
         """`spoken`: the voice that says it, and `then` once there is an `after`: the agent has begun to act, or
         asks about a "risk". `strict`: it asks before every deletion, also one the user has asked for.
-        `long`: with the setting for long tasks. `follow`: the user clicks where the agent points.
+        `long`: with the setting for long tasks. `follow`: the user clicks where the agent points, and says so.
         `memory`: switched on, with these entries. `keeps`: what is wrong about the entries afterwards. `place`: with the
         setting for working inside apps, and "inside" or "screen" is where the task belongs. SITE in the prompt is a web
         site, and the browser is open."""

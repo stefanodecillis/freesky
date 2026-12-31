@@ -69,6 +69,7 @@ fn detect_capabilities(layer_shell_supported: bool) -> Capabilities {
         overlays: layer_shell_supported,
         own_keyboard: false,
         inside_apps: true,
+        notices_clicks: false,
     }
 }
 

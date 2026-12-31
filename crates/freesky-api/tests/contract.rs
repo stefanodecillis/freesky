@@ -3,6 +3,7 @@ use std::sync::Arc;
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{Decision, ModelRef, Safety, UpdateChannel, Updates, UsageLevel},
+    platform::Capabilities,
     protocol::{MemoryEntry, Picture},
     speech::{OnDevice, SetupFault},
     telemetry::{Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Timing, Who},
@@ -159,6 +160,14 @@ fn what_is_being_tried_out_is_off_and_pictures_travel_as_text() {
     assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), event);
     let inside = Event::Inside { app: Some("Notes".into()), waiting: false };
     assert_eq!(serde_json::to_string(&inside).unwrap(), r#"{"type":"inside","app":"Notes","waiting":false}"#);
+}
+
+#[test]
+fn a_shell_that_does_not_say_that_it_notices_clicks_does_not() {
+    let old = r#"{"desktop":"macOS 27.0","detects_takeover":true,"global_escape":true,"hides_own_windows":true,"excludes_apps":true,"overlays":true}"#;
+    assert!(!serde_json::from_str::<Capabilities>(old).unwrap().notices_clicks);
+    let new = old.replace('}', r#","notices_clicks":true}"#);
+    assert!(serde_json::from_str::<Capabilities>(&new).unwrap().notices_clicks);
 }
 
 #[test]

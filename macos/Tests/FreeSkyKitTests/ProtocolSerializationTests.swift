@@ -148,6 +148,17 @@ final class ProtocolSerializationTests: XCTestCase {
         }
     }
 
+    func testTheCoreHearsThatClicksAreNoticedHere() throws {
+        // Mirrors crates/freesky-api/tests/contract.rs
+        let old = #"{"desktop":"macOS 27.0","detects_takeover":true,"global_escape":true,"hides_own_windows":true,"#
+            + #""excludes_apps":true,"overlays":true}"#
+        XCTAssertFalse(try decodeJSON(Capabilities.self, old).noticesClicks)
+        let new = old.replacingOccurrences(of: "}", with: #","notices_clicks":true}"#)
+        XCTAssertTrue(try decodeJSON(Capabilities.self, new).noticesClicks)
+        // Without it, the model is told to have the owner say when they are done.
+        XCTAssertTrue(FreeSkyJSON.encodeString(Capabilities.currentMacOS()).contains(#""notices_clicks":true"#))
+    }
+
     func testListeningOnThisMacMatchesRustSerde() throws {
         // Mirrors crates/freesky-api/tests/contract.rs
         for (setup, state) in [
