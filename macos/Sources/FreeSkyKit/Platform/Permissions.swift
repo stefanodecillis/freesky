@@ -161,13 +161,21 @@ public final class SystemPermissionBackend: PermissionSystemBackend, @unchecked 
     }
 }
 
-/// What can be seen of the questions of macOS, without a permission.
+/// What can be seen of System Settings and of the questions of macOS. Neither needs a permission.
 @MainActor
-enum SystemSettings {
+public enum SystemSettings {
+    private static let settings = "com.apple.systempreferences"
     /// Asks for Screen Recording and for Accessibility. It always runs, but has a window only while it asks.
     private static let asker = "com.apple.accessibility.universalAccessAuthWarn"
 
     static func isAskingForPermission() -> Bool { !windows(of: asker).isEmpty }
+
+    /// Its window while the owner is using it, counted from the top left. A sheet in it is smaller.
+    public static func windowInFront() -> Rect? {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == settings else { return nil }
+        let largest = windows(of: settings).max { $0.width * $0.height < $1.width * $1.height }
+        return largest.map { Rect(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
+    }
 
     private static func windows(of bundleID: String) -> [CGRect] {
         let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))

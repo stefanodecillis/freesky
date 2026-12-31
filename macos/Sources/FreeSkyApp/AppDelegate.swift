@@ -44,6 +44,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var settingsController: SettingsWindowController?
     private var firstRunController: FirstRunWindowController?
+    private var permissionGuide: PermissionGuideController?
     private var insideObserver: InsideObserver?
 
     private let layoutProvider = SystemKeyboardLayoutProvider()
@@ -242,6 +243,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settingsController = settings
         self.firstRunController = firstRun
 
+        let guide = PermissionGuideController(viewModel: vm, tracker: windowTracker, app: Bundle.main.bundleURL)
+        guide.onBack = { [weak vm, weak settings, weak firstRun] in
+            if vm?.isSetupOpen == true { firstRun?.show() } else { settings?.show() }
+        }
+        self.permissionGuide = guide
+
         hotKeys.setHandler { [weak vm] slot in
             HotKeyActionRouter.handle(
                 slot: slot,
@@ -280,6 +287,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         vm.onOpenPermissionSettings = { [weak permissions] permission in
             Task { await permissions?.openSystemSettings(for: permission) }
         }
+        vm.onPermissionWanted = { [weak guide] in guide?.begin($0) }
         vm.onPollPermissions = { [weak permissions, weak vm] in
             guard let permissions, let vm else { return }
             let statuses = await permissions.refreshAll()

@@ -440,6 +440,22 @@ somebody has changed, a nightly version for those who want none or no longer, a 
 somebody who comes at the last moment. It watches that no window comes, that nothing takes the keyboard, and that the
 microphone stays off.
 
+## Asking for permissions, on macOS
+
+For Accessibility, `tccd` writes the application that asks into the list in System Settings. For Screen Recording it only
+gives the path to `universalAccessAuthWarn`, which asks the user and writes the entry. After FreeSky had got another
+bundle id, the log of a Mac showed that process still writing the old one, and System Settings shows no entry whose
+application it cannot find. It had been running since before the change, so it seems to remember what it once read at a
+path. FreeSky was missing in the list, and asking again leads to the same process.
+
+So the user can do without it. `PermissionGuideController` puts a small window beside System Settings, with the icon of
+FreeSky to drag into the list. System Settings then reads the bundle itself. The window needs no permission: the place of
+another window is public, only its title is not. It never becomes active, because System Settings has to stay in front, and
+it is there only while that is so.
+
+macOS asks once, and its question leads to System Settings by itself. So FreeSky opens them only if no question has come
+after a second and a half (`isAsking`). A click never does nothing.
+
 ## What is measured
 
 [telemetry.md](telemetry.md) lists everything, for people who want to know what leaves. How it is built:
