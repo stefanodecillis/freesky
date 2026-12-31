@@ -305,6 +305,8 @@ public final class AppViewModel {
     public var onShortcutsChanged: ((General) -> Void)?
     public var onExcludedAppsChanged: (([String]) -> Void)?
     public var onOpenPermissionSettings: ((Permission) -> Void)?
+    /// The owner is about to give it, whichever way leads to System Settings.
+    public var onPermissionWanted: ((Permission) -> Void)?
     public var onPollPermissions: (() async -> Void)?
     /// Asks whether the task may end, and calls this if so.
     public var onAskToRestart: ((@escaping @MainActor () -> Void) -> Void)?
@@ -968,10 +970,12 @@ public final class AppViewModel {
     }
 
     public func requestPermission(_ permission: Permission) {
+        onPermissionWanted?(permission)
         _ = core.send(.requestPermission(permission: permission))
     }
 
     public func openPermissionSettings(_ permission: Permission) {
+        onPermissionWanted?(permission)
         onOpenPermissionSettings?(permission)
     }
 

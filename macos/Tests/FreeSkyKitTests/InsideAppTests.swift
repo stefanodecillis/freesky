@@ -864,6 +864,7 @@ final class InsideAppTests: XCTestCase {
         func status(for permission: Permission) async -> PermissionStatus { .granted }
         func request(_ permission: Permission) async -> PermissionStatus { .granted }
         func openSystemSettings(for permission: Permission) async {}
+        func isAsking() async -> Bool { false }
     }
 
     private final class Launcher: AppLaunching, @unchecked Sendable {

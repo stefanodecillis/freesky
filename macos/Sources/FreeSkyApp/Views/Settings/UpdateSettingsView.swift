@@ -20,6 +20,7 @@ struct UpdateSettings: View {
                     )
                 }
             }
+            .labeledContentStyle(.halfway)
             if updater.isAble {
                 Toggle(isOn: viewModel.binding(\.updates.automatic)) {
                     RowLabel(Strings.Updates.automatic, Strings.Updates.automaticDetail)

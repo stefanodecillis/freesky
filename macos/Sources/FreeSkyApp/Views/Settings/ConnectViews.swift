@@ -67,7 +67,7 @@ struct ServicesSection: View {
     }
 }
 
-/// With the buttons halfway up. `LabeledContent` puts them beside the first line.
+/// With a sign before it, and the buttons halfway up.
 struct ServiceRow<Buttons: View>: View {
     let look: IconTile.Look
     let title: String

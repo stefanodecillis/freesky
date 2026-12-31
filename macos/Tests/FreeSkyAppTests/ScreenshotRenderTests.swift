@@ -161,6 +161,18 @@ final class ScreenshotRenderTests: XCTestCase {
                 ) { _ in }
                 try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
             }
+            for (name, isAllowed) in [("permission-guide", false), ("permission-guide-allowed", true)] {
+                let vm = makeFirstRunViewModel(isConnected: true)
+                vm.apply(.permission(permission: .screenCapture, status: isAllowed ? .granted : .denied))
+                let icon = outputDirectory.appendingPathComponent("../../../assets/icon-1024.png")
+                try renderFloatingCard(
+                    PermissionGuideView(
+                        viewModel: vm, permission: .screenCapture, app: URL(fileURLWithPath: "/Applications/FreeSky.app"),
+                        icon: try XCTUnwrap(NSImage(contentsOf: icon)), onBack: {}, onClose: {}
+                    ),
+                    name: "\(name)-\(suffix).png", scheme: scheme
+                )
+            }
             try renderSheet(.claude, name: "connect-key-\(suffix).png", scheme: scheme)
             try renderSheet(.server, name: "connect-failed-\(suffix).png", scheme: scheme) {
                 $0.apply(.connecting(step: .failed(

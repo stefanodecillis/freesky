@@ -12,11 +12,15 @@ final class PlatformSubsystemsTests: XCTestCase {
         var grantOnRequest: Set<Permission>
         var openedSettings: [Permission] = []
         var requestCount: [Permission: Int] = [:]
+        private let asks: Bool
 
-        init(statuses: [Permission: PermissionStatus], grantOnRequest: Set<Permission> = []) {
+        init(statuses: [Permission: PermissionStatus], grantOnRequest: Set<Permission> = [], asks: Bool = false) {
             self.statuses = statuses
             self.grantOnRequest = grantOnRequest
+            self.asks = asks
         }
+
+        func isAsking() async -> Bool { asks }
 
         func status(for permission: Permission) async -> PermissionStatus {
             statuses[permission] ?? .notDetermined
@@ -65,6 +69,73 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertTrue(PermissionCoordinator.settingsURL(for: .screenCapture).absoluteString.contains("Privacy_ScreenCapture"))
         XCTAssertTrue(PermissionCoordinator.settingsURL(for: .accessibility).absoluteString.contains("Privacy_Accessibility"))
         XCTAssertTrue(PermissionCoordinator.settingsURL(for: .microphone).absoluteString.contains("Privacy_Microphone"))
+    }
+
+    /// Its question has a button that leads there, and System Settings would cover it.
+    func testSystemSettingsOpenOnlyWhereMacOSDoesNotAsk() async {
+        for asks in [true, false] {
+            for permission in [Permission.screenCapture, .accessibility] {
+                let backend = FakePermissionBackend(statuses: [:], asks: asks)
+                let coordinator = PermissionCoordinator(backend: backend)
+                let first = await coordinator.request(permission)
+                XCTAssertEqual(first, .denied)
+                var opened = await backend.openedSettings
+                XCTAssertEqual(opened, asks ? [] : [permission], "A click must do something")
+                _ = await coordinator.request(permission)
+                opened = await backend.openedSettings
+                XCTAssertEqual(opened.last, permission, "macOS does not ask twice")
+            }
+            let backend = FakePermissionBackend(statuses: [:], asks: asks)
+            _ = await PermissionCoordinator(backend: backend).request(.microphone)
+            let opened = await backend.openedSettings
+            XCTAssertEqual(opened, [], "Whoever has just said no does not want to see it")
+        }
+    }
+
+    private func event(_ id: Int, in kind: Int = Int(kCoreEventClass), to pid: pid_t? = nil) -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor(
+            eventClass: AEEventClass(kind), eventID: AEEventID(id),
+            targetDescriptor: pid.map(NSAppleEventDescriptor.init(processIdentifier:)),
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID)
+        )
+    }
+
+    /// Whoever quits FreeSky any other way wants it to stay away.
+    @MainActor
+    func testOnlyThePermissionsOfSystemSettingsBringItBack() {
+        let quit = event(Int(kAEQuitApplication))
+        let page = SystemSettings.page + "Contents/MacOS/SecurityPrivacyExtension"
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: page), "This macOS has it elsewhere")
+        XCTAssertTrue(SystemSettings.isEnding(by: quit) { _ in page })
+        XCTAssertFalse(SystemSettings.isEnding(by: event(Int(kAEReopenApplication))) { _ in page })
+        XCTAssertFalse(SystemSettings.isEnding(by: nil) { _ in page }, "Quit in the menu of FreeSky sends nothing")
+        for other in ["loginwindow.app/Contents/MacOS/loginwindow", "Dock.app/Contents/MacOS/Dock"] {
+            XCTAssertFalse(SystemSettings.isEnding(by: quit) { _ in "/System/Library/CoreServices/" + other })
+        }
+        XCTAssertFalse(SystemSettings.isEnding(by: quit) { _ in nil })
+    }
+
+    @MainActor
+    func testAnEventTellsWhoSentIt() throws {
+        final class Receiver: NSObject {
+            var sender: String?
+            @objc func take(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+                sender = SystemSettings.sender(of: event)
+            }
+        }
+        let (kind, id, receiver) = (0x4653_6B79, 0x7465_7374, Receiver())
+        let manager = NSAppleEventManager.shared()
+        manager.setEventHandler(
+            receiver, andSelector: #selector(Receiver.take), forEventClass: AEEventClass(kind), andEventID: AEEventID(id)
+        )
+        defer { manager.removeEventHandler(forEventClass: AEEventClass(kind), andEventID: AEEventID(id)) }
+        try event(id, in: kind, to: getpid()).sendEvent(options: .noReply, timeout: 1)
+        let end = Date().addingTimeInterval(5)
+        while receiver.sender == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(
+            receiver.sender.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() },
+            URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        )
     }
 
     // MARK: - Screen Capture Manager Fakes & Tests

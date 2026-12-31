@@ -821,6 +821,17 @@ public enum Strings {
         public static let unavailable = "Unavailable"
         public static let allow = "Allow"
         public static let openSettings = "Open Settings"
+        // Beside System Settings, where macOS has two lists for Screen Recording. The second is only for sound.
+        public static let guide = "Switch on FreeSky in the list"
+        public static func guideDetail(_ permission: Permission) -> String {
+            permission == .screenCapture
+                ? "Not there? Drag this icon into the first list." : "Not there? Drag this icon into the list."
+        }
+        public static let tile = "FreeSky, to drag into the list"
+        public static let guideWithoutPointer = "Or press the plus button below the list and choose FreeSky."
+        public static func allowed(_ permission: Permission) -> String { "\(title(permission)) is allowed" }
+        public static let back = "Back to FreeSky"
+        public static let closeGuide = "Close"
     }
 
     public enum FirstRun {

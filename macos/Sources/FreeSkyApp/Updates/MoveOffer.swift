@@ -65,15 +65,7 @@ extension MoveOffer {
         },
         move: {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let new = try UpdatePlace.move(Bundle.main.bundleURL, to: folder)
-            // `open` waits until this one is gone, or macOS would only bring this one to the front.
-            let opener = Process()
-            opener.executableURL = URL(fileURLWithPath: "/bin/sh")
-            opener.arguments = [
-                "-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec open \"$2\"", "sh",
-                "\(ProcessInfo.processInfo.processIdentifier)", new.path,
-            ]
-            try opener.run()
+            try Reopening.begin(UpdatePlace.move(Bundle.main.bundleURL, to: folder))
         },
         tell: { Question.make(Strings.Updates.moveFailed, $0, yes: Strings.Connect.gotIt).runModal() }
     )

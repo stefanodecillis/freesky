@@ -489,6 +489,10 @@ final class AppViewModelTests: XCTestCase {
             Strings.Models.otherDetail,
             Strings.FirstRun.aiSubtitle,
             Strings.FirstRun.permissionsSubtitle,
+            Strings.Permissions.guide,
+            Strings.Permissions.guideDetail(.screenCapture),
+            Strings.Permissions.guideDetail(.accessibility),
+            Strings.Permissions.guideWithoutPointer,
             Strings.FirstRun.taskSubtitle(nil),
             Strings.FirstRun.taskSubtitle("⌥Space"),
         ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
