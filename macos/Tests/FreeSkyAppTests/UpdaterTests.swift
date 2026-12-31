@@ -186,21 +186,30 @@ final class UpdaterTests: XCTestCase {
     }
 
     /// The installer has its orders, but has not told FreeSky to quit yet.
-    func testWhoeverQuitsJustBeforeARestartDoesNotGetItBack() {
+    func testWhoeverQuitsJustBeforeARestartDoesNotGetItBack() throws {
         let (vm, updater) = make()
+        var quits = 0
+        vm.onQuit = { quits += 1 }
+        func quit() throws {
+            _ = NSApplication.shared
+            let menu = NSMenu()
+            PanelMenu.fill(menu, for: vm)
+            menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == Strings.Panel.quit }))
+        }
         engine.onEvent?(.ready("0.1.2"))
-        updater.quitWasChosen()
+        try quit()
         XCTAssertEqual(engine.asked, [], "It is put in place at the end, and not started")
         time = 300
         updater.tick()
         vm.isPanelVisible = true
-        updater.quitWasChosen()
+        try quit()
         XCTAssertEqual(engine.asked, ["lets go"])
         XCTAssertTrue(updater.mayQuit())
         XCTAssertFalse(laterMemory.takeRestart(now: start + time), "They start it themselves then")
         updater.restart()
-        updater.quitWasChosen()
+        try quit()
         XCTAssertEqual(engine.asked, ["lets go"], "This restart is what the user wants")
+        XCTAssertEqual(quits, 3)
         XCTAssertTrue(laterMemory.takeRestart(now: start + time))
     }
 

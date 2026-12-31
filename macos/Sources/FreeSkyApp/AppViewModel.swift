@@ -832,6 +832,12 @@ public final class AppViewModel {
         }
     }
 
+    /// As the user chooses it in the menu.
+    public func quit() {
+        updater.quitWasChosen()
+        onQuit?()
+    }
+
     public func pauseTask() {
         _ = core.send(.pause)
     }

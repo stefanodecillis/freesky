@@ -104,7 +104,7 @@ enum PanelMenu {
             }
         }
         menu.addItem(.separator())
-        add(Strings.Panel.quit, key: "q") { viewModel.onQuit?() }
+        add(Strings.Panel.quit, key: "q") { viewModel.quit() }
     }
 }
 

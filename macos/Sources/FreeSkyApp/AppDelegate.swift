@@ -327,8 +327,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             ), tracker: windowTracker, onYes: restart)
         }
         vm.onMove = { if MoveOffer.real.makeOnRequest(updateMemory) { NSApp.terminate(nil) } }
-        vm.onQuit = { [weak vm] in
-            vm?.updater.quitWasChosen()
+        vm.onQuit = {
             NSApp.terminate(nil)
         }
 
