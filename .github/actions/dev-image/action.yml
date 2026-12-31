@@ -1,5 +1,5 @@
 name: Build container
-description: Builds a stage of docker/dev.Dockerfile, or takes it from the cache, for scripts/dev.sh.
+description: Pulls a pre-built stage of docker/dev.Dockerfile from GHCR, or builds it from cache, for scripts/dev.sh.
 inputs:
   target:
     description: base, gnome or kde
@@ -7,8 +7,32 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+    - id: pull
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        REPO: ${{ github.repository }}
+        GH_TOKEN: ${{ github.token }}
+        GH_ACTOR: ${{ github.actor }}
+      run: |
+        set -euo pipefail
+        hash=$(sha256sum docker/dev.Dockerfile | cut -c1-12)
+        arch=$(uname -m)
+        ref="ghcr.io/${REPO,,}/dev:${TARGET}-${arch}-${hash}"
+        if [[ -n "$GH_TOKEN" ]]; then
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin >/dev/null 2>&1 || true
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+        fi
+        if docker pull -q "$ref"; then
+          docker tag "$ref" "freesky-dev:${TARGET}"
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "hit=false" >> "$GITHUB_OUTPUT"
+        fi
+    - if: steps.pull.outputs.hit != 'true'
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - if: steps.pull.outputs.hit != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: docker
         file: docker/dev.Dockerfile

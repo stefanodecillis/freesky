@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -23,6 +24,7 @@ env:
   FREESKY_CPUS: "4"
   FREESKY_MEMORY: 14g
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   lint:
@@ -46,11 +48,46 @@ jobs:
           path: |
             ~/.cache/freesky-dev/cargo
             target
-          key: lint-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
-          restore-keys: lint-
-      - run: scripts/dev.sh cargo fmt --all --check
-      - run: scripts/dev.sh scripts/icons.py --check
-      - run: scripts/dev.sh cargo clippy --locked --workspace --all-targets -- -D warnings
+          key: lint-v2-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
+          restore-keys: lint-v2-
+      - name: Formatting, icons and clippy
+        run: |
+          scripts/dev.sh bash -euo pipefail -c '
+            export CARGO_INCREMENTAL=0
+            cargo fmt --all --check
+            scripts/icons.py --check
+            cargo clippy --locked --workspace --all-targets -- -D warnings
+          '
+      - name: Prune workspace outputs from cache
+        run: scripts/ci/prune-cargo-cache.sh
+
+  # Separate from Test so desktop suites start as soon as the binary links, without waiting for cargo test.
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/dev-image
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/freesky-dev/cargo
+            target
+          key: build-v2-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
+          restore-keys: build-v2-
+      - run: scripts/dev.sh env CARGO_INCREMENTAL=0 RUSTFLAGS="-C link-arg=-fuse-ld=mold" cargo build --locked -p freesky-gtk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: freesky-debug
+          path: target/debug/freesky
+          retention-days: 1
+          if-no-files-found: error
+      - name: Prune workspace outputs from cache
+        run: scripts/ci/prune-cargo-cache.sh
 
   test:
     name: Test
@@ -67,21 +104,15 @@ jobs:
           path: |
             ~/.cache/freesky-dev/cargo
             target
-          key: test-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
-          restore-keys: test-
-      # First, because the desktop tests wait for it.
-      - run: scripts/dev.sh cargo build --locked -p freesky-gtk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: freesky-debug
-          path: target/debug/freesky
-          retention-days: 1
-          if-no-files-found: error
-      - run: scripts/dev.sh cargo test --locked --workspace
+          key: test-v2-${{ hashFiles('Cargo.lock', 'docker/dev.Dockerfile') }}
+          restore-keys: test-v2-
+      - run: scripts/dev.sh env CARGO_INCREMENTAL=0 RUSTFLAGS="-C link-arg=-fuse-ld=mold" cargo test --locked --workspace
+      - name: Prune workspace outputs from cache
+        run: scripts/ci/prune-cargo-cache.sh
 
   desktop:
     name: Desktop, ${{ matrix.name }}
-    needs: test
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -89,7 +120,9 @@ jobs:
       matrix:
         include:
           - { name: Sway, image: base, session: sway.sh, tests: gtk_sway.sh gtk_canvas.sh }
-          - { name: Sway pages, image: base, session: sway.sh, tests: gtk_memory.sh gtk_listening.sh gtk_telemetry.sh gtk_update.sh }
+          - { name: Sway pages, image: base, session: sway.sh, tests: gtk_memory.sh gtk_listening.sh }
+          - { name: Sway telemetry, image: base, session: sway.sh, tests: gtk_telemetry.sh }
+          - { name: Sway update, image: base, session: sway.sh, tests: gtk_update.sh }
           - { name: KDE, image: kde, session: kde.sh, tests: gtk_kde.sh }
           - { name: GNOME, image: gnome, session: gnome.sh, tests: gtk_gnome.sh }
     steps:
@@ -113,7 +146,7 @@ jobs:
           chmod +x target/debug/freesky
           for test in $TESTS; do
             echo "::group::$test"
-            scripts/dev.sh --image "$IMAGE" "tests/desktop/$SESSION" "tests/desktop/$test"
+            scripts/dev.sh --image "$IMAGE" env FREESKY_SKIP_SCREENSHOTS=1 "tests/desktop/$SESSION" "tests/desktop/$test"
             echo "::endgroup::"
           done
 
@@ -123,6 +156,9 @@ jobs:
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      # CI links debug Rust and Swift builds; release.yml builds universal release binaries.
+      FREESKY_RUST_PROFILE: debug
+      FREESKY_SKIP_SCREENSHOTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,25 +171,27 @@ jobs:
             ~/.cargo/git
             target
             macos/.build
-          key: macos-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}
-          restore-keys: macos-
+          key: macos-v2-${{ hashFiles('Cargo.lock', 'macos/Package.resolved') }}
+          restore-keys: macos-v2-
       - run: cargo test --locked -p freesky-api -p freesky-core -p freesky-providers -p freesky-speech -p freesky-app -p freesky-ffi
-      - run: cargo build --locked --release -p freesky-ffi
-      - run: swift test --disable-keychain -Xswiftc -warnings-as-errors
+      - run: cargo build --locked -p freesky-ffi
+      - run: swift test --parallel --disable-keychain --only-use-versions-from-resolved-file -Xswiftc -warnings-as-errors
         working-directory: macos
         # A test that waits for somebody at the screen would do so for an hour, and without the variable say nothing.
         timeout-minutes: 20
         env:
           NSUnbufferedIO: "YES"
-      - run: ./macos/build-app.sh
+      - run: ./macos/build-app.sh --debug
       - name: No secret gets out of the release script
-        run: python3 -m unittest discover -s tests/release -p 'test_macos_*.py'
+        run: python3 scripts/ci/parallel_unittest.py tests/release 'test_macos_*.py'
+      - name: Prune workspace outputs from cache
+        run: scripts/ci/prune-cargo-cache.sh
 
   # The one check that the rules for main ask for, whatever the jobs above are called.
   all:
     name: All checks
     if: always()
-    needs: [lint, test, desktop, macos]
+    needs: [lint, build, test, desktop, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
