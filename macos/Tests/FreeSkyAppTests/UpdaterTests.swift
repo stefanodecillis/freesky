@@ -11,9 +11,16 @@ final class UpdaterTests: XCTestCase {
         var onEvent: ((UpdateEvent) -> Void)?
         var asked: [String] = []
         var restarts = 0
+        /// It is being let go, and somebody waits for the end of that.
+        var isLettingGo = false
+        var end: (() -> Void)?
 
         func check(_ channel: UpdateChannel, gets: Bool) { asked.append("\(channel) \(gets ? "gets" : "looks")") }
         func letGo() { asked.append("lets go") }
+        func holdsEnd(until end: @escaping () -> Void) -> Bool {
+            if isLettingGo { self.end = end }
+            return isLettingGo
+        }
         func install() { restarts += 1 }
     }
 
@@ -110,6 +117,154 @@ final class UpdaterTests: XCTestCase {
         updater.tick()
         XCTAssertEqual(engine.restarts, 2)
         XCTAssertTrue(updater.mayQuit())
+    }
+
+    /// The installer still has its orders for about a second, and FreeSky was open again after that.
+    func testWhoeverQuitsRightAfterThatDoesNotGetItBack() {
+        let (vm, updater) = make()
+        let delegate = AppDelegate()
+        delegate.viewModel = vm
+        var ends = 0
+        delegate.endNow = { ends += 1 }
+        func quit() -> NSApplication.TerminateReply { delegate.applicationShouldTerminate(NSApplication.shared) }
+
+        engine.onEvent?(.ready("0.1.2"))
+        time = 300
+        updater.tick()
+        vm.isPanelVisible = true
+        XCTAssertEqual(quit(), .terminateCancel, "It is the installer that wants it")
+        engine.isLettingGo = true
+        XCTAssertEqual(quit(), .terminateLater)
+        XCTAssertEqual(ends, 0)
+        engine.end?()
+        XCTAssertEqual(ends, 1)
+        engine.isLettingGo = false
+        XCTAssertEqual(quit(), .terminateNow, "The new version may be put in place then, and nobody starts it")
+    }
+
+    /// The core takes up to a second for its end, and what was still there until then looked as if it had not heard.
+    func testNothingIsLeftToSeeWhileItEnds() throws {
+        final class Core: FreeSkyCore, @unchecked Sendable {
+            let events = AsyncStream<Event> { $0.finish() }
+            var onShutdown: () -> Void = {}
+            func send(_ command: Command) -> Bool { true }
+            func emergencyStop() {}
+            func pushFrame(_ frame: CapturedFrame) {}
+            func pushAudio(_ samples: [Int16]) {}
+            func reportHumanActivity(_ activity: HumanActivity) {}
+            func shutdown() { onShutdown() }
+        }
+        let delegate = AppDelegate(), core = Core(), window = show(Text("Settings"))
+        defer { window.orderOut(nil) }
+        var wasSeen: [Bool] = []
+        core.onShutdown = { MainActor.assumeIsolated { wasSeen.append(window.isVisible) } }
+        (delegate.core, delegate.viewModel, delegate.endNow) = (core, make().0, {})
+        engine.isLettingGo = true
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateLater)
+        XCTAssertEqual(wasSeen, [false])
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertEqual(wasSeen, [false], "It is shut down once")
+    }
+
+    /// If the installer never answers, FreeSky has to end all the same.
+    func testTheEndDoesNotWaitForEver() {
+        let (vm, _) = make()
+        let delegate = AppDelegate()
+        delegate.viewModel = vm
+        var ends = 0
+        delegate.endNow = { ends += 1 }
+        engine.isLettingGo = true
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateLater)
+        // As macOS waits for it.
+        let start = Date()
+        while ends == 0, Date().timeIntervalSince(start) < 8 {
+            RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(ends, 1)
+        XCTAssertEqual(Date().timeIntervalSince(start), 5, accuracy: 1)
+    }
+
+    /// The installer has its orders, but has not told FreeSky to quit yet.
+    func testWhoeverQuitsJustBeforeARestartDoesNotGetItBack() throws {
+        let (vm, updater) = make()
+        var quits = 0
+        vm.onQuit = { quits += 1 }
+        func quit() throws {
+            _ = NSApplication.shared
+            let menu = NSMenu()
+            PanelMenu.fill(menu, for: vm)
+            menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == Strings.Panel.quit }))
+        }
+        engine.onEvent?(.ready("0.1.2"))
+        try quit()
+        XCTAssertEqual(engine.asked, [], "It is put in place at the end, and not started")
+        time = 300
+        updater.tick()
+        vm.isPanelVisible = true
+        try quit()
+        XCTAssertEqual(engine.asked, ["lets go"])
+        XCTAssertTrue(updater.mayQuit())
+        XCTAssertFalse(laterMemory.takeRestart(now: start + time), "They start it themselves then")
+        updater.restart()
+        try quit()
+        XCTAssertEqual(engine.asked, ["lets go"], "This restart is what the user wants")
+        XCTAssertEqual(quits, 3)
+        XCTAssertTrue(laterMemory.takeRestart(now: start + time))
+    }
+
+    /// The real engine, with Sparkle's part played by the test.
+    func testTheEndWaitsUntilTheInstallerIsGone() async throws {
+        let engine = SparkleEngine(starts: false)
+        let sparkle = SPUUpdater(
+            hostBundle: .main, applicationBundle: .main,
+            userDriver: SPUStandardUserDriver(hostBundle: .main, delegate: nil), delegate: nil
+        )
+        var (events, orders, ends) = ([UpdateEvent](), 0, 0)
+        engine.onEvent = { events.append($0) }
+        func finishRound() { engine.updater(sparkle, didFinishUpdateCycleFor: .updatesInBackground, error: nil) }
+
+        _ = engine.updater(sparkle, willInstallUpdateOnQuit: .empty()) { orders += 1 }
+        XCTAssertFalse(engine.holdsEnd { ends += 1 }, "Whatever is ready may be put in place at the end")
+        engine.install()
+        XCTAssertTrue(engine.updaterShouldRelaunchApplication(sparkle))
+        engine.check(.stable, gets: true)
+        XCTAssertFalse(engine.updaterShouldRelaunchApplication(sparkle))
+        XCTAssertEqual(orders, 2)
+        XCTAssertTrue(engine.holdsEnd { ends += 1 })
+        // The round has ended, but nobody has sent the installer away yet.
+        finishRound()
+        try await Task.sleep(for: .seconds(1.3))
+        XCTAssertEqual(ends, 0)
+        // The next one has not found it any more.
+        finishRound()
+        XCTAssertEqual(ends, 1)
+        try await Task.sleep(for: .seconds(1.3))
+        XCTAssertEqual(ends, 1)
+        XCTAssertEqual(events, [.ready("")], "Nothing new is looked for")
+    }
+
+    /// The engine waits a second more before it looks for something new, and must not do that any more then.
+    func testWhoeverQuitsWhenTheInstallerHasJustGoneDoesNotWaitForANewVersion() async throws {
+        let engine = SparkleEngine(starts: false)
+        let sparkle = SPUUpdater(
+            hostBundle: .main, applicationBundle: .main,
+            userDriver: SPUStandardUserDriver(hostBundle: .main, delegate: nil), delegate: nil
+        )
+        var (events, ends) = ([UpdateEvent](), 0)
+        engine.onEvent = { events.append($0) }
+        func finishRound() { engine.updater(sparkle, didFinishUpdateCycleFor: .updatesInBackground, error: nil) }
+
+        _ = engine.updater(sparkle, willInstallUpdateOnQuit: .empty()) {}
+        engine.check(.stable, gets: true)
+        finishRound()
+        try await Task.sleep(for: .seconds(1.3))
+        finishRound()
+        XCTAssertTrue(engine.holdsEnd { ends += 1 })
+        XCTAssertEqual(ends, 0)
+        try await Task.sleep(for: .seconds(1.3))
+        XCTAssertEqual(ends, 1)
+        XCTAssertEqual(events, [.ready("")], "Nothing new is looked for")
     }
 
     /// Of the same place or another, it is the user's as well, and they may be in the middle of something in it.

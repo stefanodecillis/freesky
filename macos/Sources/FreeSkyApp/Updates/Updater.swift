@@ -47,6 +47,9 @@ public protocol UpdateEngine: AnyObject {
     func check(_ channel: UpdateChannel, gets: Bool)
     /// What is ready is not put in place any more, not even at the end.
     func letGo()
+    /// The application is about to end. False if nothing is being let go. Else FreeSky could still come back after its
+    /// end, so `end` is called once that is over, and nothing new is begun.
+    func holdsEnd(until end: @escaping () -> Void) -> Bool
     /// Puts in place what is ready, and starts FreeSky again.
     func install()
 }
@@ -224,12 +227,27 @@ public final class Updater {
     /// Asked before the application ends. Between the decision and now somebody may have come.
     public func mayQuit() -> Bool {
         guard isRestartingUnasked, use().isAny else { return true }
-        isRestartingUnasked = false
-        memory.markRestart(nil)
-        // The installer has its orders, and would start FreeSky again after whatever ends it later. So it has to go,
-        // and the new version is got once more.
+        callOff()
+        // The new version is got once more.
         replace()
         return false
+    }
+
+    /// The user has chosen it, perhaps between the decision and now. They have not asked for a restart.
+    public func quitWasChosen() {
+        guard isRestartingUnasked else { return }
+        callOff()
+        engine?.letGo()
+    }
+
+    /// Asked once it may quit. True if that has to wait for `end`: the installer hears only a little later that it is
+    /// not wanted any more, and until then it starts FreeSky again after whatever ends it.
+    public func holdsEnd(until end: @escaping () -> Void) -> Bool { engine?.holdsEnd(until: end) ?? false }
+
+    /// The installer has its orders by now, so whoever calls this also has to let go of what is ready.
+    private func callOff() {
+        isRestartingUnasked = false
+        memory.markRestart(nil)
     }
 
     /// Whoever leaves the nightly versions gets no other one of them.

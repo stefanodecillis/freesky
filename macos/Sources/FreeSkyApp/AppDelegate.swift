@@ -34,8 +34,8 @@ public enum HotKeyActionRouter {
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var core: (any FreeSkyCore)?
-    private var viewModel: AppViewModel?
+    var core: (any FreeSkyCore)?
+    var viewModel: AppViewModel?
     private var tracker: OwnWindowTracker?
     private var panelController: FloatingPanelController?
     private var confirmationController: ConfirmationWindowController?
@@ -65,6 +65,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         try Reopening.begin(Bundle.main.bundleURL)
     }
+    /// After `applicationShouldTerminate` has put it off.
+    var endNow: () -> Void = { NSApp.reply(toApplicationShouldTerminate: true) }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
@@ -387,10 +389,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.session.error("Cannot come back: \(error.localizedDescription, privacy: .public)")
             }
         }
-        return .terminateNow
+        guard viewModel?.updater.holdsEnd(until: { [weak self] in self?.endNow() }) == true else { return .terminateNow }
+        // It ends in any case. macOS waits in a mode of its own, which has only the common timers.
+        let limit = Timer(timeInterval: 5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.endNow() } }
+        RunLoop.main.add(limit, forMode: .common)
+        // For the user it has ended. What is left to do is only to send the installer away. The core comes last: with
+        // something under way, it takes a second.
+        statusBarController?.remove()
+        NSApp.windows.forEach { $0.orderOut(nil) }
+        shutDown()
+        // The rest happens on the main queue. So nobody may call `terminate` from a block or a task on it.
+        return .terminateLater
     }
 
-    public func applicationWillTerminate(_ notification: Notification) {
+    public func applicationWillTerminate(_ notification: Notification) { shutDown() }
+
+    private func shutDown() {
+        guard !isShuttingDown else { return }
         isShuttingDown = true
         updateTimer?.invalidate()
         keyWindowObservers.forEach(NotificationCenter.default.removeObserver)
