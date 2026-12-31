@@ -456,6 +456,11 @@ it is there only while that is so.
 macOS asks once, and its question leads to System Settings by itself. So FreeSky opens them only if no question has come
 after a second and a half (`isAsking`). A click never does nothing.
 
+After Screen Recording was given, System Settings offers to quit the application, and does not always start it again: once
+FreeSky had been put on the list by hand, it only quit. So FreeSky sees to it itself. An Apple event tells who sent it, and
+if that was the page for the permissions, FreeSky leaves a small process behind that waits for its end and opens it
+(`Reopening`). Any other way to quit is left alone.
+
 ## What is measured
 
 [telemetry.md](telemetry.md) lists everything, for people who want to know what leaves. How it is built:

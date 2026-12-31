@@ -92,6 +92,52 @@ final class PlatformSubsystemsTests: XCTestCase {
         }
     }
 
+    private func event(_ id: Int, in kind: Int = Int(kCoreEventClass), to pid: pid_t? = nil) -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor(
+            eventClass: AEEventClass(kind), eventID: AEEventID(id),
+            targetDescriptor: pid.map(NSAppleEventDescriptor.init(processIdentifier:)),
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID)
+        )
+    }
+
+    /// Whoever quits FreeSky any other way wants it to stay away.
+    @MainActor
+    func testOnlyThePermissionsOfSystemSettingsBringItBack() {
+        let quit = event(Int(kAEQuitApplication))
+        let page = SystemSettings.page + "Contents/MacOS/SecurityPrivacyExtension"
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: page), "This macOS has it elsewhere")
+        XCTAssertTrue(SystemSettings.isEnding(by: quit) { _ in page })
+        XCTAssertFalse(SystemSettings.isEnding(by: event(Int(kAEReopenApplication))) { _ in page })
+        XCTAssertFalse(SystemSettings.isEnding(by: nil) { _ in page }, "Quit in the menu of FreeSky sends nothing")
+        for other in ["loginwindow.app/Contents/MacOS/loginwindow", "Dock.app/Contents/MacOS/Dock"] {
+            XCTAssertFalse(SystemSettings.isEnding(by: quit) { _ in "/System/Library/CoreServices/" + other })
+        }
+        XCTAssertFalse(SystemSettings.isEnding(by: quit) { _ in nil })
+    }
+
+    @MainActor
+    func testAnEventTellsWhoSentIt() throws {
+        final class Receiver: NSObject {
+            var sender: String?
+            @objc func take(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+                sender = SystemSettings.sender(of: event)
+            }
+        }
+        let (kind, id, receiver) = (0x4653_6B79, 0x7465_7374, Receiver())
+        let manager = NSAppleEventManager.shared()
+        manager.setEventHandler(
+            receiver, andSelector: #selector(Receiver.take), forEventClass: AEEventClass(kind), andEventID: AEEventID(id)
+        )
+        defer { manager.removeEventHandler(forEventClass: AEEventClass(kind), andEventID: AEEventID(id)) }
+        try event(id, in: kind, to: getpid()).sendEvent(options: .noReply, timeout: 1)
+        let end = Date().addingTimeInterval(5)
+        while receiver.sender == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(
+            receiver.sender.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() },
+            URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        )
+    }
+
     // MARK: - Screen Capture Manager Fakes & Tests
 
     private final class FakeStreamHandle: DisplayStreamHandle, @unchecked Sendable {

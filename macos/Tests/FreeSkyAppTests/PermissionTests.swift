@@ -54,6 +54,41 @@ final class PermissionTests: XCTestCase {
         }
     }
 
+    // MARK: Coming back
+
+    /// macOS quits an application that has just got Screen Recording, and left FreeSky away in the middle of the setup.
+    func testItComesBackIfSystemSettingsMakesItQuit() {
+        let delegate = AppDelegate()
+        delegate.reopen = { [unowned self] in ways.append("reopen") }
+        delegate.isEndedBySystemSettings = { false }
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow)
+        XCTAssertEqual(ways, [], "The owner wants it to go")
+        delegate.isEndedBySystemSettings = { true }
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow)
+        XCTAssertEqual(ways, ["reopen"])
+        delegate.reopen = { throw CocoaError(.fileNoSuchFile) }
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateNow, "It has to go anyway")
+    }
+
+    func testItIsStartedOnlyWhenTheOldOneIsGone() throws {
+        let old = Process()
+        old.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        old.arguments = ["30"]
+        try old.run()
+        // Whatever starts it leaves this file, whose name is one that a shell could take apart.
+        let started = FileManager.default.temporaryDirectory.appendingPathComponent("Free Sky $(\(UUID().uuidString)).app")
+        defer { try? FileManager.default.removeItem(at: started) }
+        try Reopening.begin(started, after: old.processIdentifier, with: "/usr/bin/touch")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: started.path), "macOS would only bring the old one forward")
+        old.terminate()
+        let end = Date().addingTimeInterval(5)
+        while !FileManager.default.fileExists(atPath: started.path), Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+    }
+
     // MARK: The guide beside System Settings
 
     private func makeGuide(app: URL? = nil) -> (PermissionGuideController, AppViewModel, () -> NSWindow?) {

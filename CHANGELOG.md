@@ -6,6 +6,7 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
 
 - **Screen Recording can be allowed even if macOS does not list FreeSky.** Its icon now stands beside System Settings, to
   drag into the list, with a way back once it is allowed.
+- FreeSky comes back by itself, to where you were in the setup, when macOS makes it quit after a permission was given.
 - System Settings no longer opens on top of the question that macOS asks.
 - Buttons beside a setting with an explanation are halfway up.
 

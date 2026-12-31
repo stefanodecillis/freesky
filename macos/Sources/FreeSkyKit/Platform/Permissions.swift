@@ -161,7 +161,7 @@ public final class SystemPermissionBackend: PermissionSystemBackend, @unchecked 
     }
 }
 
-/// What can be seen of System Settings and of the questions of macOS. Neither needs a permission.
+/// What can be seen of System Settings and of the questions of macOS. None of it needs a permission.
 @MainActor
 public enum SystemSettings {
     private static let settings = "com.apple.systempreferences"
@@ -175,6 +175,27 @@ public enum SystemSettings {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == settings else { return nil }
         let largest = windows(of: settings).max { $0.width * $0.height < $1.width * $1.height }
         return largest.map { Rect(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
+    }
+
+    /// The page for the permissions is a program of its own.
+    static let page = "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/"
+
+    /// Whether it is System Settings that makes this application quit, and not the owner or the end of the session.
+    public static func isEnding(
+        by event: NSAppleEventDescriptor?, sender: (NSAppleEventDescriptor) -> String? = SystemSettings.sender
+    ) -> Bool {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass),
+              event.eventID == AEEventID(kAEQuitApplication)
+        else { return false }
+        return sender(event)?.hasPrefix(page) == true
+    }
+
+    /// The program that sent it. macOS says which, and a sender cannot say anything else.
+    public nonisolated static func sender(of event: NSAppleEventDescriptor) -> String? {
+        guard let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        return length > 0 ? String(decoding: buffer.prefix(Int(length)).map(UInt8.init(bitPattern:)), as: UTF8.self) : nil
     }
 
     private static func windows(of bundleID: String) -> [CGRect] {

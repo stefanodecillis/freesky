@@ -58,6 +58,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let wakefulness = Wakefulness()
     private var isShuttingDown = false
     private var updateTimer: Timer?
+    var isEndedBySystemSettings: () -> Bool = {
+        SystemSettings.isEnding(by: NSAppleEventManager.shared().currentAppleEvent)
+    }
+    var reopen: () throws -> Void = {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        try Reopening.begin(Bundle.main.bundleURL)
+    }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
@@ -370,7 +377,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        viewModel?.updater.mayQuit() == false ? .terminateCancel : .terminateNow
+        guard viewModel?.updater.mayQuit() != false else { return .terminateCancel }
+        // It has a button that quits an application after a permission has changed, and does not always start it again.
+        // If it does, this changes nothing: there is only one FreeSky.
+        if isEndedBySystemSettings() {
+            do {
+                try reopen()
+            } catch {
+                Log.session.error("Cannot come back: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return .terminateNow
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

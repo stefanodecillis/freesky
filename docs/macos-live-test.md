@@ -18,8 +18,10 @@ Settings, then add it. With `CODESIGN_IDENTITY="Your certificate"` the permissio
 | Connect an AI: sign in, paste a key, or give the address of a server | It checks, closes by itself, and a model is chosen |
 | **Allow** Screen Recording | macOS asks, and System Settings does not cover the question. If macOS does not ask, System Settings opens within two seconds |
 | Go to System Settings, move its window, and go to another application and back | A small window with the icon of FreeSky stands below or beside it, goes along, and is there only while System Settings is in front |
-| Remove FreeSky from the list with the minus button, and drag the icon into the first list | FreeSky is in the list and switched on |
-| Look at the small window, and press **Back to FreeSky** | It says that Screen Recording is allowed, and the setup is in front again |
+| Remove FreeSky from the list with the minus button, and drag the icon into the first list | FreeSky is in the list and switched on. macOS offers to quit it, or to do so later |
+| Choose **Later**, look at the small window, and press **Back to FreeSky** | It says that Screen Recording is allowed, and the setup is in front again |
+| Do it once more, and let macOS quit FreeSky | It is back within two seconds, with the setup in front and Screen Recording allowed. There is one icon in the menu bar |
+| Quit FreeSky from the menu bar | It stays away. Open it again |
 | **Allow** Accessibility | The same. Both turn to "Allowed" within a second, without a restart |
 | Finish | The bar at the top says "Ask FreeSky". |
 
