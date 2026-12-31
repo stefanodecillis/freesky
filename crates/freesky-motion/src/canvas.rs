@@ -94,6 +94,20 @@ impl Canvas {
         self.scale *= larger;
     }
 
+    /// Asks for the colour of every pixel by itself, multiplied by the opacity, which comes last. What was there is gone.
+    /// Places go from -1 to 1, with y upwards, and the other number is how many pixels there are to a side.
+    pub fn paint(&mut self, color: impl Fn([f32; 2], f32) -> [f32; 4]) {
+        let size = self.pixmap.width();
+        let wide = size as f32;
+        for (n, pixel) in self.pixmap.pixels_mut().iter_mut().enumerate() {
+            let (x, y) = ((n as u32 % size) as f32 + 0.5, (n as u32 / size) as f32 + 0.5);
+            let [red, green, blue, all] =
+                color([x * 2.0 / wide - 1.0, 1.0 - y * 2.0 / wide], wide).map(|part| (part * 255.0).round() as u8);
+            let color = PremultipliedColorU8::from_rgba(red.min(all), green.min(all), blue.min(all), all);
+            *pixel = color.expect("no colour is above the opacity");
+        }
+    }
+
     /// `inside` says how deep a place lies in the body, in units; it is negative outside.
     pub fn body(&mut self, glass: &Glass, inside: impl Fn(f32, f32) -> f32) {
         let size = self.pixmap.width();

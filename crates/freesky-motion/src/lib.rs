@@ -5,6 +5,7 @@
 //! itself. The pictures come on one sheet, because that is what windows can show fastest.
 
 mod canvas;
+mod cloud;
 mod objects;
 
 use std::f32::consts::TAU;
@@ -30,7 +31,7 @@ pub fn picture(animation: WorkingAnimation, frame: u32, size: u32) -> Vec<u8> {
     let mut canvas = Canvas::new(size);
     let turn = (frame % FRAMES) as f32 / FRAMES as f32 * TAU;
     match animation {
-        WorkingAnimation::Cloud => objects::cloud(&mut canvas, turn),
+        WorkingAnimation::Cloud => cloud::cloud(&mut canvas, turn),
         WorkingAnimation::Globe => objects::globe(&mut canvas, turn),
         WorkingAnimation::Crystal => objects::crystal(&mut canvas, turn),
         WorkingAnimation::Eye => objects::eye(&mut canvas, turn),
@@ -101,6 +102,22 @@ mod tests {
                 let edge = (0..SIZE).flat_map(|n| [opacity(n, 0), opacity(n, last), opacity(0, n), opacity(last, n)]);
                 assert!(edge.max() < Some(26), "{animation:?} touches the edge in picture {frame}");
                 assert!(opacity(SIZE / 2, SIZE / 2) > 200, "{animation:?} has nothing in its middle");
+            }
+        }
+    }
+
+    /// Both windows show 64 points, of which 12 lie over the bar. The word in the bar begins 8.7 points below its edge.
+    #[test]
+    fn everything_stands_on_the_edge_of_the_bar_and_not_on_its_word() {
+        let (size, over) = (128, 24);
+        let line = size as usize * BYTES;
+        for animation in WorkingAnimation::ALL {
+            for frame in (0..FRAMES).step_by(4) {
+                let pixels = picture(animation, frame, size);
+                let is_solid = |row: &[u8]| row.as_chunks::<BYTES>().0.iter().any(|pixel| pixel[3] >= 128);
+                let below = pixels.chunks_exact(line).rev().take_while(|row| !is_solid(row)).count();
+                assert!(below < over, "{animation:?} hovers above the bar in picture {frame}");
+                assert!(over - below <= 17, "{animation:?} covers the word in the bar in picture {frame}");
             }
         }
     }

@@ -30,6 +30,8 @@ const MARGIN: i32 = 14;
 /// So far down goes the bar during a task, to make room for the animation above it. The same as in the
 /// style sheet. The animation reaches a little over the upper edge of the pill.
 const LIFT: i32 = 40;
+/// So far down the animation begins, or the cloud, which has the most room below it, would hover above the pill.
+const DROP: i32 = 2;
 /// Where the pill ends during a task in its usual height, counted from the top of the screen.
 pub const BAR_BOTTOM: i32 = MARGIN + LIFT + 40;
 /// Longer than it takes to cross the small bar on the way to a button.
@@ -382,6 +384,7 @@ impl PanelWindow {
         // The window always has the room for the animation, so that it never changes its size for it.
         body.set_margin_bottom(LIFT);
         let motion = Motion::new(WorkingAnimation::default());
+        motion.widget().set_margin_top(DROP);
         let column = gtk4::Overlay::new();
         column.set_width_request(WIDTH + 2 * MARGIN + 20);
         column.set_height_request(SIDE);
