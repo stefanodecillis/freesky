@@ -98,7 +98,7 @@ final class MainMenuTests: XCTestCase {
         let told = Told()
         var text = ""
         let bar = InstructionTextField(
-            text: Binding { text } set: { text = $0 }, hint: "", isFocusAllowed: true, onPress: {},
+            text: Binding { text } set: { text = $0 }, hint: "", showsHint: true, isFocusAllowed: true, onPress: {},
             onSend: { told.sent += 1 }, onEscape: { told.escaped += 1 }, onRead: {}, onFiles: { _ in }, onFilesOver: { _ in }, onToggleVoice: { told.toggled += 1 },
             onDragChanged: {}, onDragEnded: {}
         )

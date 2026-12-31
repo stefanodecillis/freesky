@@ -8,8 +8,10 @@ import SwiftUI
 /// - Command+D toggles voice and typing
 struct InstructionTextField: View {
     @Binding var text: String
-    /// Shown while there is no text: what one can do here, or what is going on.
+    /// What one can do here, or what is going on.
     let hint: String
+    /// While there are no words. Spaces alone are none.
+    let showsHint: Bool
     let isFocusAllowed: Bool
     /// It was clicked.
     let onPress: () -> Void
@@ -40,8 +42,8 @@ struct InstructionTextField: View {
             }
             .allowsHitTesting(false)
             // Gone with the first letter, not after it.
-            .opacity(text.isEmpty ? 1 : 0)
-            .animation(nil, value: text.isEmpty)
+            .opacity(showsHint ? 1 : 0)
+            .animation(nil, value: showsHint)
             if isStaticPreviewRender {
                 Text(text).font(.system(size: 14)).foregroundStyle(Color.white).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -66,7 +68,7 @@ struct InstructionTextField: View {
         .animation(reduceMotion || isStaticPreviewRender ? nil : .easeOut(duration: 0.2), value: hint)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Strings.Panel.inputLabel)
-        .accessibilityValue(text.isEmpty ? hint : text)
+        .accessibilityValue(showsHint ? hint : text)
     }
 }
 

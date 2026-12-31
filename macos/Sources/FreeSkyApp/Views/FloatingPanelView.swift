@@ -77,9 +77,7 @@ struct FloatingPanelView: View {
         self.onDragEnded = onDragEnded
     }
 
-    private var hasText: Bool {
-        !viewModel.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var hasText: Bool { viewModel.hasDraft }
 
     var body: some View {
         let bar = viewModel.bar
@@ -131,9 +129,7 @@ struct FloatingPanelView: View {
     }
 
     /// Whoever comes to it, or is typing, needs all of it.
-    private var isSmall: Bool {
-        viewModel.bar.mode == .working && !isOpened && viewModel.draftText.isEmpty && !viewModel.canPanelKeepFocus
-    }
+    private var isSmall: Bool { viewModel.isOnlyWorking && !isOpened }
 
     private var isAnimated: Bool { !reduceMotion && !isStaticPreviewRender }
 
@@ -157,6 +153,7 @@ struct FloatingPanelView: View {
                 InstructionTextField(
                     text: $viewModel.draftText,
                     hint: bar.hint,
+                    showsHint: !hasText,
                     isFocusAllowed: viewModel.canPanelKeepFocus,
                     onPress: { viewModel.startTyping() },
                     onSend: { viewModel.submitDraft() },
