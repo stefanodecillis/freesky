@@ -183,7 +183,7 @@ final class MainMenuTests: XCTestCase {
 
     /// What stands on the buttons, however SwiftUI tells it.
     private func says(_ window: NSWindow) -> [String] {
-        told(.button, "accessibilityLabel", in: window) + told(.button, "accessibilityTitle", in: window)
+        told(.button, "accessibilityLabel", in: window)
     }
 
     /// While it waits, none of FreeSky's shortcuts works, and that includes the one that stops it.
@@ -257,16 +257,55 @@ final class MainMenuTests: XCTestCase {
         defer { window().orderOut(nil) }
         let before = vm.config.privacy.excludedApps
         let first = try XCTUnwrap(before.first)
-        let name = "\(Strings.Privacy.remove) \(AppCatalog.entry(for: first).displayName)"
+        try remove(first, in: window())
+        XCTAssertFalse(vm.config.privacy.excludedApps.contains(first))
+        try press("z", in: window())
+        let target = try withKeyboard(window()) { NSApp.target(forAction: NSSelectorFromString("undo:")) }
+        XCTAssertEqual(
+            vm.config.privacy.excludedApps, before,
+            "\(String(describing: window().firstResponder)) has the keyboard, \(String(describing: target)) takes the key"
+        )
+    }
+
+    /// Its own writing comes first for a field, also right after something was removed on another page.
+    func testInAFieldTheKeysUndoTheWritingAndNotARemoval() throws {
+        let vm = AppViewModel(core: TelemetryViewTests.RecordingCore())
+        vm.selectedSettingsSection = .privacy
+        let (_, window) = try open(vm)
+        defer { window().orderOut(nil) }
+        let first = try XCTUnwrap(vm.config.privacy.excludedApps.first)
+        try remove(first, in: window())
+        XCTAssertFalse(vm.config.privacy.excludedApps.contains(first))
+
+        vm.selectedSettingsSection = .instructions
+        settle()
+        let editor = try XCTUnwrap(all(NSTextView.self, in: window().contentView).first(where: \.isEditable))
+        XCTAssertTrue(window().makeFirstResponder(editor))
+        editor.insertText("Use ISO dates", replacementRange: editor.selectedRange())
+        settle()
+        try press("z", in: window())
+        XCTAssertEqual(editor.string, "")
+        XCTAssertFalse(vm.config.privacy.excludedApps.contains(first), "It stays removed")
+
+        vm.selectedSettingsSection = .memory
+        settle()
+        let field = try field(Strings.Memory.example, in: window())
+        let writing = try write("Uses Firefox", into: field, of: window())
+        try press("z", in: window())
+        XCTAssertEqual(writing.string, "")
+        try press("z", [.maskCommand, .maskShift], in: window())
+        XCTAssertEqual(writing.string, "Uses Firefox")
+        XCTAssertFalse(vm.config.privacy.excludedApps.contains(first), "It stays removed")
+    }
+
+    private func remove(_ app: String, in window: NSWindow) throws {
+        let name = "\(Strings.Privacy.remove) \(AppCatalog.entry(for: app).displayName)"
         try withVoiceOver {
-            let button = elements(.button, in: window().contentView).first {
+            let button = elements(.button, in: window.contentView).first {
                 $0.value(forKey: "accessibilityLabel") as? String == name
             }
             _ = try XCTUnwrap(button, name).perform(NSSelectorFromString("accessibilityPerformPress"))
             settle()
         }
-        XCTAssertFalse(vm.config.privacy.excludedApps.contains(first))
-        try press("z", in: window())
-        XCTAssertEqual(vm.config.privacy.excludedApps, before, "\(String(describing: window().firstResponder))")
     }
 }
