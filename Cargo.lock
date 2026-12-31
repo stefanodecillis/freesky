@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-api"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -888,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "freesky-api",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "fast_image_resize",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-ffi"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "freesky-api",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-gtk"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "freesky-api",
  "freesky-app",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-linux"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ashpd",
  "async-trait",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-motion"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "freesky-api",
  "tiny-skia",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-providers"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -1020,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-speech"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-telemetry"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "freesky-api",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "freesky-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
