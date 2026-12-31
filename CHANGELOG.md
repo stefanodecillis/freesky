@@ -2,6 +2,15 @@
 
 For people who use FreeSky. Every commit is on the page of its release. How a version is made: `docs/releasing.md`.
 
+## 0.1.2
+
+- **macOS: Quit always means quit.** FreeSky no longer opens again when you quit it right after it has put off a restart
+  for an update.
+- Linux: when FreeSky has shown you where to click, it asks you to say when you are done. Until now it could wait for a
+  click that it cannot notice there.
+- Linux: FreeSky also starts from a folder with `%` and `=` in its name, and on KDE with `=` alone. "Open FreeSky at login"
+  now works with quotes in the name, too.
+
 ## 0.1.1
 
 - **A new cloud above the bar while FreeSky works:** frosted glass with the sky of the icon in it, as on freesky.dev.
