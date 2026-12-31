@@ -12,18 +12,53 @@ import XCTest
 /// and everything made of system forms from real windows that never come onto a screen.
 @MainActor
 final class ScreenshotRenderTests: XCTestCase {
-    private var outputDirectory: URL {
+    private var repoRoot: URL {
         // Resolve repository root relative to this test source file.
         let fileURL = URL(fileURLWithPath: #filePath)
-        let repoRoot = fileURL
+        return fileURL
             .deletingLastPathComponent() // FreeSkyAppTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // macos
             .deletingLastPathComponent() // repo root
-        return repoRoot.appendingPathComponent("docs/screenshots/macos", isDirectory: true)
+    }
+
+    private var outputDirectoryOverride: URL?
+
+    private var outputDirectory: URL {
+        outputDirectoryOverride ?? repoRoot.appendingPathComponent("docs/screenshots/macos", isDirectory: true)
     }
 
     func testRenderAllViewsLightAndDark() throws {
+        if ProcessInfo.processInfo.environment["FREESKY_SKIP_SCREENSHOTS"] == "1" {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("freesky-shots-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            outputDirectoryOverride = tempDir
+            defer {
+                outputDirectoryOverride = nil
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+            // Smoke-check every rendering path in light and dark without writing all ~70 documentation PNGs.
+            try renderBar(name: "bar-idle.png") { _ in }
+            try renderDesktopText(DesktopText(Self.answers[0].1), name: "answer-fact.png")
+            try renderMenuBar()
+            try renderOverlay(name: "overlay-light.png", scheme: .light)
+            try renderWindow(
+                SettingsWindowController.makeWindow(
+                    makeSettingsViewModel(section: .general), in: OutsideWindow(), forPicture: true
+                ),
+                name: "settings-general-dark.png", scheme: .dark
+            )
+            try renderWindow(
+                FirstRunWindowController.makeWindow(
+                    makeFirstRunViewModel(isConnected: false), step: .ai, in: OutsideWindow(), forPicture: true
+                ) {},
+                name: "first-run-ai-light.png", scheme: .light
+            )
+            try renderSheet(.claude, name: "connect-key-light.png", scheme: .light)
+            return
+        }
+
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
         for scheme in [ColorScheme.light, ColorScheme.dark] {
@@ -164,7 +199,7 @@ final class ScreenshotRenderTests: XCTestCase {
             for (name, isAllowed) in [("permission-guide", false), ("permission-guide-allowed", true)] {
                 let vm = makeFirstRunViewModel(isConnected: true)
                 vm.apply(.permission(permission: .screenCapture, status: isAllowed ? .granted : .denied))
-                let icon = outputDirectory.appendingPathComponent("../../../assets/icon-1024.png")
+                let icon = repoRoot.appendingPathComponent("assets/icon-1024.png")
                 try renderFloatingCard(
                     PermissionGuideView(
                         viewModel: vm, permission: .screenCapture, app: URL(fileURLWithPath: "/Applications/FreeSky.app"),

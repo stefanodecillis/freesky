@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 # One at a time, and none is cut off in the middle: half a release would be offered to everybody.
 concurrency:

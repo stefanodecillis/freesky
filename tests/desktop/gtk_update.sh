@@ -45,16 +45,24 @@ mkdir -p "$page" "$new/bin" "$new/share/applications"
 cp -R crates/freesky-gtk/data/icons "$new/share/"
 cp crates/freesky-gtk/data/dev.freesky.FreeSky.desktop "$new/share/applications/"
 strip -o "$work/program" "$built"
+install -m755 "$work/program" "$new/bin/freesky"
+tar -C "$work/new" -cf - freesky | gzip -1 > "$work/default.tar.gz"
 publish() { # VERSION [PROGRAM]
-  install -m755 "${2:-$work/program}" "$new/bin/freesky"
-  tar -C "$work/new" -cf - freesky | gzip -1 > "$page/freesky-linux-$(uname -m).tar.gz"
+  local archive
+  archive="$page/freesky-linux-$(uname -m).tar.gz"
+  if [[ $# -ge 2 ]]; then
+    install -m755 "$2" "$new/bin/freesky"
+    tar -C "$work/new" -cf - freesky | gzip -1 > "$archive"
+  else
+    cp "$work/default.tar.gz" "$archive"
+  fi
   touch "$page"/freesky-linux-{x86_64,aarch64}.tar.gz
   for other in x86_64 aarch64; do [[ -s $page/freesky-linux-$other.tar.gz ]] || echo none > "$page/freesky-linux-$other.tar.gz"; done
   FREESKY_VERSION=$1 FREESKY_CHANNEL=stable FREESKY_DOWNLOADS=$address FREESKY_NOTES_URL=$address UPDATE_SIGNING_KEY=$seed \
     FREESKY_PUBLIC_KEY=$public scripts/release/linux-feed.sh "$page" >/dev/null
 }
 rehearse() {
-  env FREESKY_UPDATE_TEST_PAGE="$address" FREESKY_UPDATE_TEST_KEY="$public" FREESKY_UPDATE_TEST_QUIET=4 "$@"
+  env FREESKY_UPDATE_TEST_PAGE="$address" FREESKY_UPDATE_TEST_KEY="$public" FREESKY_UPDATE_TEST_QUIET=2 "$@"
 }
 # The version that is FreeSky now, or nothing.
 who() {
@@ -139,12 +147,12 @@ $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 10 >/
 publish "${v[2]}"
 answer=$(rehearse "$freesky" update)
 grep -q "${v[2]} is ready. It is put in place when you are not using FreeSky." <<< "$answer" || fail "it says: $answer"
-sleep 7
+sleep 4
 [[ $(who) == "${v[1]}" && $(readlink "$data/next") == "versions/${v[2]}" ]] || fail "it did not wait for the task"
 dotted_icon "${v[2]}"
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 1 >/dev/null || fail "the task is gone"
 rehearse "$freesky" stop
-sleep 5
+sleep 3
 [[ $(who) == "${v[1]}" ]] || fail "it did not wait until the bar was closed"
 rehearse "$freesky" toggle
 becomes "${v[2]}"
@@ -157,7 +165,7 @@ for _ in $(seq 200); do [[ -s $data/refused ]] && break; sleep 0.1; done
 [[ $(cat "$data/refused") == "${v[3]}" ]] || fail "${v[3]} is not refused"
 becomes "${v[2]}"
 is_quiet
-sleep 6
+sleep 4
 [[ $(cat "$work/tried") == --background && $(who) == "${v[2]}" ]] || fail "it tries again and again"
 [[ $(ls "$data/versions") == "${v[2]}" ]] || fail "the broken one is still there"
 echo "PASS: one that does not start brings the old one back, once"
@@ -169,7 +177,7 @@ python3 tests/desktop/wl_click.py 112 133
 sees "FreeSky ${v[2]}"; sees "${v[3]} does not start on this computer, so FreeSky stays at ${v[2]}."
 publish "${v[4]}"
 sees "${v[4]} is ready. It is put in place when you are not using FreeSky."
-sleep 5
+sleep 3
 [[ $(who) == "${v[2]}" ]] || fail "it restarted while its settings were open"
 $atspi click-widget --window "FreeSky Settings" --name "Restart Now" >/dev/null
 becomes "${v[4]}"
@@ -207,7 +215,7 @@ sees "Copied"
 swaymsg '[title="FreeSky Settings"] kill' >/dev/null
 $atspi wait-window --name "FreeSky Settings" --gone --timeout 5 >/dev/null
 # Nobody uses it now, but what was copied would go with it.
-sleep 9
+sleep 5
 [[ $(who) == "${v[5]}" ]] || fail "it took away what was copied"
 tray_click "Restart to update"
 $atspi wait-text --text "$question" --timeout 0.5 >/dev/null 2>&1 && fail "it asks although nothing runs"

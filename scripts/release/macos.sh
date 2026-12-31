@@ -201,7 +201,7 @@ pack() { rm -f "$1"; ditto -c -k --norsrc --noextattr --noacl "${@:2}" "$1"; }
 
 build() {
     # Nothing that is only for tests gets into it.
-    unset FREESKY_TESTING FREESKY_TEST_UPDATES FREESKY_NO_RUST_CORE CODESIGN_IDENTITY CODESIGN_KEYCHAIN
+    unset FREESKY_TESTING FREESKY_TEST_UPDATES FREESKY_NO_RUST_CORE FREESKY_RUST_PROFILE CODESIGN_IDENTITY CODESIGN_KEYCHAIN
     export FREESKY_BUILD_NUMBER="${FREESKY_BUILD_NUMBER:-$(date +%s)}"
     say "Building"
     if command -v rustup >/dev/null; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi

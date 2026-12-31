@@ -196,7 +196,11 @@ pub fn start_newer() -> Option<glib::ExitCode> {
     let answers = |pid| owner(&bus) == Some(pid) && reacts(&bus);
     // Where there is one already, a second one only passes on what it was asked for, and ends.
     let is_possible = || desktop_is_there() && owner(&bus).is_none();
-    match trial::start(&home, &next, &args[1..], Patience::default(), answers, is_possible) {
+    let patience = match rehearsal() {
+        None => Patience::default(),
+        Some(_) => Patience { to_stay: Duration::from_secs(1), ..Patience::default() },
+    };
+    match trial::start(&home, &next, &args[1..], patience, answers, is_possible) {
         Trial::Passed => Some(glib::ExitCode::SUCCESS),
         Trial::Ended(code) => Some(glib::ExitCode::from(u8::try_from(code).unwrap_or(1))),
         Trial::Failed => {
