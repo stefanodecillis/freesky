@@ -35,7 +35,8 @@ struct SafetySettingsView: View {
         _ setting: WritableKeyPath<Config, Decision> & Sendable, _ title: String, _ detail: String
     ) -> some View {
         Picker(selection: viewModel.binding(setting)) {
-            ForEach([Decision.automatic, .confirm, .deny, .allow], id: \.self) {
+            // From careful to free, as on Linux.
+            ForEach([Decision.deny, .confirm, .automatic, .allow], id: \.self) {
                 Text(Strings.Safety.name($0)).tag($0)
             }
         } label: {

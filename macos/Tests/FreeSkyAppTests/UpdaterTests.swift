@@ -406,12 +406,12 @@ final class UpdaterTests: XCTestCase {
             menu.performActionForItem(at: item)
             return true
         }
-        XCTAssertTrue(choose("Check for Updates..."))
+        XCTAssertTrue(choose("Check for Updates…"))
         XCTAssertEqual(engine.asked, ["stable gets"])
         XCTAssertEqual(opened, 1)
         XCTAssertEqual(vm.selectedSettingsSection, .general)
         engine.onEvent?(.found("0.1.2", notes: nil))
-        XCTAssertTrue(choose("0.1.2 Is Available..."))
+        XCTAssertTrue(choose("0.1.2 Is Available…"))
         engine.onEvent?(.ready("0.1.2"))
         var questions = 0
         vm.onAskToRestart = { _ in questions += 1 }

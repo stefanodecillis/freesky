@@ -38,7 +38,7 @@ struct PermissionGuideView: View {
                         .foregroundStyle(.explanation)
                         .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.area)
+                .buttonStyle(.round)
                 .help(Strings.Permissions.closeGuide)
                 .accessibilityLabel(Strings.Permissions.closeGuide)
             }

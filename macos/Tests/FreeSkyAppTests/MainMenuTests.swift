@@ -180,4 +180,93 @@ final class MainMenuTests: XCTestCase {
         try press("a", in: window)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 5), "It takes one, and then no more")
     }
+
+    /// What stands on the buttons, however SwiftUI tells it.
+    private func says(_ window: NSWindow) -> [String] {
+        told(.button, "accessibilityLabel", in: window) + told(.button, "accessibilityTitle", in: window)
+    }
+
+    /// While it waits, none of FreeSky's shortcuts works, and that includes the one that stops it.
+    func testRecordingEndsWhenTheOwnerGoesElsewhereAndTakesNoKeysTwice() throws {
+        final class Written { var shortcut = "mod+k"; var recording: [Bool] = [] }
+        let written = Written()
+        let vm = AppViewModel(core: TelemetryViewTests.RecordingCore())
+        vm.onRecordShortcut = { written.recording.append($0) }
+        let window = show(ShortcutRecorder(
+            viewModel: vm, shortcut: Binding { written.shortcut } set: { written.shortcut = $0 }, taken: ["mod+j", "ctrl+space"]
+        ).frame(width: 200, height: 40))
+        defer { window.orderOut(nil) }
+        let middle = NSPoint(x: 100, y: 20)
+
+        try click(window, at: middle)
+        XCTAssertEqual(written.recording, [true])
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        settle()
+        XCTAssertEqual(written.recording, [true, false], "The owner is in another application")
+
+        try click(window, at: middle)
+        try press("j", in: window)
+        XCTAssertEqual(written.shortcut, "mod+k", "Another shortcut has these keys")
+        XCTAssertEqual(written.recording, [true, false, true], "It waits for others")
+        withVoiceOver { XCTAssertTrue(says(window).contains("Used already"), "\(says(window))") }
+        try press("x", [], in: window)
+        XCTAssertEqual(written.shortcut, "mod+k", "A letter alone would only be typed")
+        withVoiceOver { XCTAssertTrue(says(window).contains("Add ⌘, ⌃ or ⌥"), "\(says(window))") }
+        try press("l", in: window)
+        XCTAssertEqual(written.shortcut, "mod+l")
+        XCTAssertEqual(written.recording, [true, false, true, false])
+    }
+
+    /// As on the page: what a task locks is disabled around it.
+    private struct LockedRecorder: View {
+        let viewModel: AppViewModel
+        @Binding var shortcut: String
+
+        var body: some View {
+            ShortcutRecorder(viewModel: viewModel, shortcut: $shortcut)
+                .disabled(viewModel.areProtectedSettingsLocked)
+                .frame(width: 200, height: 40)
+        }
+    }
+
+    /// While it waits, the shortcut that stops the task would not work.
+    func testRecordingEndsWhenATaskBegins() throws {
+        final class Written { var shortcut = "mod+k"; var recording: [Bool] = [] }
+        let written = Written()
+        let vm = AppViewModel(core: TelemetryViewTests.RecordingCore())
+        vm.onRecordShortcut = { written.recording.append($0) }
+        let window = show(LockedRecorder(
+            viewModel: vm, shortcut: Binding { written.shortcut } set: { written.shortcut = $0 }
+        ))
+        defer { window.orderOut(nil) }
+
+        try click(window, at: NSPoint(x: 100, y: 20))
+        XCTAssertEqual(written.recording, [true])
+        vm.apply(.state(state: .executing))
+        settle()
+        XCTAssertEqual(written.recording, [true, false], "The shortcuts work again")
+        try press("l", in: window)
+        XCTAssertEqual(written.shortcut, "mod+k", "Nothing is changed during a task")
+        XCTAssertEqual(written.recording, [true, false])
+    }
+
+    func testTheKeysBringBackARemovedApp() throws {
+        let vm = AppViewModel(core: TelemetryViewTests.RecordingCore())
+        vm.selectedSettingsSection = .privacy
+        let (_, window) = try open(vm)
+        defer { window().orderOut(nil) }
+        let before = vm.config.privacy.excludedApps
+        let first = try XCTUnwrap(before.first)
+        let name = "\(Strings.Privacy.remove) \(AppCatalog.entry(for: first).displayName)"
+        try withVoiceOver {
+            let button = elements(.button, in: window().contentView).first {
+                $0.value(forKey: "accessibilityLabel") as? String == name
+            }
+            _ = try XCTUnwrap(button, name).perform(NSSelectorFromString("accessibilityPerformPress"))
+            settle()
+        }
+        XCTAssertFalse(vm.config.privacy.excludedApps.contains(first))
+        try press("z", in: window())
+        XCTAssertEqual(vm.config.privacy.excludedApps, before, "\(String(describing: window().firstResponder))")
+    }
 }

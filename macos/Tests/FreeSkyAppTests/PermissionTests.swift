@@ -14,28 +14,36 @@ final class PermissionTests: XCTestCase {
 
     // MARK: Rows
 
-    /// They were beside the first line, and so above the middle.
+    /// They were beside the first line, and so above the middle. It is the page that puts them there.
     func testWhatIsOnTheRightIsHalfwayUp() throws {
         for status in [PermissionStatus.notDetermined, .denied, .granted] {
             let vm = AppViewModel(core: DemoCore())
             for permission in asked { vm.apply(.permission(permission: permission, status: status)) }
-            try withVoiceOver {
-                let window = show(Form {
-                    ForEach(asked, id: \.self) { PermissionRow(viewModel: vm, permission: $0) }
-                }.formStyle(.grouped).frame(width: 600, height: 260))
-                defer { window.orderOut(nil) }
-                let texts = elements(.staticText, in: window.contentView)
-                func text(_ words: String) -> [CGRect] {
-                    texts.filter { $0.value(forKey: "accessibilityValue") as? String == words }.map(frame(of:))
-                }
-                let right = status == .granted
-                    ? text(Strings.Permissions.granted) : elements(.button, in: window.contentView).map(frame(of:))
-                XCTAssertEqual(right.count, asked.count, "\(status)")
-                for (permission, control) in zip(asked, right.sorted { $0.midY > $1.midY }) {
-                    let title = try XCTUnwrap(text(Strings.Permissions.title(permission)).first)
-                    let detail = try XCTUnwrap(text(Strings.Permissions.detail(permission)).first)
-                    XCTAssertEqual(control.midY, title.union(detail).midY, accuracy: 1.5, "\(status), \(permission)")
-                }
+            vm.selectedSettingsSection = .privacy
+            try checkRows(of: show(FirstRunView(viewModel: vm, initialStep: .permissions)), "setup, \(status)", status)
+            try checkRows(of: show(SettingsView(viewModel: vm).frame(width: 820, height: 640)), "settings, \(status)", status)
+        }
+    }
+
+    private func checkRows(of window: NSWindow, _ page: String, _ status: PermissionStatus) throws {
+        defer { window.orderOut(nil) }
+        try withVoiceOver {
+            let texts = elements(.staticText, in: window.contentView)
+            func text(_ words: String) -> [CGRect] {
+                texts.filter { $0.value(forKey: "accessibilityValue") as? String == words }.map(frame(of:))
+            }
+            // The pages have other buttons as well. These say what they allow.
+            let titles = asked.map(Strings.Permissions.title)
+            let buttons = elements(.button, in: window.contentView).filter { button in
+                let label = button.value(forKey: "accessibilityLabel") as? String ?? ""
+                return titles.contains { label.hasSuffix(": \($0)") }
+            }
+            let right = status == .granted ? text(Strings.Permissions.granted) : buttons.map(frame(of:))
+            XCTAssertEqual(right.count, asked.count, page)
+            for (permission, control) in zip(asked, right.sorted { $0.midY > $1.midY }) {
+                let title = try XCTUnwrap(text(Strings.Permissions.title(permission)).first)
+                let detail = try XCTUnwrap(text(Strings.Permissions.detail(permission)).first)
+                XCTAssertEqual(control.midY, title.union(detail).midY, accuracy: 1.5, "\(page), \(permission)")
             }
         }
     }

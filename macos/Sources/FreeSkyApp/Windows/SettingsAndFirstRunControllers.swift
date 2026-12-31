@@ -41,8 +41,10 @@ public final class SettingsWindowController {
             (NSWindow.willCloseNotification, false), (NSWindow.didMiniaturizeNotification, false),
             (NSWindow.didDeminiaturizeNotification, true),
         ] {
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak viewModel] _ in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak viewModel, weak window] _ in
                 MainActor.assumeIsolated {
+                    // What is being written in a field counts, as when somebody goes on to another.
+                    if !isOpen { window?.makeFirstResponder(nil) }
                     viewModel?.areSettingsOpen = isOpen
                     if name == NSWindow.willCloseNotification { viewModel?.isSettingsWindowThere = false }
                 }
@@ -90,14 +92,11 @@ public final class FirstRunWindowController {
         // It begins from the start each time it is opened.
         if window?.isVisible != true {
             let step: FirstRunStep = FirstRunView.hasModel(viewModel.config) ? .permissions : .ai
-            let window = Self.makeWindow(viewModel, step: step, in: newWindow()) { [weak self] task in
+            let window = Self.makeWindow(viewModel, step: step, in: newWindow()) { [weak self] in
                 self?.window?.orderOut(nil)
                 self?.viewModel.isSetupOpen = false
                 self?.tracker.publishCurrentFrames()
                 self?.viewModel.showPanel()
-                if let task {
-                    self?.viewModel.submitInstruction(task)
-                }
             }
             window.center()
             tracker.register(window)
@@ -106,7 +105,15 @@ public final class FirstRunWindowController {
             closing = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
             ) { [weak viewModel] _ in
-                MainActor.assumeIsolated { viewModel?.isSetupOpen = false }
+                MainActor.assumeIsolated {
+                    guard let viewModel else { return }
+                    viewModel.isSetupOpen = false
+                    // Whoever closes the last page has seen it all, and it does not come back at every start. On an
+                    // earlier one, nobody has seen yet what they can choose about usage data.
+                    if viewModel.isSetupAtItsEnd, !viewModel.config.general.onboarded {
+                        viewModel.updateConfig { $0.general.onboarded = true }
+                    }
+                }
             }
         }
         window.map(bringForward)
@@ -116,7 +123,7 @@ public final class FirstRunWindowController {
 
     static func makeWindow(
         _ viewModel: AppViewModel, step: FirstRunStep, in window: NSWindow = NSWindow(), forPicture: Bool = false,
-        onFinish: @escaping (String?) -> Void
+        onFinish: @escaping () -> Void
     ) -> NSWindow {
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.setContentSize(FirstRunView.size)

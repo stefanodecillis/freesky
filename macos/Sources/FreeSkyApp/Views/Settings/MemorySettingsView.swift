@@ -8,6 +8,7 @@ struct MemorySettingsView: View {
     /// The core has not answered yet to what is to be added.
     @State private var isAdding = false
     @State private var isForgetting = false
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         Form {
@@ -31,7 +32,7 @@ struct MemorySettingsView: View {
                 }
                 .onChange(of: draft) { draft = MemoryEntry.shortened(draft) }
                 if let refusal = viewModel.memoryRefusal {
-                    Label(refusal, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Trouble(refusal)
                 }
             } header: {
                 Text(Strings.Memory.known)
@@ -48,7 +49,11 @@ struct MemorySettingsView: View {
         }
         .disabled(viewModel.areProtectedSettingsLocked)
         .confirmationDialog(Strings.Memory.forgetQuestion, isPresented: $isForgetting) {
-            Button(Strings.Memory.forgetNow, role: .destructive) { viewModel.resetMemory() }
+            Button(Strings.Memory.forgetNow, role: .destructive) {
+                viewModel.resetMemory()
+                // Or Command Z would bring one of them back.
+                undoManager?.removeAllActions(withTarget: viewModel)
+            }
         } message: {
             Text(Strings.Memory.forgetDetail)
         }
@@ -67,6 +72,26 @@ struct MemorySettingsView: View {
     }
 }
 
+/// Text that can be changed where it stands looks like a field once the pointer or the keyboard comes to it.
+private struct WrittenInPlace: ViewModifier {
+    let isWriting: Bool
+    @State private var isPointerHere = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        content
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(shape.fill(Color.primary.opacity(isEnabled && (isWriting || isPointerHere) ? 0.06 : 0)))
+            .overlay(shape.strokeBorder(Color.ownersAccent, lineWidth: isWriting ? 2 : 0))
+            .onPointer { isPointerHere = $0 }
+            // The words stay in line with those around them.
+            .padding(.horizontal, -6)
+            .padding(.vertical, -3)
+    }
+}
+
 private struct MemoryRow: View {
     let viewModel: AppViewModel
     let entry: MemoryEntry
@@ -74,6 +99,7 @@ private struct MemoryRow: View {
     /// The core has not answered yet to what was written here.
     @State private var isSaving = false
     @FocusState private var isWriting: Bool
+    @Environment(\.undoManager) private var undoManager
 
     init(viewModel: AppViewModel, entry: MemoryEntry) {
         self.viewModel = viewModel
@@ -83,21 +109,27 @@ private struct MemoryRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+            // Below the field with room for its edge.
+            VStack(alignment: .leading, spacing: 5) {
                 TextField(Strings.Memory.entry, text: $draft, axis: .vertical)
                     .labelsHidden()
                     .textFieldStyle(.plain)
                     .lineLimit(1...5)
                     .focused($isWriting)
+                    .modifier(WrittenInPlace(isWriting: isWriting))
                     .onSubmit(save)
+                    .onExitCommand {
+                        draft = entry.text
+                        isWriting = false
+                    }
                 if entry.learned {
                     Text(Strings.Memory.learned).font(.caption).foregroundStyle(.explanation)
                 }
             }
-            Button(role: .destructive) { viewModel.removeMemory(id: entry.id) } label: {
+            Button(role: .destructive, action: remove) {
                 Image(systemName: "minus.circle.fill").frame(width: 24, height: 24)
             }
-            .buttonStyle(.area)
+            .buttonStyle(.round)
             .foregroundStyle(.explanation)
             .help(Strings.Memory.remove)
             .accessibilityLabel("\(Strings.Memory.remove): \(entry.text)")
@@ -105,6 +137,8 @@ private struct MemoryRow: View {
         // As everywhere on the Mac, what was written counts when the owner goes on to something else.
         .onChange(of: isWriting) { if !isWriting { save() } }
         .onDisappear(perform: save)
+        // The window stays when it is closed, and nothing in it disappears.
+        .onChange(of: viewModel.areSettingsOpen) { if !viewModel.areSettingsOpen { save() } }
         .onChange(of: draft) { draft = MemoryEntry.shortened(draft) }
         // Also when it is the old text once more, because the change was refused. But an answer to another
         // row must not take away what is being written in this one.
@@ -119,11 +153,22 @@ private struct MemoryRow: View {
         guard viewModel.memory.contains(entry), !viewModel.areProtectedSettingsLocked else { return }
         let written = MemoryEntry.trimmed(draft)
         guard written != entry.text else { return }
+        // Taking it away is what the button is for.
+        guard !written.isEmpty else { return draft = entry.text }
         isSaving = true
-        if written.isEmpty {
-            viewModel.removeMemory(id: entry.id)
-        } else {
-            viewModel.saveMemory(id: entry.id, text: written)
+        viewModel.saveMemory(id: entry.id, text: written)
+    }
+
+    /// One click is easily made: Command Z brings it back.
+    private func remove() {
+        let (text, learned) = (entry.text, entry.learned)
+        viewModel.removeMemory(id: entry.id)
+        undoManager?.registerUndo(withTarget: viewModel) { viewModel in
+            MainActor.assumeIsolated {
+                // The core would refuse it now, and the entry would be lost.
+                guard !viewModel.areProtectedSettingsLocked else { return NSSound.beep() }
+                viewModel.saveMemory(id: nil, text: text, learned: learned)
+            }
         }
     }
 }

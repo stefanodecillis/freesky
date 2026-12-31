@@ -133,7 +133,7 @@ public struct ShortcutSpec: Equatable, Hashable, Sendable {
     private static func symbolForKey(_ key: String) -> String {
         switch key {
         case "space": return "Space"
-        case "escape": return "⎋"
+        case "escape": return "Esc"
         case "enter": return "↩"
         case "tab": return "⇥"
         case "backspace": return "⌫"
