@@ -41,8 +41,10 @@ public final class SettingsWindowController {
             (NSWindow.willCloseNotification, false), (NSWindow.didMiniaturizeNotification, false),
             (NSWindow.didDeminiaturizeNotification, true),
         ] {
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak viewModel] _ in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak viewModel, weak window] _ in
                 MainActor.assumeIsolated {
+                    // What is being written in a field counts, as when somebody goes on to another.
+                    if !isOpen { window?.makeFirstResponder(nil) }
                     viewModel?.areSettingsOpen = isOpen
                     if name == NSWindow.willCloseNotification { viewModel?.isSettingsWindowThere = false }
                 }
@@ -54,7 +56,7 @@ public final class SettingsWindowController {
     static func makeWindow(
         _ viewModel: AppViewModel, in window: NSWindow = NSWindow(), forPicture: Bool = false
     ) -> NSWindow {
-        let hosting = NSHostingController(
+        let hosting = SettingsHosting(
             rootView: SettingsView(viewModel: viewModel).environment(\.isStaticPreviewRender, forPicture)
         )
         hosting.sceneBridgingOptions = [.title, .toolbars]
@@ -65,6 +67,25 @@ public final class SettingsWindowController {
         window.isReleasedWhenClosed = false
         window.setContentSize(SettingsView.size)
         return window
+    }
+}
+
+/// Takes Command Z for what was removed on a page. Without this it is left to macOS where the key goes from a list or a
+/// button, and macOS 26 brings nothing back.
+final class SettingsHosting<Content: View>: NSHostingController<Content> {
+    /// A field that is being written in has one of its own, and that comes first.
+    private var managers: [UndoManager] {
+        [view.window?.firstResponder?.undoManager, view.window?.undoManager].compactMap { $0 }
+    }
+
+    @objc func undo(_ sender: Any?) {
+        guard let manager = managers.first(where: \.canUndo) else { return NSSound.beep() }
+        manager.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard let manager = managers.first(where: \.canRedo) else { return NSSound.beep() }
+        manager.redo()
     }
 }
 
@@ -90,14 +111,11 @@ public final class FirstRunWindowController {
         // It begins from the start each time it is opened.
         if window?.isVisible != true {
             let step: FirstRunStep = FirstRunView.hasModel(viewModel.config) ? .permissions : .ai
-            let window = Self.makeWindow(viewModel, step: step, in: newWindow()) { [weak self] task in
+            let window = Self.makeWindow(viewModel, step: step, in: newWindow()) { [weak self] in
                 self?.window?.orderOut(nil)
                 self?.viewModel.isSetupOpen = false
                 self?.tracker.publishCurrentFrames()
                 self?.viewModel.showPanel()
-                if let task {
-                    self?.viewModel.submitInstruction(task)
-                }
             }
             window.center()
             tracker.register(window)
@@ -106,7 +124,15 @@ public final class FirstRunWindowController {
             closing = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: window, queue: .main
             ) { [weak viewModel] _ in
-                MainActor.assumeIsolated { viewModel?.isSetupOpen = false }
+                MainActor.assumeIsolated {
+                    guard let viewModel else { return }
+                    viewModel.isSetupOpen = false
+                    // Whoever closes the last page has seen it all, and it does not come back at every start. On an
+                    // earlier one, nobody has seen yet what they can choose about usage data.
+                    if viewModel.isSetupAtItsEnd, !viewModel.config.general.onboarded {
+                        viewModel.updateConfig { $0.general.onboarded = true }
+                    }
+                }
             }
         }
         window.map(bringForward)
@@ -116,7 +142,7 @@ public final class FirstRunWindowController {
 
     static func makeWindow(
         _ viewModel: AppViewModel, step: FirstRunStep, in window: NSWindow = NSWindow(), forPicture: Bool = false,
-        onFinish: @escaping (String?) -> Void
+        onFinish: @escaping () -> Void
     ) -> NSWindow {
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.setContentSize(FirstRunView.size)

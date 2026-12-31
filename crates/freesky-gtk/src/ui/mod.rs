@@ -6,6 +6,7 @@ pub mod canvas;
 pub mod confirmation;
 mod connect;
 pub mod diagnostics;
+mod icon;
 pub mod indicator;
 mod keyboard;
 mod mark;

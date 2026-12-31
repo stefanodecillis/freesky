@@ -6,6 +6,8 @@ struct VoiceSettingsView: View {
 
     var body: some View {
         Form {
+            // Of all this, only the model is locked.
+            if viewModel.config.voice.repliesAloud { LockedNotice(viewModel: viewModel) }
             Section {
                 Toggle(isOn: viewModel.binding(\.voice.listenOnOpen)) {
                     RowLabel(Strings.Voice.listenOnOpen, Strings.Voice.listenOnOpenDetail)
@@ -16,7 +18,7 @@ struct VoiceSettingsView: View {
                     RowLabel(Strings.Voice.repliesAloud, Strings.Voice.repliesAloudDetail)
                 }
                 if viewModel.config.voice.repliesAloud {
-                    ModelRow(viewModel: viewModel, purpose: .voice)
+                    ModelRow(viewModel: viewModel, purpose: .voice).disabled(viewModel.areProtectedSettingsLocked)
                     Picker(Strings.Voice.voice, selection: viewModel.binding(\.voice.voice)) {
                         Text(Strings.Voice.usual).tag(String?.none)
                         Divider()

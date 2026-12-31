@@ -167,7 +167,7 @@ publish 0.1.4
 sees "0.1.4 is ready. It is put in place when you are not using FreeSky."
 sleep 5
 [[ $(who) == 0.1.2 ]] || fail "it restarted while its settings were open"
-$atspi click-widget --window "FreeSky Settings" --name "Restart now" >/dev/null
+$atspi click-widget --window "FreeSky Settings" --name "Restart Now" >/dev/null
 becomes 0.1.4
 is_quiet
 echo "PASS: the settings say what has happened, and restart it at once"

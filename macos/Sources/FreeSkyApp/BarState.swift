@@ -81,6 +81,9 @@ extension AppViewModel {
             switch mode {
             case .idle: Strings.Bar.idle
             case .paused: Strings.Bar.paused
+            // Nobody hears whoever talks to a microphone that is off.
+            // What is typed during a question does not answer it, but starts anew with a correction.
+            case .working where !capturingMicrophone, .asking where !capturingMicrophone: Strings.Bar.type
             case .listening, .working, .asking: Strings.Bar.talk
             }
         }

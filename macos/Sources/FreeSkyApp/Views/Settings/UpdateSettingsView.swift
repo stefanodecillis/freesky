@@ -20,14 +20,16 @@ struct UpdateSettings: View {
                     )
                 }
             }
-            .labeledContentStyle(.halfway)
             if updater.isAble {
-                Toggle(isOn: viewModel.binding(\.updates.automatic)) {
-                    RowLabel(Strings.Updates.automatic, Strings.Updates.automaticDetail)
+                Group {
+                    Toggle(isOn: viewModel.binding(\.updates.automatic)) {
+                        RowLabel(Strings.Updates.automatic, Strings.Updates.automaticDetail)
+                    }
+                    Picker(Strings.Updates.versions, selection: viewModel.binding(\.updates.channel)) {
+                        ForEach(UpdateChannel.allCases, id: \.self) { Text(Strings.Updates.name($0)).tag($0) }
+                    }
                 }
-                Picker(Strings.Updates.versions, selection: viewModel.binding(\.updates.channel)) {
-                    ForEach(UpdateChannel.allCases, id: \.self) { Text(Strings.Updates.name($0)).tag($0) }
-                }
+                .disabled(viewModel.areProtectedSettingsLocked)
             }
             if updater.isAhead {
                 VStack(alignment: .leading, spacing: 2) {

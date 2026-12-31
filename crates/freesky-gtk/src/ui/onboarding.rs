@@ -1,7 +1,7 @@
 //! Three-step first-run setup:
 //! 1. Connect an AI
 //! 2. Allow screen and input control (the system asks)
-//! 3. Try a first task
+//! 3. What there is to know, and off it goes
 
 use std::rc::Rc;
 
@@ -10,20 +10,27 @@ use freesky_api::{
     config::UsageLevel,
     platform::{Permission, PermissionStatus},
 };
-use gtk4::prelude::*;
+use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
 
 use crate::{
     ai::is_ready,
+    shortcuts::files_here,
     state::ViewState,
     strings,
-    ui::{ai::AiGroups, telemetry::UsageRow},
+    ui::{
+        ai::{AiGroups, button_in},
+        telemetry::UsageRow,
+    },
 };
 
 const ONBOARDING_WIDTH: i32 = 560;
 /// Cuts through a row of the list, which shows that there are more.
 const ONBOARDING_HEIGHT: i32 = 640;
 const STEP_MARGIN: i32 = 24;
+const STEPS: [&str; 3] = ["ai", "permissions", "done"];
+/// FreeSky can do nothing without these.
+const NEEDED: [Permission; 2] = [Permission::ScreenCapture, Permission::InputControl];
 
 pub struct OnboardingCallbacks {
     /// From the step about AI.
@@ -31,24 +38,82 @@ pub struct OnboardingCallbacks {
     pub on_request_permission: Box<dyn Fn(Permission)>,
     /// Nothing is sent before the setup is finished.
     pub on_usage_level: Box<dyn Fn(UsageLevel)>,
-    pub on_finish: Box<dyn Fn(Option<String>)>,
+    pub on_finish: Box<dyn Fn()>,
+    /// The window was closed on the last page, where there is nothing left to see but Start.
+    pub on_leave: Box<dyn Fn()>,
     pub on_geometry_changed: Box<dyn Fn()>,
 }
 
 pub struct OnboardingWindow {
     window: libadwaita::Window,
-    stack: gtk4::Stack,
-    step_label: gtk4::Label,
+    pages: Pages,
     ai: Rc<AiGroups>,
-    continue_btn: gtk4::Button,
-    /// Names the shortcut.
-    try_it: gtk4::Label,
-    run_btn: gtk4::Button,
-    screen_status: gtk4::Label,
-    screen_btn: gtk4::Button,
-    input_status: gtk4::Label,
-    input_btn: gtk4::Button,
+    ai_title: gtk4::Label,
+    ai_about: gtk4::Label,
+    /// Those that lead on from the first two steps, and past them.
+    ai_buttons: Buttons,
+    permission_buttons: Buttons,
+    permissions: Vec<PermissionRow>,
+    done_title: gtk4::Label,
+    done_about: gtk4::Label,
+    missing: libadwaita::PreferencesGroup,
+    missing_rows: Vec<(Missing, libadwaita::ActionRow)>,
+    start: gtk4::Button,
     usage: UsageRow,
+}
+
+/// The steps, and the line that says which one it is.
+#[derive(Clone)]
+struct Pages {
+    stack: gtk4::Stack,
+    label: gtk4::Label,
+}
+
+impl Pages {
+    fn show(&self, step: usize) {
+        self.stack.set_visible_child_name(STEPS[step]);
+        self.label.set_text(&strings::onboarding_step_label(step + 1, STEPS.len()));
+    }
+}
+
+/// At the end of a step: back at one side, and on at the other.
+struct Buttons {
+    row: gtk4::Box,
+    skip: gtk4::Button,
+    next: gtk4::Button,
+}
+
+impl Buttons {
+    fn new(pages: &Pages, step: usize, next: &str) -> Self {
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        if step > 0 {
+            let back = gtk4::Button::with_label(strings::ONBOARDING_BACK);
+            let pages = pages.clone();
+            back.connect_clicked(move |_| pages.show(step - 1));
+            row.append(&back);
+        }
+        // What pushes the others to the edge, whichever of them are there.
+        let between = gtk4::Box::builder().hexpand(true).build();
+        row.append(&between);
+        let skip = gtk4::Button::with_label(strings::ONBOARDING_SKIP);
+        let next = gtk4::Button::with_label(next);
+        next.add_css_class("suggested-action");
+        if step + 1 < STEPS.len() {
+            for button in [&skip, &next] {
+                let pages = pages.clone();
+                button.connect_clicked(move |_| pages.show(step + 1));
+            }
+            row.append(&skip);
+        }
+        row.append(&next);
+        Self { row, skip, next }
+    }
+
+    /// Whoever has done what the step is for has nothing to skip.
+    fn render(&self, is_done: bool) {
+        self.next.set_sensitive(is_done);
+        self.skip.set_visible(!is_done);
+    }
 }
 
 impl OnboardingWindow {
@@ -64,199 +129,95 @@ impl OnboardingWindow {
             .hide_on_close(true)
             .build();
 
-        let toolbar = libadwaita::ToolbarView::new();
+        let label = gtk4::Label::new(None);
+        label.add_css_class("dim-label");
+        label.add_css_class("caption");
+        label.set_margin_start(8);
         let header = libadwaita::HeaderBar::new();
-        let step_label = gtk4::Label::new(Some(&strings::onboarding_step_label(1, 3)));
-        step_label.add_css_class("dim-label");
-        step_label.add_css_class("caption");
-        step_label.set_margin_start(8);
-        header.pack_start(&step_label);
+        header.pack_start(&label);
         header.set_title_widget(Some(&libadwaita::WindowTitle::new(strings::ONBOARDING_TITLE, "")));
-        toolbar.add_top_bar(&header);
-
-        let stack = gtk4::Stack::new();
-        stack.set_transition_type(gtk4::StackTransitionType::SlideLeftRight);
-        stack.set_transition_duration(180);
-
-        // --- Step 1: Connect an AI ---
-        let step1 = make_step_box(strings::ONBOARDING_STEP_1_TITLE, strings::ONBOARDING_STEP_1_SUB);
-        let ai = AiGroups::new(callbacks.on_command.clone());
-        let groups = gtk4::Box::new(gtk4::Orientation::Vertical, 24);
-        groups.set_margin_start(STEP_MARGIN);
-        groups.set_margin_end(STEP_MARGIN);
-        groups.set_margin_top(4);
-        groups.set_margin_bottom(4);
-        ai.groups().into_iter().for_each(|group| groups.append(group));
-        let scroll = gtk4::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk4::PolicyType::Never)
-            .vexpand(true)
-            .child(&groups)
+        let stack = gtk4::Stack::builder()
+            .transition_type(gtk4::StackTransitionType::SlideLeftRight)
+            .transition_duration(180)
             .build();
-        scroll.add_css_class("undershoot-top");
-        scroll.add_css_class("undershoot-bottom");
-        // The list goes up to the edge of the window, or it would cut off the shadows of its rows.
-        for words in [step1.first_child(), step1.last_child()].into_iter().flatten() {
-            words.set_margin_start(STEP_MARGIN);
-            words.set_margin_end(STEP_MARGIN);
-        }
-        step1.set_margin_start(0);
-        step1.set_margin_end(0);
-        step1.append(&scroll);
-        // The list goes on below, and must not look cut off.
-        step1.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+        let pages = Pages { stack, label };
 
+        // --- Connect an AI ---
+        let ai = AiGroups::new(callbacks.on_command.clone());
         let terms =
             gtk4::Label::builder().label(strings::terms_apply()).use_markup(true).wrap(true).xalign(0.0).build();
         terms.add_css_class("caption");
         terms.add_css_class("dim-label");
-        terms.set_margin_start(STEP_MARGIN);
-        terms.set_margin_end(STEP_MARGIN);
-        step1.append(&terms);
+        let ai_buttons = Buttons::new(&pages, 0, strings::ONBOARDING_CONTINUE);
+        let (page, ai_title, ai_about) = step(
+            (strings::ONBOARDING_STEP_1_TITLE, strings::ONBOARDING_STEP_1_SUB),
+            &ai.groups().map(|group| group.clone().upcast()),
+            &[terms.upcast_ref(), ai_buttons.row.upcast_ref()],
+        );
+        pages.stack.add_named(&page, Some(STEPS[0]));
 
-        let nav1 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        nav1.set_halign(gtk4::Align::End);
-        let skip1 = gtk4::Button::with_label(strings::ONBOARDING_SKIP);
-        let next1 = gtk4::Button::with_label(strings::ONBOARDING_CONTINUE);
-        next1.add_css_class("suggested-action");
-        {
-            let stack = stack.clone();
-            let step_lbl = step_label.clone();
-            skip1.connect_clicked(move |_| {
-                stack.set_visible_child_name("step2");
-                step_lbl.set_text(&strings::onboarding_step_label(2, 3));
-            });
-        }
-        {
-            let stack = stack.clone();
-            let step_lbl = step_label.clone();
-            next1.connect_clicked(move |_| {
-                stack.set_visible_child_name("step2");
-                step_lbl.set_text(&strings::onboarding_step_label(2, 3));
-            });
-        }
-        nav1.append(&skip1);
-        nav1.append(&next1);
-        nav1.set_margin_end(STEP_MARGIN);
-        step1.append(&nav1);
+        // --- Allow screen and input control ---
+        let group = libadwaita::PreferencesGroup::new();
+        let permissions: Vec<_> =
+            NEEDED.into_iter().map(|permission| PermissionRow::new(permission, callbacks.clone())).collect();
+        permissions.iter().for_each(|permission| group.add(&permission.row));
+        let permission_buttons = Buttons::new(&pages, 1, strings::ONBOARDING_CONTINUE);
+        let (page, ..) = step(
+            (strings::ONBOARDING_STEP_2_TITLE, strings::ONBOARDING_STEP_2_SUB),
+            &[group.upcast()],
+            &[permission_buttons.row.upcast_ref()],
+        );
+        pages.stack.add_named(&page, Some(STEPS[1]));
 
-        // --- Step 2: Allow screen and input control ---
-        let step2 = make_step_box(strings::ONBOARDING_STEP_2_TITLE, strings::ONBOARDING_STEP_2_SUB);
-        let group2 = libadwaita::PreferencesGroup::new();
-
-        let (screen_row, screen_status, screen_btn) = make_permission_row(Permission::ScreenCapture, callbacks.clone());
-        let (input_row, input_status, input_btn) = make_permission_row(Permission::InputControl, callbacks.clone());
-        group2.add(&screen_row);
-        group2.add(&input_row);
-        step2.append(&group2);
-
-        let nav2 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        nav2.set_halign(gtk4::Align::End);
-        nav2.set_vexpand(true);
-        nav2.set_valign(gtk4::Align::End);
-        let back2 = gtk4::Button::with_label(strings::ONBOARDING_BACK);
-        let next2 = gtk4::Button::with_label(strings::ONBOARDING_CONTINUE);
-        next2.add_css_class("suggested-action");
-        {
-            let stack = stack.clone();
-            let step_lbl = step_label.clone();
-            back2.connect_clicked(move |_| {
-                stack.set_visible_child_name("step1");
-                step_lbl.set_text(&strings::onboarding_step_label(1, 3));
-            });
-        }
-        {
-            let stack = stack.clone();
-            let step_lbl = step_label.clone();
-            next2.connect_clicked(move |_| {
-                stack.set_visible_child_name("step3");
-                step_lbl.set_text(&strings::onboarding_step_label(3, 3));
-            });
-        }
-        nav2.append(&back2);
-        nav2.append(&next2);
-        step2.append(&nav2);
-
-        // --- Step 3: Try a first task ---
-        let step3 = make_step_box(strings::ONBOARDING_STEP_3_TITLE, &strings::onboarding_try("", true));
-        let try_it = step3.last_child().and_downcast::<gtk4::Label>().expect("the line below the title");
-        let task_entry = gtk4::Entry::builder().placeholder_text(strings::ONBOARDING_FIRST_TASK_PLACEHOLDER).build();
-        task_entry.update_property(&[gtk4::accessible::Property::Label(strings::ONBOARDING_STEP_3_TITLE)]);
-        step3.append(&task_entry);
-
-        let examples = gtk4::FlowBox::new();
-        examples.set_selection_mode(gtk4::SelectionMode::None);
-        examples.set_column_spacing(8);
-        examples.set_row_spacing(8);
+        // --- Off it goes ---
+        // Only to read. Whoever has just begun says it to the bar, which is where they will do it from now on.
+        let examples = libadwaita::PreferencesGroup::builder().title(strings::ONBOARDING_EXAMPLES_GROUP).build();
         for example in strings::ONBOARDING_EXAMPLES {
-            let btn = gtk4::Button::with_label(example);
-            let entry = task_entry.clone();
-            let text = (*example).to_string();
-            btn.connect_clicked(move |_| entry.set_text(&text));
-            examples.insert(&btn, -1);
+            let title = format!("\u{201c}{example}\u{201d}");
+            examples.add(&libadwaita::ActionRow::builder().use_markup(false).title(title).focusable(false).build());
         }
-        step3.append(&examples);
-
+        let missing = libadwaita::PreferencesGroup::new();
+        let missing_rows: Vec<_> = Missing::ALL.into_iter().map(|one| (one, one.row(&pages, &callbacks))).collect();
+        missing_rows.iter().for_each(|(_, row)| missing.add(row));
         let usage_group = libadwaita::PreferencesGroup::builder().description(strings::ONBOARDING_USAGE_ABOUT).build();
-        usage_group.set_margin_top(12);
         let usage = UsageRow::new({
             let cb = callbacks.clone();
             move |level| (cb.on_usage_level)(level)
         });
         usage_group.add(&usage.row);
-        step3.append(&usage_group);
+        let start = Buttons::new(&pages, 2, strings::ONBOARDING_START);
+        start.next.connect_clicked({
+            let (cb, window) = (callbacks.clone(), window.downgrade());
+            move |_| {
+                window.upgrade().inspect(|window| window.set_visible(false));
+                (cb.on_finish)();
+            }
+        });
+        let (page, done_title, done_about) = step(
+            (strings::ONBOARDING_STEP_3_TITLE, ""),
+            &[missing.clone().upcast(), examples.upcast()],
+            // Never below the edge: nothing is sent that somebody could not have seen here.
+            &[usage_group.upcast_ref(), start.row.upcast_ref()],
+        );
+        pages.stack.add_named(&page, Some(STEPS[2]));
 
-        let nav3 = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        nav3.set_halign(gtk4::Align::End);
-        nav3.set_vexpand(true);
-        nav3.set_valign(gtk4::Align::End);
-        let back3 = gtk4::Button::with_label(strings::ONBOARDING_BACK);
-        let open_btn = gtk4::Button::with_label(strings::ONBOARDING_FINISH);
-        let run_btn = gtk4::Button::with_label(strings::ONBOARDING_RUN_TASK);
-        run_btn.add_css_class("suggested-action");
-        {
-            let stack = stack.clone();
-            let step_lbl = step_label.clone();
-            back3.connect_clicked(move |_| {
-                stack.set_visible_child_name("step2");
-                step_lbl.set_text(&strings::onboarding_step_label(2, 3));
-            });
-        }
-        {
-            let cb = callbacks.clone();
-            let win = window.clone();
-            open_btn.connect_clicked(move |_| {
-                win.set_visible(false);
-                (cb.on_finish)(None);
-            });
-        }
-        {
-            let cb = callbacks.clone();
-            let win = window.clone();
-            let entry = task_entry.clone();
-            run_btn.connect_clicked(move |_| {
-                let text = entry.text().trim().to_string();
-                win.set_visible(false);
-                (cb.on_finish)((!text.is_empty()).then_some(text));
-            });
-        }
-        {
-            let run_btn = run_btn.clone();
-            task_entry.connect_activate(move |_| {
-                if run_btn.is_sensitive() {
-                    run_btn.emit_clicked();
-                }
-            });
-        }
-        nav3.append(&back3);
-        nav3.append(&open_btn);
-        nav3.append(&run_btn);
-        step3.append(&nav3);
-
-        stack.add_named(&step1, Some("step1"));
-        stack.add_named(&step2, Some("step2"));
-        stack.add_named(&step3, Some("step3"));
-        toolbar.set_content(Some(&stack));
+        let toolbar = libadwaita::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        toolbar.set_content(Some(&pages.stack));
         window.set_content(Some(&toolbar));
+        // Return leads on, from wherever nothing else takes it.
+        pages.stack.connect_visible_child_name_notify({
+            let window = window.downgrade();
+            let leading = [&ai_buttons.next, &permission_buttons.next, &start.next].map(|button| button.downgrade());
+            move |stack| {
+                let step = STEPS.iter().position(|step| stack.visible_child_name().as_deref() == Some(step));
+                let button = step.and_then(|step| leading[step].upgrade());
+                // Return never passes over what is missing.
+                let button = button.filter(|button| button.has_css_class("suggested-action"));
+                window.upgrade().inspect(|window| window.set_default_widget(button.as_ref()));
+            }
+        });
+        window.set_default_widget(Some(&ai_buttons.next));
 
         // Report own geometry for SetOwnWindows
         {
@@ -274,25 +235,38 @@ impl OnboardingWindow {
             window.connect_unmap(move |_| (cb.on_geometry_changed)());
         }
 
+        window.connect_close_request({
+            let stack = pages.stack.clone();
+            move |_| {
+                // On an earlier one, nobody has seen yet what they can choose about usage data.
+                if stack.visible_child_name().as_deref() == STEPS.last().copied() {
+                    (callbacks.on_leave)();
+                }
+                glib::Propagation::Proceed
+            }
+        });
+
+        let start = start.next;
         Rc::new(Self {
             window,
-            stack,
-            step_label,
+            pages,
             ai,
-            continue_btn: next1,
-            try_it,
-            run_btn,
-            screen_status,
-            screen_btn,
-            input_status,
-            input_btn,
+            ai_title,
+            ai_about,
+            ai_buttons,
+            permission_buttons,
+            permissions,
+            done_title,
+            done_about,
+            missing,
+            missing_rows,
+            start,
             usage,
         })
     }
 
     pub fn present(&self) {
-        self.stack.set_visible_child_name("step1");
-        self.step_label.set_text(&strings::onboarding_step_label(1, 3));
+        self.pages.show(0);
         self.window.present();
     }
 
@@ -303,68 +277,199 @@ impl OnboardingWindow {
     pub fn render(&self, state: &ViewState) {
         self.ai.render(state);
         self.usage.render(state);
-        self.continue_btn.set_sensitive(is_ready(&state.config));
-        self.try_it.set_text(&strings::onboarding_try(&state.config.general.shortcut, is_ready(&state.config)));
-        self.run_btn.set_sensitive(is_ready(&state.config));
+        self.ai_buttons.render(is_ready(&state.config));
+        let is_connected = is_ready(&state.config);
+        self.ai_title.set_text(if is_connected {
+            strings::ONBOARDING_STEP_1_DONE
+        } else {
+            strings::ONBOARDING_STEP_1_TITLE
+        });
+        self.ai_about.set_text(if is_connected {
+            strings::ONBOARDING_STEP_1_DONE_SUB
+        } else {
+            strings::ONBOARDING_STEP_1_SUB
+        });
+        self.permissions.iter().for_each(|permission| permission.render(status_of(permission.permission, state)));
+        self.permission_buttons.render(NEEDED.iter().all(|needed| !is_missing(*needed, state)));
 
-        let screen =
-            state.permissions.get(&Permission::ScreenCapture).copied().unwrap_or(PermissionStatus::NotDetermined);
-        update_permission_widgets(&self.screen_status, &self.screen_btn, screen);
-
-        let input =
-            state.permissions.get(&Permission::InputControl).copied().unwrap_or(PermissionStatus::NotDetermined);
-        update_permission_widgets(&self.input_status, &self.input_btn, input);
+        for (one, row) in &self.missing_rows {
+            row.set_visible(one.is_missing(state));
+        }
+        let is_complete = !Missing::ALL.iter().any(|one| one.is_missing(state));
+        self.missing.set_visible(!is_complete);
+        if is_complete {
+            self.done_title.set_text(strings::ONBOARDING_STEP_3_TITLE);
+            let by_hand = files_here() != (false, false);
+            self.done_about.set_text(&strings::onboarding_opens(&state.config.general.shortcut, by_hand));
+            self.start.add_css_class("suggested-action");
+        } else {
+            self.done_title.set_text(strings::ONBOARDING_ALMOST);
+            self.done_about.set_text(strings::ONBOARDING_ALMOST_SUB);
+            // Nobody is held here, but what is missing comes first.
+            self.start.remove_css_class("suggested-action");
+        }
+        if self.pages.stack.visible_child_name().as_deref() == STEPS.last().copied() {
+            self.window.set_default_widget(is_complete.then_some(&self.start));
+        }
     }
 }
 
-fn make_step_box(title: &str, subtitle: &str) -> gtk4::Box {
-    let bx = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
-    bx.set_margin_top(20);
-    bx.set_margin_bottom(20);
-    bx.set_margin_start(STEP_MARGIN);
-    bx.set_margin_end(STEP_MARGIN);
-
-    let title_lbl = gtk4::Label::new(Some(title));
-    title_lbl.add_css_class("title-2");
-    title_lbl.set_xalign(0.0);
-    title_lbl.set_wrap(true);
-    bx.append(&title_lbl);
-
-    let sub_lbl = gtk4::Label::new(Some(subtitle));
-    sub_lbl.add_css_class("dim-label");
-    sub_lbl.set_xalign(0.0);
-    sub_lbl.set_wrap(true);
-    bx.append(&sub_lbl);
-
-    bx
+/// What has to be there before a task can work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Missing {
+    Ai,
+    Permission(Permission),
 }
 
-fn make_permission_row(
+impl Missing {
+    const ALL: [Self; 3] = [Self::Ai, Self::Permission(NEEDED[0]), Self::Permission(NEEDED[1])];
+
+    fn is_missing(self, state: &ViewState) -> bool {
+        match self {
+            Self::Ai => !is_ready(&state.config),
+            Self::Permission(permission) => is_missing(permission, state),
+        }
+    }
+
+    /// With the way to the step where it can be done.
+    fn row(self, pages: &Pages, callbacks: &Rc<OnboardingCallbacks>) -> libadwaita::ActionRow {
+        let (title, about, does, step) = match self {
+            Self::Ai => (strings::ONBOARDING_NO_AI, "", strings::CONNECT, 0),
+            Self::Permission(permission) => {
+                (strings::permission_title(permission), strings::ONBOARDING_NOT_ALLOWED, strings::ONBOARDING_ALLOW, 1)
+            }
+        };
+        let row = libadwaita::ActionRow::builder().title(title).subtitle(about).build();
+        let sign = gtk4::Image::from_icon_name("dialog-warning-symbolic");
+        sign.add_css_class("warning");
+        row.add_prefix(&sign);
+        let button = button_in(&row, does);
+        let (pages, callbacks) = (pages.clone(), callbacks.clone());
+        button.connect_clicked(move |_| {
+            pages.show(step);
+            if let Self::Permission(permission) = self {
+                (callbacks.on_request_permission)(permission);
+            }
+        });
+        row
+    }
+}
+
+fn status_of(permission: Permission, state: &ViewState) -> PermissionStatus {
+    state.permissions.get(&permission).copied().unwrap_or(PermissionStatus::NotDetermined)
+}
+
+/// Where a desktop does not have it, nobody can allow it.
+fn is_missing(permission: Permission, state: &ViewState) -> bool {
+    !matches!(status_of(permission, state), PermissionStatus::Granted | PermissionStatus::Unavailable)
+}
+
+/// What it is about, then `parts`, which can be longer than the window, and `end` always in sight below them.
+/// Gives back the title and the line below it as well.
+fn step(
+    (title, about): (&str, &str),
+    parts: &[gtk4::Widget],
+    end: &[&gtk4::Widget],
+) -> (gtk4::Box, gtk4::Label, gtk4::Label) {
+    let line = |text: &str, class: &str| {
+        let label = gtk4::Label::builder().label(text).xalign(0.0).wrap(true).build();
+        label.add_css_class(class);
+        label
+    };
+    let (title, about) = (line(title, "title-2"), line(about, "dim-label"));
+    let page = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
+    page.set_margin_top(20);
+    page.set_margin_bottom(20);
+    page.append(&title);
+    page.append(&about);
+
+    let column = gtk4::Box::new(gtk4::Orientation::Vertical, 24);
+    column.set_margin_top(4);
+    column.set_margin_bottom(4);
+    parts.iter().for_each(|part| column.append(part));
+    let scroll =
+        gtk4::ScrolledWindow::builder().hscrollbar_policy(gtk4::PolicyType::Never).vexpand(true).child(&column).build();
+    scroll.add_css_class("undershoot-top");
+    // It goes on below, and must not look cut off.
+    scroll.add_css_class("undershoot-bottom");
+    page.append(&scroll);
+    end.iter().for_each(|part| page.append(*part));
+    // What scrolls goes up to the edge of the window, or it would cut off the shadows of the rows.
+    let inner = [title.upcast_ref::<gtk4::Widget>(), about.upcast_ref(), column.upcast_ref()];
+    for part in inner.into_iter().chain(end.iter().copied()) {
+        part.set_margin_start(STEP_MARGIN);
+        part.set_margin_end(STEP_MARGIN);
+    }
+    (page, title, about)
+}
+
+struct PermissionRow {
     permission: Permission,
-    callbacks: Rc<OnboardingCallbacks>,
-) -> (libadwaita::ActionRow, gtk4::Label, gtk4::Button) {
-    let row = libadwaita::ActionRow::builder()
-        .title(strings::permission_title(permission))
-        .subtitle(strings::permission_description(permission))
-        .build();
-
-    let status_lbl = gtk4::Label::new(Some(strings::permission_status_label(PermissionStatus::NotDetermined)));
-    status_lbl.add_css_class("caption");
-    status_lbl.add_css_class("dim-label");
-    status_lbl.set_valign(gtk4::Align::Center);
-
-    let allow_btn = gtk4::Button::with_label(strings::ONBOARDING_ALLOW);
-    allow_btn.set_valign(gtk4::Align::Center);
-    allow_btn.connect_clicked(move |_| (callbacks.on_request_permission)(permission));
-
-    row.add_suffix(&status_lbl);
-    row.add_suffix(&allow_btn);
-    (row, status_lbl, allow_btn)
+    row: libadwaita::ActionRow,
+    allowed: gtk4::Image,
+    status: gtk4::Label,
+    allow: gtk4::Button,
 }
 
-fn update_permission_widgets(status_lbl: &gtk4::Label, btn: &gtk4::Button, status: PermissionStatus) {
-    status_lbl.set_text(strings::permission_status_label(status));
-    let granted_or_unavail = matches!(status, PermissionStatus::Granted | PermissionStatus::Unavailable);
-    btn.set_sensitive(!granted_or_unavail);
-    btn.set_visible(status != PermissionStatus::Granted);
+impl PermissionRow {
+    fn new(permission: Permission, callbacks: Rc<OnboardingCallbacks>) -> Self {
+        let title = strings::permission_title(permission);
+        let row =
+            libadwaita::ActionRow::builder().title(title).subtitle(strings::permission_description(permission)).build();
+        let allowed = gtk4::Image::from_icon_name("object-select-symbolic");
+        allowed.add_css_class("success");
+        let status = gtk4::Label::builder().valign(gtk4::Align::Center).build();
+        row.add_suffix(&allowed);
+        row.add_suffix(&status);
+        let allow = button_in(&row, strings::ONBOARDING_ALLOW);
+        allow.connect_clicked(move |_| (callbacks.on_request_permission)(permission));
+        Self { permission, row, allowed, status, allow }
+    }
+
+    fn render(&self, status: PermissionStatus) {
+        let can_ask = !matches!(status, PermissionStatus::Granted | PermissionStatus::Unavailable);
+        self.allowed.set_visible(status == PermissionStatus::Granted);
+        self.status.set_text(strings::permission_status_label(status));
+        // "Denied" alone would leave them standing there.
+        let is_denied = status == PermissionStatus::Denied;
+        let about = strings::permission_description(self.permission);
+        self.row.set_subtitle(if is_denied { strings::PERMISSION_DENIED } else { about });
+        // Nothing has happened yet, and the button says so.
+        self.status.set_visible(status != PermissionStatus::NotDetermined);
+        self.allow.set_visible(can_ask);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_step_knows_what_is_missing() {
+        let missing = |state: &ViewState| Missing::ALL.map(|one| one.is_missing(state));
+        let mut state = ViewState::new(true, false);
+        assert_eq!(missing(&state), [true, true, true]);
+        state.permissions.insert(Permission::ScreenCapture, PermissionStatus::Granted);
+        // There is nothing to allow on this desktop, so nobody is asked for it.
+        state.permissions.insert(Permission::InputControl, PermissionStatus::Unavailable);
+        assert_eq!(missing(&state), [true, false, false]);
+        state.config.providers = vec![freesky_providers::service("ollama").unwrap()];
+        state.config.agent.provider = "ollama".into();
+        state.config.agent.model = "a".into();
+        assert_eq!(missing(&state), [false, false, false]);
+    }
+
+    #[test]
+    fn it_says_how_to_open_freesky_as_it_is_on_this_desktop() {
+        let next = "Press Start, then type or say what you want.";
+        assert_eq!(strings::onboarding_opens("", false), next);
+        assert_eq!(
+            strings::onboarding_opens("super+alt+space", false),
+            format!("{next} Later, Super+Alt+Space opens FreeSky.")
+        );
+        assert!(
+            strings::onboarding_opens("super+alt+space", true)
+                .contains("To open it with Super+Alt+Space, add the line")
+        );
+    }
 }

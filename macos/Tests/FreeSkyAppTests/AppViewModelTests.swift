@@ -87,7 +87,7 @@ final class AppViewModelTests: XCTestCase {
         // No step has a label.
         vm.apply(.actionStarted(id: 1, action: .wait(ms: 500), summary: "Wait"))
         // Return sends a correction. The button stops, whatever has been typed.
-        expect(.working, "Talk or type", .stop, withText: .stop)
+        expect(.working, "Type a correction", .stop, withText: .stop)
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .humanControl))
@@ -95,7 +95,7 @@ final class AppViewModelTests: XCTestCase {
         XCTAssertNil(vm.bar.caption)
 
         vm.apply(.state(state: .awaitingConfirmation))
-        expect(.asking, "Talk or type", .stop, withText: .stop)
+        expect(.asking, "Type a correction", .stop, withText: .stop)
         XCTAssertNil(vm.bar.caption, "The question itself is enough")
 
         vm.apply(.agentCursor(at: Point(x: 200, y: 150)))
@@ -493,8 +493,11 @@ final class AppViewModelTests: XCTestCase {
             Strings.Permissions.guideDetail(.screenCapture),
             Strings.Permissions.guideDetail(.accessibility),
             Strings.Permissions.guideWithoutPointer,
-            Strings.FirstRun.taskSubtitle(nil),
-            Strings.FirstRun.taskSubtitle("⌥Space"),
+            Strings.FirstRun.doneSubtitle(nil),
+            Strings.FirstRun.doneSubtitle("⌥Space"),
+            Strings.FirstRun.almostSubtitle,
+            Strings.FirstRun.noAI,
+            Strings.FirstRun.notAllowed("Accessibility"),
         ] + Risk.allCases.map(Strings.Confirmation.explanationLine)
           + ActionSpeed.allCases.map(Strings.Tasks.detail)
           + AIService.allCases.flatMap { [Strings.Connect.detail($0), Strings.Connect.explanation($0)] }

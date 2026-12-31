@@ -83,8 +83,8 @@ enum IconArt {
 """#
     static let privacy = #"""
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
-<path stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3.2 7.6c2 4.2 5.1 6.3 8.8 6.3s6.8-2.1 8.8-6.3"/>
-<path stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity=".72" d="M12 14.6v3.6M7 13l-1.9 3.1M17 13l1.9 3.1"/>
+<path stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity=".72" d="M3 12c2.2-3.9 5.2-5.9 9-5.9s6.8 2 9 5.9c-2.2 3.9-5.2 5.9-9 5.9S5.2 15.9 3 12Z"/>
+<path stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5.2 4.2 18.8 19.8"/>
 </svg>
 """#
     static let safety = #"""
@@ -132,7 +132,7 @@ enum IconArt {
         "ollama": 0.1867,
         "openai": 0.3201,
         "openrouter": 0.3400,
-        "privacy": 0.1152,
+        "privacy": 0.1803,
         "safety": 0.2587,
         "server": 0.3423,
         "tasks": 0.1439,

@@ -168,7 +168,8 @@ public enum Command: Equatable, Hashable, Sendable {
     case touched(at: Point, scrolled: Bool)
     case requestPermission(permission: Permission)
     /// Something for the agent to know in every task: a new entry, or another text for an old one.
-    case saveMemory(id: UInt64?, text: String)
+    /// `learned`: one that FreeSky had written itself comes back after it was removed.
+    case saveMemory(id: UInt64?, text: String, learned: Bool = false)
     case removeMemory(id: UInt64)
     /// Removes all of it.
     case resetMemory
@@ -226,6 +227,7 @@ extension Command: Codable {
         case endpoint
         case token
         case to
+        case learned
     }
 
     public init(from decoder: Decoder) throws {
@@ -289,7 +291,8 @@ extension Command: Codable {
         case "save_memory":
             self = .saveMemory(
                 id: try container.decodeIfPresent(UInt64.self, forKey: .id),
-                text: try container.decode(String.self, forKey: .text)
+                text: try container.decode(String.self, forKey: .text),
+                learned: try container.decodeIfPresent(Bool.self, forKey: .learned) ?? false
             )
         case "remove_memory":
             self = .removeMemory(id: try container.decode(UInt64.self, forKey: .id))
@@ -375,10 +378,11 @@ extension Command: Codable {
         case .requestPermission(let permission):
             try container.encode("request_permission", forKey: .type)
             try container.encode(permission, forKey: .permission)
-        case .saveMemory(let id, let text):
+        case .saveMemory(let id, let text, let learned):
             try container.encode("save_memory", forKey: .type)
             try container.encode(id, forKey: .id)
             try container.encode(text, forKey: .text)
+            if learned { try container.encode(learned, forKey: .learned) }
         case .removeMemory(let id):
             try container.encode("remove_memory", forKey: .type)
             try container.encode(id, forKey: .id)

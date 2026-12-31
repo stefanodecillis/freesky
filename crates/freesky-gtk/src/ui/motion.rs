@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -42,6 +43,9 @@ impl Pictures {
         let waiting = Rc::downgrade(&new);
         glib::spawn_future_local(async move {
             let sheet = gio::spawn_blocking(move || {
+                // The settings show all of them. At once they would take every processor from the window itself.
+                static ONE_AFTER_ANOTHER: Mutex<()> = Mutex::new(());
+                let _turn = ONE_AFTER_ANOTHER.lock();
                 let mut pixels = vec![0; sheet_length(PIXELS)];
                 draw_sheet(animation, PIXELS, &mut pixels);
                 pixels

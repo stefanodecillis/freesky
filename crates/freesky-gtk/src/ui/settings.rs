@@ -15,13 +15,14 @@ use gtk4::{glib, prelude::*};
 use libadwaita::prelude::*;
 
 use crate::{
-    shortcuts::{hyprland_snippet, sway_snippet},
+    shortcuts::{files_here, hyprland_snippet, sway_snippet},
     state::ViewState,
     strings,
     ui::{
-        ai::AiGroups,
+        ai::{AiGroups, names},
         apps::{self, App},
         diagnostics::DiagnosticsPage,
+        icon::icon,
         memory::MemoryPage,
         motion::Motion,
         open_page,
@@ -64,7 +65,7 @@ pub struct SettingsWindow {
 
     // Control page
     action_speed_row: libadwaita::ComboRow,
-    model_speed_row: libadwaita::ComboRow,
+    model_speed_row: libadwaita::SwitchRow,
     keep_focus_row: libadwaita::SwitchRow,
     resume_after_row: libadwaita::ComboRow,
     long_tasks_row: libadwaita::SwitchRow,
@@ -73,10 +74,13 @@ pub struct SettingsWindow {
     // Voice page
     listen_on_open_row: libadwaita::SwitchRow,
     replies_aloud_row: libadwaita::SwitchRow,
-    voice_name_row: libadwaita::EntryRow,
+    voice_name_row: libadwaita::ComboRow,
+    /// What the row offers, after the one that is usual.
+    voices: Rc<RefCell<Vec<String>>>,
 
     // Privacy page
     excluded_group: libadwaita::PreferencesGroup,
+    toasts: libadwaita::ToastOverlay,
     /// The core takes no change to these while a task runs.
     guarded: Vec<gtk4::Widget>,
     locked: libadwaita::Banner,
@@ -149,9 +153,12 @@ impl SettingsWindow {
             long_tasks_row,
             max_turns_row,
         ) = build_control_page(&config, &syncing, &callbacks);
+        let voices: Rc<RefCell<Vec<String>>> = Rc::default();
         let (voice_page, listen_on_open_row, replies_aloud_row, voice_name_row) =
-            build_voice_page(&config, &syncing, &callbacks);
-        let memory = MemoryPage::new(callbacks.on_command.clone());
+            build_voice_page(&config, &syncing, &callbacks, &voices);
+        // For what can be taken back.
+        let toasts = libadwaita::ToastOverlay::new();
+        let memory = MemoryPage::new(callbacks.on_command.clone(), toasts.clone());
         let change_telemetry = {
             let (config, callbacks) = (config.clone(), callbacks.clone());
             move |change: &dyn Fn(&mut Telemetry)| {
@@ -175,8 +182,14 @@ impl SettingsWindow {
             safety_privileged,
             confirm_unknown_row,
         ) = build_safety_page(&config, &syncing, &callbacks);
-        let (shortcut_toggle_row, shortcut_stop_row, shortcut_mute_row, sway_code_label, hyprland_code_label) =
-            add_shortcuts(&general_page, &config, &callbacks);
+        let (
+            shortcuts,
+            shortcut_toggle_row,
+            shortcut_stop_row,
+            shortcut_mute_row,
+            sway_code_label,
+            hyprland_code_label,
+        ) = add_shortcuts(&general_page, &config, &callbacks);
         general_page.add(&build_about());
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
         let (lab_page, inside_row) = build_lab_page(&config, &syncing, &callbacks);
@@ -193,18 +206,18 @@ impl SettingsWindow {
         stack.add_named(&lab_page, Some("lab"));
 
         // Left navigation sidebar
-        let nav_items: &[(&str, &str, &str)] = &[
-            ("ai", strings::NAV_AI, "network-server-symbolic"),
+        let nav_items: &[(&str, &str)] = &[
             // The same order as on macOS.
-            ("general", strings::NAV_GENERAL, "preferences-system-symbolic"),
-            ("control", strings::NAV_CONTROL, "input-mouse-symbolic"),
-            ("voice", strings::NAV_VOICE, "audio-input-microphone-symbolic"),
-            ("memory", strings::NAV_MEMORY, "user-bookmarks-symbolic"),
-            ("safety", strings::NAV_SAFETY, "security-high-symbolic"),
-            ("privacy", strings::NAV_PRIVACY, "view-conceal-symbolic"),
-            ("instructions", strings::NAV_INSTRUCTIONS, "document-edit-symbolic"),
-            ("diagnostics", strings::NAV_DIAGNOSTICS, "power-profile-performance-symbolic"),
-            ("lab", strings::NAV_LAB, "applications-science-symbolic"),
+            ("ai", strings::NAV_AI),
+            ("general", strings::NAV_GENERAL),
+            ("control", strings::NAV_CONTROL),
+            ("voice", strings::NAV_VOICE),
+            ("memory", strings::NAV_MEMORY),
+            ("safety", strings::NAV_SAFETY),
+            ("privacy", strings::NAV_PRIVACY),
+            ("instructions", strings::NAV_INSTRUCTIONS),
+            ("diagnostics", strings::NAV_DIAGNOSTICS),
+            ("lab", strings::NAV_LAB),
         ];
 
         let sidebar_list = gtk4::ListBox::new();
@@ -213,15 +226,13 @@ impl SettingsWindow {
         // Tab goes on to the page, and not through all the others first.
         sidebar_list.set_tab_behavior(gtk4::ListTabBehavior::Item);
 
-        for (id, label, icon_name) in nav_items {
+        for (id, label) in nav_items {
             let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
             row_box.set_margin_top(6);
             row_box.set_margin_bottom(6);
             row_box.set_margin_start(6);
             row_box.set_margin_end(6);
-            let icon = gtk4::Image::from_icon_name(icon_name);
-            icon.set_pixel_size(16);
-            row_box.append(&icon);
+            row_box.append(&icon(id, 20));
             let lbl = gtk4::Label::new(Some(label));
             lbl.set_xalign(0.0);
             row_box.append(&lbl);
@@ -245,7 +256,7 @@ impl SettingsWindow {
                 };
                 let name = row.widget_name();
                 stack.set_visible_child_name(name.as_str());
-                if let Some((_, title, _)) = nav_items.iter().find(|(id, _, _)| *id == name.as_str()) {
+                if let Some((_, title)) = nav_items.iter().find(|(id, _)| *id == name.as_str()) {
                     content_title.set_title(title);
                 }
             });
@@ -261,7 +272,8 @@ impl SettingsWindow {
             .build();
         let sidebar_toolbar = libadwaita::ToolbarView::new();
         let sidebar_header = libadwaita::HeaderBar::new();
-        sidebar_header.set_title_widget(Some(&libadwaita::WindowTitle::new(strings::SETTINGS_TITLE, "")));
+        // The whole name of the window would be cut off here.
+        sidebar_header.set_title_widget(Some(&libadwaita::WindowTitle::new(strings::SETTINGS_SHORT, "")));
         sidebar_toolbar.add_top_bar(&sidebar_header);
         let search = add_search(&window, &sidebar_list, &stack);
         let magnifier = gtk4::ToggleButton::builder().icon_name("system-search-symbolic").build();
@@ -275,8 +287,14 @@ impl SettingsWindow {
         let content_toolbar = libadwaita::ToolbarView::new();
         content_toolbar.add_top_bar(&content_header);
         let locked = libadwaita::Banner::new(strings::SETTINGS_LOCKED);
+        locked.set_button_label(Some(strings::SETTINGS_STOP));
+        locked.connect_button_clicked({
+            let send = callbacks.on_command.clone();
+            move |_| send(Command::Stop)
+        });
         content_toolbar.add_top_bar(&locked);
-        content_toolbar.set_content(Some(&stack));
+        toasts.set_child(Some(&stack));
+        content_toolbar.set_content(Some(&toasts));
 
         let split = libadwaita::NavigationSplitView::new();
         split.set_min_sidebar_width(185.0);
@@ -305,13 +323,16 @@ impl SettingsWindow {
         Rc::new(Self {
             window,
             pages: sidebar_list,
-            guarded: vec![
-                safety_page.upcast(),
-                instructions_page.upcast(),
-                excluded_group.clone().upcast(),
-                long_tasks_row.clone().upcast(),
-                inside_row.clone().upcast(),
-            ],
+            guarded: [
+                ai_page.upcast_ref(),
+                memory.widget().upcast_ref(),
+                safety_page.upcast_ref(),
+                instructions_page.upcast_ref(),
+            ]
+            .into_iter()
+            .flat_map(groups_of)
+            .chain([shortcuts.upcast(), excluded_group.clone().upcast(), long_tasks_row.clone().upcast()])
+            .collect(),
             locked,
             config,
             last_rendered_config: RefCell::new(None),
@@ -331,7 +352,9 @@ impl SettingsWindow {
             listen_on_open_row,
             replies_aloud_row,
             voice_name_row,
+            voices,
             excluded_group,
+            toasts,
             excluded_rows: RefCell::new(Vec::new()),
             usage,
             diagnostics,
@@ -389,6 +412,12 @@ impl SettingsWindow {
             widget.set_sensitive(!is_locked);
         }
         self.max_turns_row.set_sensitive(!is_locked && !state.config.control.long_tasks);
+        // What is on can always be switched off.
+        self.inside_row.set_sensitive(!is_locked && (state.capabilities.inside_apps || state.config.lab.inside_apps));
+        if is_locked {
+            // The core would refuse to bring anything back now.
+            self.toasts.dismiss_all();
+        }
 
         // Settings that come back unchanged mean that a change was refused, and the switch shows it still.
         let same = self.times_configured.replace(state.times_configured) == state.times_configured;
@@ -411,10 +440,7 @@ impl SettingsWindow {
             ActionSpeed::Balanced => 1,
             ActionSpeed::Fast => 2,
         });
-        self.model_speed_row.set_selected(match state.config.control.model_speed {
-            ModelSpeed::Default => 0,
-            ModelSpeed::Fastest => 1,
-        });
+        self.model_speed_row.set_active(state.config.control.model_speed == ModelSpeed::Fastest);
         self.keep_focus_row.set_active(state.config.control.keep_focus);
         let resume_idx =
             RESUME_OPTIONS.iter().position(|opt| *opt == state.config.control.resume_after_secs).unwrap_or(3) as u32;
@@ -425,10 +451,17 @@ impl SettingsWindow {
         // Voice
         self.listen_on_open_row.set_active(state.config.voice.listen_on_open);
         self.replies_aloud_row.set_active(state.config.voice.replies_aloud);
-        let voice_str = state.config.voice.voice.as_deref().unwrap_or("");
-        if self.voice_name_row.text().as_str() != voice_str {
-            self.voice_name_row.set_text(voice_str);
+        self.voice_name_row.set_visible(state.config.voice.replies_aloud);
+        let (own, voices) = (&state.config.voice.voice, voices_of(&state.config));
+        if *self.voices.borrow() != voices {
+            let names = voices.iter().map(|voice| strings::capital(voice));
+            let names: Vec<_> = [strings::VOICE_USUAL.to_string()].into_iter().chain(names).collect();
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            self.voice_name_row.set_model(Some(&gtk4::StringList::new(&names)));
+            self.voices.replace(voices.clone());
         }
+        let place = own.as_ref().and_then(|own| voices.iter().position(|voice| voice == own));
+        self.voice_name_row.set_selected(place.map_or(0, |place| place as u32 + 1));
 
         // Privacy
         let excl_desc = if state.capabilities.excludes_apps {
@@ -457,15 +490,13 @@ impl SettingsWindow {
         self.sway_code_label.set_text(&sway_snippet(&state.config.general, command()));
         self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general, command()));
 
-        // Lab. What is on can always be switched off.
-        let (possible, on) = (state.capabilities.inside_apps, state.config.lab.inside_apps);
-        self.inside_row.set_active(on);
-        self.inside_row.set_sensitive(!is_locked && (possible || on));
+        self.inside_row.set_active(state.config.lab.inside_apps);
 
         // Custom instructions
         let buf = self.instructions_view.buffer();
         let cur = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
-        if cur != state.config.general.custom_instructions {
+        // Whoever writes there is ahead of what the core has heard of.
+        if cur != state.config.general.custom_instructions && !self.instructions_view.has_focus() {
             buf.set_text(&state.config.general.custom_instructions);
         }
 
@@ -489,7 +520,8 @@ impl SettingsWindow {
             let row = app.row();
             row.set_subtitle("");
             row.set_tooltip_text(Some(&ids.join(", ")));
-            let remove = gtk4::Button::from_icon_name("user-trash-symbolic");
+            // Not a trash can: the application itself stays.
+            let remove = gtk4::Button::from_icon_name("list-remove-symbolic");
             remove.add_css_class("flat");
             remove.set_valign(gtk4::Align::Center);
             remove.set_tooltip_text(Some(strings::PRIVACY_REMOVE_APP));
@@ -498,10 +530,22 @@ impl SettingsWindow {
             {
                 let cfg_ref = self.config.clone();
                 let cb = self.callbacks.clone();
+                let (toasts, name) = (self.toasts.clone(), app.name.clone());
                 remove.connect_clicked(move |_| {
                     let mut next = cfg_ref.borrow().clone();
+                    let place = next.privacy.excluded_apps.iter().position(|app| ids.contains(app)).unwrap_or(0);
                     next.privacy.excluded_apps.retain(|app| !ids.contains(app));
                     (cb.on_config_changed)(next);
+                    // It may have been a password manager, and one click is easily made.
+                    let (cfg_ref, cb, ids) = (cfg_ref.clone(), cb.clone(), ids.clone());
+                    offer_undo(&toasts, &strings::removed(&name), move || {
+                        let mut next = cfg_ref.borrow().clone();
+                        let missing = ids.iter().filter(|id| !next.privacy.excluded_apps.contains(id));
+                        let missing: Vec<_> = missing.cloned().collect();
+                        let place = place.min(next.privacy.excluded_apps.len());
+                        next.privacy.excluded_apps.splice(place..place, missing);
+                        (cb.on_config_changed)(next);
+                    });
                 });
             }
             row.add_suffix(&remove);
@@ -509,6 +553,14 @@ impl SettingsWindow {
             self.excluded_rows.borrow_mut().push(row.upcast());
         }
     }
+}
+
+/// Says what is gone, and brings it back if that was a mistake.
+pub fn offer_undo(toasts: &libadwaita::ToastOverlay, what: &str, undo: impl Fn() + 'static) {
+    let toast = libadwaita::Toast::builder().title(what).use_markup(false).button_label(strings::UNDO).build();
+    toast.connect_button_clicked(move |_| undo());
+    toasts.dismiss_all();
+    toasts.add_toast(toast);
 }
 
 /// Leaves only the pages with something of that name on them. Typing anywhere begins it.
@@ -549,6 +601,20 @@ fn add_search(window: &libadwaita::Window, list: &gtk4::ListBox, stack: &gtk4::S
     // Not into a field that somebody is writing in: GTK asks that one first.
     bar.set_key_capture_widget(Some(window));
     bar
+}
+
+/// The parts of a page. A page that is switched off as a whole could not be scrolled, and so not be read.
+fn groups_of(page: &gtk4::Widget) -> Vec<gtk4::Widget> {
+    if page.is::<libadwaita::PreferencesGroup>() {
+        return vec![page.clone()];
+    }
+    let mut found = Vec::new();
+    let mut child = page.first_child();
+    while let Some(one) = child {
+        found.extend(groups_of(&one));
+        child = one.next_sibling();
+    }
+    found
 }
 
 /// Everything that is written on a page.
@@ -673,7 +739,7 @@ fn build_control_page(
 ) -> (
     libadwaita::PreferencesPage,
     libadwaita::ComboRow,
-    libadwaita::ComboRow,
+    libadwaita::SwitchRow,
     libadwaita::SwitchRow,
     libadwaita::ComboRow,
     libadwaita::SwitchRow,
@@ -711,23 +777,20 @@ fn build_control_page(
     }
     group.add(&action_speed_row);
 
-    let model_speeds =
-        [strings::model_speed_label(ModelSpeed::Default), strings::model_speed_label(ModelSpeed::Fastest)];
-    let model_speed_row = libadwaita::ComboRow::builder()
+    let model_speed_row = libadwaita::SwitchRow::builder()
         .title(strings::CONTROL_MODEL_SPEED)
         .subtitle(strings::CONTROL_MODEL_SPEED_SUB)
-        .model(&gtk4::StringList::new(&model_speeds))
         .build();
     {
         let cfg_ref = config.clone();
         let sync = syncing.clone();
         let cb = callbacks.clone();
-        model_speed_row.connect_selected_notify(move |row| {
+        model_speed_row.connect_active_notify(move |row| {
             if *sync.borrow() {
                 return;
             }
             let mut next = cfg_ref.borrow().clone();
-            next.control.model_speed = if row.selected() == 1 { ModelSpeed::Fastest } else { ModelSpeed::Default };
+            next.control.model_speed = if row.is_active() { ModelSpeed::Fastest } else { ModelSpeed::Default };
             (cb.on_config_changed)(next);
         });
     }
@@ -765,6 +828,7 @@ fn build_control_page(
         .subtitle(strings::CONTROL_RESUME_AFTER_SUB)
         .model(&gtk4::StringList::new(&resume_refs))
         .build();
+    show_all_of_it(&resume_after_row);
     {
         let cfg_ref = config.clone();
         let sync = syncing.clone();
@@ -828,7 +892,8 @@ fn build_voice_page(
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow, libadwaita::SwitchRow, libadwaita::EntryRow) {
+    voices: &Rc<RefCell<Vec<String>>>,
+) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow, libadwaita::SwitchRow, libadwaita::ComboRow) {
     let page = libadwaita::PreferencesPage::new();
     let group = libadwaita::PreferencesGroup::builder().title(strings::VOICE_GROUP).build();
 
@@ -870,18 +935,22 @@ fn build_voice_page(
     }
     group.add(&replies_aloud_row);
 
-    let voice_name_row = libadwaita::EntryRow::builder().title(strings::VOICE_NAME).build();
+    let voice_name_row = libadwaita::ComboRow::builder()
+        .title(strings::VOICE_NAME)
+        .model(&gtk4::StringList::new(&[strings::VOICE_USUAL]))
+        .build();
     {
         let cfg_ref = config.clone();
         let sync = syncing.clone();
         let cb = callbacks.clone();
-        voice_name_row.connect_changed(move |row| {
+        let voices = voices.clone();
+        voice_name_row.connect_selected_notify(move |row| {
             if *sync.borrow() {
                 return;
             }
-            let text = row.text().trim().to_string();
+            let place = (row.selected() as usize).checked_sub(1);
             let mut next = cfg_ref.borrow().clone();
-            next.voice.voice = if text.is_empty() { None } else { Some(text) };
+            next.voice.voice = place.and_then(|place| voices.borrow().get(place).cloned());
             (cb.on_config_changed)(next);
         });
     }
@@ -906,7 +975,7 @@ fn build_privacy_page(
         .build();
     page.add(&excluded_group);
 
-    let add = gtk4::Button::with_label(strings::PRIVACY_ADD_APP);
+    let add = button_with("list-add-symbolic", strings::PRIVACY_ADD_APP);
     add.add_css_class("flat");
     add.set_valign(gtk4::Align::Center);
     add.connect_clicked({
@@ -953,6 +1022,7 @@ fn build_safety_page(
         let labels: Vec<&str> = DECISIONS.iter().map(|d| strings::decision_label(*d)).collect();
         let row =
             libadwaita::ComboRow::builder().title(title).subtitle(about).model(&gtk4::StringList::new(&labels)).build();
+        show_all_of_it(&row);
         let cfg_ref = config.clone();
         let sync = syncing.clone();
         let cb = callbacks.clone();
@@ -1004,7 +1074,7 @@ fn add_shortcuts(
     page: &libadwaita::PreferencesPage,
     config: &Rc<RefCell<Config>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (ShortcutRow, ShortcutRow, ShortcutRow, gtk4::Label, gtk4::Label) {
+) -> (libadwaita::PreferencesGroup, ShortcutRow, ShortcutRow, ShortcutRow, gtk4::Label, gtk4::Label) {
     let group = libadwaita::PreferencesGroup::builder().title(strings::SHORTCUTS_GROUP).build();
 
     let wm_group = libadwaita::PreferencesGroup::builder()
@@ -1050,9 +1120,24 @@ fn add_shortcuts(
         bar.add(&row);
     }
     page.add(&bar);
+    let (sway, hyprland) = files_here();
+    sway_box.set_visible(sway);
+    hypr_box.set_visible(hyprland);
+    wm_group.set_visible(sway || hyprland);
     page.add(&wm_group);
 
-    (toggle_row, stop_row, mute_row, sway_code_label, hyprland_code_label)
+    (group, toggle_row, stop_row, mute_row, sway_code_label, hyprland_code_label)
+}
+
+/// Without an edge around it, words alone would look like a title. The sign says that it is a button.
+pub fn button_with(icon: &str, label: &str) -> gtk4::Button {
+    let button = gtk4::Button::new();
+    say(&button, icon, label);
+    button
+}
+
+fn say(button: &gtk4::Button, icon: &str, label: &str) {
+    button.set_child(Some(&libadwaita::ButtonContent::builder().icon_name(icon).label(label).build()));
 }
 
 fn build_snippet_card(title: &str) -> (gtk4::Box, gtk4::Label) {
@@ -1072,18 +1157,18 @@ fn build_snippet_card(title: &str) -> (gtk4::Box, gtk4::Label) {
     code_lbl.set_selectable(true);
     code_lbl.set_wrap(true);
 
-    let copy_btn = gtk4::Button::with_label(strings::SHORTCUTS_COPY);
+    let copy_btn = button_with("edit-copy-symbolic", strings::SHORTCUTS_COPY);
     copy_btn.add_css_class("flat");
     {
         let code = code_lbl.clone();
         copy_btn.connect_clicked(move |btn| {
             if let Some(display) = gtk4::gdk::Display::default() {
                 display.clipboard().set_text(code.text().as_str());
-                btn.set_label(strings::SHORTCUTS_COPIED);
+                say(btn, "object-select-symbolic", strings::SHORTCUTS_COPIED);
                 let btn_weak = btn.downgrade();
                 glib::timeout_add_local_once(Duration::from_millis(1400), move || {
                     if let Some(b) = btn_weak.upgrade() {
-                        b.set_label(strings::SHORTCUTS_COPY);
+                        say(&b, "edit-copy-symbolic", strings::SHORTCUTS_COPY);
                     }
                 });
             }
@@ -1150,40 +1235,102 @@ fn build_instructions_page(
         .child(&text_view)
         .build();
     scroll.add_css_class("freesky-instructions-frame");
-    group.add(&scroll);
+    // A text view has no example of its own. This one lies where the first letter will stand.
+    let example = gtk4::Label::builder()
+        .label(strings::INSTRUCTIONS_EXAMPLE)
+        .wrap(true)
+        .xalign(0.0)
+        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Start)
+        .can_target(false)
+        .accessible_role(gtk4::AccessibleRole::Presentation)
+        .build();
+    example.add_css_class("dim-label");
+    example.add_css_class("freesky-instructions-example");
+    text_view
+        .buffer()
+        .bind_property("text", &example, "visible")
+        .transform_to(|_, text: String| Some(text.is_empty()))
+        .sync_create()
+        .build();
+    let place = gtk4::Overlay::builder().child(&scroll).build();
+    place.add_overlay(&example);
+    group.add(&place);
 
-    // Save immediately on edits (light 250 ms debounce to avoid spamming writes per keystroke).
-    let pending_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-    {
-        let cfg_ref = config.clone();
-        let sync = syncing.clone();
-        let cb = callbacks.clone();
-        let timer = pending_timer.clone();
-        text_view.buffer().connect_changed(move |buf| {
-            if *sync.borrow() {
+    // Not with every letter, but at once when somebody leaves the page or closes the window.
+    let waiting: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let save = {
+        let (config, callbacks, words) = (config.clone(), callbacks.clone(), text_view.buffer());
+        move || {
+            let mut next = config.borrow().clone();
+            next.general.custom_instructions = words.text(&words.start_iter(), &words.end_iter(), false).into();
+            (callbacks.on_config_changed)(next);
+        }
+    };
+    text_view.buffer().connect_changed({
+        let (syncing, waiting, save) = (syncing.clone(), waiting.clone(), save.clone());
+        move |_| {
+            if *syncing.borrow() {
                 return;
             }
-            if let Some(src) = timer.borrow_mut().take() {
-                src.remove();
+            if let Some(before) = waiting.take() {
+                before.remove();
             }
-            let text = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
-            let cfg_ref = cfg_ref.clone();
-            let cb = cb.clone();
-            let timer_done = timer.clone();
-            let id = glib::timeout_add_local_once(Duration::from_millis(250), move || {
-                *timer_done.borrow_mut() = None;
-                let mut next = cfg_ref.borrow().clone();
-                next.general.custom_instructions = text;
-                (cb.on_config_changed)(next);
-            });
-            *timer.borrow_mut() = Some(id);
-        });
-    }
+            let (done, save) = (waiting.clone(), save.clone());
+            waiting.replace(Some(glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                done.take();
+                save();
+            })));
+        }
+    });
+    text_view.connect_unmap(move |_| {
+        if let Some(before) = waiting.take() {
+            before.remove();
+            save();
+        }
+    });
 
     page.add(&group);
     (page, text_view)
 }
 
+/// The names the makers give them, as on macOS. One that was written into the settings file stays.
+fn voices_of(config: &Config) -> Vec<String> {
+    let is_gemini = config.live.as_ref().is_some_and(|live| live.model.to_lowercase().contains("gemini"));
+    let known: &[&str] = if is_gemini {
+        &["Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"]
+    } else {
+        &["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"]
+    };
+    let own = config.voice.voice.as_deref().filter(|own| !known.contains(own));
+    known.iter().copied().chain(own).map(String::from).collect()
+}
+
+/// Beside a long explanation, a row by itself leaves no room for what is chosen: "Auto…".
+fn show_all_of_it(row: &libadwaita::ComboRow) {
+    let words = gtk4::PropertyExpression::new(gtk4::StringObject::static_type(), None::<&gtk4::Expression>, "string");
+    row.set_expression(Some(&words));
+    row.set_factory(Some(&names(None)));
+    row.set_list_factory(Some(&names(Some(row))));
+}
+
 fn decision_index(decision: Decision) -> u32 {
     DECISIONS.iter().position(|d| *d == decision).unwrap_or(1) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use freesky_api::config::ModelRef;
+
+    #[test]
+    fn the_voices_are_those_of_the_model_and_one_written_by_hand_stays() {
+        let mut config = Config::default();
+        assert!(voices_of(&config).contains(&"marin".into()));
+        config.live = Some(ModelRef { provider: "a".into(), model: "gemini-live".into(), coordinates: None });
+        config.voice.voice = Some("Kore".into());
+        assert_eq!(voices_of(&config).iter().filter(|voice| *voice == "Kore").count(), 1);
+        config.voice.voice = Some("mine".into());
+        assert_eq!(voices_of(&config).last().unwrap(), "mine");
+    }
 }

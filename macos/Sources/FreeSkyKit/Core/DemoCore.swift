@@ -174,12 +174,12 @@ public final class DemoCore: FreeSkyCore, @unchecked Sendable {
         case .requestPermission(let permission):
             lock.withLock { permissions[permission] = .granted }
             emit(.permission(permission: permission, status: .granted))
-        case .saveMemory(let id, let text):
+        case .saveMemory(let id, let text, let learned):
             changeMemory { entries in
                 if let place = entries.firstIndex(where: { $0.id == id }) {
-                    entries[place] = MemoryEntry(id: entries[place].id, text: text)
+                    entries[place] = MemoryEntry(id: entries[place].id, text: text, learned: learned)
                 } else {
-                    entries.append(MemoryEntry(id: (entries.map(\.id).max() ?? 0) + 1, text: text))
+                    entries.append(MemoryEntry(id: (entries.map(\.id).max() ?? 0) + 1, text: text, learned: learned))
                 }
             }
         case .removeMemory(let id):

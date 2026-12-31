@@ -72,7 +72,9 @@ fn json_shapes_the_swift_shell_relies_on() {
     let memory = r#"{"type":"memory","entries":[{"id":3,"text":"Uses Helium","learned":true}],"refused":null}"#;
     assert_eq!(json(&Event::Memory { entries, refused: None }), memory);
     let save: Command = serde_json::from_str(r#"{"type":"save_memory","id":null,"text":"x"}"#).unwrap();
-    assert_eq!(save, Command::SaveMemory { id: None, text: "x".into() });
+    assert_eq!(save, Command::SaveMemory { id: None, text: "x".into(), learned: false });
+    let back = Command::SaveMemory { id: None, text: "x".into(), learned: true };
+    assert_eq!(serde_json::to_string(&back).unwrap(), r#"{"type":"save_memory","id":null,"text":"x","learned":true}"#);
     let telemetry = r#""telemetry":{"usage":"minimal","keep":true,"receivers":{"traces":"","metrics":"","logs":""},"has_token":false}"#;
     assert!(json(&Config::default()).contains(telemetry));
     let overruled = Event::TelemetryOverruled {

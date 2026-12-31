@@ -105,6 +105,18 @@ pub fn choose(over: &impl IsA<gtk4::Widget>, chosen: Vec<String>, on_choice: imp
             other.set_visible(found == 0 && wanted.contains('.'));
         }
     });
+    // Nobody has to go for the pointer after typing a name.
+    search.connect_activate({
+        let list = list.clone();
+        move |search| {
+            let rows = (0..).map_while(|n| list.row_at_index(n));
+            if let Some(first) =
+                rows.into_iter().find(|row| row.is_visible()).filter(|_| !search.text().trim().is_empty())
+            {
+                first.emit_activate();
+            }
+        }
+    });
     let column = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
     let scroll = gtk4::ScrolledWindow::builder().hscrollbar_policy(gtk4::PolicyType::Never).vexpand(true).build();
     let around = gtk4::Box::new(gtk4::Orientation::Vertical, 0);

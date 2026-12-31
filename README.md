@@ -149,7 +149,7 @@ are chosen for you, and you can change them at any time.
 
 If ChatGPT shows "Your organization restricts access to this open-source app", an administrator can allow
 it in the Global Admin Console: External access, All Open Source Software, Use ChatGPT plan. Then press
-*Try again*, or sign in with another account.
+*Try Again*, or sign in with another account.
 
 OpenAI does not let other applications use a ChatGPT plan for listening or speaking. You can type your
 tasks. To speak them, let your computer listen, or connect Gemini or OpenAI as well.
@@ -158,7 +158,7 @@ tasks. To speak them, let your computer listen, or connect Gemini or OpenAI as w
 
 ### Speaking without another account
 
-Your computer can write down what you say by itself: Settings, AI, Listening, *Set up*. It is free, needs no key,
+Your computer can write down what you say by itself: Settings, AI, Listening, *Set Up*. It is free, needs no key,
 and the recording does not leave the computer. FreeSky downloads one file of 279 MB for it, once and in the background.
 You can go on typing meanwhile. If the connection breaks, it continues by itself, also after a restart, and
 *Cancel* or *Remove* takes it away again.

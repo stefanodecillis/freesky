@@ -178,9 +178,13 @@ struct FloatingPanelView: View {
             }
             if bar.mode == .working, hasText {
                 // The button beside the microphone stops. This is how a correction is sent.
+                // A key, and not one more button.
                 Text("↩")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.4), lineWidth: 1))
                     .frame(height: measures.button)
                     .help(Strings.Bar.returnSends)
                     .accessibilityLabel(Strings.Bar.returnSends)
@@ -310,9 +314,10 @@ struct FloatingPanelView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(Color.white)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 20, height: 20)
             }
-            .buttonStyle(.onDark(isFilled: false, reach: 5))
+            .buttonStyle(.onDark(isFilled: false, reach: 3))
+            .help(Strings.Panel.dismissProblem)
             .accessibilityLabel(Strings.Panel.dismissProblem)
         }
         .padding(.horizontal, 11)
