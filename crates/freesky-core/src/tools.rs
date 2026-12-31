@@ -473,6 +473,8 @@ pub(crate) struct PromptParts<'a> {
     /// What is known about the user. `None` if they have not switched that on.
     pub memory: Option<&'a [MemoryEntry]>,
     pub overlays: bool,
+    /// A click on what the agent has pointed at reaches it.
+    pub notices_clicks: bool,
     pub long: bool,
     pub inside_apps: bool,
 }
@@ -522,15 +524,27 @@ pub(crate) fn prompt(parts: &PromptParts) -> String {
          - If the user wants something done, do it.\n",
         parts.desktop
     );
+    // Whoever does not hear of the click would wait for it forever, and the user for them.
+    let until_they_say_so = "You cannot tell when they have done it, and go on only once they answer. So ask them in the \
+                             same question to tell you when they are done.";
     if parts.overlays {
-        text.push_str(
+        let going_on = if parts.notices_clicks {
+            "Once they have clicked what you point at, you go on by yourself."
+        } else {
+            until_they_say_so
+        };
+        text.push_str(&format!(
             "- If they ask how or where, or want to learn, do not do it for them: point with highlight, arrow and note, one \
-             step at a time, explain, and use ask_user to let them try. Once they have clicked what you point at, you go on \
-             by yourself. Drawings go when you go on, so draw again what they still need.\n\
+             step at a time, explain, and use ask_user to let them try. {going_on} Drawings go when you go on, so draw again \
+             what they still need.\n\
              - Never point at something and leave it to them because you could do it yourself.\n",
-        );
+        ));
     } else {
-        text.push_str("- If they ask how or where, or want to learn, explain in words, one step at a time, with ask_user. Drawing on the screen is not possible here.\n");
+        // Clicks are noticed only where something is drawn.
+        text.push_str(&format!(
+            "- If they ask how or where, or want to learn, explain in words, one step at a time, with ask_user. \
+             {until_they_say_so} Drawing on the screen is not possible here.\n",
+        ));
     }
     if parts.long {
         text.push_str(
@@ -708,6 +722,7 @@ mod tests {
                     browser: None,
                     memory: None,
                     overlays: true,
+                    notices_clicks: true,
                     long,
                     inside_apps,
                 })
@@ -725,6 +740,33 @@ mod tests {
         assert_eq!(call(WORK_INSIDE, json!({"app": "Chromium"})), Ok(Step::WorkInside("Chromium".into())));
         assert!(call(WORK_INSIDE, json!({})).is_err());
         assert_eq!(call(WHOLE_SCREEN, json!({})), Ok(Step::WholeScreen));
+    }
+
+    #[test]
+    fn a_click_is_promised_only_where_it_is_noticed() {
+        let text = |desktop, overlays, notices_clicks| {
+            prompt(&PromptParts {
+                desktop,
+                instructions: "",
+                browser: None,
+                memory: None,
+                overlays,
+                notices_clicks,
+                long: false,
+                inside_apps: false,
+            })
+        };
+        let (promise, request) = ("Once they have clicked what you point at", "to tell you when they are done");
+        for (desktop, overlays, notices_clicks) in
+            [("macOS 27", true, true), ("Sway (Wayland)", true, false), ("GNOME 48 (Wayland)", false, false)]
+        {
+            let text = text(desktop, overlays, notices_clicks);
+            assert_eq!(text.contains(promise), notices_clicks, "{desktop}");
+            assert_eq!(text.contains(request), !notices_clicks, "{desktop}");
+            assert_eq!(text.contains("point with highlight"), overlays, "{desktop}");
+        }
+        // Nothing is noticed where nothing can be drawn.
+        assert_eq!(text("Other", false, true), text("Other", false, false));
     }
 
     #[test]

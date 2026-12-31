@@ -295,6 +295,7 @@ impl ViewState {
                 overlays: layer_shell_available,
                 own_keyboard: false,
                 inside_apps: false,
+                notices_clicks: false,
             },
             layer_shell_available,
             gnome_overlay_notice_pending: false,

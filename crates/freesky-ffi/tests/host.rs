@@ -66,6 +66,7 @@ fn start(answer: fn(&str) -> Option<&'static str>, input_result: i32) -> (&'stat
         overlays: true,
         own_keyboard: false,
         inside_apps: false,
+        notices_clicks: false,
     };
     let platform = Arc::new(HostPlatform::new(host, capabilities));
     let _ = shell.platform.set(platform.clone());

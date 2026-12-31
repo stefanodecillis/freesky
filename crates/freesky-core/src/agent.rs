@@ -549,6 +549,7 @@ impl Run {
             instructions: &config.general.custom_instructions,
             memory: config.memory.enabled.then_some(known.memory.as_slice()),
             overlays: capabilities.overlays,
+            notices_clicks: capabilities.notices_clicks,
             long: config.control.long_tasks,
             inside_apps,
         });
