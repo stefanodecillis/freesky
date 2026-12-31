@@ -2,11 +2,15 @@
 # New versions, from the page to the one that runs: installed by scripts/install.sh, found, fetched and started without
 # a click while nobody uses FreeSky, and only then. One that does not run brings the old one back.
 # Run via: scripts/dev.sh tests/desktop/sway.sh tests/desktop/gtk_update.sh
-# All versions are the same build. In a rehearsal it takes the name of its folder for its version.
+# All versions are the same build. In a rehearsal it takes the name of its folder for its version. The first is the one the
+# build really has, because install.sh asks it, and the others count on from there.
 set -euo pipefail
 export GTK_A11Y=atspi GDK_BACKEND=wayland
 cd "$(dirname "$0")/../.."
 built=$PWD/target/debug/freesky atspi="python3 $PWD/tests/desktop/atspi_helper.py"
+first=$("$built" --version)
+first=${first#FreeSky }
+v=(); for step in $(seq 0 7); do v+=("${first%.*}.$((${first##*.} + step))"); done
 work=$(mktemp -d)
 export HOME=$work/home
 data=$HOME/.local/share/freesky freesky=$HOME/.local/bin/freesky log=$work/freesky.log
@@ -98,25 +102,25 @@ dotted_icon() { # VERSION
 }
 sees() { $atspi wait-text --window "FreeSky Settings" --text "$1" --timeout 15 "${@:2}" >/dev/null || fail "no \"$1\""; }
 
-publish 0.1.0
+publish "${v[0]}"
 FREESKY_DOWNLOADS=http://127.0.0.1:8123/page FREESKY_PUBLIC_KEY=$public sh scripts/install.sh 2>"$log" || fail "not installed"
-[[ $("$freesky" --version) == "FreeSky 0.1.0" ]] || fail "0.1.0 does not start"
+[[ $("$freesky" --version) == "FreeSky ${v[0]}" ]] || fail "${v[0]} does not start"
 rehearse "$freesky" --background >"$log" 2>&1 &
-for _ in $(seq 100); do [[ $(who) == 0.1.0 ]] && break; sleep 0.1; done
+for _ in $(seq 100); do [[ $(who) == "${v[0]}" ]] && break; sleep 0.1; done
 # Installed again while it runs, once as it is and once after somebody has damaged it, so that the file that runs is gone.
 again() {
   FREESKY_DOWNLOADS=http://127.0.0.1:8123/page FREESKY_PUBLIC_KEY=$public sh scripts/install.sh 2>"$work/again" || fail "not installed again: $(cat "$work/again")"
   grep -q "FreeSky is running" "$work/again" || fail "it does not know that FreeSky runs"
 }
 again
-[[ $(who) == 0.1.0 ]] || fail "the running one was pulled away"
-cp "$data/versions/0.1.0/bin/freesky" "$work/damaged"
+[[ $(who) == "${v[0]}" ]] || fail "the running one was pulled away"
+cp "$data/versions/${v[0]}/bin/freesky" "$work/damaged"
 echo damage >> "$work/damaged"
-mv "$work/damaged" "$data/versions/0.1.0/bin/freesky"
+mv "$work/damaged" "$data/versions/${v[0]}/bin/freesky"
 again
-[[ $(who) == "0.1.0/bin/freesky (deleted)" ]] || fail "this test does not test what it should: $(who)"
-publish 0.1.1
-becomes 0.1.1
+[[ $(who) == "${v[0]}/bin/freesky (deleted)" ]] || fail "this test does not test what it should: $(who)"
+publish "${v[1]}"
+becomes "${v[1]}"
 is_quiet
 plain_icon
 # As the line for its configuration does it. This Sway has begun with another home.
@@ -126,49 +130,49 @@ python3 tests/desktop/wl_click.py 112 133
 sees 'exec ~/.local/bin/freesky toggle'
 swaymsg '[title="FreeSky Settings"] kill' >/dev/null
 $atspi wait-window --name "FreeSky Settings" --gone --timeout 5 >/dev/null
-[[ $(ls "$data/versions") == $'0.1.0\n0.1.1' ]] || fail "the old one is gone too early"
+[[ $(ls -v "$data/versions") == "${v[0]}"$'\n'"${v[1]}" ]] || fail "the old one is gone too early"
 echo "PASS: it updates itself without a click, also after it was installed again, and is just there afterwards"
 
 rehearse "$freesky" ask "Think about it"
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 10 >/dev/null
 [[ $(windows) -gt 0 ]] || fail "this test would not see a window"
-publish 0.1.2
+publish "${v[2]}"
 answer=$(rehearse "$freesky" update)
-grep -q "0.1.2 is ready. It is put in place when you are not using FreeSky." <<< "$answer" || fail "it says: $answer"
+grep -q "${v[2]} is ready. It is put in place when you are not using FreeSky." <<< "$answer" || fail "it says: $answer"
 sleep 7
-[[ $(who) == 0.1.1 && $(readlink "$data/next") == versions/0.1.2 ]] || fail "it did not wait for the task"
-dotted_icon 0.1.2
+[[ $(who) == "${v[1]}" && $(readlink "$data/next") == "versions/${v[2]}" ]] || fail "it did not wait for the task"
+dotted_icon "${v[2]}"
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 1 >/dev/null || fail "the task is gone"
 rehearse "$freesky" stop
 sleep 5
-[[ $(who) == 0.1.1 ]] || fail "it did not wait until the bar was closed"
+[[ $(who) == "${v[1]}" ]] || fail "it did not wait until the bar was closed"
 rehearse "$freesky" toggle
-becomes 0.1.2
+becomes "${v[2]}"
 is_quiet
 echo "PASS: it waits for the task to end and the bar to close"
 
-printf '#!/bin/sh\n[ "$1" != --version ] || { echo "FreeSky 0.1.3"; exit; }\necho "$@" >> %s\nexit 1\n' "$work/tried" > "$work/broken"
-publish 0.1.3 "$work/broken"
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo "FreeSky %s"; exit; }\necho "$@" >> %s\nexit 1\n' "${v[3]}" "$work/tried" > "$work/broken"
+publish "${v[3]}" "$work/broken"
 for _ in $(seq 200); do [[ -s $data/refused ]] && break; sleep 0.1; done
-[[ $(cat "$data/refused") == 0.1.3 ]] || fail "0.1.3 is not refused"
-becomes 0.1.2
+[[ $(cat "$data/refused") == "${v[3]}" ]] || fail "${v[3]} is not refused"
+becomes "${v[2]}"
 is_quiet
 sleep 6
-[[ $(cat "$work/tried") == --background && $(who) == 0.1.2 ]] || fail "it tries again and again"
-[[ $(ls "$data/versions") == 0.1.2 ]] || fail "the broken one is still there"
+[[ $(cat "$work/tried") == --background && $(who) == "${v[2]}" ]] || fail "it tries again and again"
+[[ $(ls "$data/versions") == "${v[2]}" ]] || fail "the broken one is still there"
 echo "PASS: one that does not start brings the old one back, once"
 
 rehearse "$freesky" settings
 $atspi wait-window --name "FreeSky Settings" --timeout 15 >/dev/null
 sleep 0.5
 python3 tests/desktop/wl_click.py 112 133
-sees "FreeSky 0.1.2"; sees "0.1.3 does not start on this computer, so FreeSky stays at 0.1.2."
-publish 0.1.4
-sees "0.1.4 is ready. It is put in place when you are not using FreeSky."
+sees "FreeSky ${v[2]}"; sees "${v[3]} does not start on this computer, so FreeSky stays at ${v[2]}."
+publish "${v[4]}"
+sees "${v[4]} is ready. It is put in place when you are not using FreeSky."
 sleep 5
-[[ $(who) == 0.1.2 ]] || fail "it restarted while its settings were open"
+[[ $(who) == "${v[2]}" ]] || fail "it restarted while its settings were open"
 $atspi click-widget --window "FreeSky Settings" --name "Restart Now" >/dev/null
-becomes 0.1.4
+becomes "${v[4]}"
 is_quiet
 echo "PASS: the settings say what has happened, and restart it at once"
 
@@ -176,8 +180,8 @@ question="FreeSky is working. Restart now?"
 plain_icon
 rehearse "$freesky" ask "Think about it"
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 10 >/dev/null
-publish 0.1.5
-dotted_icon 0.1.5
+publish "${v[5]}"
+dotted_icon "${v[5]}"
 tray_click "Restart to update"
 $atspi wait-text --text "$question" --timeout 5 >/dev/null || fail "it does not ask"
 $atspi click-widget --name "Later" >/dev/null
@@ -185,17 +189,17 @@ $atspi wait-text --text "$question" --gone --timeout 5 >/dev/null
 $atspi wait-text --window "FreeSky command bar" --text "Working" --timeout 1 >/dev/null || fail "the task is gone"
 tray_click "Restart to update"
 $atspi wait-text --text "$question" --timeout 5 >/dev/null || fail "it does not ask again"
-[[ $(who) == 0.1.4 ]] || fail "it did not wait for the answer"
+[[ $(who) == "${v[4]}" ]] || fail "it did not wait for the answer"
 $atspi click-widget --name "Restart" >/dev/null
-becomes 0.1.5
+becomes "${v[5]}"
 is_quiet
 plain_icon
 echo "PASS: the icon in the tray gets a dot, and its menu restarts, during a task only after a question"
 
 rehearse "$freesky" settings
 $atspi wait-window --name "FreeSky Settings" --timeout 15 >/dev/null
-publish 0.1.6
-dotted_icon 0.1.6
+publish "${v[6]}"
+dotted_icon "${v[6]}"
 python3 tests/desktop/wl_click.py 112 133
 sees "Open FreeSky at login"
 $atspi click-widget --window "FreeSky Settings" --name "Copy" >/dev/null
@@ -204,23 +208,23 @@ swaymsg '[title="FreeSky Settings"] kill' >/dev/null
 $atspi wait-window --name "FreeSky Settings" --gone --timeout 5 >/dev/null
 # Nobody uses it now, but what was copied would go with it.
 sleep 9
-[[ $(who) == 0.1.5 ]] || fail "it took away what was copied"
+[[ $(who) == "${v[5]}" ]] || fail "it took away what was copied"
 tray_click "Restart to update"
 $atspi wait-text --text "$question" --timeout 0.5 >/dev/null 2>&1 && fail "it asks although nothing runs"
-becomes 0.1.6
+becomes "${v[6]}"
 is_quiet
 echo "PASS: what was copied from it keeps it from restarting, and without a task one click is enough"
 
 pkill -f "$data/versions"
 for _ in $(seq 50); do [[ -z $(who) ]] && break; sleep 0.1; done
-publish 0.1.7
+publish "${v[7]}"
 answer=$(rehearse "$freesky" update)
-grep -q "0.1.7 is ready. FreeSky begins with it the next time it starts." <<< "$answer" || fail "it says: $answer"
-[[ $(readlink "$data/current") == versions/0.1.6 && -z $(who) ]] || fail "it has started something"
+grep -q "${v[7]} is ready. FreeSky begins with it the next time it starts." <<< "$answer" || fail "it says: $answer"
+[[ $(readlink "$data/current") == "versions/${v[6]}" && -z $(who) ]] || fail "it has started something"
 rehearse "$freesky" >"$log" 2>&1 &
 $atspi wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 15 >/dev/null
-becomes 0.1.7
-[[ $(rehearse "$freesky" update) == "FreeSky 0.1.7 is up to date." ]] || fail "it is not up to date"
+becomes "${v[7]}"
+[[ $(rehearse "$freesky" update) == "FreeSky ${v[7]} is up to date." ]] || fail "it is not up to date"
 echo "PASS: the next start is the new version, with the window that was asked for"
 
 sh scripts/install.sh --uninstall 2>"$log"
