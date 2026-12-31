@@ -190,17 +190,23 @@ fn with_program(entry: &str, program: &Path) -> String {
     entry.lines().map(line).collect()
 }
 
-/// As a desktop entry wants a path: inside quotes these four are special, and % everywhere.
+/// As a desktop entry wants a path: inside quotes these four are special, and % everywhere. `as_command` in
+/// `scripts/install.sh` writes the same.
 pub fn quoted(program: &Path) -> String {
     let program = program.to_string_lossy();
-    // GLib looks for the program before it turns %% into %, and finds only this one.
-    let mut path = String::from(if program.contains('%') { "env \"" } else { "\"" });
+    // Some desktops do not find a program with one of these in its path: GLib looks for it before it turns %% into %,
+    // KDE takes what has a = for a variable, and systemd, which starts it at login, wants no quotes in there. All of
+    // them find nice, which with 0 changes nothing. env would take the = for a variable, too.
+    let is_odd = |c: char| matches!(c, '%' | '=' | '\'' | '"') || c.is_ascii_control();
+    let mut path = String::from(if program.contains(is_odd) { "nice -n 0 \"" } else { "\"" });
     for c in program.chars() {
         match c {
             // Once for the entry, and once more for the quotes.
             '\\' => path.push_str(r"\\\\"),
             '"' | '`' | '$' => path.extend(['\\', '\\', c]),
             '%' => path.push_str("%%"),
+            '\n' => path.push_str(r"\n"),
+            '\r' => path.push_str(r"\r"),
             c => path.push(c),
         }
     }
@@ -331,12 +337,37 @@ pub(crate) mod tests {
         write_anew(&entry, b"old").unwrap();
         home.settle(&version("0.1.1")).unwrap();
         let root = data.display().to_string().replace('\\', r"\\\\").replace('$', r"\\$").replace('%', "%%");
-        let program = format!("env \"{root}/freesky/current/bin/freesky\"");
+        let program = format!("nice -n 0 \"{root}/freesky/current/bin/freesky\"");
         assert_eq!(
             fs::read_to_string(entry).unwrap(),
             format!("Name=FreeSky 0.1.1\nExec={program} %U\nExec={program} stop\n")
         );
         assert_eq!(fs::read_to_string(data.join(format!("icons/hicolor/scalable/apps/{APP}.svg"))).unwrap(), "0.1.1");
+    }
+
+    #[test]
+    fn the_installer_writes_a_path_as_the_updater_does() {
+        let script = include_str!("../../../scripts/install.sh");
+        let from = script.find("as_command() {").unwrap();
+        let to = from + script[from..].find("\n}\n").unwrap() + 3;
+        let of_the_installer = |path: &str| {
+            let script = format!("{}as_command \"$1\"", &script[from..to]);
+            let output = std::process::Command::new("sh").args(["-c", &script, "sh", path]).output().unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+        for (path, wanted) in [
+            ("/home/ada/.local/share/freesky", r#""/home/ada/.local/share/freesky""#),
+            ("/my apps/À è, (1) & more", r#""/my apps/À è, (1) & more""#),
+            (r"/$a/`b`/c\d", r#""/\\$a/\\`b\\`/c\\\\d""#),
+            ("/100%", r#"nice -n 0 "/100%%""#),
+            ("/a=b", r#"nice -n 0 "/a=b""#),
+            ("/100% a=b/%U", r#"nice -n 0 "/100%% a=b/%%U""#),
+            ("/ada's", r#"nice -n 0 "/ada's""#),
+            ("/two\nlines\r", r#"nice -n 0 "/two\nlines\r""#),
+            (r#"/"mine""#, r#"nice -n 0 "/\\"mine\\"""#),
+        ] {
+            assert_eq!((quoted(Path::new(path)), of_the_installer(path)), (wanted.into(), wanted.into()), "{path}");
+        }
     }
 
     #[test]

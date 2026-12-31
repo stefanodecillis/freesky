@@ -193,17 +193,15 @@ everything() {
   echo "PASS: it takes away what it has brought, and nothing else"
 
   # shellcheck disable=SC2016
-  odd='/home/ada/my $da\ta "100%"'
+  odd='/home/ada/my $da\ta "100%" a=b'
   XDG_DATA_HOME=$odd/ install good
-  if [ "$mode" = dash ]; then
-    # As a desktop starts it. The validator alone lets some pass that GLib does not.
-    desktop-file-validate "$odd/applications/dev.freesky.FreeSky.desktop"
-    printf '#!/bin/sh\necho started >/tmp/started\n' >"$odd/freesky/current/bin/freesky"
-    gio launch "$odd/applications/dev.freesky.FreeSky.desktop"
-    sleep 1
-    [ -e /tmp/started ] || { echo "GLib does not start it."; exit 1; }
-  fi
-  grep -qF 'Exec=env "/home/ada/my \\$da\\\\ta \\"100%%\\"/freesky/current/bin/freesky" toggle' "$odd/applications/dev.freesky.FreeSky.desktop"
+  # As a desktop starts it. The validator alone lets some pass that GLib does not.
+  if [ "$mode" = dash ]; then desktop-file-validate "$odd/applications/dev.freesky.FreeSky.desktop"; fi
+  printf '#!/bin/sh\necho started >/tmp/started\n' >"$odd/freesky/current/bin/freesky"
+  gio launch "$odd/applications/dev.freesky.FreeSky.desktop"
+  sleep 1
+  [ -e /tmp/started ] || { echo "GLib does not start it."; exit 1; }
+  grep -qF 'Exec=nice -n 0 "/home/ada/my \\$da\\\\ta \\"100%%\\" a=b/freesky/current/bin/freesky" toggle' "$odd/applications/dev.freesky.FreeSky.desktop"
   XDG_DATA_HOME=$odd install good
   XDG_DATA_HOME=$odd install good --uninstall
   [ -z "$(find "$odd" -type f ! -name mimeinfo.cache)" ] && [ ! -L "$HOME/.local/bin/freesky" ]
@@ -333,7 +331,7 @@ case $mode in
     everything
     ;;
   busybox)
-    prepare wget openssl busybox procps
+    prepare wget openssl busybox procps libglib2.0-bin
     # Its own tools instead of those of the system, as far as it has them.
     mkdir /tmp/busybox
     busybox --install -s /tmp/busybox

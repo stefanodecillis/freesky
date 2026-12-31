@@ -99,4 +99,34 @@ $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Gemini"
 $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --timeout 8
 echo "[PASS] KDE: the dialog for a key opens over the settings"
 
+# Verify that KDE understands the entry for "Start at login", whatever the folder of FreeSky is called.
+pkill -f "$BIN"
+odd="$HOME/ada's 100% a=b/freesky" entry=$HOME/.config/autostart/dev.freesky.FreeSky.desktop
+who() { # The program that is FreeSky now, or nothing.
+  local pid
+  pid=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID \
+    s dev.freesky.FreeSky 2>/dev/null | cut -d' ' -f2) || return 0
+  readlink "/proc/$pid/exe" || true
+}
+becomes() {
+  for _ in $(seq 150); do [[ $(who) == "$1" ]] && return; sleep 0.1; done
+  echo "[FAIL] KDE: FreeSky is \"$(who)\", not \"$1\""
+  cat "$entry" /tmp/freesky-odd.log
+  exit 1
+}
+becomes ""
+mkdir -p "${odd%/*}" "$HOME/.config/freesky"
+strip -o "$odd" "$BIN"
+printf '[general]\nonboarded = true\nlaunch_at_login = true\n' >"$HOME/.config/freesky/config.toml"
+"$odd" --background >/tmp/freesky-odd.log 2>&1 &
+PIDS+=($!)
+becomes "$odd"
+for _ in $(seq 50); do [[ -s $entry ]] && break; sleep 0.1; done
+kill $!
+becomes ""
+kioclient exec "$entry" >>/tmp/freesky-odd.log 2>&1 || true
+becomes "$odd"
+pkill -f "$odd"
+echo "[PASS] KDE: the entry for the login starts FreeSky from a folder with an odd name"
+
 echo "=== [KDE] ALL CHECKS PASSED ==="
