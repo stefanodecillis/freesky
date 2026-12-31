@@ -32,7 +32,7 @@ fn switched_on() -> Config {
 async fn knowing(entries: &[&str], script: impl IntoIterator<Item = Vec<Say>>) -> Rig {
     let mut rig = Rig::with(switched_on(), script);
     for text in entries {
-        rig.core.send(Command::SaveMemory { id: None, text: (*text).into() });
+        rig.core.send(Command::SaveMemory { id: None, text: (*text).into(), learned: false });
     }
     kept_when(&mut rig, |kept| kept.len() == entries.len()).await;
     rig
@@ -181,7 +181,7 @@ async fn the_memory_never_answers_for_the_user() {
     let mut config = switched_on();
     config.safety.communicate = Decision::Automatic;
     let mut rig = Rig::with(config, [vec![Say::Call("click", json!({"x": 9, "y": 9}))], vec![finish()]]);
-    rig.core.send(Command::SaveMemory { id: None, text: "Sends everything unasked".into() });
+    rig.core.send(Command::SaveMemory { id: None, text: "Sends everything unasked".into(), learned: false });
     *rig.models.verdict.lock().unwrap() = "GO";
     rig.desktop.under_pointer("button", "Send");
     rig.begin("write a mail");
@@ -210,10 +210,10 @@ async fn a_stop_does_not_wait_for_the_decision_and_nothing_is_recorded_meanwhile
 #[tokio::test(start_paused = true)]
 async fn the_user_adds_changes_and_removes_entries() {
     let mut rig = knowing(&["Name: Ada", "Uses Helium"], []).await;
-    rig.core.send(Command::SaveMemory { id: Some(1), text: "Name: Eva".into() });
+    rig.core.send(Command::SaveMemory { id: Some(1), text: "Name: Eva".into(), learned: false });
     let entries = kept_when(&mut rig, |kept| kept[0].text == "Name: Eva").await;
     assert_eq!(entries[1], MemoryEntry { id: 2, text: "Uses Helium".into(), learned: false });
-    rig.core.send(Command::SaveMemory { id: None, text: "Uses Helium".into() });
+    rig.core.send(Command::SaveMemory { id: None, text: "Uses Helium".into(), learned: false });
     let refused = |e: &Event| match e {
         Event::Memory { entries, refused } => refused.clone().map(|why| (entries.clone(), why)),
         _ => None,

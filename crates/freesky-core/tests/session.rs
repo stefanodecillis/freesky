@@ -1545,7 +1545,7 @@ async fn a_click_into_our_window_is_refused_wherever_it_is() {
 #[tokio::test(start_paused = true)]
 async fn the_shortcuts_and_the_memory_are_locked_while_the_agent_works() {
     let mut rig = Rig::new([vec![Say::Hang]]);
-    let save = |text: &str| Command::SaveMemory { id: None, text: text.into() };
+    let save = |text: &str| Command::SaveMemory { id: None, text: text.into(), learned: false };
     rig.core.send(save("Metric units"));
     let kept = |e: &Event| match e {
         Event::Memory { entries, .. } => Some(entries.iter().map(|entry| entry.text.clone()).collect::<Vec<_>>()),
