@@ -1,7 +1,12 @@
 // Watches, for try-macos-update.sh, what programs from the given folders do to whoever sits at this Mac, and says each
 // thing once: a window, the keyboard, the microphone. Also a password dialog, whoever has asked for it.
+// `quit PID` tells a program to quit instead, as macOS does it. A signal would not even ask it.
 import AppKit
 import CoreAudio
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "quit", let pid = pid_t(CommandLine.arguments[2]) {
+    exit(NSRunningApplication(processIdentifier: pid)?.terminate() == true ? 0 : 1)
+}
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let folders = CommandLine.arguments.dropFirst()

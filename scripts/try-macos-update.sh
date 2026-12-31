@@ -122,6 +122,15 @@ print(json.dumps({"type": "set_config", "config": config}))
 EOF
 )"
 }
+# Somebody comes at the last moment, once FreeSky has decided to restart and before it is told to quit.
+come_late() {
+    # It is what tells FreeSky to quit.
+    kill -STOP "$(installer)"
+    says "Restarting to update"
+    tell "{\"type\": \"connect\", \"to\": {\"type\": \"server\", \"address\": \"${FREESKY_DOWNLOADS}/slow\", \"key\": null}}"
+    until grep -q '"type":"checking"' "${SETTINGS}/test-events.jsonl"; do sleep 0.1; done
+    kill -CONT "$(installer)"
+}
 # As after an update, so that it does not open the bar.
 start_old() {
     quit
@@ -194,12 +203,7 @@ want false stable
 want true stable
 says "0.0.2 is ready"
 echo "-- Somebody comes at the last moment"
-# It is what tells FreeSky to quit.
-kill -STOP "$(installer)"
-says "Restarting to update"
-tell "{\"type\": \"connect\", \"to\": {\"type\": \"server\", \"address\": \"${FREESKY_DOWNLOADS}/slow\", \"key\": null}}"
-until grep -q '"type":"checking"' "${SETTINGS}/test-events.jsonl"; do sleep 0.1; done
-kill -CONT "$(installer)"
+come_late
 says "Let go of 0.0.2"
 says "0.0.2 is ready"
 [[ "$(running)" == "${old}" ]] || fail "They were thrown out."
@@ -209,6 +213,23 @@ for _ in $(seq 100); do if is_new; then break; fi; sleep 0.1; done
 is_new || fail "It was not installed at the end."
 sleep 4
 [[ -z "$(running)" ]] || fail "It has started again although the user has quit it."
+
+echo "== Somebody who comes at the last moment, and quits it right after that"
+# Before the installer hears that it is not wanted any more, and about when it does.
+for moment in 0.3 1.1; do
+    echo "-- After ${moment} seconds"
+    start_old
+    says "0.0.2 is ready"
+    come_late
+    sleep "${moment}"
+    "${TMP}/watch" quit "${old}" || fail "It could not be told to quit."
+    for _ in $(seq 100); do if ! kill -0 "${old}" 2>/dev/null; then break; fi; sleep 0.1; done
+    if kill -0 "${old}" 2>/dev/null; then fail "It has not quit."; fi
+    says "Letting go of what is ready"
+    sleep 4
+    [[ -z "$(running)" ]] || fail "It has started again although the user has quit it."
+    [[ -z "$(installer)" ]] || fail "Somebody still waits to install it."
+done
 
 echo "== The new version, with nobody there"
 start_old
