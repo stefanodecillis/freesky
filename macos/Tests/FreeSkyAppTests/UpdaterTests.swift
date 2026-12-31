@@ -142,6 +142,31 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(quit(), .terminateNow, "The new version may be put in place then, and nobody starts it")
     }
 
+    /// The core takes up to a second for its end, and what was still there until then looked as if it had not heard.
+    func testNothingIsLeftToSeeWhileItEnds() throws {
+        final class Core: FreeSkyCore, @unchecked Sendable {
+            let events = AsyncStream<Event> { $0.finish() }
+            var onShutdown: () -> Void = {}
+            func send(_ command: Command) -> Bool { true }
+            func emergencyStop() {}
+            func pushFrame(_ frame: CapturedFrame) {}
+            func pushAudio(_ samples: [Int16]) {}
+            func reportHumanActivity(_ activity: HumanActivity) {}
+            func shutdown() { onShutdown() }
+        }
+        let delegate = AppDelegate(), core = Core(), window = show(Text("Settings"))
+        defer { window.orderOut(nil) }
+        var wasSeen: [Bool] = []
+        core.onShutdown = { MainActor.assumeIsolated { wasSeen.append(window.isVisible) } }
+        (delegate.core, delegate.viewModel, delegate.endNow) = (core, make().0, {})
+        engine.isLettingGo = true
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(delegate.applicationShouldTerminate(NSApplication.shared), .terminateLater)
+        XCTAssertEqual(wasSeen, [false])
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertEqual(wasSeen, [false], "It is shut down once")
+    }
+
     /// If the installer never answers, FreeSky has to end all the same.
     func testTheEndDoesNotWaitForEver() {
         let (vm, _) = make()
