@@ -1,4 +1,4 @@
-//! The five objects. `t` runs from 0 to one full turn, and everything in here depends on whole
+//! All objects but the cloud. `t` runs from 0 to one full turn, and everything in here depends on whole
 //! multiples of it, so that the last picture leads into the first.
 
 use std::f32::consts::{PI, TAU};
@@ -77,51 +77,6 @@ fn scattered(count: usize) -> impl Iterator<Item = (f32, f32, f32, f32)> {
         let height = 1.0 - 2.0 * (n as f32 + 0.5) / count as f32;
         (height.asin(), n as f32 * 2.399_963, chance(n * 4 + 10), chance(n * 7 + 21))
     })
-}
-
-/// A blue cloud of six puffs. They swell and wander, and the pointer of FreeSky floats in it.
-pub fn cloud(canvas: &mut Canvas, t: f32) {
-    const SOFT: f32 = 2.2;
-    canvas.place(1.0, (2.0 * t.sin(), 1.7 * (2.0 * t).sin()));
-    // It turns by one puff a loop. What a puff does depends on where it is, not on which it is, so
-    // each ends as the next one began.
-    let puffs: Vec<(Point, f32)> = (0..6)
-        .map(|n| {
-            let at = (n as f32 + t / TAU) * TAU / 6.0;
-            let out = 24.0 + 2.6 * (at - 2.0 * t).sin() + 1.4 * (2.0 * at + t).sin();
-            let size = 19.4 + 1.8 * (2.0 * at + 2.0 * t).sin() + 1.2 * (at + 3.0 * t).sin();
-            (polar(at + 0.09 * (at + 2.0 * t).sin(), out), size)
-        })
-        .collect();
-    let light = -0.9 + 0.55 * t.sin();
-    let glass = Glass {
-        rim: (178, 228, 250),
-        reach: 12.5,
-        light: (28, 200, 232),
-        deep: (18, 72, 222),
-        from: polar(light, 40.0),
-        opacity: 0.97,
-    };
-    canvas.body(&glass, |x, y| {
-        // The deepest of them, but rounded off where they meet, or it would look like six balls.
-        let depths = puffs.iter().map(|((px, py), size)| size - (x - px).hypot(y - py));
-        let sum: f32 = depths.chain([27.0 - x.hypot(y)]).map(|depth| (depth / SOFT).exp()).sum();
-        sum.ln() * SOFT
-    });
-    canvas.glow(polar(light + 0.5 * (2.0 * t).cos(), 15.0), 20.0, (60, 224, 240), 0.42);
-    canvas.glow(polar(light + PI, 15.0 + 2.0 * (2.0 * t).sin()), 19.0, (16, 56, 214), 0.40);
-
-    // The mark, see `assets/icons/mark.svg`, around its middle.
-    let (sin, cos) = (0.10 * t.sin() + 0.06 * (3.0 * t).sin()).sin_cos();
-    let grown = 0.80 + 0.03 * (2.0 * t).cos();
-    let mark: Vec<Point> = [(0.0, 0.0), (23.7, 7.9), (11.9, 11.9), (7.9, 23.7)]
-        .map(|(x, y)| ((x - 9.4) * grown, (y - 9.4) * grown))
-        .map(|(x, y)| (x * cos - y * sin, x * sin + y * cos))
-        .into();
-    let ink = linear(mark[0], mark[2], &[(0.0, (3, 58, 118), 0.92), (1.0, (4, 22, 96), 0.92)]);
-    canvas.fill(&mark, ink.clone());
-    // Round corners.
-    canvas.stroke_with(&mark, ink, 3.4, true);
 }
 
 /// A golden globe of data around a core.
