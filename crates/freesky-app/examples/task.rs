@@ -6,7 +6,8 @@
 //! With `--listen` the task is spoken: the microphone is switched on instead, and it also has to hear
 //! the answer to a question about a step.
 //!
-//! With `--follow` somebody clicks where the agent points, once it asks them to.
+//! With `--follow` somebody clicks where the agent points, once it asks them to, and then says so: on Linux
+//! nothing else tells the agent.
 //!
 //! Typed text and pictures are left out of the output.
 
@@ -108,7 +109,7 @@ async fn main() {
                         for step in [InputEvent::PointerMove { to: at }, button(true), button(false)] {
                             platform.input(step).await.expect("the click");
                         }
-                        core.send(Command::Touched { at, scrolled: false });
+                        core.send(Command::Instruct { text: "Done.".into() });
                     }
                 }
                 Event::Transcribed { speech_ms, characters, took_ms } => {
