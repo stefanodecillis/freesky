@@ -4,6 +4,7 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
 
 ## Next
 
+- System Settings no longer opens on top of the question that macOS asks.
 - Buttons beside a setting with an explanation are halfway up.
 
 ## 0.1.0

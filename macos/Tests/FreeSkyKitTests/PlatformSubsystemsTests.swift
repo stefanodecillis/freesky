@@ -12,11 +12,15 @@ final class PlatformSubsystemsTests: XCTestCase {
         var grantOnRequest: Set<Permission>
         var openedSettings: [Permission] = []
         var requestCount: [Permission: Int] = [:]
+        private let asks: Bool
 
-        init(statuses: [Permission: PermissionStatus], grantOnRequest: Set<Permission> = []) {
+        init(statuses: [Permission: PermissionStatus], grantOnRequest: Set<Permission> = [], asks: Bool = false) {
             self.statuses = statuses
             self.grantOnRequest = grantOnRequest
+            self.asks = asks
         }
+
+        func isAsking() async -> Bool { asks }
 
         func status(for permission: Permission) async -> PermissionStatus {
             statuses[permission] ?? .notDetermined
@@ -65,6 +69,27 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertTrue(PermissionCoordinator.settingsURL(for: .screenCapture).absoluteString.contains("Privacy_ScreenCapture"))
         XCTAssertTrue(PermissionCoordinator.settingsURL(for: .accessibility).absoluteString.contains("Privacy_Accessibility"))
         XCTAssertTrue(PermissionCoordinator.settingsURL(for: .microphone).absoluteString.contains("Privacy_Microphone"))
+    }
+
+    /// Its question has a button that leads there, and System Settings would cover it.
+    func testSystemSettingsOpenOnlyWhereMacOSDoesNotAsk() async {
+        for asks in [true, false] {
+            for permission in [Permission.screenCapture, .accessibility] {
+                let backend = FakePermissionBackend(statuses: [:], asks: asks)
+                let coordinator = PermissionCoordinator(backend: backend)
+                let first = await coordinator.request(permission)
+                XCTAssertEqual(first, .denied)
+                var opened = await backend.openedSettings
+                XCTAssertEqual(opened, asks ? [] : [permission], "A click must do something")
+                _ = await coordinator.request(permission)
+                opened = await backend.openedSettings
+                XCTAssertEqual(opened.last, permission, "macOS does not ask twice")
+            }
+            let backend = FakePermissionBackend(statuses: [:], asks: asks)
+            _ = await PermissionCoordinator(backend: backend).request(.microphone)
+            let opened = await backend.openedSettings
+            XCTAssertEqual(opened, [], "Whoever has just said no does not want to see it")
+        }
     }
 
     // MARK: - Screen Capture Manager Fakes & Tests

@@ -8,6 +8,8 @@ public protocol PermissionSystemBackend: Sendable {
     func status(for permission: Permission) async -> PermissionStatus
     func request(_ permission: Permission) async -> PermissionStatus
     func openSystemSettings(for permission: Permission) async
+    /// Whether macOS has put its own question on the screen. It leads to System Settings by itself.
+    func isAsking() async -> Bool
 }
 
 /// Coordinates permission queries, prompts, and System Settings links cleanly behind a protocol.
@@ -58,7 +60,8 @@ public actor PermissionCoordinator {
         }
         let after = await backend.request(permission)
         cached[permission] = after
-        if after != .granted && permission != .microphone {
+        // macOS asks only once, and in some versions not at all. A click must not go without an answer.
+        if after != .granted && permission != .microphone, !(await backend.isAsking()) {
             await backend.openSystemSettings(for: permission)
         }
         return after
@@ -140,11 +143,37 @@ public final class SystemPermissionBackend: PermissionSystemBackend, @unchecked 
         }
     }
 
+    /// The question comes a moment after it was asked for.
+    public func isAsking() async -> Bool {
+        for _ in 0..<15 {
+            if await SystemSettings.isAskingForPermission() { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+
     private func wasRequested(_ permission: Permission) -> Bool {
         lock.withLock { requestedPermissions.contains(permission) }
     }
 
     private func markRequested(_ permission: Permission) {
         lock.withLock { _ = requestedPermissions.insert(permission) }
+    }
+}
+
+/// What can be seen of the questions of macOS, without a permission.
+@MainActor
+enum SystemSettings {
+    /// Asks for Screen Recording and for Accessibility. It always runs, but has a window only while it asks.
+    private static let asker = "com.apple.accessibility.universalAccessAuthWarn"
+
+    static func isAskingForPermission() -> Bool { !windows(of: asker).isEmpty }
+
+    private static func windows(of bundleID: String) -> [CGRect] {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
+        guard !pids.isEmpty else { return [] }
+        return MacAgentInputSystem.list(.optionOnScreenOnly)
+            .filter { pids.contains($0.pid) && $0.alpha > 0 }
+            .map(\.bounds)
     }
 }
