@@ -15,7 +15,7 @@ trap 'kill $(jobs -p) 2>/dev/null; pkill -f "$bin" || true' EXIT
 window="FreeSky Settings"
 sees() { $atspi wait-text --window "$window" --text "$1" --timeout 8 "${@:2}"; }
 press() { sees "$1"; $atspi click-widget --window "$window" --name "$1"; }
-picture() { sleep 0.5; grim "$shots/sway_${mode}_$1.png"; }
+picture() { [[ ${FREESKY_SKIP_SCREENSHOTS:-0} == 1 ]] && return; sleep 0.5; grim "$shots/sway_${mode}_$1.png"; }
 # How the download goes, then what to open.
 start() {
   pkill -f "$bin" || true

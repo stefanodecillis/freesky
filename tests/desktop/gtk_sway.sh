@@ -274,18 +274,24 @@ $ATSPI wait-window --name "Action approval request" --gone --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 echo "[PASS] Sway: confirmation card neutral copy, default focus Don't Allow"
 
-# Close target app before capturing clean desktop screenshots.
+# Close target app before Part 2 (settings, connect dialogs, onboarding, 150% scale, and optional screenshots).
 kill "$TARGET_PID" 2>/dev/null || true
 wait "$TARGET_PID" 2>/dev/null || true
 kill_freesky
 
-if [[ "${FREESKY_SKIP_SCREENSHOTS:-0}" == "1" ]]; then
-  echo "Skipping screenshot capture (FREESKY_SKIP_SCREENSHOTS=1)."
-  exit 0
-fi
+skip_shots=${FREESKY_SKIP_SCREENSHOTS:-0}
+shot() {
+  [[ $skip_shots == 1 ]] && return
+  sleep "$1"
+  grim "$SHOTS/$2"
+}
 
-echo "=== [Sway] Part 2: Capturing Light, Dark, and 150%-scale screenshots ==="
-rm -f "$SHOTS"/sway_*.png
+if [[ $skip_shots == 1 ]]; then
+  echo "=== [Sway] Part 2: Settings, Connect dialogs, Onboarding, and 150%-scale checks (screenshots skipped) ==="
+else
+  echo "=== [Sway] Part 2: Capturing Light, Dark, and 150%-scale screenshots ==="
+  rm -f "$SHOTS"/sway_*.png
+fi
 
 capture_theme() {
   local mode="$1" # light or dark
@@ -295,128 +301,113 @@ capture_theme() {
   fi
 
   start_freesky "${env_args[@]}"
-  sleep 0.25
-  grim "$SHOTS/sway_${mode}_idle.png"
 
-  "$BIN" mute
-  for moment in "Listening listening" "One_moment understanding"; do
-    read -r words name <<<"$moment"
-    $ATSPI wait-text --window "FreeSky command bar" --text "${words/_/ }" --timeout 8
-    sleep 0.35
-    grim "$SHOTS/sway_${mode}_${name}.png"
-  done
-  "$BIN" mute
-  $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
+  if [[ $skip_shots != 1 ]]; then
+    shot 0.25 "sway_${mode}_idle.png"
 
-  if [[ "$mode" == "light" ]]; then
-    # Toggle hide+show so show(true) focuses the composer directly, then type text
-    # to verify vertical alignment of typed text vs mic/send.
-    "$BIN" toggle
-    $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
-    "$BIN" toggle
-    $ATSPI wait-window --name "FreeSky command bar" --timeout 5
-    sleep 0.15
-    wtype "Check quarterly budget"
-    sleep 0.2
-    grim "$SHOTS/sway_${mode}_typed.png"
-    wtype -M ctrl -k a -m ctrl -k BackSpace
-    sleep 0.1
-  fi
-
-  "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
-  $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
-  $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
-  # Until the animation is drawn and the bar has moved down for it.
-  sleep 1.2
-  grim "$SHOTS/sway_${mode}_working.png"
-
-  if [[ "$mode" == "light" ]]; then
     "$BIN" mute
-    $ATSPI wait-text --window "FreeSky command bar" --text "Mute the microphone" --timeout 5
-    sleep 0.3
-    grim "$SHOTS/sway_light_working_listening.png"
+    for moment in "Listening listening" "One_moment understanding"; do
+      read -r words name <<<"$moment"
+      $ATSPI wait-text --window "FreeSky command bar" --text "${words/_/ }" --timeout 8
+      shot 0.35 "sway_${mode}_${name}.png"
+    done
     "$BIN" mute
     $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
-    "$BIN" toggle
-    $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
-    $ATSPI wait-window --name "Capture status indicator" --timeout 5
-    sleep 0.2
-    grim "$SHOTS/sway_light_minimised_capturing.png"
-    "$BIN" toggle
-    $ATSPI wait-window --name "FreeSky command bar" --timeout 5
-  fi
 
-  "$BIN" stop
-  $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
+    if [[ "$mode" == "light" ]]; then
+      # Toggle hide+show so show(true) focuses the composer directly, then type text
+      # to verify vertical alignment of typed text vs mic/send.
+      "$BIN" toggle
+      $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+      "$BIN" toggle
+      $ATSPI wait-window --name "FreeSky command bar" --timeout 5
+      sleep 0.15
+      wtype "Check quarterly budget"
+      shot 0.2 "sway_${mode}_typed.png"
+      wtype -M ctrl -k a -m ctrl -k BackSpace
+      sleep 0.1
+    fi
 
-  if [[ "$mode" == "light" ]]; then
-    "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
-    $ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
-        sleep 0.15
-    grim "$SHOTS/sway_light_takeover.png"
+    "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
+    $ATSPI wait-window --name "FreeSky Overlay" --timeout 10
+    $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
+    # Until the animation is drawn and the bar has moved down for it.
+    shot 1.2 "sway_${mode}_working.png"
+
+    if [[ "$mode" == "light" ]]; then
+      "$BIN" mute
+      $ATSPI wait-text --window "FreeSky command bar" --text "Mute the microphone" --timeout 5
+      shot 0.3 "sway_light_working_listening.png"
+      "$BIN" mute
+      $ATSPI wait-text --window "FreeSky command bar" --text "Turn the microphone on" --timeout 5
+      "$BIN" toggle
+      $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
+      $ATSPI wait-window --name "Capture status indicator" --timeout 5
+      shot 0.2 "sway_light_minimised_capturing.png"
+      "$BIN" toggle
+      $ATSPI wait-window --name "FreeSky command bar" --timeout 5
+    fi
+
     "$BIN" stop
     $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
-  fi
 
-  "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
-  $ATSPI wait-window --name "Action approval request" --timeout 5
-  sleep 0.55
-  grim "$SHOTS/sway_${mode}_confirm.png"
-  "$BIN" stop
-  $ATSPI wait-window --name "Action approval request" --gone --timeout 5
+    if [[ "$mode" == "light" ]]; then
+      "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
+      $ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
+      shot 0.15 "sway_light_takeover.png"
+      "$BIN" stop
+      $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
+    fi
+
+    "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
+    $ATSPI wait-window --name "Action approval request" --timeout 5
+    shot 0.55 "sway_${mode}_confirm.png"
+    "$BIN" stop
+    $ATSPI wait-window --name "Action approval request" --gone --timeout 5
+  fi
 
   "$BIN" toggle
   $ATSPI wait-window --name "FreeSky command bar" --gone --timeout 5
   "$BIN" settings
   $ATSPI wait-window --name "FreeSky Settings" --timeout 18
   $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for OpenAI." --timeout 5
-  sleep 0.45
-  grim "$SHOTS/sway_${mode}_settings.png"
+  shot 0.45 "sway_${mode}_settings.png"
   # The rows at the side can only be clicked with a pointer.
   python3 /src/tests/desktop/wl_click.py 112 133
   $ATSPI wait-text --window "FreeSky Settings" --text "Eye" --timeout 5
-  sleep 2
-  grim "$SHOTS/sway_${mode}_general.png"
+  shot 2 "sway_${mode}_general.png"
   tab_to "FreeSky Settings" "Terms of use"
   opens https://freesky.dev/terms/
   wtype -k Down; opens https://freesky.dev/privacy/
   wtype -k Down; opens https://github.com/stefanodecillis/freesky
-  sleep 0.5
-  grim "$SHOTS/sway_${mode}_about.png"
+  shot 0.5 "sway_${mode}_about.png"
   echo "[PASS] Sway: the terms, the privacy policy and the source open with the keyboard"
   python3 /src/tests/desktop/wl_click.py 112 247
   $ATSPI wait-text --window "FreeSky Settings" --text "Learned by FreeSky" --timeout 5
-  sleep 0.5
-  grim "$SHOTS/sway_${mode}_memory.png"
+  shot 0.5 "sway_${mode}_memory.png"
   python3 /src/tests/desktop/wl_click.py 112 323
   $ATSPI wait-text --window "FreeSky Settings" --text "Share usage data" --timeout 5
-  sleep 0.5
-  grim "$SHOTS/sway_${mode}_privacy.png"
+  shot 0.5 "sway_${mode}_privacy.png"
   python3 /src/tests/desktop/wl_click.py 112 285
   $ATSPI wait-text --window "FreeSky Settings" --text "Ask before unknown buttons" --timeout 5
-  sleep 0.5
-  grim "$SHOTS/sway_${mode}_safety.png"
+  shot 0.5 "sway_${mode}_safety.png"
   python3 /src/tests/desktop/wl_click.py 112 399
   $ATSPI wait-text --window "FreeSky Settings" --text "Where the time goes" --timeout 5
-  sleep 0.5
-  grim "$SHOTS/sway_${mode}_diagnostics.png"
+  shot 0.5 "sway_${mode}_diagnostics.png"
   python3 /src/tests/desktop/wl_click.py 112 437
   $ATSPI wait-text --window "FreeSky Settings" --text "Work inside apps" --timeout 5
-  sleep 0.5
-  grim "$SHOTS/sway_${mode}_lab.png"
+  shot 0.5 "sway_${mode}_lab.png"
   python3 /src/tests/desktop/wl_click.py 112 95
   $ATSPI wait-text --window "FreeSky Settings" --text "There is no API key for OpenAI." --timeout 5
 
   $ATSPI click-widget --window "FreeSky Settings" --name "Connect: Gemini"
   $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --timeout 5
-  sleep 0.45
-  grim "$SHOTS/sway_${mode}_connect_key.png"
+  shot 0.45 "sway_${mode}_connect_key.png"
   $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
   $ATSPI wait-text --window "FreeSky Settings" --text "Get an API key" --gone --timeout 5
   $ATSPI click-widget --window "FreeSky Settings" --name "Continue with ChatGPT: ChatGPT"
   $ATSPI wait-text --window "FreeSky Settings" --text "Does the page show an error" --timeout 5
-  sleep 0.45
-  grim "$SHOTS/sway_${mode}_connect_browser.png"
+  shot 0.45 "sway_${mode}_connect_browser.png"
   $ATSPI click-widget --window "FreeSky Settings" --name "Cancel"
   $ATSPI wait-text --window "FreeSky Settings" --text "Does the page show an error" --gone --timeout 5
   # Not on the screen, but there.
@@ -426,8 +417,7 @@ capture_theme() {
   wtype "nowhere:8080"
   wtype -k Return
   $ATSPI wait-text --window "FreeSky Settings" --text "Nothing answers at this address." --timeout 8
-  sleep 0.45
-  grim "$SHOTS/sway_${mode}_connect_server.png"
+  shot 0.45 "sway_${mode}_connect_server.png"
   kill_freesky
 
   # First-run onboarding (fresh empty XDG_CONFIG_HOME, non-demo)
@@ -436,8 +426,7 @@ capture_theme() {
   env "${env_args[@]}" XDG_CONFIG_HOME="$tmpcfg" "$BIN" >/tmp/freesky-onboard.log 2>&1 &
   PIDS+=($!)
   $ATSPI wait-window --name "Set up FreeSky" --timeout 18
-  sleep 0.35
-  grim "$SHOTS/sway_${mode}_onboarding.png"
+  shot 0.35 "sway_${mode}_onboarding.png"
   # A link in a text, and the next one in the same text.
   tab_to "Set up FreeSky" "By using FreeSky you accept the terms of use."
   opens https://freesky.dev/terms/
@@ -448,7 +437,9 @@ capture_theme() {
 }
 
 capture_theme light
-capture_theme dark
+if [[ $skip_shots != 1 ]]; then
+  capture_theme dark
+fi
 
 # 150% text scale check via gsettings (GTK4 Wayland honours text-scaling-factor -> 147456 xft-dpi).
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
@@ -460,17 +451,15 @@ $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "pause for takeover demo"
 $ATSPI wait-text --window "FreeSky command bar" --text "Resume the paused task" --timeout 5
-sleep 0.15
-grim "$SHOTS/sway_light_scale150_takeover.png"
+shot 0.15 "sway_light_scale150_takeover.png"
 "$BIN" stop
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
 $ATSPI wait-window --name "Action approval request" --timeout 5
-sleep 0.55
-grim "$SHOTS/sway_light_scale150_confirm.png"
+shot 0.55 "sway_light_scale150_confirm.png"
 kill_freesky
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.0
 
 echo "=== [Sway] ALL CHECKS PASSED ==="
-ls -lh "$SHOTS"/sway_*.png
+[[ $skip_shots == 1 ]] || ls -lh "$SHOTS"/sway_*.png

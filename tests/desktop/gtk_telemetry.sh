@@ -78,7 +78,7 @@ within 5 grep -qF 'metrics = "http://localhost:4318/v1/metrics"' "$dir/config.to
 within 70 grep -q resourceMetrics "$dir/measurements.jsonl" || fail "nothing is kept"
 within 5 grep -q '"window_server"' "$got" || fail "the receiver knows nothing of the window server"
 sees "Last hour: "
-grim /src/target/telemetry.png 2>/dev/null || true
+[[ ${FREESKY_SKIP_SCREENSHOTS:-0} == 1 ]] || grim /src/target/telemetry.png 2>/dev/null || true
 python3 - "$got" "$dir/measurements.jsonl" <<'PY'
 import json, sys
 paths = {json.loads(line)["path"] for line in open(sys.argv[1])}

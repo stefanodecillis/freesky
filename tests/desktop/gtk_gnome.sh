@@ -75,6 +75,7 @@ $ATSPI click-widget --window "FreeSky command bar" --name "Close note"
 $ATSPI wait-text --window "FreeSky command bar" --text "Reviewing recent items before organising." --gone --timeout 5
 echo "[PASS] GNOME: inline note dismissed inside panel"
 
+if [[ "${FREESKY_SKIP_SCREENSHOTS:-0}" != "1" ]]; then
 # Start a fresh task for optional headless GNOME screenshot via Mutter ScreenCast + PipeWire/GStreamer.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"
 $ATSPI wait-text --window "FreeSky command bar" --text "Working" --timeout 10
@@ -152,6 +153,7 @@ else:
         os.remove(tmp_png)
     sys.exit(1)
 PY
+fi
 
 # Toggle hides panel + shows floating capture pill; second toggle restores panel.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Open Files and check budget"

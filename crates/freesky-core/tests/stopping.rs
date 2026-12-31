@@ -121,23 +121,24 @@ async fn random_interruptions(seed: u64) {
     assert!(acted > ROUNDS * 10, "too little happened to prove anything: {acted}");
 }
 
-macro_rules! seeds {
-    ($($name:ident: $seed:expr,)*) => {$(
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn $name() {
-            random_interruptions($seed).await;
-        }
-    )*};
-}
-
-// Separate tests, so that they run side by side.
-seeds! {
-    nothing_begins_after_the_gate_closes_1: 0x9E37_79B9_7F4A_7C15,
-    nothing_begins_after_the_gate_closes_2: 0xD1B5_4A32_D192_ED03,
-    nothing_begins_after_the_gate_closes_3: 0x94D0_49BB_1331_11EB,
-    nothing_begins_after_the_gate_closes_4: 0xBF58_476D_1CE4_E5B9,
-    nothing_begins_after_the_gate_closes_5: 0x2545_F491_4F6C_DD1D,
-    nothing_begins_after_the_gate_closes_6: 0xA076_1D64_78BD_642F,
+// Run all seeds concurrently so every seed finishes in one wave even on 3-4 core CI runners.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_begins_after_the_gate_closes() {
+    const SEEDS: [u64; 6] = [
+        0x9E37_79B9_7F4A_7C15,
+        0xD1B5_4A32_D192_ED03,
+        0x94D0_49BB_1331_11EB,
+        0xBF58_476D_1CE4_E5B9,
+        0x2545_F491_4F6C_DD1D,
+        0xA076_1D64_78BD_642F,
+    ];
+    let mut tasks = tokio::task::JoinSet::new();
+    for seed in SEEDS {
+        tasks.spawn(random_interruptions(seed));
+    }
+    while let Some(result) = tasks.join_next().await {
+        result.unwrap();
+    }
 }
 
 #[tokio::test(start_paused = true)]
