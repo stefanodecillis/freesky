@@ -70,7 +70,16 @@ fn ask(
                 None if key == gdk::Key::Escape => {
                     dialog.close();
                 }
-                None => return glib::Propagation::Proceed,
+                // A modifier on its way to a shortcut, or a letter that would only be typed.
+                None => {
+                    let is_sign = key.to_unicode().is_some_and(|sign| !sign.is_control());
+                    if is_sign && key != gdk::Key::space {
+                        dialog.set_body(strings::SHORTCUTS_NEEDS);
+                        let words = strings::SHORTCUTS_NEEDS;
+                        dialog.upcast_ref::<gtk4::Widget>().announce(words, gtk4::AccessibleAnnouncementPriority::High);
+                    }
+                    return glib::Propagation::Proceed;
+                }
             }
             glib::Propagation::Stop
         }

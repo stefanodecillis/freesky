@@ -16,6 +16,7 @@ use libadwaita::prelude::*;
 use crate::{
     ai::{Target, Way},
     strings,
+    ui::mark::mark,
 };
 
 const WIDTH: i32 = 400;
@@ -67,6 +68,7 @@ impl ConnectDialog {
             entries.add(&address);
         }
         entries.add(&key);
+        entries.set_description(Some(strings::KEY_STAYS));
         let fields = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
         fields.append(&text(about, "dim-label"));
         fields.append(&entries);
@@ -110,7 +112,11 @@ impl ConnectDialog {
         trouble.append(&icon);
         trouble.append(&words);
 
+        // Whoever pastes a key sees whose it is.
+        let whose = mark(if let Target::Service(service) = &target { Some(service.id) } else { None }, 48);
+        whose.set_halign(gtk4::Align::Center);
         let content = gtk4::Box::new(gtk4::Orientation::Vertical, 18);
+        content.append(&whose);
         content.set_width_request(WIDTH);
         content.set_margin_top(12);
         content.set_margin_bottom(24);
@@ -287,8 +293,9 @@ impl ConnectDialog {
         self.connect.set_visible(true);
         self.connect.set_sensitive(true);
         if self.fields.is_visible() {
-            let is_server = matches!(self.target, Target::Server(_));
-            let first: &gtk4::Widget = if is_server { self.address.upcast_ref() } else { self.key.upcast_ref() };
+            // As when it was opened: an address that was known already is not what is wrong.
+            let is_new_address = matches!(&self.target, Target::Server(known) if known.is_empty());
+            let first: &gtk4::Widget = if is_new_address { self.address.upcast_ref() } else { self.key.upcast_ref() };
             first.grab_focus();
         } else {
             self.connect.grab_focus();

@@ -6,17 +6,10 @@ use std::{
 };
 
 use freesky_api::{Command, Config, protocol::MemoryEntry};
-use gtk4::prelude::*;
+use gtk4::{gdk, glib, prelude::*};
 use libadwaita::prelude::*;
 
-use crate::{state::ViewState, strings};
-
-/// Whose change the core has not answered yet.
-#[derive(Clone, Copy, PartialEq)]
-enum Waiting {
-    New,
-    Entry(u64),
-}
+use crate::{state::ViewState, strings, ui::settings::offer_undo};
 
 pub struct MemoryPage {
     page: libadwaita::PreferencesPage,
@@ -24,12 +17,16 @@ pub struct MemoryPage {
     known: libadwaita::PreferencesGroup,
     nothing: libadwaita::ActionRow,
     /// In the order of the entries, which only ever changes at its end.
-    rows: RefCell<Vec<(MemoryEntry, libadwaita::EntryRow)>>,
+    rows: RefCell<Vec<(MemoryEntry, libadwaita::ActionRow)>>,
     refused: gtk4::Label,
     add: libadwaita::EntryRow,
     forget: libadwaita::PreferencesGroup,
-    waiting: Rc<Cell<Option<Waiting>>>,
+    /// What all entries say.
+    others: Rc<RefCell<Vec<String>>>,
+    /// The core has not answered yet to what is to be added.
+    is_adding: Rc<Cell<bool>>,
     on_command: Rc<dyn Fn(Command)>,
+    toasts: libadwaita::ToastOverlay,
     config: RefCell<Config>,
     /// What the core has told is being shown, so nobody has touched the switch.
     syncing: Cell<bool>,
@@ -38,7 +35,7 @@ pub struct MemoryPage {
 }
 
 impl MemoryPage {
-    pub fn new(on_command: Rc<dyn Fn(Command)>) -> Rc<Self> {
+    pub fn new(on_command: Rc<dyn Fn(Command)>, toasts: libadwaita::ToastOverlay) -> Rc<Self> {
         let page = libadwaita::PreferencesPage::new();
         let enabled = libadwaita::SwitchRow::builder()
             .title(strings::MEMORY_ENABLED)
@@ -64,12 +61,12 @@ impl MemoryPage {
             .build();
         let refused = gtk4::Label::builder().xalign(0.0).wrap(true).margin_top(6).visible(false).build();
         refused.add_css_class("error");
-        let adding = libadwaita::PreferencesGroup::new();
+        let adding = libadwaita::PreferencesGroup::builder().description(strings::MEMORY_ADD_ABOUT).build();
         adding.add(&add);
         adding.add(&refused);
 
         let forget_row = libadwaita::ActionRow::builder().title(strings::MEMORY_FORGET_ALL).build();
-        let forget_button = gtk4::Button::with_label(strings::MEMORY_FORGET);
+        let forget_button = gtk4::Button::with_label(strings::MEMORY_FORGET_ASKS);
         forget_button.add_css_class("destructive-action");
         forget_button.set_valign(gtk4::Align::Center);
         forget_row.add_suffix(&forget_button);
@@ -87,8 +84,10 @@ impl MemoryPage {
             refused,
             add,
             forget,
-            waiting: Rc::default(),
+            others: Rc::default(),
+            is_adding: Rc::default(),
             on_command,
+            toasts,
             config: RefCell::default(),
             syncing: Cell::default(),
             times_configured: Cell::default(),
@@ -102,19 +101,27 @@ impl MemoryPage {
             (page.on_command)(Command::SetConfig { config: Box::new(config) });
         });
         // It is emptied once the entry is there, so that nothing is lost if it is refused.
-        let (save, waiting) = (this.on_command.clone(), this.waiting.clone());
+        let (save, is_adding) = (this.on_command.clone(), this.is_adding.clone());
         let add = move |row: &libadwaita::EntryRow| {
             let text = row.text().trim().to_string();
             if !text.is_empty() {
-                waiting.set(Some(Waiting::New));
-                save(Command::SaveMemory { id: None, text });
+                is_adding.set(true);
+                save(Command::SaveMemory { id: None, text, learned: false });
             }
         };
         this.add.connect_apply(add.clone());
         // Return, when the same has been refused before and there is nothing new to apply.
         this.add.connect_entry_activated(add);
         let clear = this.on_command.clone();
-        forget_button.connect_clicked(move |button| ask_to_forget(button, clear.clone()));
+        let toasts = this.toasts.clone();
+        forget_button.connect_clicked(move |button| {
+            let (clear, toasts) = (clear.clone(), toasts.clone());
+            ask_to_forget(button, move || {
+                // Or Undo would bring one of them back.
+                toasts.dismiss_all();
+                clear(Command::ResetMemory);
+            });
+        });
         this
     }
 
@@ -140,18 +147,18 @@ impl MemoryPage {
         self.refused.set_visible(false);
     }
 
-    /// Leaves alone what has not changed: the user may be writing there.
+    /// Leaves alone what has not changed: the keyboard may be there.
     fn show(&self, entries: &[MemoryEntry], refused: Option<&str>) {
-        let waiting = self.waiting.take();
+        let was_adding = self.is_adding.take();
+        self.others.replace(entries.iter().map(|entry| entry.text.clone()).collect());
         self.refused.set_text(refused.unwrap_or_default());
         self.refused.set_visible(refused.is_some());
-        if waiting == Some(Waiting::New) && refused.is_none() {
+        if was_adding && refused.is_none() {
             self.add.set_text("");
         }
         let mut rows = self.rows.borrow_mut();
         rows.retain(|(old, row)| {
-            // What was written there and refused gives way to what is kept.
-            let stays = entries.contains(old) && waiting != Some(Waiting::Entry(old.id));
+            let stays = entries.contains(old);
             if !stays {
                 self.known.remove(row);
             }
@@ -171,42 +178,123 @@ impl MemoryPage {
         self.forget.set_visible(!entries.is_empty());
     }
 
-    fn row(&self, entry: &MemoryEntry) -> libadwaita::EntryRow {
+    /// To read as a whole, however long it is. A field would show one line of it.
+    fn row(&self, entry: &MemoryEntry) -> libadwaita::ActionRow {
         let from = if entry.learned { strings::MEMORY_LEARNED } else { strings::MEMORY_WRITTEN };
-        let row = libadwaita::EntryRow::builder().title(from).max_length(MemoryEntry::LONGEST as i32).build();
-        row.set_text(&entry.text);
-        // Afterwards, or the text would count as changed already.
-        row.set_show_apply_button(true);
-        let id = entry.id;
-        let (save, waiting) = (self.on_command.clone(), self.waiting.clone());
-        row.connect_apply(move |row| {
-            waiting.set(Some(Waiting::Entry(id)));
-            let text = row.text().trim().to_string();
-            save(if text.is_empty() {
-                Command::RemoveMemory { id }
-            } else {
-                Command::SaveMemory { id: Some(id), text }
-            });
+        let row = libadwaita::ActionRow::builder().use_markup(false).title(&entry.text).subtitle(from).build();
+        let button = |icon: &str, does: &str| {
+            let button = gtk4::Button::from_icon_name(icon);
+            button.add_css_class("flat");
+            button.set_valign(gtk4::Align::Center);
+            button.set_tooltip_text(Some(does));
+            let name = strings::button_of(does, &entry.text);
+            button.update_property(&[gtk4::accessible::Property::Label(&name)]);
+            row.add_suffix(&button);
+            button
+        };
+        let change = button("document-edit-symbolic", strings::MEMORY_CHANGE);
+        change.connect_clicked({
+            let (entry, on_command) = (entry.clone(), self.on_command.clone());
+            let others = self.others.clone();
+            move |button| ask_for_change(button, &entry, others.clone(), on_command.clone())
         });
-        let remove = gtk4::Button::from_icon_name("user-trash-symbolic");
-        remove.add_css_class("flat");
-        remove.set_valign(gtk4::Align::Center);
-        remove.set_tooltip_text(Some(strings::MEMORY_REMOVE));
-        remove.update_property(&[gtk4::accessible::Property::Label(&strings::memory_remove(&entry.text))]);
-        let removes = self.on_command.clone();
-        remove.connect_clicked(move |_| removes(Command::RemoveMemory { id }));
-        row.add_suffix(&remove);
+        let remove = button("user-trash-symbolic", strings::MEMORY_REMOVE);
+        remove.connect_clicked({
+            let (entry, on_command, toasts) = (entry.clone(), self.on_command.clone(), self.toasts.clone());
+            move |_| {
+                on_command(Command::RemoveMemory { id: entry.id });
+                let (MemoryEntry { text, learned, .. }, on_command) = (entry.clone(), on_command.clone());
+                offer_undo(&toasts, strings::MEMORY_REMOVED, move || {
+                    on_command(Command::SaveMemory { id: None, text: text.clone(), learned });
+                });
+            }
+        });
         row
     }
 }
 
-fn ask_to_forget(near: &gtk4::Button, on_command: Rc<dyn Fn(Command)>) {
+fn ask_for_change(
+    near: &gtk4::Button,
+    entry: &MemoryEntry,
+    all: Rc<RefCell<Vec<String>>>,
+    on_command: Rc<dyn Fn(Command)>,
+) {
+    let text = gtk4::TextView::builder()
+        .wrap_mode(gtk4::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(6)
+        .bottom_margin(6)
+        .left_margin(6)
+        .right_margin(6)
+        .build();
+    text.update_property(&[gtk4::accessible::Property::Label(strings::MEMORY_CHANGE_TITLE)]);
+    let words = text.buffer();
+    words.set_text(&entry.text);
+    let scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .min_content_height(96)
+        .child(&text)
+        .build();
+    scroll.add_css_class("freesky-instructions-frame");
+    let dialog = libadwaita::AlertDialog::new(Some(strings::MEMORY_CHANGE_TITLE), None);
+    dialog.set_extra_child(Some(&scroll));
+    dialog.add_responses(&[("cancel", strings::CANCEL), ("save", strings::MEMORY_SAVE)]);
+    dialog.set_response_appearance("save", libadwaita::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("save", false);
+    dialog.set_default_response(Some("save"));
+    dialog.set_close_response("cancel");
+    dialog.set_focus(Some(&text));
+    let written = |words: &gtk4::TextBuffer| {
+        // An entry is one line.
+        let text = words.text(&words.start_iter(), &words.end_iter(), false).replace('\n', " ");
+        text.trim().to_string()
+    };
+    words.connect_changed({
+        let (dialog, old) = (dialog.downgrade(), entry.text.clone());
+        move |words| {
+            let most = MemoryEntry::LONGEST as i32;
+            if words.char_count() > most {
+                words.delete(&mut words.iter_at_offset(most), &mut words.end_iter());
+                return;
+            }
+            // Taking all of it away is what the other button is for.
+            let new = written(words);
+            // Said here, while it can still be corrected.
+            let is_there = new != old && all.borrow().contains(&new);
+            dialog.upgrade().inspect(|dialog| {
+                dialog.set_body(if is_there { strings::MEMORY_THERE } else { "" });
+                dialog.set_response_enabled("save", !new.is_empty() && new != old && !is_there);
+            });
+        }
+    });
+    // An entry is one line, so Return saves it, as it would in a field.
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    keys.connect_key_pressed({
+        let text = text.downgrade();
+        move |_, key, _, _| {
+            if !matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
+                return glib::Propagation::Proceed;
+            }
+            text.upgrade().inspect(|text| text.activate_default());
+            glib::Propagation::Stop
+        }
+    });
+    text.add_controller(keys);
+    let id = entry.id;
+    dialog.connect_response(Some("save"), move |_, _| {
+        on_command(Command::SaveMemory { id: Some(id), text: written(&words), learned: false });
+    });
+    dialog.present(Some(near));
+}
+
+fn ask_to_forget(near: &gtk4::Button, forget: impl Fn() + 'static) {
     let dialog =
         libadwaita::AlertDialog::new(Some(strings::MEMORY_FORGET_QUESTION), Some(strings::MEMORY_FORGET_ABOUT));
     dialog.add_responses(&[("cancel", strings::CANCEL), ("forget", strings::MEMORY_FORGET)]);
     dialog.set_response_appearance("forget", libadwaita::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    dialog.connect_response(Some("forget"), move |_, _| on_command(Command::ResetMemory));
+    dialog.connect_response(Some("forget"), move |_, _| forget());
     dialog.present(Some(near));
 }

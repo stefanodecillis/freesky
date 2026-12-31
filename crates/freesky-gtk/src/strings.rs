@@ -6,7 +6,7 @@ use std::{path::Path, time::Duration};
 
 use freesky_api::{
     Risk,
-    config::{ActionSpeed, Decision, ModelSpeed, UsageLevel, WorkingAnimation},
+    config::{ActionSpeed, Decision, UsageLevel, WorkingAnimation},
     model::Purpose,
     platform::{Permission, PermissionStatus},
     protocol::Hearing,
@@ -44,6 +44,8 @@ pub const CLI_UNKNOWN_COMMAND: &str = "Unknown command. Run freesky --help for u
 // Panel header & controls
 pub const HINT_IDLE: &str = "Ask FreeSky";
 pub const HINT_TALK: &str = "Talk or type";
+/// While it works or asks, and the microphone is off.
+pub const HINT_TYPE: &str = "Type a correction";
 pub const HINT_PAUSED: &str = "Paused";
 pub const RETURN_SENDS: &str = "Return sends the correction";
 pub const HINT_SPEECH: &str = "Listening";
@@ -72,7 +74,7 @@ pub fn hearing(hearing: Hearing) -> &'static str {
 pub const A11Y_SEND: &str = "Send instruction";
 pub const A11Y_STOP: &str = "Stop the running task";
 pub const A11Y_RESUME: &str = "Resume the paused task";
-pub const A11Y_MINIMISE: &str = "Minimise panel";
+pub const A11Y_MINIMISE: &str = "Hide FreeSky";
 pub const A11Y_CAPTURE_PILL: &str = "Capture status indicator";
 pub const A11Y_CAPTURE_STOP: &str = "Stop capture and active task";
 
@@ -126,8 +128,8 @@ pub const CANVAS_COPY: &str = "Copy";
 pub const CANVAS_COPIED: &str = "Copied";
 
 pub const CONFIRM_TITLE: &str = "Approval required";
-pub const CONFIRM_DENY: &str = "Don't allow";
-pub const CONFIRM_ALLOW_ONCE: &str = "Allow once";
+pub const CONFIRM_DENY: &str = "Don't Allow";
+pub const CONFIRM_ALLOW_ONCE: &str = "Allow Once";
 pub const CONFIRM_BY_KEYS: &str = "Tab goes to the other button, Return presses it.";
 pub const CONFIRM_BY_VOICE: &str = "Say yes or no, or choose here.";
 pub const A11Y_CONFIRM_WINDOW: &str = "Action approval request";
@@ -164,7 +166,9 @@ pub fn risk_explanation(risk: Risk) -> &'static str {
 
 // Settings window
 pub const SETTINGS_TITLE: &str = "FreeSky Settings";
-pub const SETTINGS_LOCKED: &str = "Some of this cannot be changed while FreeSky is working. Press Stop first.";
+pub const SETTINGS_SHORT: &str = "Settings";
+pub const SETTINGS_LOCKED: &str = "Some of this cannot be changed while FreeSky is working.";
+pub const SETTINGS_STOP: &str = "Stop";
 pub const SETTINGS_SEARCH: &str = "Search the settings";
 pub const SETTINGS_NOTHING_FOUND: &str = "Nothing of that name.";
 pub const NAV_AI: &str = "AI";
@@ -202,9 +206,9 @@ pub const ANIMATION: &str = "While it works";
 pub const ANIMATION_ABOUT: &str = "Moves above the bar for as long as FreeSky works.";
 
 pub const UPDATES: &str = "Updates";
-pub const UPDATES_NOTES: &str = "What's new";
-pub const UPDATES_CHECK: &str = "Check now";
-pub const UPDATES_RESTART: &str = "Restart now";
+pub const UPDATES_NOTES: &str = "What's New";
+pub const UPDATES_CHECK: &str = "Check Now";
+pub const UPDATES_RESTART: &str = "Restart Now";
 pub const UPDATES_AUTOMATIC: &str = "Update automatically";
 pub const UPDATES_AUTOMATIC_SUB: &str =
     "FreeSky gets new versions by itself and puts them in place when you are not using it.";
@@ -375,9 +379,11 @@ pub const OWN_SERVER: &str = "Your own server";
 pub const A_SERVER: &str = "a server";
 pub const CONNECT: &str = "Connect";
 pub const CONTINUE_WITH_CHATGPT: &str = "Continue with ChatGPT";
-pub const SIGN_IN: &str = "Sign in";
-pub const NEW_KEY: &str = "New key";
-pub const TRY_AGAIN: &str = "Try again";
+pub const SIGN_IN: &str = "Sign In";
+pub const NEW_KEY: &str = "New Key";
+/// Where there is none.
+pub const ENTER_KEY: &str = "Enter Key";
+pub const TRY_AGAIN: &str = "Try Again";
 pub const DISCONNECT: &str = "Disconnect";
 pub const DISCONNECT_ABOUT: &str =
     "FreeSky forgets its key or sign-in. Whatever uses one of its models needs another one then.";
@@ -391,6 +397,7 @@ pub const ADDRESS: &str = "Address";
 pub const KEY_IF_NEEDED: &str = "Key, if it needs one";
 pub const SERVER_ABOUT: &str = "The address is enough, such as my-server:8080.";
 pub const GET_KEY: &str = "Get an API key";
+pub const KEY_STAYS: &str = "The key stays in your keyring.";
 pub const CONNECTING: &str = "Connecting…";
 pub const CHECKING: &str = "Checking whether it works…";
 pub const IN_THE_BROWSER: &str = "Continue in your browser. FreeSky waits here until you are done.";
@@ -404,7 +411,7 @@ pub fn browser_help(service: &str) -> &'static str {
         _ => "Does the page show an error, or is it gone? Try again.",
     }
 }
-pub const COPY_LINK: &str = "Copy the link";
+pub const COPY_LINK: &str = "Copy Link";
 pub const NO_BROWSER: &str = "The browser did not open. Copy the link and open it yourself.";
 
 pub fn purpose_title(purpose: Purpose) -> &'static str {
@@ -429,7 +436,7 @@ pub const LISTENING_NOT_CHOSEN: &str = "You can type your tasks. To speak them, 
 /// Nothing is chosen here, but the microphone has a listener all the same.
 pub const VOICE_LISTENS: &str = "The voice model hears you, as nothing is chosen here";
 pub const THIS_COMPUTER: &str = "This computer";
-pub const SET_UP: &str = "Set up";
+pub const SET_UP: &str = "Set Up";
 pub const GETTING_READY: &str = "Getting ready to listen";
 pub const CAN_LISTEN: &str = "FreeSky can listen now";
 pub const TURN_ON: &str = "Turn on the microphone and speak.";
@@ -562,7 +569,7 @@ pub const CONTROL_RESUME_AFTER: &str = "When you take over";
 pub const CONTROL_RESUME_AFTER_SUB: &str =
     "FreeSky shares your pointer, so it pauses while you use the mouse or keyboard";
 pub const CONTROL_LONG_TASKS: &str = "Long tasks";
-pub const CONTROL_LONG_TASKS_SUB: &str = "Work on without stopping at the limit below, and keep the computer awake and unlocked meanwhile. Uses more of your model's limit. FreeSky still asks after 1,000 turns.";
+pub const CONTROL_LONG_TASKS_SUB: &str = "Work on without stopping at the limit below, and keep the computer awake and unlocked meanwhile. Uses more of your model's limit. FreeSky still asks after 1,000 steps.";
 pub const LONG_TASK_RUNS: &str = "FreeSky is working on a long task";
 pub const CONTROL_MAX_TURNS: &str = "Most steps";
 pub const CONTROL_MAX_TURNS_SUB: &str = "After that it asks whether to go on";
@@ -580,13 +587,6 @@ pub fn action_speed_label(speed: ActionSpeed) -> &'static str {
     }
 }
 
-pub fn model_speed_label(speed: ModelSpeed) -> &'static str {
-    match speed {
-        ModelSpeed::Default => "Default",
-        ModelSpeed::Fastest => "Fastest",
-    }
-}
-
 // Settings -> Voice
 pub const VOICE_GROUP: &str = "Speaking";
 pub const VOICE_LISTEN_ON_OPEN: &str = "Listen when the bar opens";
@@ -595,15 +595,21 @@ pub const VOICE_SPEAK_REPLIES: &str = "Speak replies aloud";
 pub const VOICE_SPEAK_REPLIES_SUB: &str = "Off: FreeSky only listens, and what you wanted to know appears on the screen. On: the voice \
     model tells you answers and asks you questions, and you can answer and approve by voice";
 pub const VOICE_NAME: &str = "Voice";
-pub const VOICE_NAME_PLACEHOLDER: &str = "Provider default";
+pub const VOICE_USUAL: &str = "Default";
+
+/// "Marin" from "marin".
+pub fn capital(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
+}
 
 // Settings -> Privacy
 pub const PRIVACY_EXCLUDED_GROUP: &str = "Apps FreeSky never sees";
 pub const PRIVACY_EXCLUDED_DESC_BLANK: &str = "They are left out of what it sees, and it never types into them.";
 pub const PRIVACY_EXCLUDED_DESC_PAUSE: &str =
     "It never types into them. On this desktop it sees nothing at all while one of them is in front.";
-pub const PRIVACY_ADD_APP: &str = "Add app…";
-pub const PRIVACY_CHOOSE: &str = "Add app";
+pub const PRIVACY_ADD_APP: &str = "Add App…";
+pub const PRIVACY_CHOOSE: &str = "Add App";
 pub const PRIVACY_SEARCH: &str = "Search";
 pub const PRIVACY_NOTHING_FOUND: &str = "No app of that name. An application ID works too.";
 pub fn privacy_add(id: &str) -> String {
@@ -814,6 +820,7 @@ pub const TOKEN: &str = "Access token, if your receivers want one";
 pub const TOKEN_NEW: &str = "Another access token";
 pub const TOKEN_KEPT: &str = "An access token is kept";
 pub const TOKEN_KEPT_ABOUT: &str = "In your keyring, and sent to all three";
+/// Below the receivers, for whoever needs it.
 pub const TOKEN_ABOUT: &str = "Instead of a token, a whole header works too, such as X-Team: 7";
 pub const TOKEN_REMOVE: &str = "Remove";
 pub const TOKEN_ENVIRONMENT: &str = "Access token, set by the environment";
@@ -849,16 +856,26 @@ pub const MEMORY_NOTHING: &str = "Nothing yet";
 pub const MEMORY_NOTHING_SUB: &str = "Write something below, or tell FreeSky to remember it";
 pub const MEMORY_LEARNED: &str = "Learned by FreeSky";
 pub const MEMORY_WRITTEN: &str = "Written by you";
-pub const MEMORY_ADD: &str = "Add something, such as: I use the profile Work for clients";
+pub const MEMORY_ADD: &str = "New entry";
+pub const MEMORY_ADD_ABOUT: &str = "For example: I use the profile Work for clients";
+pub const MEMORY_CHANGE: &str = "Change";
+pub const MEMORY_CHANGE_TITLE: &str = "Change this entry";
+pub const MEMORY_SAVE: &str = "Save";
+pub const MEMORY_THERE: &str = "The memory holds that already.";
 pub const MEMORY_REMOVE: &str = "Remove";
 pub const MEMORY_FORGET_ALL: &str = "Forget everything";
 pub const MEMORY_FORGET: &str = "Forget";
+/// Asks first.
+pub const MEMORY_FORGET_ASKS: &str = "Forget…";
 pub const MEMORY_FORGET_QUESTION: &str = "Forget everything?";
 pub const MEMORY_FORGET_ABOUT: &str = "All entries are deleted. This cannot be undone.";
 
-pub fn memory_remove(entry: &str) -> String {
-    format!("Remove: {entry}")
+/// After something was taken away, for whoever did not mean to.
+pub const UNDO: &str = "Undo";
+pub fn removed(what: &str) -> String {
+    format!("{what} is removed")
 }
+pub const MEMORY_REMOVED: &str = "The entry is removed";
 
 // Settings -> Safety
 pub const SAFETY_ABOUT: &str =
@@ -894,6 +911,7 @@ pub const SHORTCUTS_LAUNCH_AT_LOGIN: &str = "Open FreeSky at login";
 pub const SHORTCUTS_LAUNCH_AT_LOGIN_SUB: &str = "It waits in the background, so that the shortcut opens it at once";
 pub const SHORTCUTS_CHANGE: &str = "Change";
 pub const SHORTCUTS_PRESS: &str = "Press the new keys. Escape keeps the old ones.";
+pub const SHORTCUTS_NEEDS: &str = "Add Super, Ctrl or Alt to it. Press the new keys. Escape keeps the old ones.";
 pub const SHORTCUTS_TAKEN: &str = "FreeSky uses these keys already. Press others.";
 pub const SHORTCUTS_GNOME: &str = "GNOME keeps these keys for itself. Press others.";
 pub const BAR_KEYS_GROUP: &str = "In the bar";
@@ -901,7 +919,7 @@ pub const BAR_KEYS_GROUP: &str = "In the bar";
 pub const BAR_KEYS: [(&str, &str); 7] = [
     ("Enter", "Send"),
     ("Shift+Enter", "New line"),
-    ("Ctrl+D", "Microphone on or off"),
+    ("Ctrl+D", "Mute or unmute while you type"),
     ("Escape", "Take away an answer, then close the bar"),
     ("F6", "Read an answer with the keyboard"),
     ("Right click", "All options, and the last task"),
@@ -919,45 +937,56 @@ pub const SHORTCUTS_COPIED: &str = "Copied";
 pub const INSTRUCTIONS_GROUP: &str = "Custom instructions";
 pub const INSTRUCTIONS_DESC: &str =
     "Included with every task. Describe preferred applications, language, or things the agent should avoid.";
+/// In the empty field.
+pub const INSTRUCTIONS_EXAMPLE: &str = "Write dates as 31/12/2026. Use Firefox for everything private.";
 
 // First run
 pub const ONBOARDING_TITLE: &str = "Set up FreeSky";
 pub const ONBOARDING_STEP_1_TITLE: &str = "Connect an AI";
 pub const ONBOARDING_STEP_1_SUB: &str = "FreeSky works with one you already use. You can change this later.";
+pub const ONBOARDING_STEP_1_DONE: &str = "Your AI is connected";
+pub const ONBOARDING_STEP_1_DONE_SUB: &str = "You can go on, or connect another.";
 pub const ONBOARDING_STEP_2_TITLE: &str = "Let FreeSky see and work";
 pub const ONBOARDING_STEP_2_SUB: &str =
     "FreeSky needs permission to see the screen and send clicks or keystrokes. Your system will ask to confirm.";
-pub const ONBOARDING_STEP_3_TITLE: &str = "Try it";
+pub const ONBOARDING_STEP_3_TITLE: &str = "Everything is set up";
+pub const ONBOARDING_ALMOST: &str = "Almost set up";
+pub const ONBOARDING_ALMOST_SUB: &str = "FreeSky cannot do anything yet without this. You can also see to it later.";
+pub const ONBOARDING_NO_AI: &str = "No AI is connected";
+pub const ONBOARDING_NOT_ALLOWED: &str = "Not allowed yet";
 pub const ONBOARDING_BACK: &str = "Back";
 pub const ONBOARDING_CONTINUE: &str = "Continue";
-pub const ONBOARDING_SKIP: &str = "Skip for now";
-pub const ONBOARDING_RUN_TASK: &str = "Start";
+pub const ONBOARDING_SKIP: &str = "Skip for Now";
+/// Closes the setup and opens the bar.
+pub const ONBOARDING_START: &str = "Start";
 pub const ONBOARDING_USAGE_ABOUT: &str = "Only numbers, words from a fixed list and the names of public models: never what you say, \
     type or see. You can change it at any time in the settings, under Privacy.";
-pub const ONBOARDING_FINISH: &str = "Later";
 pub const ONBOARDING_ALLOW: &str = "Allow";
-pub const ONBOARDING_FIRST_TASK_PLACEHOLDER: &str = "What should FreeSky do?";
 
-pub const ONBOARDING_EXAMPLES: &[&str] =
-    &["Open Calculator", "Check what is on my screen", "Organise recent downloads"];
+/// Only to read, as on macOS.
+pub const ONBOARDING_EXAMPLES_GROUP: &str = "What you can ask for";
+pub const ONBOARDING_EXAMPLES: [&str; 3] = [
+    "Show me what is on my screen",
+    "Open Calculator and work out 18% of 240",
+    "Show me where I can change the wallpaper",
+];
 
 /// "Super+Alt+Space" from "super+alt+space", as it stands in the settings.
 pub fn keys(shortcut: &str) -> String {
-    let name = |key: &str| {
-        let mut letters = key.chars();
-        letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_default()
-    };
-    shortcut.split('+').map(name).collect::<Vec<_>>().join("+").replace('_', " ")
+    shortcut.split('+').map(capital).collect::<Vec<_>>().join("+").replace('_', " ")
 }
 
-pub fn onboarding_try(shortcut: &str, is_connected: bool) -> String {
-    if !is_connected {
-        return "You have not connected an AI yet. Go back to do that, or later in the settings.".into();
+/// What happens next. `by_hand`: this desktop takes shortcuts only from its own configuration.
+pub fn onboarding_opens(shortcut: &str, by_hand: bool) -> String {
+    let next = "Press Start, then type or say what you want.";
+    let keys = keys(shortcut);
+    match (keys.is_empty(), by_hand) {
+        (true, _) => next.into(),
+        (_, false) => format!("{next} Later, {keys} opens FreeSky."),
+        (_, true) => format!(
+            "{next} To open it with {keys}, add the line from Settings, General to your desktop's configuration."
+        ),
     }
-    if shortcut.is_empty() {
-        return "Pick an example, or type something.".into();
-    }
-    format!("Pick an example, or type something. Later, {} opens FreeSky.", keys(shortcut))
 }
 
 /// What has been typed so far, with the paths of the files that were dropped on it.
@@ -988,6 +1017,9 @@ pub fn permission_description(permission: Permission) -> &'static str {
         Permission::Accessibility => "Reads control names so safety checks work accurately.",
     }
 }
+
+/// Below a permission, in place of what it is for.
+pub const PERMISSION_DENIED: &str = "Your system refused. Press Allow, and agree in the window that opens.";
 
 pub fn permission_status_label(status: PermissionStatus) -> &'static str {
     match status {
@@ -1210,6 +1242,8 @@ mod tests {
             DISCONNECT_ABOUT,
             SERVER_ABOUT,
             GET_KEY,
+            KEY_STAYS,
+            INSTRUCTIONS_EXAMPLE,
             CHECKING,
             IN_THE_BROWSER,
             browser_help(freesky_providers::CHATGPT),

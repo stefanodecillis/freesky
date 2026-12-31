@@ -2,6 +2,23 @@
 
 use freesky_api::config::General;
 
+/// Whether shortcuts have to be written into the configuration of Sway, and into that of Hyprland. GNOME and
+/// KDE Plasma take them from FreeSky itself. Whoever has another desktop sees both, as one of them may be alike.
+pub fn files_for(desktop: &str) -> (bool, bool) {
+    let desktop = desktop.to_lowercase();
+    match () {
+        () if desktop.contains("sway") => (true, false),
+        () if desktop.contains("hyprland") => (false, true),
+        () if desktop.contains("gnome") || desktop.contains("kde") => (false, false),
+        () => (true, true),
+    }
+}
+
+/// On the desktop this runs on.
+pub fn files_here() -> (bool, bool) {
+    files_for(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+}
+
 /// Converts a canonical FreeSky shortcut string (e.g. `super+shift+space`) into
 /// Sway's `bindsym` syntax (e.g. `Mod4+Shift+space`).
 pub fn format_sway_binding(shortcut: &str, command: &str) -> String {
@@ -94,6 +111,15 @@ pub fn hyprland_snippet(general: &General, command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_those_who_need_lines_for_a_file_see_them() {
+        assert_eq!(files_for("sway"), (true, false));
+        assert_eq!(files_for("Hyprland"), (false, true));
+        assert_eq!(files_for("ubuntu:GNOME"), (false, false));
+        assert_eq!(files_for("KDE"), (false, false));
+        assert_eq!(files_for("niri"), (true, true));
+    }
 
     #[test]
     fn formats_default_sway_and_hyprland_bindings() {

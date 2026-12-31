@@ -8,7 +8,7 @@ use std::{
 };
 
 use freesky_api::{
-    Command,
+    Command, SessionState,
     telemetry::{Diagnostics, Incident, Minute, Signal, Timed, Who},
 };
 use gtk4::{cairo, prelude::*};
@@ -82,6 +82,8 @@ pub struct DiagnosticsPage {
     remove_token: gtk4::Button,
     token_answers: Cell<u32>,
     wrong: gtk4::Label,
+    /// The core takes no change to these while a task runs.
+    guarded: [libadwaita::PreferencesGroup; 2],
     syncing: Rc<Cell<bool>>,
     times_configured: Cell<Option<u32>>,
 }
@@ -138,7 +140,6 @@ impl DiagnosticsPage {
         kept_token.add_suffix(&remove_token);
         to.add(&kept_token);
         let token = libadwaita::PasswordEntryRow::builder().title(strings::TOKEN).show_apply_button(true).build();
-        token.set_tooltip_text(Some(strings::TOKEN_ABOUT));
         token.connect_apply({
             let on_command = on_command.clone();
             move |row| {
@@ -149,6 +150,11 @@ impl DiagnosticsPage {
             }
         });
         to.add(&token);
+        let about_token =
+            gtk4::Label::builder().label(strings::TOKEN_ABOUT).wrap(true).xalign(0.0).margin_top(8).build();
+        about_token.add_css_class("caption");
+        about_token.add_css_class("dim-label");
+        to.add(&about_token);
         let wrong = gtk4::Label::builder().wrap(true).xalign(0.0).margin_top(8).visible(false).build();
         wrong.add_css_class("caption");
         wrong.add_css_class("error");
@@ -179,6 +185,7 @@ impl DiagnosticsPage {
             remove_token,
             token_answers: Cell::default(),
             wrong,
+            guarded: [own, to],
             syncing,
             times_configured: Cell::default(),
         })
@@ -202,6 +209,8 @@ impl DiagnosticsPage {
             self.token.set_show_apply_button(false);
             self.token.set_show_apply_button(true);
         }
+        let is_locked = state.session == SessionState::Executing;
+        self.guarded.iter().for_each(|group| group.set_sensitive(!is_locked));
         let has_token = state.config.telemetry.has_token;
         self.kept_token.set_visible(has_token || state.token_overruled);
         self.kept_token.set_title(if state.token_overruled { strings::TOKEN_ENVIRONMENT } else { strings::TOKEN_KEPT });

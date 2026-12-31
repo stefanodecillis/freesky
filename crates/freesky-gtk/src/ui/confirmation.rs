@@ -1,5 +1,5 @@
 //! High-visibility confirmation card with a 400 ms accidental-input guard and
-//! default focus on "Don't allow".
+//! default focus on "Don't Allow".
 
 use std::{
     cell::{Cell, RefCell},
@@ -269,7 +269,8 @@ impl ConfirmationCard {
             Risk::Delete => "user-trash-symbolic",
             Risk::Communicate => "mail-send-symbolic",
             Risk::Credential => "dialog-password-symbolic",
-            Risk::Security | Risk::Privileged => "security-high-symbolic",
+            // Not the shield, which stands for "all is safe".
+            Risk::Security => "system-lock-screen-symbolic",
             _ => "dialog-warning-symbolic",
         }));
 

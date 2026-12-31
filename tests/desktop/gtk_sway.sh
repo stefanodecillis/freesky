@@ -247,7 +247,7 @@ PY
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
 echo "[PASS] Sway: takeover shows the microphone and Resume"
 
-# 8. Confirmation card: neutral category line, 400ms guard, default Don't allow.
+# 8. Confirmation card: neutral category line, 400ms guard, default Don't Allow.
 "$BIN" stop >/dev/null; sleep 0.3; "$BIN" ask "Delete old screenshots"
 $ATSPI wait-window --name "Action approval request" --timeout 5
 # Immediately press Return inside 400ms guard window -> must be ignored.
@@ -268,11 +268,11 @@ assert not any("Permanently removes" in t for t in card), f"Contradictory text m
 PY
 
 sleep 0.45
-$ATSPI check-focus --window "Action approval request" --expect "Don't allow"
+$ATSPI check-focus --window "Action approval request" --expect "Don't Allow"
 wtype -k Return
 $ATSPI wait-window --name "Action approval request" --gone --timeout 5
 $ATSPI wait-text --window "FreeSky command bar" --text "Ask FreeSky" --timeout 5
-echo "[PASS] Sway: confirmation card neutral copy, default focus Don't allow"
+echo "[PASS] Sway: confirmation card neutral copy, default focus Don't Allow"
 
 # Close target app before capturing clean desktop screenshots.
 kill "$TARGET_PID" 2>/dev/null || true

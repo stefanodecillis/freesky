@@ -13,7 +13,12 @@ use freesky_update::{Status, Version, notes_of};
 use gtk4::prelude::*;
 use libadwaita::prelude::*;
 
-use crate::{state::ViewState, strings, ui::open_page, updates};
+use crate::{
+    state::ViewState,
+    strings,
+    ui::{open_page, settings::button_with},
+    updates,
+};
 
 const CHANNELS: [UpdateChannel; 2] = [UpdateChannel::Stable, UpdateChannel::Nightly];
 
@@ -54,7 +59,7 @@ impl UpdateGroup {
         let group = libadwaita::PreferencesGroup::builder().title(strings::UPDATES).build();
         let running = updates::version();
         let notes: Rc<RefCell<String>> = Rc::default();
-        let link = gtk4::Button::with_label(strings::UPDATES_NOTES);
+        let link = button_with("adw-external-link-symbolic", strings::UPDATES_NOTES);
         link.add_css_class("flat");
         link.connect_clicked({
             let notes = notes.clone();
