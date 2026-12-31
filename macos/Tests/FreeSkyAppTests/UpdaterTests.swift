@@ -235,6 +235,29 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(events, [.ready("")], "Nothing new is looked for")
     }
 
+    /// The engine waits a second more before it looks for something new, and must not do that any more then.
+    func testWhoeverQuitsWhenTheInstallerHasJustGoneDoesNotWaitForANewVersion() async throws {
+        let engine = SparkleEngine(starts: false)
+        let sparkle = SPUUpdater(
+            hostBundle: .main, applicationBundle: .main,
+            userDriver: SPUStandardUserDriver(hostBundle: .main, delegate: nil), delegate: nil
+        )
+        var (events, ends) = ([UpdateEvent](), 0)
+        engine.onEvent = { events.append($0) }
+        func finishRound() { engine.updater(sparkle, didFinishUpdateCycleFor: .updatesInBackground, error: nil) }
+
+        _ = engine.updater(sparkle, willInstallUpdateOnQuit: .empty()) {}
+        engine.check(.stable, gets: true)
+        finishRound()
+        try await Task.sleep(for: .seconds(1.3))
+        finishRound()
+        XCTAssertTrue(engine.holdsEnd { ends += 1 })
+        XCTAssertEqual(ends, 0)
+        try await Task.sleep(for: .seconds(1.3))
+        XCTAssertEqual(ends, 1)
+        XCTAssertEqual(events, [.ready("")], "Nothing new is looked for")
+    }
+
     /// Of the same place or another, it is the user's as well, and they may be in the middle of something in it.
     func testItDoesNotRestartWhileAnotherFreeSkyRuns() {
         let (_, updater) = make()
