@@ -2,7 +2,7 @@
 
 For people who use FreeSky. Every commit is on the page of its release. How a version is made: `docs/releasing.md`.
 
-## Next
+## 0.1.1
 
 - **A new cloud above the bar while FreeSky works:** frosted glass with the sky of the icon in it, as on freesky.dev.
 - **Screen Recording can be allowed even if macOS does not list FreeSky.** Its icon now stands beside System Settings, to
