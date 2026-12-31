@@ -18,6 +18,8 @@ window="FreeSky Settings"
 sees() { $atspi wait-text --window "$window" --text "$1" --timeout 8 "${@:2}"; }
 press() { $atspi click-widget --window "$window" --name "$1"; }
 fail() { echo "FAIL: $1"; cat "$dir"/*.toml; exit 1; }
+# It slides in, which takes up to a second without a graphics card, and out again.
+undo() { sees "Undo"; press "Undo"; sees "Undo" --gone; }
 holds() { for _ in $(seq 40); do grep -qF -- "$2" "$dir/$1" 2>/dev/null && return; sleep 0.05; done; fail "$1 lacks $2"; }
 page() { python3 /src/tests/desktop/wl_click.py 112 247; sees "What FreeSky knows"; sleep 0.4; }
 
@@ -58,9 +60,9 @@ press "Remove: Uses the browser profile Work for clients"
 sees "Remove: Uses the browser profile Work for clients" --gone
 sees "Remove: Name for forms: Ada Lovelace"
 grep -q "profile Work" "$dir/memory.toml" && fail "it is still on disk"
-press "Undo"; sees "Remove: Uses the browser profile Work for clients"
+undo; sees "Remove: Uses the browser profile Work for clients"
 holds memory.toml 'text = "Uses the browser profile Work for clients"'
-press "Remove: Prefers metric units and 24 hours"; press "Undo"; sees "Remove: Prefers metric units and 24 hours"
+press "Remove: Prefers metric units and 24 hours"; undo; sees "Remove: Prefers metric units and 24 hours"
 echo "PASS: what was taken away by mistake comes back"
 press "Forget…"; sees "This cannot be undone."
 $atspi click-widget --window "$window" --name "Cancel"; sees "This cannot be undone." --gone
