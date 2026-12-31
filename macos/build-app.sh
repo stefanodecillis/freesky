@@ -83,20 +83,28 @@ done
 
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
+RUST_PROFILE="release"
+if [[ "${UNIVERSAL}" == "0" && "${FREESKY_RUST_PROFILE:-release}" == "debug" ]]; then
+    RUST_PROFILE="debug"
+fi
+export FREESKY_RUST_PROFILE="${RUST_PROFILE}"
+
 if [[ "${SKIP_RUST}" != "1" ]]; then
     if command -v cargo >/dev/null 2>&1; then
-        echo "Building Rust core static library (freesky-ffi)..."
+        echo "Building Rust core static library (freesky-ffi, ${RUST_PROFILE})..."
         # Exactly the versions in Cargo.lock, and below those in Package.resolved: what was looked at is what gets in.
         if [[ "${UNIVERSAL}" == "1" ]]; then
             (cd "${REPO_ROOT}" && cargo build --locked --release -p freesky-ffi \
                 --target aarch64-apple-darwin --target x86_64-apple-darwin)
+        elif [[ "${RUST_PROFILE}" == "debug" ]]; then
+            (cd "${REPO_ROOT}" && cargo build --locked -p freesky-ffi)
         else
             (cd "${REPO_ROOT}" && cargo build --locked --release -p freesky-ffi)
         fi
-    elif [[ "${UNIVERSAL}" == "0" && -f "${REPO_ROOT}/target/release/libfreesky_ffi.a" ]]; then
-        echo "cargo not found; using existing target/release/libfreesky_ffi.a."
+    elif [[ "${UNIVERSAL}" == "0" && -f "${REPO_ROOT}/target/${RUST_PROFILE}/libfreesky_ffi.a" ]]; then
+        echo "cargo not found; using existing target/${RUST_PROFILE}/libfreesky_ffi.a."
     else
-        echo "cargo is not installed and target/release/libfreesky_ffi.a is missing." >&2
+        echo "cargo is not installed and target/${RUST_PROFILE}/libfreesky_ffi.a is missing." >&2
         echo "Install Rust or re-run with --no-rust to build the demo-only app." >&2
         exit 1
     fi

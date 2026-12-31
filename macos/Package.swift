@@ -7,8 +7,9 @@ let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let repoRoot = packageDir.deletingLastPathComponent()
 // Another processor than the one of this computer, as Rust calls it. `build-app.sh --universal` builds for both.
 let rustTarget = ProcessInfo.processInfo.environment["FREESKY_RUST_TARGET"].map { "\($0)/" } ?? ""
-let rustReleaseDir = repoRoot.appendingPathComponent("target/\(rustTarget)release").path
-let rustLibPath = rustReleaseDir + "/libfreesky_ffi.a"
+let rustProfile = ProcessInfo.processInfo.environment["FREESKY_RUST_PROFILE"] == "debug" ? "debug" : "release"
+let rustLibDir = repoRoot.appendingPathComponent("target/\(rustTarget)\(rustProfile)").path
+let rustLibPath = rustLibDir + "/libfreesky_ffi.a"
 let skipRustLink = ProcessInfo.processInfo.environment["FREESKY_NO_RUST_CORE"] == "1"
 let linkRustCore = !skipRustLink && FileManager.default.fileExists(atPath: rustLibPath)
 
@@ -20,7 +21,7 @@ let coreSwiftSettings: [SwiftSetting] = (linkRustCore ? [.define("FREESKY_LINK_C
     + (forTestingUpdates ? [.define("FREESKY_TEST_UPDATES")] : [])
 let coreLinkerSettings: [LinkerSetting] = linkRustCore
     ? [
-        .unsafeFlags(["-L", rustReleaseDir, "-lfreesky_ffi"]),
+        .unsafeFlags(["-L", rustLibDir, "-lfreesky_ffi"]),
         .linkedFramework("Security"),
         .linkedFramework("SystemConfiguration"),
         .linkedFramework("CoreFoundation"),
