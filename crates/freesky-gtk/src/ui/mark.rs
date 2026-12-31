@@ -3,7 +3,8 @@
 
 use freesky_api::config::ModelRef;
 use freesky_providers::CHATGPT;
-use gtk4::{gdk, glib};
+
+use crate::ui::icon::texture;
 
 struct Tile {
     drawing: &'static str,
@@ -37,7 +38,7 @@ fn tile(service: Option<&str>) -> Tile {
 fn svg(Tile { drawing, top, bottom, ink }: &Tile) -> String {
     let drawing = drawing.replace("#fff", ink).replacen("<svg ", "<svg x=\"9\" y=\"9\" width=\"30\" height=\"30\" ", 1);
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\" width=\"96\" height=\"96\"><defs>\
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><defs>\
          <linearGradient id=\"tile\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{top}\"/>\
          <stop offset=\"1\" stop-color=\"{bottom}\"/></linearGradient></defs>\
          <rect x=\".5\" y=\".5\" width=\"47\" height=\"47\" rx=\"12\" fill=\"url(#tile)\" stroke=\"#808080\" \
@@ -45,14 +46,13 @@ fn svg(Tile { drawing, top, bottom, ink }: &Tile) -> String {
     )
 }
 
-pub fn mark(service: Option<&str>) -> gtk4::Image {
+pub fn mark(service: Option<&str>, size: i32) -> gtk4::Image {
     let image = gtk4::Image::new();
-    image.set_pixel_size(32);
-    let bytes = glib::Bytes::from_owned(svg(&tile(service)));
+    image.set_pixel_size(size);
     // Without the loader for SVG the row does without it.
-    match gdk::Texture::from_bytes(&bytes) {
-        Ok(texture) => image.set_paintable(Some(&texture)),
-        Err(_) => gtk4::prelude::WidgetExt::set_visible(&image, false),
+    match texture(&svg(&tile(service)), 4 * size) {
+        Some(texture) => image.set_paintable(Some(&texture)),
+        None => gtk4::prelude::WidgetExt::set_visible(&image, false),
     }
     image
 }

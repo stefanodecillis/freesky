@@ -23,6 +23,8 @@ struct ModelRow {
     purpose: Purpose,
     row: libadwaita::ComboRow,
     button: gtk4::Button,
+    /// Before the button, once a test has said whether it works.
+    outcome: gtk4::Image,
     does: Cell<RowButton>,
     /// Below the row, while something is downloaded for it.
     progress: gtk4::ProgressBar,
@@ -225,6 +227,7 @@ impl AiGroups {
         let now = ai::chosen(&config, purpose).map(|model| model.provider.as_str());
         let now = config.providers.iter().position(|provider| Some(provider.id.as_str()) == now);
         from.set_selected(now.unwrap_or(0) as u32);
+        let old = ai::chosen(&config, purpose).filter(|model| !model.is_on_device()).map(|model| model.model.clone());
         let name = libadwaita::EntryRow::builder().title(strings::OTHER_MODEL_NAME).activates_default(true).build();
         let group = libadwaita::PreferencesGroup::new();
         group.add(&name);
@@ -238,6 +241,8 @@ impl AiGroups {
         dialog.set_default_response(Some("use"));
         dialog.set_close_response("cancel");
         dialog.set_focus(Some(&name));
+        name.set_text(old.as_deref().unwrap_or_default());
+        dialog.set_response_enabled("use", old.is_some());
         name.connect_changed({
             let dialog = dialog.downgrade();
             move |name| {
@@ -285,15 +290,24 @@ impl AiGroups {
 
     fn connected_row(self: &Rc<Self>, connected: &ConnectedRow) -> libadwaita::ActionRow {
         let row = plain_row(&connected.name, &connected.about);
-        row.add_prefix(&mark(connected.service));
+        row.add_prefix(&mark(connected.service, 32));
         if connected.failed {
+            let sign = gtk4::Image::new();
+            show_outcome(&sign, Some(false));
+            row.add_suffix(&sign);
+        }
+        if connected.again {
             let provider = connected.id.clone();
             let ask = move |this: &Rc<Self>| (this.send)(Command::ListModels { provider: provider.clone() });
             self.add_button(&row, strings::TRY_AGAIN, ask);
         }
         if let Some(target) = connected.renew.clone() {
             let signs_in = matches!(&target, Target::Service(service) if service.way == ai::Way::SignIn);
-            let label = if signs_in { strings::SIGN_IN } else { strings::NEW_KEY };
+            let label = match signs_in {
+                true => strings::SIGN_IN,
+                false if connected.again => strings::NEW_KEY,
+                false => strings::ENTER_KEY,
+            };
             self.add_button(&row, label, move |this| this.open(target.clone()));
         }
         if connected.is_here() {
@@ -353,6 +367,8 @@ impl ModelRow {
             .build();
         row.set_factory(Some(&names(None)));
         row.set_list_factory(Some(&names(Some(&row))));
+        let outcome = gtk4::Image::new();
+        row.add_suffix(&outcome);
         let button = button_in(&row, strings::TEST);
         let progress = gtk4::ProgressBar::builder().margin_start(12).margin_end(12).build();
         progress.set_margin_top(10);
@@ -364,6 +380,7 @@ impl ModelRow {
             purpose,
             row,
             button,
+            outcome,
             does: Cell::new(RowButton::Test),
             progress,
             progress_row,
@@ -393,6 +410,7 @@ impl ModelRow {
             name_button(&self.button, label, &self.row);
         }
         self.button.set_sensitive(view.can_press);
+        show_outcome(&self.outcome, view.works);
         if let Some((done, bytes)) = view.progress {
             self.progress.set_fraction(done as f64 / bytes.max(1) as f64);
             let value = strings::done_of(done, bytes);
@@ -403,7 +421,7 @@ impl ModelRow {
 
 /// The labels a dropdown makes by itself cut names off after 20 letters. `list_of`: with a mark at
 /// the one that is chosen there.
-fn names(list_of: Option<&libadwaita::ComboRow>) -> gtk4::SignalListItemFactory {
+pub fn names(list_of: Option<&libadwaita::ComboRow>) -> gtk4::SignalListItemFactory {
     let factory = gtk4::SignalListItemFactory::new();
     let chosen = list_of.map(|row| row.property_expression_weak("selected-item"));
     factory.connect_setup(move |_, item| {
@@ -430,7 +448,8 @@ fn names(list_of: Option<&libadwaita::ComboRow>) -> gtk4::SignalListItemFactory 
         } else {
             // Or a long error beside it would leave no room for more than one letter.
             let letters = glib::closure!(|_: Option<glib::Object>, name: Option<&str>| {
-                name.map_or(0, |name| name.chars().count().min(22) as i32)
+                // A little more than there are letters: "None" is wider than four average ones.
+                name.map_or(0, |name| (name.chars().count() + 2).min(24) as i32)
             });
             name.chain_closure::<i32>(letters).bind(&label, "width-chars", Some(item));
         }
@@ -441,12 +460,22 @@ fn names(list_of: Option<&libadwaita::ComboRow>) -> gtk4::SignalListItemFactory 
     factory
 }
 
+/// The words beside it say the same. `None` if there is nothing to say yet.
+fn show_outcome(sign: &gtk4::Image, works: Option<bool>) {
+    let (icon, class) =
+        if works == Some(true) { ("object-select-symbolic", "success") } else { ("dialog-warning-symbolic", "error") };
+    sign.set_icon_name(Some(icon));
+    sign.set_css_classes(&[class]);
+    sign.set_visible(works.is_some());
+}
+
 /// What a server says in an error may look like markup.
 fn plain_row(title: &str, subtitle: &str) -> libadwaita::ActionRow {
     libadwaita::ActionRow::builder().use_markup(false).title(title).subtitle(subtitle).build()
 }
 
-fn button_in(row: &impl IsA<libadwaita::ActionRow>, label: &str) -> gtk4::Button {
+/// At the end of a row, and named after it.
+pub fn button_in(row: &impl IsA<libadwaita::ActionRow>, label: &str) -> gtk4::Button {
     let button = gtk4::Button::with_label(label);
     button.set_valign(gtk4::Align::Center);
     row.as_ref().add_suffix(&button);
@@ -469,7 +498,7 @@ fn row_to_connect(
     label: &str,
 ) -> (libadwaita::ActionRow, gtk4::Button) {
     let row = plain_row(name, about);
-    row.add_prefix(&mark(service));
+    row.add_prefix(&mark(service, 32));
     let button = button_in(&row, label);
     row.set_activatable_widget(Some(&button));
     // The row has just given it its own name.

@@ -230,6 +230,7 @@ impl PanelWindow {
         pill.append(meter.widget());
         let returns = gtk4::Label::new(Some("↩"));
         returns.add_css_class("bar-returns");
+        returns.set_valign(gtk4::Align::Center);
         returns.set_tooltip_text(Some(strings::RETURN_SENDS));
         returns.update_property(&[gtk4::accessible::Property::Label(strings::RETURN_SENDS)]);
         returns.set_visible(false);
@@ -346,6 +347,7 @@ impl PanelWindow {
         let caption_close = gtk4::Button::from_icon_name("window-close-symbolic");
         caption_close.add_css_class("bar-caption-close");
         caption_close.set_valign(gtk4::Align::Start);
+        caption_close.set_tooltip_text(Some(strings::BTN_DISMISS));
         caption_close.update_property(&[gtk4::accessible::Property::Label(strings::BTN_DISMISS)]);
         caption_close.connect_clicked({
             let cb = callbacks.clone();
@@ -867,6 +869,7 @@ fn note(text: &str, close_label: &str, on_close: impl Fn() + 'static) -> gtk4::B
     let close = gtk4::Button::from_icon_name("window-close-symbolic");
     close.add_css_class("bar-caption-close");
     close.set_valign(gtk4::Align::Start);
+    close.set_tooltip_text(Some(close_label));
     close.update_property(&[gtk4::accessible::Property::Label(close_label)]);
     close.connect_clicked(move |_| on_close());
     row.append(&close);

@@ -84,7 +84,7 @@ async fn session(level: UsageLevel) -> (Vec<Request>, String, tempfile::TempDir)
     let window = WindowInfo { app_id: SECRET.into(), app_name: SECRET.into(), title, bounds: None };
     *rig.desktop.window.lock().unwrap() = Some(window);
     rig.desktop.focus("text_area", SECRET);
-    rig.core.send(Command::SaveMemory { id: None, text: format!("I am {SECRET}") });
+    rig.core.send(Command::SaveMemory { id: None, text: format!("I am {SECRET}"), learned: false });
     rig.begin(&format!("Write to {SECRET}"));
     rig.finished().await;
     rig.instruct(&format!("and {SECRET}"));

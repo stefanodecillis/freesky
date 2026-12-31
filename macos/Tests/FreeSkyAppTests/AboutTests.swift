@@ -22,7 +22,7 @@ final class AboutTests: XCTestCase {
             try press("Privacy Policy", in: window)
             XCTAssertEqual(opened(), [terms, privacy])
 
-            for step in [FirstRunStep.permissions, .task] {
+            for step in [FirstRunStep.permissions, .done] {
                 let (window, _) = open(FirstRunView(viewModel: vm, initialStep: step))
                 XCTAssertEqual(told(.link, "accessibilityLabel", in: window), [], "\(step)")
                 window.orderOut(nil)

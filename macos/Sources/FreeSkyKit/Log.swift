@@ -32,7 +32,7 @@ extension Command {
         case .listenOnDevice: "listen on this Mac"
         case .removeOnDevice: "remove listening on this Mac"
         case .requestPermission(let permission): "request permission \(permission.rawValue)"
-        case .saveMemory(let id, let text): "\(id == nil ? "add" : "change") an entry of the memory, \(text.count) characters"
+        case .saveMemory(let id, let text, _): "\(id == nil ? "add" : "change") an entry of the memory, \(text.count) characters"
         case .removeMemory: "remove an entry of the memory"
         case .resetMemory: "reset_memory"
         case .testTelemetry(let signal, _): "test the receiver for \(signal.rawValue)"

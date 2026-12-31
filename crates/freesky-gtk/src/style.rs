@@ -79,7 +79,15 @@ scrolledwindow.bar-scroll,
 scrolledwindow.bar-scroll > scrollbar.vertical,
 scrolledwindow.bar-scroll > scrollbar.vertical slider { min-height: 0; background: transparent; }
 .bar-hint { font-size: 0.955rem; color: rgba(255, 255, 255, 0.66); }
-.bar-returns { font-size: 0.955rem; font-weight: 600; color: rgba(255, 255, 255, 0.66); }
+/* A key, and not one more button. */
+.bar-returns {
+    font-size: 0.818rem;
+    font-weight: 600;
+    padding: 0 5px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.40);
+    color: rgba(255, 255, 255, 0.72);
+}
 .bar-hint.new-a { animation: bar-hint-a 200ms ease-out; }
 .bar-hint.new-b { animation: bar-hint-b 200ms ease-out; }
 @keyframes bar-hint-a { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -178,6 +186,8 @@ button.freesky-capture-stop {
     color: #1c1c20;
     background: #ffffff;
 }
+button.freesky-capture-stop:hover { background: #e6e0fb; }
+.freesky-capture-pill button.flat:hover { background: rgba(255, 255, 255, 0.14); }
 
 /* A question before something that matters: hangs from the bar */
 .freesky-confirm-card {
@@ -204,6 +214,7 @@ button.freesky-capture-stop {
 }
 .freesky-confirm-card button:hover { background: rgba(255, 255, 255, 0.22); }
 .freesky-confirm-card button.suggested-action { color: #1c1c20; background: #ffffff; border-color: #ffffff; }
+.freesky-confirm-card button.suggested-action:hover { background: #e6e0fb; }
 
 /* Written on the screen, which darkens for it. */
 .canvas-shade { animation: canvas-in 240ms ease-out; }
@@ -313,6 +324,20 @@ button.freesky-link { padding-left: 0; padding-right: 0; }
     border-radius: 10px;
     padding: 8px;
 }
+
+.freesky-instructions-frame:focus-within { border-color: var(--accent-color); box-shadow: 0 0 0 1px var(--accent-color); }
+.freesky-instructions-example { margin: 15px; }
+
+/* While it is held down, one step further than under the pointer. */
+button.bar-button:active,
+button.bar-caption-close:active,
+.freesky-capture-pill button.flat:active { background-color: rgba(255, 255, 255, 0.28); }
+button.bar-button.filled:active,
+button.freesky-capture-stop:active,
+.freesky-confirm-card button.suggested-action:active { background: #d0c5f4; }
+button.bar-corner:active { background: rgb(120, 120, 130); }
+button.freesky-overlay-close:active { background-color: color-mix(in srgb, var(--window-fg-color) 18%, var(--card-bg-color)); }
+button.bar-caption-button:active, .freesky-confirm-card button:not(.suggested-action):active { background: rgba(255, 255, 255, 0.38); }
 
 /* Clear visible focus outline on every interactive control */
 button.bar-button:focus-visible,

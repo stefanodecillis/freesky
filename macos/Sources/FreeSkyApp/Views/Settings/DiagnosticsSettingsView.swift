@@ -34,7 +34,8 @@ private struct NowSection: View {
                         if let now = process.now {
                             Text(Strings.Diagnostics.share(now)).foregroundStyle(.primary)
                         }
-                        Text(Strings.Diagnostics.memory(process.memory)).frame(width: 76, alignment: .trailing)
+                        Text(Strings.Diagnostics.memory(process.memory)).foregroundStyle(.explanation)
+                            .frame(width: 76, alignment: .trailing)
                     }
                     .monospacedDigit()
                 } label: {
@@ -82,7 +83,9 @@ private struct TimingsSection: View {
                 LabeledContent {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(Strings.Diagnostics.time(ms: timing.averageMs)).foregroundStyle(.primary)
-                        if let longest = Strings.Diagnostics.longest(timing) { Text(longest).font(.callout) }
+                        if let longest = Strings.Diagnostics.longest(timing) {
+                            Text(longest).font(.callout).foregroundStyle(.explanation)
+                        }
                     }
                     .monospacedDigit()
                 } label: {

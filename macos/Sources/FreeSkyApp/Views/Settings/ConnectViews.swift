@@ -72,12 +72,13 @@ struct ServiceRow<Buttons: View>: View {
     let look: IconTile.Look
     let title: String
     let detail: String
+    var isTrouble = false
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
         HStack(spacing: 10) {
             IconTile(look: look, size: 30)
-            RowLabel(title, detail)
+            RowLabel(title, detail, isTrouble: isTrouble)
             Spacer(minLength: 8)
             buttons
         }
@@ -91,6 +92,9 @@ struct ConnectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var address = ""
+    @State private var isKeyShown = false
+    /// The link that is in the browser now.
+    @State private var hasCopied = false
     /// Here, and not some time before. The sheet goes on telling how it goes.
     @State private var hasSetUpListening = false
     @FocusState private var focus: Field?
@@ -123,6 +127,17 @@ struct ConnectSheet: View {
         .onChange(of: viewModel.connectStep) {
             // The first time with a plan there is something to know.
             if isDone && service != .chatGPT { dismiss() }
+            hasCopied = false
+            // What has to be corrected has the keyboard. Until now the fields could not have it.
+            if hasFailed {
+                // As when it was opened: an address that was known already is not what is wrong.
+                let first: Field? = switch service.way {
+                case .address: request.address.isEmpty ? .address : .key
+                case .key: .key
+                case .signIn, .local: nil
+                }
+                Task { focus = first }
+            }
         }
         .onDisappear { viewModel.endConnecting() }
     }
@@ -178,19 +193,36 @@ struct ConnectSheet: View {
 
     @ViewBuilder
     private var fields: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             if service.way == .address {
-                TextField(Strings.Connect.address, text: $address, prompt: Text(Strings.Connect.addressPrompt))
-                    .focused($focus, equals: .address)
-                    .onSubmit(start)
+                named(Strings.Connect.address) {
+                    TextField(Strings.Connect.address, text: $address, prompt: Text(Strings.Connect.addressPrompt))
+                        .focused($focus, equals: .address)
+                        .onSubmit(start)
+                        // By itself, a field outside of a form tells VoiceOver only its example.
+                        .accessibilityLabel(Strings.Connect.address)
+                }
             }
             if service.way == .address || service.way == .key {
-                SecureField(
-                    Strings.Connect.key, text: $key,
-                    prompt: Text(service.way == .key ? Strings.Connect.keyPrompt : Strings.Connect.keyIfNeeded)
-                )
-                .focused($focus, equals: .key)
-                .onSubmit(start)
+                named(Strings.Connect.key) {
+                    HStack(spacing: 6) {
+                        keyField.focused($focus, equals: .key).onSubmit(start).accessibilityLabel(Strings.Connect.key)
+                        // It is pasted, and whoever did so may want to see what has come.
+                        let does = isKeyShown ? Strings.Connect.hideKey : Strings.Connect.showKey
+                        Button {
+                            isKeyShown.toggle()
+                            Task { focus = .key }
+                        } label: {
+                            Image(systemName: isKeyShown ? "eye.slash" : "eye").frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.round)
+                        .foregroundStyle(.explanation)
+                        .help(does)
+                        .accessibilityLabel(does)
+                        // Whoever has emptied it can still hide the next one.
+                        .disabled(key.isEmpty && !isKeyShown)
+                    }
+                }
             }
         }
         .textFieldStyle(.roundedBorder)
@@ -199,14 +231,39 @@ struct ConnectSheet: View {
     }
 
     @ViewBuilder
+    private var keyField: some View {
+        let prompt = Text(service.way == .key ? Strings.Connect.keyPrompt : Strings.Connect.keyIfNeeded)
+        if isKeyShown {
+            TextField(Strings.Connect.key, text: $key, prompt: prompt)
+        } else {
+            SecureField(Strings.Connect.key, text: $key, prompt: prompt)
+        }
+    }
+
+    /// The example in a field is gone with the first letter, and then two fields look the same.
+    private func named(_ name: String, @ViewBuilder field: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.callout.weight(.medium)).accessibilityHidden(true)
+            field()
+        }
+    }
+
+    @ViewBuilder
     private var progress: some View {
         switch viewModel.connectStep {
-        case .browser:
+        case .browser(let page):
             waiting(Strings.Connect.inBrowser)
             Text(Strings.Connect.browserHelp(service))
                 .foregroundStyle(.explanation)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            // For another browser, or another profile of it.
+            Button(hasCopied ? Strings.Connect.linkCopied : Strings.Connect.copyLink) {
+                NSPasteboard.general.clearContents()
+                hasCopied = NSPasteboard.general.setString(page, forType: .string)
+                viewModel.onAnnounce?(Strings.Connect.linkCopied, true)
+            }
+            .buttonStyle(.link)
         case .checking:
             waiting(Strings.Connect.checking)
         case .failed(let message, let hint):
@@ -250,7 +307,7 @@ struct ConnectSheet: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canStart || viewModel.isConnecting)
                 } else if isInBrowser {
-                    Button(Strings.Connect.tryAgain, action: start)
+                    Button(Strings.Connect.tryAgain, action: start).quietButton()
                 }
             }
         }

@@ -103,6 +103,16 @@ struct ModelRow: View {
         let menu = viewModel.modelMenu(purpose)
         let here = purpose == .listening ? viewModel.listeningRow : nil
         let hasFailed = test?.error != nil || here?.isFailure == true
+        VStack(alignment: .leading, spacing: 6) {
+            row(menu, here, hasFailed: hasFailed)
+            if let progress = here?.progress { DownloadBar(progress: progress) }
+        }
+        .sheet(isPresented: $isTyping) {
+            OtherModelSheet(viewModel: viewModel, purpose: purpose)
+        }
+    }
+
+    private func row(_ menu: ModelMenu, _ here: ListeningRow?, hasFailed: Bool) -> some View {
         LabeledContent {
             HStack(spacing: 8) {
                 testMark
@@ -110,14 +120,9 @@ struct ModelRow: View {
                 picker(menu)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                RowLabel(Strings.Models.title(purpose), test?.error ?? here?.line ?? menu.detail(purpose))
-                    .foregroundStyle(hasFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-                if let progress = here?.progress { DownloadBar(progress: progress) }
-            }
-        }
-        .sheet(isPresented: $isTyping) {
-            OtherModelSheet(viewModel: viewModel, purpose: purpose)
+            RowLabel(
+                Strings.Models.title(purpose), test?.error ?? here?.line ?? menu.detail(purpose), isTrouble: hasFailed
+            )
         }
     }
 
@@ -221,6 +226,7 @@ private struct OtherModelSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var provider = ""
     @State private var model = ""
+    @FocusState private var isWriting: Bool
 
     var body: some View {
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -232,7 +238,8 @@ private struct OtherModelSheet: View {
                             ForEach(viewModel.config.providers) { Text($0.displayName).tag($0.id) }
                         }
                     }
-                    TextField(Strings.Models.name, text: $model, prompt: Text(Strings.Models.namePrompt))
+                    TextField(Strings.Models.name, text: $model, prompt: Text(Strings.Models.namePrompt(purpose)))
+                        .focused($isWriting)
                 } footer: {
                     Text(Strings.Models.otherDetail).foregroundStyle(.explanation)
                 }
@@ -256,6 +263,7 @@ private struct OtherModelSheet: View {
         .onAppear {
             let old = viewModel.modelToChange(for: purpose)
             (provider, model) = (old.provider, old.model)
+            isWriting = true
         }
     }
 }
@@ -289,7 +297,9 @@ private struct ConnectedRow: View {
 
     var body: some View {
         let service = AIService.of(provider)
-        ServiceRow(look: service.look, title: provider.displayName, detail: detail(service)) {
+        ServiceRow(
+            look: service.look, title: provider.displayName, detail: detail(service), isTrouble: needsKey || list?.isFailure == true
+        ) {
             HStack(spacing: 8) {
                 if needsKey {
                     Button(service == .chatGPT ? Strings.Connect.signIn : Strings.Connect.enterKey, action: onRepair)

@@ -23,7 +23,10 @@ Settings, then add it. With `CODESIGN_IDENTITY="Your certificate"` the permissio
 | Do it once more, and let macOS quit FreeSky | It is back within two seconds, with the setup in front and Screen Recording allowed. There is one icon in the menu bar |
 | Quit FreeSky from the menu bar | It stays away. Open it again |
 | **Allow** Accessibility | The same. Both turn to "Allowed" within a second, without a restart |
-| Finish | The bar at the top says "Ask FreeSky". |
+| Go back and on, and look at the last page | "Everything is set up", with three things to ask for that are only to read. Without an AI or a permission it says "Almost set up", names what is missing, and has a button that leads there |
+| Press **Start** | The setup closes, and the bar at the top says "Ask FreeSky" |
+| In Settings, General, click on a shortcut, then on another application. Press the shortcut that opens FreeSky | It works: nobody waits for keys any more |
+| In Settings, Privacy, remove an app from those FreeSky never sees, and press Command Z | It is back |
 
 ## 2. Can you stop it? Do this before anything else
 
@@ -72,11 +75,11 @@ Make a scratch file in Finder and ask FreeSky to delete it.
 | Ask again, press the shortcut, Tab, then Return | The ring moves to "Allow Once", and Return allows it. Without the shortcut, whatever you type goes to your own application and answers nothing |
 | Turn VoiceOver on (Command+F5) and ask again | It reads the question, and later that FreeSky has finished |
 | **Don't Allow** | The file is still there. "You did not allow this step." |
-| Leave Settings, Safety open, then start a task | The controls are locked, and one line says: "Cannot be changed while the agent is working. Press Stop first." |
+| Leave Settings, Safety open, then start a task | The controls are locked, and one line says: "Cannot be changed while the agent is working.", with a Stop button that unlocks them |
 
 ## 5. Private applications
 
-Add Calculator under Settings, Privacy (**Add App...**), hide Calculator with Command+H, then start a new session.
+Add Calculator under Settings, Privacy (**Add App…**), hide Calculator with Command+H, then start a new session.
 
 | Do | Expect |
 |---|---|

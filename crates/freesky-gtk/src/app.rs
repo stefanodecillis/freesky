@@ -735,15 +735,23 @@ fn init_runtime(
                 on_finish: {
                     let backend = backend.clone();
                     let state = state.clone();
-                    Box::new(move |first_task| {
+                    Box::new(move || {
                         let mut cfg = state.borrow().config.clone();
                         cfg.general.onboarded = true;
                         backend.send(Command::SetConfig { config: Box::new(cfg) });
                         if let Some(rt) = slot.borrow().as_ref() {
                             rt.show_panel(true);
                         }
-                        if let Some(text) = first_task {
-                            instruct(&**backend, text);
+                    })
+                },
+                on_leave: {
+                    let (backend, state) = (backend.clone(), state.clone());
+                    // It does not come back at every start.
+                    Box::new(move || {
+                        let mut config = state.borrow().config.clone();
+                        if !config.general.onboarded {
+                            config.general.onboarded = true;
+                            backend.send(Command::SetConfig { config: Box::new(config) });
                         }
                     })
                 },

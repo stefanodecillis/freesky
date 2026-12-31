@@ -62,8 +62,9 @@ extension XCTestCase {
     }
 
     /// By name, as what SwiftUI has there does not say that it follows the protocol.
+    /// The rows of a sidebar do not know these names, and are left out.
     func elements(_ role: NSAccessibility.Role, in element: NSObject?) -> [NSObject] {
-        guard let element else { return [] }
+        guard let element, element.responds(to: NSSelectorFromString("accessibilityRole")) else { return [] }
         let isOne = element.value(forKey: "accessibilityRole") as? String == role.rawValue
         let below = element.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
         return (isOne ? [element] : []) + below.flatMap { elements(role, in: $0) }

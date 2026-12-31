@@ -712,12 +712,12 @@ impl DemoState {
             Command::RequestPermission { permission } => {
                 self.emit(Event::Permission { permission, status: PermissionStatus::Granted });
             }
-            Command::SaveMemory { id, text } => {
+            Command::SaveMemory { id, text, learned } => {
                 match self.memory.iter_mut().find(|entry| Some(entry.id) == id) {
-                    Some(entry) => (entry.text, entry.learned) = (text, false),
+                    Some(entry) => (entry.text, entry.learned) = (text, learned),
                     None => {
                         let id = self.memory.iter().map(|entry| entry.id).max().unwrap_or(0) + 1;
-                        self.memory.push(MemoryEntry { id, text, learned: false });
+                        self.memory.push(MemoryEntry { id, text, learned });
                     }
                 }
                 self.emit(Event::Memory { entries: self.memory.clone(), refused: None });

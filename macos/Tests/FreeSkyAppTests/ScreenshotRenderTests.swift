@@ -154,11 +154,11 @@ final class ScreenshotRenderTests: XCTestCase {
                 name: "settings-safety-locked-\(suffix).png", scheme: scheme
             )
             for (step, name) in [
-                (FirstRunStep.ai, "ai"), (.ai, "chatgpt"), (.permissions, "permissions"), (.task, "task"),
+                (FirstRunStep.ai, "ai"), (.ai, "chatgpt"), (.permissions, "permissions"), (.done, "done"), (.done, "missing"),
             ] {
-                let window = FirstRunWindowController.makeWindow(
-                    makeFirstRunViewModel(isConnected: step == .task || name == "chatgpt"), step: step, in: OutsideWindow(), forPicture: true
-                ) { _ in }
+                let vm = makeFirstRunViewModel(isConnected: ["chatgpt", "done"].contains(name))
+                if name == "done" { vm.apply(.permission(permission: .accessibility, status: .granted)) }
+                let window = FirstRunWindowController.makeWindow(vm, step: step, in: OutsideWindow(), forPicture: true) {}
                 try renderWindow(window, name: "first-run-\(name)-\(suffix).png", scheme: scheme)
             }
             for (name, isAllowed) in [("permission-guide", false), ("permission-guide-allowed", true)] {
@@ -173,6 +173,7 @@ final class ScreenshotRenderTests: XCTestCase {
                     name: "\(name)-\(suffix).png", scheme: scheme
                 )
             }
+            try renderStates(name: "states-\(suffix).png", scheme: scheme)
             try renderSheet(.claude, name: "connect-key-\(suffix).png", scheme: scheme)
             try renderSheet(.server, name: "connect-failed-\(suffix).png", scheme: scheme) {
                 $0.apply(.connecting(step: .failed(
@@ -358,8 +359,10 @@ final class ScreenshotRenderTests: XCTestCase {
         _ service: AIService, name: String, scheme: ColorScheme, _ prepare: (AppViewModel) -> Void = { _ in }
     ) throws {
         let vm = AppViewModel(core: SilentCore())
+        var request = ConnectRequest(service)
+        if service == .server { request.address = "my-server:8080" }
         let sheet = NSHostingView(
-            rootView: ConnectSheet(viewModel: vm, request: ConnectRequest(service)).environment(\.isStaticPreviewRender, true)
+            rootView: ConnectSheet(viewModel: vm, request: request).environment(\.isStaticPreviewRender, true)
         )
         let window = OutsideWindow()
         window.styleMask = .borderless
@@ -369,6 +372,42 @@ final class ScreenshotRenderTests: XCTestCase {
             prepare(vm)
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
             window.setContentSize(sheet.fittingSize)
+        }
+    }
+
+    /// What is only there for a moment: under the pointer, while keys are recorded, and when something is wrong.
+    private func renderStates(name: String, scheme: ColorScheme) throws {
+        let vm = makeSettingsViewModel(section: .general)
+        vm.hotKeyWarning = "⌃Space is used by another application."
+        let window = OutsideWindow()
+        window.styleMask = [.titled, .fullSizeContentView]
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: VStack(spacing: 0) {
+            Form {
+                Section("Under the pointer") {
+                    AnimationPicker(choice: .constant(.cloud))
+                    LabeledContent("Remove") {
+                        Button {} label: { Image(systemName: "minus.circle.fill").frame(width: 24, height: 24) }
+                            .buttonStyle(.round).foregroundStyle(.explanation)
+                    }
+                }
+                Section("Wrong") {
+                    Trouble("⌃Space is used by another application.")
+                    RowLabel("Listening", "There is not enough room on this Mac. Free 400 MB, then try again.", isTrouble: true)
+                }
+            }.formStyle(.grouped).frame(height: 400)
+            List {
+                RowButton {} label: { Label("1Password", systemImage: "app.fill") }
+                RowButton {} label: { Label("Bitwarden", systemImage: "app.fill") }
+                RowButton {} label: { Label("KeePassXC", systemImage: "app.fill") }
+            }.listStyle(.inset).frame(height: 120)
+        }.frame(width: 620))
+        try renderWindow(window, name: name, scheme: scheme) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            window.setContentSize(window.contentView?.fittingSize ?? .zero)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            // Every second one, so that both can be seen.
+            for (place, area) in all(PointerArea.Area.self, in: window.contentView).enumerated() where place % 2 == 1 { area.report(true) }
         }
     }
 

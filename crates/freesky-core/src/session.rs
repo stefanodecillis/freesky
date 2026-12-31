@@ -426,7 +426,9 @@ impl Session {
                     }
                 });
             }
-            Command::SaveMemory { id, text } => self.change_memory(|store| store.save_memory(id, &text, false)),
+            Command::SaveMemory { id, text, learned } => {
+                self.change_memory(|store| store.save_memory(id, &text, learned))
+            }
             Command::RemoveMemory { id } => self.change_memory(|store| store.remove_memory(id)),
             Command::ResetMemory => self.change_memory(Store::clear_memory),
             // The field waits for this answer, and for no other.

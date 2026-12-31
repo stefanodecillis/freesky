@@ -94,6 +94,9 @@ pub enum Command {
     SaveMemory {
         id: Option<u64>,
         text: String,
+        /// One that FreeSky had written itself comes back after it was removed.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        learned: bool,
     },
     RemoveMemory {
         id: u64,

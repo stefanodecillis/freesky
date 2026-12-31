@@ -325,6 +325,8 @@ public final class AppViewModel {
     public var onReadAnswer: (() -> Void)?
     /// For VoiceOver: what comes up outside of what it is reading, and whether it cannot wait.
     public var onAnnounce: ((String, Bool) -> Void)?
+    /// The last page of the setup is seen, and with it what can be chosen about usage data.
+    public var isSetupAtItsEnd = false
     /// Whether something is drawn on the screen.
     public var onDrawings: ((Bool) -> Void)?
     /// The owner has clicked where the agent asked them to.
@@ -1116,9 +1118,9 @@ public final class AppViewModel {
     }
 
     /// `id`: the entry that gets another text. Without one it is new.
-    public func saveMemory(id: UInt64?, text: String) {
+    public func saveMemory(id: UInt64?, text: String, learned: Bool = false) {
         let text = MemoryEntry.trimmed(text)
-        if !text.isEmpty { _ = core.send(.saveMemory(id: id, text: text)) }
+        if !text.isEmpty { _ = core.send(.saveMemory(id: id, text: text, learned: learned)) }
     }
 
     public func removeMemory(id: UInt64) {

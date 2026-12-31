@@ -58,10 +58,10 @@ final class PanelMenuTests: XCTestCase {
         _ = show(FloatingPanelView(viewModel: vm).frame(height: 120), in: window)
         defer { window.orderOut(nil) }
         let isOpen = { !self.all(NSTextView.self, in: window.contentView).isEmpty }
-        // The buttons are as wide as they are high, and the word is wider.
+        // The buttons are as wide as they are high, with 3 around them where a click still counts. The word is wider.
         let areas = { self.all(PointerArea.Area.self, in: window.contentView).map { $0.convert($0.bounds, to: nil) } }
         let word = try XCTUnwrap(areas().first { $0.height == 24 && $0.width > 24 })
-        let stop = try XCTUnwrap(areas().filter { $0.size == CGSize(width: 24, height: 24) }.max { $0.maxX < $1.maxX })
+        let stop = try XCTUnwrap(areas().filter { $0.size == CGSize(width: 30, height: 30) }.max { $0.maxX < $1.maxX })
         func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
         window.point(at: CGPoint(x: stop.midX, y: stop.midY))

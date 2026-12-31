@@ -183,7 +183,7 @@ private struct StateLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             switch state {
             case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
-            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
             default: EmptyView()
             }
             Text(Strings.Telemetry.state(state))

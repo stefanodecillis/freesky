@@ -16,6 +16,16 @@ struct InstructionsSettingsView: View {
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 260)
                     .focused($isWriting)
+                    .overlay(alignment: .topLeading) {
+                        if draft.isEmpty {
+                            Text(Strings.Settings.instructionsExample)
+                                .foregroundStyle(.explanation)
+                                // Where the first letter will stand.
+                                .padding(.leading, 5)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityLabel(Strings.Settings.Tabs.instructions)
             } footer: {
                 Text(Strings.Settings.instructionsDetail).foregroundStyle(.explanation)
@@ -29,6 +39,8 @@ struct InstructionsSettingsView: View {
             if !Task.isCancelled { save() }
         }
         .onDisappear(perform: save)
+        // The window stays when it is closed, and nothing in it disappears.
+        .onChange(of: viewModel.areSettingsOpen) { if !viewModel.areSettingsOpen { save() } }
         .onChange(of: saved) { if !isWriting { draft = saved } }
     }
 

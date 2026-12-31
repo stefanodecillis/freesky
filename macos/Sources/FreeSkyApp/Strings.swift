@@ -14,6 +14,8 @@ public enum Strings {
         public static let working = "Working"
         public static let paused = "Paused"
         public static let returnSends = "Return sends the correction"
+        /// While it works or asks, and the microphone is off.
+        public static let type = "Type a correction"
         /// Only for VoiceOver.
         public static let finished = "FreeSky has finished"
     }
@@ -23,7 +25,7 @@ public enum Strings {
         public static let stop = "Stop"
         public static let resume = "Resume"
         public static let pause = "Pause"
-        public static let minimise = "Minimise"
+        public static let minimise = "Hide FreeSky"
         public static let send = "Send"
         public static let mute = "Mute microphone"
         public static let unmute = "Turn microphone on"
@@ -40,10 +42,10 @@ public enum Strings {
         public static let left = "Left"
         public static let centre = "Centre"
         public static let right = "Right"
-        public static let openSettings = "Settings..."
-        public static let openFirstRun = "Setup..."
+        public static let openSettings = "Settings…"
+        public static let openFirstRun = "Setup…"
         public static let quit = "Quit FreeSky"
-        public static let dismissProblem = "Dismiss notice"
+        public static let dismissProblem = "Dismiss"
     }
 
     public enum Takeover {
@@ -124,9 +126,11 @@ public enum Strings {
         public static let search = "Search"
         public static let nothingFound = "Nothing of that name"
         public static let lockedWhileWorking =
-            "Cannot be changed while the agent is working. Press Stop first."
+            "Cannot be changed while the agent is working."
         public static let instructionsDetail =
             "Added to every task. For example preferred apps, your language, or how you like dates to be written."
+        /// In the empty field.
+        public static let instructionsExample = "Write dates as 31/12/2026. Use Firefox for everything private."
 
         public enum Tabs {
             public static let ai = "AI"
@@ -193,10 +197,14 @@ public enum Strings {
             case .server: "FreeSky finds out by itself which models it has and how to talk to them."
             }
         }
-        public static let getKey = "Get a key"
+        public static let getKey = "Get an API key"
+        public static let showKey = "Show the key"
+        public static let hideKey = "Hide the key"
+        public static let copyLink = "Copy Link"
+        public static let linkCopied = "Copied"
         public static let key = "API key"
         public static let keyPrompt = "Paste the key"
-        public static let keyIfNeeded = "Key, if it needs one"
+        public static let keyIfNeeded = "Only if it needs one"
         public static let address = "Address"
         public static let addressPrompt = "my-server:8080 or https://ai.example.org"
         public static let inBrowser = "Go on in your browser"
@@ -250,11 +258,17 @@ public enum Strings {
         public static let loading = "Loading"
         public static let none = "None"
         public static let choose = "Choose a model"
-        public static let other = "Other Model..."
+        public static let other = "Other Model…"
         public static let otherDetail = "For a model that is not in the list. Write its name as the provider does."
         public static let from = "From"
         public static let name = "Model"
-        public static let namePrompt = "claude-sonnet-5-6"
+        public static func namePrompt(_ purpose: Purpose) -> String {
+            switch purpose {
+            case .tasks: "claude-sonnet-5-6"
+            case .listening: "gemini-3-flash"
+            case .voice: "gpt-realtime-2.1"
+            }
+        }
         public static let use = "Use"
         public static let test = "Test"
         public static let testHelp = "Sends each chosen model a short question"
@@ -348,13 +362,18 @@ public enum Strings {
             "macOS does not allow it yet. Switch FreeSky on in System Settings, General, Login Items."
         public static let openAtLoginFailed =
             "macOS did not accept the change. You can add or remove FreeSky in System Settings, General, Login Items."
-        public static let openLoginItems = "Open Login Items..."
+        public static let openLoginItems = "Open Login Items"
         public static let shortcuts = "Shortcuts"
         public static let toggleShortcut = "Open or close FreeSky"
         public static let stopShortcut = "Stop at once"
         public static let muteShortcut = "Mute or unmute"
         public static let muteShortcutDetail = "While the bar is open."
         public static let pressKeys = "Press the keys"
+        public static let takenKeys = "Used already"
+        /// A letter alone would only be typed.
+        public static let needsModifier = "Add ⌘, ⌃ or ⌥"
+        public static let needsModifierSpoken = "Add Command, Control or Option"
+        public static let otherKey = "Take another key"
         public static let recordHelp = "Click, then press the new keys. Escape keeps the old ones."
         public static let escapeTwice =
             "Pressing Escape twice within a second always stops the agent, whatever app you are in."
@@ -371,10 +390,10 @@ public enum Strings {
         }
         public static let inTheBar = "In the bar"
         public static let barKeys: [(keys: String, does: String)] = [
-            ("↩", "Send"),
-            ("⇧↩", "New line"),
-            ("⌘D", "Microphone on or off"),
-            ("⎋", "Take away an answer, then close the bar"),
+            ("Return", "Send"),
+            ("Shift Return", "New line"),
+            ("⌘D", "Mute or unmute while you type"),
+            ("Esc", "Take away an answer, then close the bar"),
             ("F6", "Read an answer with the keyboard"),
             ("Right-click", "All options, and the last task"),
             ("Drop a file", "Write its path, for FreeSky to work with"),
@@ -437,9 +456,9 @@ public enum Strings {
         public static let downloadStable = "Download the Last Stable Version"
         public static let whatsNew = "What's new"
         /// In the menu of the icon.
-        public static let check = "Check for Updates..."
+        public static let check = "Check for Updates…"
         public static let restart = "Restart to Update"
-        public static func found(_ version: String) -> String { "\(version) Is Available..." }
+        public static func found(_ version: String) -> String { "\(version) Is Available…" }
         /// Of the icon itself, which has a dot then.
         public static func iconReady(_ version: String) -> String { "\(appName), \(version) is ready" }
         public static let restartDuringTask = "FreeSky is working. Restart now?"
@@ -497,7 +516,9 @@ public enum Strings {
             "Works on without a limit, and keeps the Mac awake and unlocked meanwhile. Uses more of your model's limit. FreeSky still asks after 1,000 steps."
         public static let longTaskRuns = "FreeSky is working on a long task"
         public static let most = "Most steps"
-        public static let mostDetail = "After that it asks whether to go on."
+        public static func mostDetail(_ steps: ClosedRange<UInt32>) -> String {
+            "\(steps.lowerBound) to \(steps.upperBound). After that it asks whether to go on."
+        }
         public static let together = "Working together"
         public static let takeover = "When you take over"
         public static let takeoverDetail =
@@ -552,7 +573,7 @@ public enum Strings {
     public enum Privacy {
         public static let excluded = "Apps FreeSky never sees"
         public static let excludedDetail = "They are left out of what it sees, and it never types into them."
-        public static let add = "Add App..."
+        public static let add = "Add App…"
         public static let remove = "Remove"
         public static let search = "Search"
         public static let nothingFound = "No app of that name. A bundle identifier works too."
@@ -604,13 +625,13 @@ public enum Strings {
         public static let tokenExample = "Token or header, like X-Team: 7"
         public static let tokenOrHeader = "Token or header"
         public static let save = "Save"
-        public static let replace = "Replace..."
+        public static let replace = "Replace…"
         public static let remove = "Remove"
         public static func state(_ state: ReceiverState) -> String {
             switch state {
             case .off: "Off"
             case .untested: "Not tested yet"
-            case .testing: "Testing..."
+            case .testing: "Testing…"
             case .connected: "Connected"
             case .failed(let why): why
             case .setByEnvironment(isOff: false): "Set by the environment"
@@ -793,7 +814,7 @@ public enum Strings {
         public static let add = "Add"
         public static let remove = "Remove"
         public static let forgetTitle = "Forget everything"
-        public static let forget = "Forget..."
+        public static let forget = "Forget…"
         public static let forgetQuestion = "Forget everything?"
         public static let forgetDetail = "All entries are deleted. This cannot be undone."
         public static let forgetNow = "Forget"
@@ -820,7 +841,8 @@ public enum Strings {
         public static let granted = "Allowed"
         public static let unavailable = "Unavailable"
         public static let allow = "Allow"
-        public static let openSettings = "Open Settings"
+        /// Not "Settings", which FreeSky has as well.
+        public static let openSettings = "Open System Settings"
         // Beside System Settings, where macOS has two lists for Screen Recording. The second is only for sound.
         public static let guide = "Switch on FreeSky in the list"
         public static func guideDetail(_ permission: Permission) -> String {
@@ -838,18 +860,22 @@ public enum Strings {
         public static let windowTitle = "Set up FreeSky"
         public static let aiHeading = "Connect an AI"
         public static let aiSubtitle = "FreeSky works with the AI you already have."
+        public static let aiDoneHeading = "Your AI is connected"
+        public static let aiDoneSubtitle = "You can go on, or connect another."
         public static let permissionsHeading = "Let FreeSky see and work"
         public static let permissionsSubtitle = "The microphone is up to you. The other two it needs."
-        public static let taskHeading = "Try it"
-        public static func taskSubtitle(_ shortcut: String?) -> String {
-            guard let shortcut else { return "Pick an example, or type something." }
-            return "Pick an example, or type something. Later, \(shortcut) opens FreeSky."
+        public static let doneHeading = "Everything is set up"
+        public static func doneSubtitle(_ shortcut: String?) -> String {
+            "Press Start, then type or say what you want. Later, \(shortcut ?? "the icon in the menu bar") opens FreeSky."
         }
-        public static let notConnected = "You have not connected an AI yet. Go back to do that, or later in the settings."
-        public static let taskPlaceholder = "What should FreeSky do?"
+        public static let almostHeading = "Almost set up"
+        public static let almostSubtitle = "FreeSky cannot do anything yet without this. You can also see to it later."
+        public static let noAI = "No AI is connected"
+        public static func notAllowed(_ permission: String) -> String { "\(permission) is not allowed yet" }
+        public static let examplesHeading = "What you can ask for"
         public static let examples = ["Show me what is on my screen", "Open Calculator and work out 18% of 240", "Show me where I can change the wallpaper"]
-        public static let run = "Start"
-        public static let finish = "Later"
+        /// Closes the setup and opens the bar.
+        public static let start = "Start"
         public static let back = "Back"
         public static let next = "Continue"
         public static let skip = "Skip for Now"

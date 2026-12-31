@@ -5,6 +5,7 @@ import SwiftUI
 struct PrivacySettingsView: View {
     @Bindable var viewModel: AppViewModel
     @State private var isChoosing = false
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         Form {
@@ -27,12 +28,10 @@ struct PrivacySettingsView: View {
                 ForEach(viewModel.config.privacy.excludedApps, id: \.self) { id in
                     let app = AppCatalog.entry(for: id)
                     LabeledContent {
-                        Button(role: .destructive) {
-                            viewModel.updateConfig { $0.privacy.excludedApps.removeAll { $0 == id } }
-                        } label: {
+                        Button(role: .destructive) { remove(id) } label: {
                             Image(systemName: "minus.circle.fill").frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.area)
+                        .buttonStyle(.round)
                         .foregroundStyle(.explanation)
                         .help(Strings.Privacy.remove)
                         .accessibilityLabel("\(Strings.Privacy.remove) \(app.displayName)")
@@ -62,9 +61,28 @@ struct PrivacySettingsView: View {
     }
 }
 
+extension PrivacySettingsView {
+    /// It may have been a password manager, and one click is easily made: Command Z brings it back.
+    private func remove(_ id: String) {
+        let place = viewModel.config.privacy.excludedApps.firstIndex(of: id) ?? 0
+        viewModel.updateConfig { $0.privacy.excludedApps.removeAll { $0 == id } }
+        undoManager?.registerUndo(withTarget: viewModel) { viewModel in
+            MainActor.assumeIsolated {
+                guard !viewModel.areProtectedSettingsLocked else { return NSSound.beep() }
+                viewModel.updateConfig { config in
+                    guard !config.privacy.excludedApps.contains(id) else { return }
+                    config.privacy.excludedApps.insert(id, at: min(place, config.privacy.excludedApps.count))
+                }
+            }
+        }
+    }
+}
+
 struct PermissionRow: View {
     let viewModel: AppViewModel
     let permission: Permission
+    /// Of several buttons only one stands out.
+    var isLeading = false
 
     var body: some View {
         let status = viewModel.permissions[permission] ?? .notDetermined
@@ -80,16 +98,15 @@ struct PermissionRow: View {
                 Button(Strings.Permissions.openSettings) { viewModel.openPermissionSettings(permission) }
                     .accessibilityLabel("\(Strings.Permissions.openSettings): \(title)")
             case .notDetermined:
-                Button(Strings.Permissions.allow) { viewModel.requestPermission(permission) }
-                    .leadingButton()
+                let allow = Button(Strings.Permissions.allow) { viewModel.requestPermission(permission) }
                     .accessibilityLabel("\(Strings.Permissions.allow): \(title)")
+                if isLeading { allow.leadingButton() } else { allow }
             case .unavailable:
                 Text(Strings.Permissions.unavailable).foregroundStyle(.explanation)
             }
         } label: {
             RowLabel(title, Strings.Permissions.detail(permission))
         }
-        .labeledContentStyle(.halfway)
     }
 }
 
@@ -121,6 +138,7 @@ private struct AppChooser: View {
     let viewModel: AppViewModel
     @State private var apps: [AppCatalogEntry] = []
     @State private var search = ""
+    @FocusState private var isSearching: Bool
 
     var body: some View {
         let wanted = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -132,20 +150,20 @@ private struct AppChooser: View {
         VStack(spacing: 0) {
             TextField(Strings.Privacy.search, text: $search)
                 .textFieldStyle(.roundedBorder)
+                .focused($isSearching)
+                // Return takes the first, so that nobody has to go for the pointer after typing a name.
+                .onSubmit {
+                    guard !wanted.isEmpty else { return }
+                    if let first = found.first { add(first.bundleID) } else if wanted.contains(".") { add(wanted) }
+                }
                 .padding(12)
             List {
                 ForEach(found) { app in
-                    Button { add(app.bundleID) } label: {
-                        AppLabel(app: app).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
-                    }
-                    .buttonStyle(.area)
+                    RowButton { add(app.bundleID) } label: { AppLabel(app: app) }
                 }
                 // An application that is not installed here yet, or not found.
                 if found.isEmpty, wanted.contains(".") {
-                    Button { add(wanted) } label: {
-                        Text(Strings.Privacy.addIdentifier(wanted)).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.area)
+                    RowButton { add(wanted) } label: { Text(Strings.Privacy.addIdentifier(wanted)) }
                 } else if found.isEmpty {
                     Text(Strings.Privacy.nothingFound).foregroundStyle(.explanation)
                 }
@@ -153,7 +171,10 @@ private struct AppChooser: View {
             .listStyle(.inset)
         }
         .frame(width: 320, height: 360)
-        .onAppear { apps = AppCatalog.discoverApplications(excluding: []) }
+        .onAppear {
+            apps = AppCatalog.discoverApplications(excluding: [])
+            isSearching = true
+        }
     }
 
     private func add(_ id: String) {

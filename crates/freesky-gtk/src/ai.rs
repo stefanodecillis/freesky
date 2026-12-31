@@ -183,6 +183,8 @@ pub struct ModelRow {
     pub button: RowButton,
     /// Without a model there is nothing to test, and a test that is under way is enough.
     pub can_press: bool,
+    /// Whether `about` says that it works, or what is wrong. `None` if it is about neither.
+    pub works: Option<bool>,
     /// So many bytes of so many.
     pub progress: Option<(u64, u64)>,
 }
@@ -196,6 +198,8 @@ pub struct ConnectedRow {
     pub about: String,
     /// `about` says why there are no models.
     pub failed: bool,
+    /// Asking again may help. Not without a key.
+    pub again: bool,
     /// Another key or sign-in may help.
     pub renew: Option<Target>,
 }
@@ -243,6 +247,7 @@ fn here(bytes: u64) -> ConnectedRow {
         name: strings::THIS_COMPUTER.into(),
         about: strings::here_connected(bytes),
         failed: false,
+        again: false,
         renew: None,
     }
 }
@@ -266,7 +271,8 @@ fn row_of_here(state: &ViewState, choices: Vec<Choice>, selected: usize) -> Opti
         OnDevice::Downloading { done, bytes, .. } => (RowButton::Cancel, Some((done, bytes))),
         OnDevice::Absent { .. } | OnDevice::Unsupported => (RowButton::Cancel, None),
     };
-    Some(ModelRow { choices, selected, about, button, can_press: true, progress })
+    let works = (button == RowButton::TryAgain).then_some(false);
+    Some(ModelRow { choices, selected, about, button, can_press: true, works, progress })
 }
 
 fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
@@ -304,7 +310,8 @@ fn model_row(state: &ViewState, purpose: Purpose) -> ModelRow {
         Some(Some(TestResult { error: None, latency_ms })) => strings::test_passed(*latency_ms),
     };
     let can_press = button != RowButton::Test || (chosen.is_some() && test != Some(&None));
-    ModelRow { choices, selected, about, button, can_press, progress: None }
+    let works = test.and_then(Option::as_ref).map(|result| result.error.is_none());
+    ModelRow { choices, selected, about, button, can_press, works, progress: None }
 }
 
 /// The models for this purpose, the recommended ones first, and which of the entries is chosen.
@@ -391,6 +398,7 @@ fn connected_row(state: &ViewState, provider: &Provider) -> ConnectedRow {
         name: name_of(provider),
         about,
         failed: trouble.is_some(),
+        again: trouble.is_some() && !state.without_key.contains(&provider.id),
         renew: renew.filter(|_| trouble.is_some()),
     }
 }
@@ -436,6 +444,10 @@ mod tests {
     }
 
     const TASKS: &[Purpose] = &[Purpose::Tasks];
+
+    fn again(state: &ViewState) -> Vec<bool> {
+        View::of(state).connected.iter().map(|row| row.again).collect()
+    }
 
     #[test]
     fn a_row_lists_what_fits_from_everybody_and_the_recommended_first() {
@@ -699,6 +711,12 @@ mod tests {
         assert!(matches!(&rows[0].renew, Some(Target::Service(service)) if service.id == "openai"));
         assert_eq!(rows[1].renew, None, "there is no key to change");
         assert_eq!(rows[2].renew, Some(Target::Server("http://mine:1/v1".into())));
+        assert!(rows.iter().all(|row| row.again));
+        // The same answer would come once more.
+        s.apply_event(Event::KeyStatus { provider: "openai".into(), present: false }, 0);
+        assert_eq!(again(&s), [false, true, true]);
+        s.apply_event(Event::KeyStatus { provider: "openai".into(), present: true }, 0);
+        assert_eq!(again(&s), [true, true, true]);
     }
 
     #[test]
@@ -707,11 +725,12 @@ mod tests {
         s.config.agent = ModelRef { provider: "openai".into(), model: "a".into(), coordinates: None };
         s.sent(&Command::TestProvider { provider: "openai".into(), model: "a".into() });
         let row = View::of(&s).tasks;
-        assert_eq!((row.about.as_str(), row.can_press), (strings::TESTING, false));
+        assert_eq!((row.about.as_str(), row.can_press, row.works), (strings::TESTING, false, None));
         for (error, about) in [(Some("It cannot see."), "It cannot see."), (None, "It works, and answered in 1.2 s.")] {
             let result = TestResult { error: error.map(String::from), latency_ms: 1240 };
             s.tests.insert(("openai".into(), "a".into()), Some(result));
-            assert_eq!(View::of(&s).tasks.about, about);
+            let row = View::of(&s).tasks;
+            assert_eq!((row.about.as_str(), row.works), (about, Some(error.is_none())));
         }
         s.config.agent.model = "b".into();
         assert_eq!(View::of(&s).tasks.about, strings::purpose_about(Purpose::Tasks));

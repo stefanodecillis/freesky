@@ -220,6 +220,8 @@ pub struct ViewState {
     pub models: BTreeMap<String, Result<Vec<ModelInfo>, String>>,
     /// Whose list has been asked for and has not come yet.
     pub listing: BTreeSet<String>,
+    /// Who needs a key and has none.
+    pub without_key: BTreeSet<String>,
     /// How far listening on this computer is.
     pub on_device: OnDevice,
     /// The user has wanted the microphone, and waits for that.
@@ -302,6 +304,7 @@ impl ViewState {
             permissions,
             tests: BTreeMap::new(),
             models: BTreeMap::new(),
+            without_key: BTreeSet::new(),
             listing: BTreeSet::new(),
             on_device: OnDevice::default(),
             wants_ears: false,
@@ -495,7 +498,8 @@ impl ViewState {
                 effects.config_changed = true;
             }
             // Whether a key works, the list of models tells.
-            Event::KeyStatus { .. } => {}
+            Event::KeyStatus { provider, present: true } => drop(self.without_key.remove(&provider)),
+            Event::KeyStatus { provider, present: false } => drop(self.without_key.insert(provider)),
             Event::ProviderTested { provider, model, error, latency_ms } => {
                 self.tests.insert((provider, model), Some(TestResult { error, latency_ms }));
             }
@@ -568,6 +572,9 @@ impl ViewState {
             (Hearing::Understanding, _) => strings::HINT_UNDERSTANDING,
             (Hearing::Nothing, BarMode::Idle) => strings::HINT_IDLE,
             (Hearing::Nothing, BarMode::Paused) => strings::HINT_PAUSED,
+            // Nobody hears whoever talks to a microphone that is off.
+            // What is typed during a question does not answer it, but starts anew with a correction.
+            (Hearing::Nothing, BarMode::Working | BarMode::Asking) if !self.capturing_mic => strings::HINT_TYPE,
             (Hearing::Nothing, _) => strings::HINT_TALK,
         };
         // Otherwise nothing would show that it does anything.
@@ -888,14 +895,14 @@ mod tests {
         s.apply_event(Event::State { state: SessionState::Executing }, 200);
         let wait = Event::ActionStarted { id: 1, action: Action::Wait { ms: 500 }, summary: "Wait".into() };
         s.apply_event(wait, 210);
-        assert_eq!(shows(&s), (BarMode::Working, "Talk or type"), "no step has a label");
+        assert_eq!(shows(&s), (BarMode::Working, "Type a correction"), "no step has a label");
         assert!(s.is_task_active());
 
         s.apply_event(Event::State { state: SessionState::HumanControl }, 300);
         assert_eq!(shows(&s), (BarMode::Paused, "Paused"));
 
         s.apply_event(Event::ConfirmationNeeded { id: 9, message: "Delete file".into(), risk: Risk::Delete }, 400);
-        assert_eq!(shows(&s), (BarMode::Asking, "Talk or type"));
+        assert_eq!(shows(&s), (BarMode::Asking, "Type a correction"));
         assert_eq!(s.bar().caption, None, "the question itself is enough");
     }
 
@@ -1088,6 +1095,18 @@ mod tests {
         ] {
             s.apply_event(Event::Hearing { hearing }, 10);
             assert_eq!((s.bar().mode, s.bar().hint), (BarMode::Listening, hint));
+        }
+    }
+
+    #[test]
+    fn nobody_is_asked_to_talk_to_a_microphone_that_is_off() {
+        let mut s = ViewState::new(true, false);
+        for state in [SessionState::Executing, SessionState::AwaitingConfirmation] {
+            s.apply_event(Event::State { state }, 0);
+            for (microphone, hint) in [(false, strings::HINT_TYPE), (true, strings::HINT_TALK)] {
+                s.apply_event(Event::Capturing { screen: true, microphone }, 0);
+                assert_eq!(s.bar().hint, hint, "{state:?}");
+            }
         }
     }
 
@@ -1431,8 +1450,8 @@ mod tests {
         let nobody = "Nothing is set up to listen to you.";
         let offer = "This computer can do it, with one download of 279 MB.";
         let meanwhile = "You can type meanwhile.";
-        assert_eq!(words_of(false, ABSENT), (nobody.into(), offer.into(), Some("Set up")));
-        assert_eq!(words_of(false, READY), (nobody.into(), "This computer can do it.".into(), Some("Set up")));
+        assert_eq!(words_of(false, ABSENT), (nobody.into(), offer.into(), Some("Set Up")));
+        assert_eq!(words_of(false, READY), (nobody.into(), "This computer can do it.".into(), Some("Set Up")));
         assert_eq!(words_of(true, ABSENT), ("Getting ready to listen.".into(), meanwhile.into(), None));
         assert_eq!(
             words_of(true, downloading(112, false)),
@@ -1446,7 +1465,7 @@ mod tests {
         );
         let failed = OnDevice::Failed { why: SetupFault::NoRoom, needed: 379_000_000, bytes: 279_170_720 };
         let full = "There is not enough room on this computer. Free 379 MB, then try again.";
-        assert_eq!(words_of(true, failed), ("Listening could not be set up.".into(), full.into(), Some("Try again")));
+        assert_eq!(words_of(true, failed), ("Listening could not be set up.".into(), full.into(), Some("Try Again")));
         for (setup, kind) in [(downloading(1, true), CaptionKind::Word), (failed, CaptionKind::Problem)] {
             assert_eq!(deaf(true, setup).bar().caption.unwrap().kind, kind);
         }
@@ -1480,13 +1499,13 @@ mod tests {
         let mut s = deaf(true, downloading(1, false));
         s.apply_event(Event::ConfigChanged { config: Box::default() }, 0);
         s.apply_event(Event::OnDevice { setup: ABSENT }, 0);
-        assert_eq!(words(&s).2, Some("Set up"));
+        assert_eq!(words(&s).2, Some("Set Up"));
     }
 
     #[test]
     fn during_a_task_the_bar_offers_nothing_that_would_be_refused() {
         let mut s = deaf(false, ABSENT);
-        assert_eq!(words(&s).2, Some("Set up"));
+        assert_eq!(words(&s).2, Some("Set Up"));
         s.session = SessionState::Executing;
         assert_eq!(words(&s).2, None);
     }

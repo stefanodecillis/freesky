@@ -114,6 +114,10 @@ public enum ModelList: Equatable, Sendable {
     var models: [ModelInfo] {
         if case .known(let models) = self { models } else { [] }
     }
+
+    var isFailure: Bool {
+        if case .failed = self { true } else { false }
+    }
 }
 
 /// The list from which a model is chosen, over everything that is connected.

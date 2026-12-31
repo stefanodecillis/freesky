@@ -6,6 +6,7 @@ public struct SettingsView: View {
 
     @Bindable var viewModel: AppViewModel
     @State private var search = ""
+    @Environment(\.undoManager) private var undoManager
 
     public init(viewModel: AppViewModel) {
         self.viewModel = viewModel
@@ -36,9 +37,14 @@ public struct SettingsView: View {
         } detail: {
             page
                 .formStyle(.grouped)
+                .labeledContentStyle(.halfway)
                 .navigationTitle(viewModel.selectedSettingsSection.title)
         }
         .frame(minWidth: 700, idealWidth: Self.size.width, minHeight: 460, idealHeight: Self.size.height)
+        // The window stays when it is closed. Nobody expects Command Z to reach back to the last time.
+        .onChange(of: viewModel.areSettingsOpen) {
+            if !viewModel.areSettingsOpen { undoManager?.removeAllActions(withTarget: viewModel) }
+        }
     }
 
     /// One page is always open.
@@ -90,7 +96,8 @@ private extension SettingsSection {
         case .privacy: .init(icon: .privacy, top: Color(hex: 0x6E7BFF), bottom: Color(hex: 0x4338CA))
         case .instructions: .init(icon: .instructions, top: Color(hex: 0xFFB04A), bottom: Color(hex: 0xEE7F12))
         case .diagnostics: .init(icon: .diagnostics, top: Color(hex: 0xE070C8), bottom: Color(hex: 0xB03A98))
-        case .lab: .init(icon: .lab, top: Color(hex: 0x3FC6D8), bottom: Color(hex: 0x1291A8))
+        // Not the blue-green of Memory.
+        case .lab: .init(icon: .lab, top: Color(hex: 0xB98A5E), bottom: Color(hex: 0x8A5A32))
         }
     }
 }
@@ -147,20 +154,41 @@ extension SettingsSection {
     }
 }
 
+/// What is wrong, everywhere in the same way. Only the sign has a colour: the words have to be read.
+struct Trouble: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// A name with an explanation below it, for the left side of a row.
 struct RowLabel: View {
     let title: String
     let detail: String?
+    /// The second line says what is wrong.
+    var isTrouble = false
 
-    init(_ title: String, _ detail: String? = nil) {
+    init(_ title: String, _ detail: String? = nil, isTrouble: Bool = false) {
         self.title = title
         self.detail = detail
+        self.isTrouble = isTrouble
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            if let detail {
+            if let detail, isTrouble {
+                Trouble(detail).font(.callout)
+            } else if let detail {
                 Text(detail)
                     .font(.callout)
                     .foregroundStyle(.explanation)
@@ -193,8 +221,14 @@ struct LockedNotice: View {
     var body: some View {
         if viewModel.areProtectedSettingsLocked {
             Section {
-                Label(Strings.Settings.lockedWhileWorking, systemImage: "lock.fill")
-                    .foregroundStyle(.explanation)
+                LabeledContent {
+                    Button(Strings.Panel.stop) { viewModel.stopTask() }
+                } label: {
+                    Label(Strings.Settings.lockedWhileWorking, systemImage: "lock.fill")
+                        .foregroundStyle(.explanation)
+                }
+                // The page around it is disabled, and this is the way out.
+                .environment(\.isEnabled, true)
             }
         }
     }

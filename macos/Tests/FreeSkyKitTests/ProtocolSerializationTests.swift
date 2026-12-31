@@ -52,6 +52,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .requestPermission(permission: .screenCapture),
             .saveMemory(id: nil, text: "Uses Helium"),
             .saveMemory(id: 7, text: "Uses Helium"),
+            .saveMemory(id: nil, text: "Uses Helium", learned: true),
             .removeMemory(id: 7),
             .resetMemory,
             .testTelemetry(signal: .logs, endpoint: "http://localhost:4318/v1/logs"),

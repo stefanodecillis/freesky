@@ -25,13 +25,15 @@ enum BarStyle {
 
 /// Reacts over its whole outline. `.plain` reacts only where something is drawn, so that a click
 /// beside the text of a button does nothing.
-struct AreaButtonStyle<Look: Shape>: ButtonStyle {
+struct AreaButtonStyle<Look: InsettableShape>: ButtonStyle {
     /// What it looks like.
     let look: Look
     /// What lies over it while the pointer is there.
     let light: Color
     /// So far beside it a click still counts.
     var reach: CGFloat = 0
+    /// While it cannot be pressed.
+    var faded: Double = 1
 
     func makeBody(configuration: Configuration) -> some View {
         AreaButton(configuration: configuration, style: self)
@@ -54,21 +56,30 @@ struct AreaButtonStyle<Look: Shape>: ButtonStyle {
                 }
                 .overlay {
                     if isFocused {
-                        style.look.stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3).allowsHitTesting(false)
+                        // Inside, because a list cuts off what goes beyond its row.
+                        style.look.strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3).allowsHitTesting(false)
                     }
                 }
                 .contentShape(Rectangle().inset(by: -style.reach))
-                .opacity(configuration.isPressed ? 0.65 : 1)
-                .onPointer { isHovered = $0 }
+                .opacity(!isEnabled ? style.faded : configuration.isPressed ? 0.65 : 1)
+                .onPointer(reach: style.reach) { isHovered = $0 }
         }
     }
 }
 
 extension ButtonStyle where Self == AreaButtonStyle<RoundedRectangle> {
-    /// For rows and tiles in a window.
-    static var area: Self {
-        AreaButtonStyle(look: RoundedRectangle(cornerRadius: 8, style: .continuous), light: Color.primary.opacity(0.07))
+    /// For rows and tiles in a window. `radius`: that of the tile, or the light would not fit it.
+    static func area(radius: CGFloat) -> Self {
+        AreaButtonStyle(
+            look: RoundedRectangle(cornerRadius: radius, style: .continuous), light: Color.primary.opacity(0.07), faded: 0.45
+        )
     }
+    static var area: Self { area(radius: 8) }
+}
+
+extension ButtonStyle where Self == AreaButtonStyle<Circle> {
+    /// For a sign that is a button by itself.
+    static var round: Self { AreaButtonStyle(look: Circle(), light: Color.primary.opacity(0.1), faded: 0.45) }
 }
 
 extension ButtonStyle where Self == AreaButtonStyle<Capsule> {
@@ -76,6 +87,26 @@ extension ButtonStyle where Self == AreaButtonStyle<Capsule> {
     static func onDark(isFilled: Bool, reach: CGFloat = 0) -> Self {
         let light = isFilled ? BarStyle.violet.opacity(0.24) : Color.white.opacity(0.16)
         return AreaButtonStyle(look: Capsule(), light: light, reach: reach)
+    }
+}
+
+/// A whole row that is a button. The light goes up to its edges with room around the words, and no gap between two
+/// rows lets a click fall through.
+struct RowButton<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: action) {
+            label
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(.area)
+        // Else the list keeps its own room around it, where nothing would react.
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -111,17 +142,19 @@ struct CornerButton: View {
 extension View {
     /// Whether the pointer is over it. SwiftUI's `onHover` depends on the application being active,
     /// and FreeSky's windows lie over another application most of the time.
-    func onPointer(_ report: @escaping (Bool) -> Void) -> some View {
-        modifier(OnPointer(report: report))
+    /// `reach`: so far beside it as well.
+    func onPointer(reach: CGFloat = 0, _ report: @escaping (Bool) -> Void) -> some View {
+        modifier(OnPointer(reach: reach, report: report))
     }
 }
 
 private struct OnPointer: ViewModifier {
+    let reach: CGFloat
     let report: (Bool) -> Void
     @Environment(\.isStaticPreviewRender) private var isStaticPreviewRender
 
     func body(content: Content) -> some View {
-        content.background { if !isStaticPreviewRender { PointerArea(report: report) } }
+        content.background { if !isStaticPreviewRender { PointerArea(report: report).padding(-reach) } }
     }
 }
 

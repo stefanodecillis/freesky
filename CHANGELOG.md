@@ -9,7 +9,21 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
   drag into the list, with a way back once it is allowed.
 - FreeSky comes back by itself, to where you were in the setup, when macOS makes it quit after a permission was given.
 - System Settings no longer opens on top of the question that macOS asks.
-- Buttons beside a setting with an explanation are halfway up.
+- **The setup ends with "Everything is set up" and one button, Start**, which opens FreeSky. If something is still
+  missing, it says what, and leads there.
+- **What was taken away by mistake comes back**: an entry of the memory, or an app that FreeSky never sees. With Undo on
+  Linux, and with Command Z on macOS.
+- Rows and buttons light up as a whole under the pointer, and on Linux they show that they are pressed.
+- Buttons, switches and menus beside a setting with an explanation are halfway up.
+- What is wrong is said in the same way everywhere, with a sign and in words that can be read. Fields keep their names
+  once something is written in them.
+- While FreeSky works, the locked settings have a Stop button. With the microphone off, the bar no longer says "Talk".
+- macOS: what you have written into Instructions or Memory is kept if you close the settings at once.
+- macOS: recording a shortcut ends when you go elsewhere or a task begins. Until then none of FreeSky's shortcuts worked,
+  not even the one that stops it. Keys that another shortcut has are refused.
+- macOS: the number of steps can be typed, and a key can be looked at before it is used.
+- Linux: the voice is chosen from a list, long entries of the memory are shown as a whole, and the settings have
+  FreeSky's own signs. The lines for Sway and Hyprland are shown only there.
 
 ## 0.1.0
 
