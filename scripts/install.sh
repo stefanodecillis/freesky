@@ -295,11 +295,13 @@ how_to_get() {
 }
 
 # A desktop wants a path in quotes, and four characters and % in them marked. A backslash takes four: once for the
-# entry, and once more for the quotes.
+# entry, and once more for the quotes. The updater writes the same: quoted in crates/freesky-update/src/home.rs.
 as_command() {
-  # GLib looks for the program before it turns %% into %, and finds only this one.
-  case $1 in *%*) printf 'env ' ;; esac
-  printf '%s' "$1" | sed 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g; s/^/"/; s/$/"/'
+  # Not every desktop finds a program with one of these in its path, but all find nice, which with 0 changes nothing.
+  case $1 in *[%=\'\"[:cntrl:]]*) printf 'nice -n 0 ' ;; esac
+  # All lines at once, because the end of one is marked, too.
+  printf '%s' "$1" | sed -e ':all' -e '$!{' -e 'N' -e 'b all' -e '}' \
+    -e 's/\\/\\\\\\\\/g; s/["`$]/\\\\&/g; s/%/%%/g; s/\n/\\n/g; s/\r/\\r/g; s/^/"/; s/$/"/'
 }
 
 # point NAME VERSION: nobody ever finds nothing there.

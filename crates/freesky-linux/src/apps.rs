@@ -264,8 +264,9 @@ fn distance(a: &str, b: &str) -> usize {
 impl App {
     /// The program it starts, unless that is only something that starts another.
     fn program(&self) -> Option<&str> {
-        const LAUNCHERS: [&str; 12] = [
+        const LAUNCHERS: [&str; 13] = [
             "env",
+            "nice",
             "sh",
             "bash",
             "flatpak",
@@ -500,6 +501,7 @@ mod tests {
         let program = [entry("org.gnome.Calculator", "Name=Calculator\nExec=/usr/bin/gnome-calculator %U")];
         assert!(same_app("org.gnome.Calculator", "gnome-calculator", &program), "from Exec");
         assert!(!same_app("tool", "python3", &[entry("tool", "Name=Tool\nExec=python3 tool.py")]));
+        assert!(!same_app("tool", "nice", &[entry("tool", "Name=Tool\nExec=nice -n 0 \"/a=b/tool\"")]));
         assert!(!same_app("com.bitwarden.desktop", "org.telegram.desktop", &apps));
         assert!(!same_app("org.gnome.seahorse.Application", "org.gnome.Calculator", &apps));
         assert!(!same_app("firefox", "", &apps));
