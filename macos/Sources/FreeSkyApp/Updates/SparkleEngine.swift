@@ -23,12 +23,15 @@ final class SparkleEngine: NSObject, UpdateEngine {
     /// What was ready may still be there, waiting for the end of the application.
     private var isLeftover = false
     private var looks = 0
+    /// The application waits for this to end.
+    private var end: (() -> Void)?
 
-    override init() {
+    /// `starts`: false in tests, where Sparkle would look for new versions of the program that runs them.
+    init(starts: Bool = true) {
         super.init()
         silent.onRefused = { [weak self] in self?.outcome = .failed(.notInstalled) }
         silent.onLeftover = { [weak self] in self.map { ($0.isLettingGo, $0.isLeftover) = (true, true) } }
-        start()
+        if starts { start() }
     }
 
     private func start() {
@@ -82,8 +85,16 @@ final class SparkleEngine: NSObject, UpdateEngine {
         putInPlace()
     }
 
+    func holdsEnd(until end: @escaping () -> Void) -> Bool {
+        guard isLettingGo else { return false }
+        self.end = end
+        return true
+    }
+
     /// Once more, until it is not found any longer.
     private func goOnLettingGo() {
+        // It is gone, and the application need not wait any longer than for that.
+        if !isLeftover, let end { return end() }
         Task {
             // The installer is a program of its own, and needs a moment to hear that the round is over, or to go.
             try? await Task.sleep(for: .seconds(1))
@@ -93,6 +104,7 @@ final class SparkleEngine: NSObject, UpdateEngine {
                 return
             }
             isLettingGo = false
+            if let end { return end() }
             guard isAwaited else { return }
             if isLeftover { tell(.failed(.notInstalled)) } else { begin() }
         }

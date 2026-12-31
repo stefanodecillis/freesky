@@ -711,6 +711,7 @@ private final class SilentUpdateEngine: UpdateEngine {
     var onEvent: ((UpdateEvent) -> Void)?
     func check(_ channel: UpdateChannel, gets: Bool) {}
     func letGo() {}
+    func holdsEnd(until end: @escaping () -> Void) -> Bool { false }
     func install() {}
 }
 

@@ -413,6 +413,10 @@ what there is to see is in its own settings and menu.
   the user leaves the nightly versions while one of them is ready, and when somebody comes at the last moment before a
   restart: the installer has its orders by then and would start FreeSky again after any later end. The version is got once
   more after that.
+- **Quit stays quit.** The installer hears only at the next round, a second later, that it is not wanted any more. Whoever
+  quits before that would get FreeSky back. So its end waits for the installer to go (`holdsEnd`), two seconds or so and
+  five at most, with the icon and all windows gone at once. *Quit* in the menu also calls off a restart that has just begun
+  unasked. One that the user has asked for is left alone.
 - **Whoever does not want to wait** sees a dot on the icon in the menu bar as soon as a new version is ready, and has
   "Restart to Update" at the top of its menu. That restarts at once. Only a task is not ended without a question, and it
   goes on until the answer.
@@ -446,7 +450,7 @@ So an update keeps them, as long as both stay the same.
 `scripts/try-macos-update.sh` does a real update on a Mac, from one build to the next, in two minutes and without
 anybody: with a name, keys, settings and a list of its own. It also tries a login page, a list and an archive that
 somebody has changed, a nightly version for those who want none or no longer, a version that Sparkle would ask about, and
-somebody who comes at the last moment. It watches that no window comes, that nothing takes the keyboard, and that the
+somebody who comes at the last moment, also if they quit right after that. It watches that no window comes, that nothing takes the keyboard, and that the
 microphone stays off.
 
 ## Asking for permissions, on macOS

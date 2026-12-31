@@ -27,6 +27,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         follow()
     }
 
+    /// Before the end of the application, which takes it away otherwise.
+    func remove() {
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        statusItem = nil
+    }
+
     public func menuNeedsUpdate(_ menu: NSMenu) {
         PanelMenu.fill(menu, for: viewModel)
     }
