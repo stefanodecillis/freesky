@@ -7,8 +7,9 @@ import FreeSkyKit
 final class WorkingWindow {
     /// So far below its usual place the bar hangs during a task, to make room.
     static let room: CGFloat = 40
-    /// So far it reaches over the upper edge of the pill, counted with the empty edge of its pictures.
-    private static let overlap: CGFloat = 11
+    /// So far it reaches over the upper edge of the pill, counted with the empty edge of its pictures. With less, the
+    /// cloud, which has the most room below it, would hover above the pill.
+    static let overlap: CGFloat = 12
     private static let fading: TimeInterval = 0.22
 
     private let ignoredWindowRegistry: IgnoredWindowRegistry?

@@ -213,7 +213,7 @@ final class ScreenshotRenderTests: XCTestCase {
                 .overlay(alignment: .top) {
                     if vm.bar.mode == .working {
                         WorkingMotion(animation: vm.config.general.workingAnimation)
-                            .offset(y: FloatingPanelView.margin + 11 - WorkingMotion.side)
+                            .offset(y: FloatingPanelView.margin + WorkingWindow.overlap - WorkingMotion.side)
                     }
                 }
                 .padding(.top, isLow ? WorkingWindow.room : 0)
