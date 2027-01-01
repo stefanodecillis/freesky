@@ -44,6 +44,7 @@ fn simple_request() -> ModelRequest {
         system: "You are a desktop agent.".into(),
         tools: vec![click_tool()],
         turns: vec![Turn::User(vec![Part::Text("Click Save".into()), Part::Image(test_image())])],
+        steady: [0, 0],
         max_output_tokens: 512,
     }
 }
@@ -743,7 +744,7 @@ async fn anthropic_prompt_caching_signed_thinking_replay_parallel_calls_and_529(
     assert_eq!(usage, Some(Usage { input_tokens: 350, cached_input_tokens: 200, output_tokens: 42 }));
     assert!(state.is_some());
 
-    // Turn 2 replays signed thinking block first and caches the stable prefix.
+    // Turn 2 replays signed thinking block first and caches everything up to its end.
     let mut req2 = simple_request();
     req2.turns.push(Turn::Assistant { text: String::new(), calls, provider_state: state });
     req2.turns.push(Turn::ToolResults {
@@ -763,16 +764,14 @@ async fn anthropic_prompt_caching_signed_thinking_replay_parallel_calls_and_529(
     assert_eq!(text, "Done");
 
     let bodies = seen.lock().await;
-    // Prompt caching on system & last tool.
-    assert_eq!(bodies[0]["system"][0]["cache_control"]["type"], json!("ephemeral"));
-    assert_eq!(bodies[0]["tools"][0]["cache_control"]["type"], json!("ephemeral"));
+    assert_eq!(cache_marks(&bodies[0]), ["/system/0", "/messages/0/content/1"]);
     assert_eq!(bodies[0]["output_config"]["effort"], json!("low"));
-    // Turn 2 replayed signed thinking first and put cache_control on the stable history message.
+    // Turn 2 replayed signed thinking first.
+    assert_eq!(cache_marks(&bodies[1]), ["/system/0", "/messages/2/content/2"]);
     let msgs2 = bodies[1]["messages"].as_array().unwrap();
     assert_eq!(msgs2[1]["role"], json!("assistant"));
     assert_eq!(msgs2[1]["content"][0]["type"], json!("thinking"));
     assert_eq!(msgs2[1]["content"][0]["signature"], json!("sig_xyz"));
-    assert_eq!(msgs2[1]["content"][2]["cache_control"]["type"], json!("ephemeral"));
 
     // Anthropic 529 Overloaded error.
     let err_server = MockServer::start().await;
@@ -787,6 +786,109 @@ async fn anthropic_prompt_caching_signed_thinking_replay_parallel_calls_and_529(
     let p_err = make_provider(ApiStyle::Anthropic, format!("{}/v1", err_server.uri()));
     let m_err = vision(&p_err, &make_model("claude-haiku-5-5"), Some("k".into()), ModelSpeed::Default).unwrap();
     assert!(matches!(m_err.stream(simple_request(), CancellationToken::new()).await, Err(ModelError::Server(_))));
+}
+
+/// Where a request has cache marks, in the order in which the provider reads it.
+fn cache_marks(body: &Value) -> Vec<String> {
+    fn walk(value: &Value, path: &str, found: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                if let Some(mark) = fields.get("cache_control") {
+                    assert_eq!(*mark, json!({"type": "ephemeral"}));
+                    found.push(path.to_owned());
+                }
+                fields.iter().for_each(|(name, value)| walk(value, &format!("{path}/{name}"), found));
+            }
+            Value::Array(items) => {
+                items.iter().enumerate().for_each(|(n, value)| walk(value, &format!("{path}/{n}"), found));
+            }
+            _ => {}
+        }
+    }
+    let mut found = vec![];
+    for part in ["tools", "system", "messages"] {
+        walk(&body[part], &format!("/{part}"), &mut found);
+    }
+    found
+}
+
+/// A task after so many steps, of which the oldest pictures have left.
+fn long_task(steps: usize, left: usize, steady: [usize; 2]) -> ModelRequest {
+    let screen = |n: usize| {
+        let picture = if n < left { Part::Text("[an earlier picture]".into()) } else { Part::Image(test_image()) };
+        vec![Part::Text(format!("[The screen after step {n}.]")), picture]
+    };
+    let mut request = simple_request();
+    request.turns = vec![Turn::User(screen(0))];
+    for n in 1..=steps {
+        let id = format!("toolu_{n}");
+        let arguments = json!({"y": n, "x": 7, "label": "Save"});
+        let blocks = json!([
+            {"type": "thinking", "thinking": "", "signature": format!("sig_{n}")},
+            {"type": "tool_use", "id": id, "name": "click", "input": arguments},
+        ]);
+        request.turns.push(Turn::Assistant {
+            text: String::new(),
+            calls: vec![ToolCall { id: id.clone(), name: "click".into(), arguments }],
+            provider_state: Some(json!({"provider": "anthropic", "blocks": blocks})),
+        });
+        let result = ToolResult { call_id: id, name: "click".into(), text: "ok".into(), is_error: false };
+        request.turns.push(Turn::ToolResults { results: vec![result], then: screen(n) });
+    }
+    request.steady = steady;
+    request
+}
+
+#[tokio::test]
+async fn anthropic_reads_the_start_from_the_cache_when_old_pictures_leave() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(|req: &wiremock::Request| {
+            // As a server that knows no cache marks would answer.
+            if req.headers.get("x-api-key").is_some_and(|key| key == "strict")
+                && String::from_utf8_lossy(&req.body).contains("cache_control")
+            {
+                let error = json!({"error": {"message": "cache_control: Extra inputs are not permitted"}});
+                return ResponseTemplate::new(400).set_body_json(error);
+            }
+            let done = "data: {\"type\":\"message_stop\"}\n\n";
+            ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(done)
+        })
+        .mount(&server)
+        .await;
+    let send = async |key: &str, request: ModelRequest| {
+        let provider = make_provider(ApiStyle::Anthropic, format!("{}/v1", server.uri()));
+        let model = vision(&provider, &make_model("claude-haiku-5-5"), Some(key.into()), ModelSpeed::Default).unwrap();
+        drop(model.stream(request, CancellationToken::new()).await.unwrap());
+        server.received_requests().await.unwrap().last().unwrap().body_json::<Value>().unwrap()
+    };
+
+    // The pictures of turns 0 to 8 have left, later those up to turn 18. Each time 2 stay, and the present one.
+    let before = send("k", long_task(11, 5, [10, 0])).await;
+    let after = send("k", long_task(12, 10, [20, 10])).await;
+    assert_eq!(cache_marks(&before), ["/system/0", "/messages/9/content/1", "/messages/22/content/2"]);
+    assert_eq!(
+        cache_marks(&after),
+        ["/system/0", "/messages/9/content/1", "/messages/19/content/1", "/messages/24/content/2"]
+    );
+    // The marks themselves do not count for the provider, and the last one moves.
+    let start = |body: &Value| {
+        let messages = &body["messages"].as_array().unwrap()[..10];
+        json!([body["tools"], body["system"], messages]).to_string()
+    };
+    assert_eq!(start(&before), start(&after));
+    assert_ne!(before["messages"][10], after["messages"][10]);
+
+    // Nobody asks this again, and without a system prompt the tools are what comes first.
+    let mut question = simple_request();
+    question.tools.clear();
+    assert_eq!(cache_marks(&send("k", question).await), ["/system/0"]);
+    let mut without_system = simple_request();
+    without_system.system.clear();
+    assert_eq!(cache_marks(&send("k", without_system).await), ["/tools/0", "/messages/0/content/1"]);
+
+    let nowhere: [&str; 0] = [];
+    assert_eq!(cache_marks(&send("strict", long_task(12, 10, [20, 10])).await), nowhere);
 }
 
 #[tokio::test]

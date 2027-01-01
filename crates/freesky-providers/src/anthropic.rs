@@ -105,17 +105,25 @@ impl AnthropicVision {
                     })
                 })
                 .collect();
-            if allow_cache && let Some(last) = tools.last_mut().and_then(Value::as_object_mut) {
-                last.insert("cache_control".into(), json!({ "type": "ephemeral" }));
+            // They come before the system prompt, whose mark covers them, too.
+            if allow_cache
+                && request.system.is_empty()
+                && let Some(last) = tools.last_mut()
+            {
+                last["cache_control"] = json!({ "type": "ephemeral" });
             }
             body.insert("tools".into(), Value::Array(tools));
         }
 
-        let mut messages = build_messages(&request.turns);
-        // Cache the stable history prefix right before the latest turn so multi-turn agent loops hit cache.
-        if allow_cache && messages.len() >= 2 {
-            let prefix_idx = messages.len() - 2;
-            mark_last_cacheable_block(&mut messages[prefix_idx]);
+        // Four marks are allowed: the system prompt, these two, and the end of the request.
+        let steady = if allow_cache { request.steady } else { [0, 0] };
+        let mut messages = build_messages(&request.turns, steady);
+        // With tools it is a step of a task, and the next one begins with all of this.
+        if allow_cache
+            && !request.tools.is_empty()
+            && let Some(last) = messages.last_mut()
+        {
+            mark_last_cacheable_block(last["content"].as_array_mut().into_iter().flatten());
         }
         if allow_cache {
             sent_optional.push(("cache_control", &["cache_control"]));
@@ -126,28 +134,20 @@ impl AnthropicVision {
     }
 }
 
-fn mark_last_cacheable_block(message: &mut Value) {
-    let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else {
-        return;
-    };
+fn mark_last_cacheable_block<'a>(blocks: impl DoubleEndedIterator<Item = &'a mut Value>) {
     // Thinking blocks cannot hold cache_control; walk back to the last cacheable block.
-    for block in blocks.iter_mut().rev() {
-        let Some(obj) = block.as_object_mut() else {
-            continue;
-        };
-        let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
-        if kind != "thinking" && kind != "redacted_thinking" {
-            obj.insert("cache_control".into(), json!({ "type": "ephemeral" }));
-            break;
-        }
+    let thinking = |block: &Value| matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking"));
+    if let Some(block) = blocks.rev().find(|block| !thinking(block)) {
+        block["cache_control"] = json!({ "type": "ephemeral" });
     }
 }
 
-fn build_messages(turns: &[Turn]) -> Vec<Value> {
+/// Puts a cache mark where the first `steady` turns end, for each of the two counts.
+fn build_messages(turns: &[Turn], steady: [usize; 2]) -> Vec<Value> {
     let mut messages: Vec<(String, Vec<Value>)> = Vec::new();
 
-    for turn in turns {
-        let (role, blocks) = match turn {
+    for (n, turn) in turns.iter().enumerate() {
+        let (role, mut blocks) = match turn {
             Turn::User(parts) => ("user", parts_to_blocks(parts)),
             Turn::Assistant { text, calls, provider_state } => {
                 ("assistant", assistant_blocks(text, calls, provider_state.as_ref()))
@@ -171,6 +171,9 @@ fn build_messages(turns: &[Turn]) -> Vec<Value> {
 
         if blocks.is_empty() {
             continue;
+        }
+        if steady.contains(&(n + 1)) {
+            mark_last_cacheable_block(blocks.iter_mut());
         }
 
         // Anthropic requires strictly alternating user/assistant messages.

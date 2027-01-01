@@ -190,6 +190,7 @@ pub(crate) async fn answer(
         system: rules.into(),
         tools: vec![],
         turns: vec![Turn::User(vec![Part::Text(question)])],
+        steady: [0, 0],
         max_output_tokens: MAX_OUTPUT_TOKENS,
     };
     let answer = async {

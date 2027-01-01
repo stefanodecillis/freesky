@@ -130,6 +130,10 @@ pub struct ModelRequest {
     pub system: String,
     pub tools: Vec<ToolSpec>,
     pub turns: Vec<Turn>,
+    /// For providers that have to be told what to cache: how many turns at the start will come
+    /// again word for word after old pictures have left, and how many did when they last left.
+    /// 0 for none.
+    pub steady: [usize; 2],
     pub max_output_tokens: u32,
 }
 

@@ -2,6 +2,11 @@
 
 For people who use FreeSky. Every commit is on the page of its release. How a version is made: `docs/releasing.md`.
 
+## Next
+
+- **Long tasks with Claude cost less.** Every few steps FreeSky lets go of old pictures of the screen. Claude then no
+  longer has to read the whole task anew, only the last steps.
+
 ## 0.1.2
 
 - **The bar is small again while FreeSky works.** A stray space in its text field could keep it wide and blank, without
