@@ -124,7 +124,7 @@ nearly everything worth keeping. So, as with approvals, a second short request d
 - It keeps what the user has said or corrected, is about them or this computer, and still holds in months.
   Tasks, messages and other people are dropped, unless the user has asked in so many words to remember them.
 - Its answer is `KEEP`, `REPLACE` with the number of the entry that is corrected, or `DROP`. Anything else, an
-  error and ten seconds of silence are a no.
+  error and twenty seconds of silence are a no.
 
 The proposal itself can try to talk to that model. So some rules need none: addresses, links and
 numbers of six digits or more must stand in the user's own words, and what looks like the number of a card, a
@@ -403,10 +403,14 @@ The settings say for each kind of step whether it is allowed, asked about, block
 if the user has asked for exactly this step, asking again adds nothing. The agent does not
 decide that, because it has read the screen and a page may have talked it into something. A
 second, short request goes to the same model with the user's own words, the step as the core
-sees it, and what the agent has typed, but no picture. Only a plain "GO" spares the question.
-Anything else, an error or ten seconds without an answer means that the user is asked
-(`consent.rs`). A checkbox counts as agreeing only if it says so ("I accept the terms").
-Spending money is asked about unless the user has named the price or a limit. A yes is kept with
+sees it, and what the agent has typed, but no picture. What a page can shape, such as the title
+of the window, the name of the control, and what the agent says about the step or about its last task, is
+marked as somebody else's words and cannot pass for the user's. The model first gives its reason in
+a sentence that quotes the user, and then its answer. Only a last line that is "Answer: GO" spares
+the question. Anything else, an answer that was cut off, an error or twenty seconds without one means
+that the user is asked (`consent.rs`). How often it is wrong, and in which direction, can be measured with
+steps whose answers are known (`freesky-app/tests/consent.rs`). A checkbox counts as agreeing only if it says so
+("I accept the terms"). Spending money is asked about unless the user has named the price or a limit. A yes is kept with
 the user's words, so that an "Are you sure?" that follows is not asked about again.
 
 While a confirmation is open the gate is closed, and FreeSky's own windows are
