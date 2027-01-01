@@ -85,6 +85,10 @@ note list
 while [[ "$1" != -o ]]; do shift; done
 echo "not from Apple" > "$2"
 """,
+    # There is only one Rust for all tests, and two that add to it at the same time get in each other's way.
+    "rustup": """#!/bin/bash
+[[ "$*" == "target add aarch64-apple-darwin x86_64-apple-darwin" ]]
+""",
 }
 
 
