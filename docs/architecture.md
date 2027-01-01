@@ -75,6 +75,10 @@ the tools, where the last pictures left, before the oldest one that is kept, and
 as new. The other providers choose by themselves what to cache, and with them it is everything after the system
 prompt.
 
+Claude also refuses a request with thinking in it that came after something else than what stands before it now.
+So thinking goes back only while nothing before it has changed: no picture has left, and the system prompt and the
+tools are the same. Each reply keeps a fingerprint of what it followed (`anthropic.rs`).
+
 The core says when the computer has to stay on (`Event::StayAwake`): while the agent works, and for 30
 minutes when a question interrupts the task. Once the task is done, it may sleep at once. The
 applications pass that on to the system.

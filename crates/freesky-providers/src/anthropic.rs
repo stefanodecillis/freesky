@@ -1,6 +1,9 @@
 //! Anthropic Messages API adapter (`POST {base}/messages`).
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use async_trait::async_trait;
 use freesky_api::{
@@ -58,7 +61,8 @@ impl AnthropicVision {
         lower.contains("opus-5") || lower.contains("fable-5") || lower.contains("mythos-5")
     }
 
-    fn build_body(&self, request: &ModelRequest) -> (Value, Vec<(&'static str, &'static [&'static str])>) {
+    /// Also returns what [`build_messages`] does, for the reply to this request.
+    fn build_body(&self, request: &ModelRequest) -> (Value, u64, Vec<(&'static str, &'static [&'static str])>) {
         let mut body = serde_json::Map::new();
         let mut sent_optional: Vec<(&'static str, &'static [&'static str])> = Vec::new();
         let allow_cache = !self.unsupported.is_rejected("cache_control");
@@ -117,7 +121,7 @@ impl AnthropicVision {
 
         // Four marks are allowed: the system prompt, these two, and the end of the request.
         let steady = if allow_cache { request.steady } else { [0, 0] };
-        let mut messages = build_messages(&request.turns, steady);
+        let (mut messages, asked) = build_messages(request, steady);
         // With tools it is a step of a task, and the next one begins with all of this.
         if allow_cache
             && !request.tools.is_empty()
@@ -130,27 +134,36 @@ impl AnthropicVision {
         }
         body.insert("messages".into(), Value::Array(messages));
 
-        (Value::Object(body), sent_optional)
+        (Value::Object(body), asked, sent_optional)
     }
 }
 
 fn mark_last_cacheable_block<'a>(blocks: impl DoubleEndedIterator<Item = &'a mut Value>) {
     // Thinking blocks cannot hold cache_control; walk back to the last cacheable block.
-    let thinking = |block: &Value| matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking"));
-    if let Some(block) = blocks.rev().find(|block| !thinking(block)) {
+    if let Some(block) = blocks.rev().find(|block| !is_thinking(block)) {
         block["cache_control"] = json!({ "type": "ephemeral" });
     }
 }
 
-/// Puts a cache mark where the first `steady` turns end, for each of the two counts.
-fn build_messages(turns: &[Turn], steady: [usize; 2]) -> Vec<Value> {
-    let mut messages: Vec<(String, Vec<Value>)> = Vec::new();
+fn is_thinking(block: &Value) -> bool {
+    matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking"))
+}
 
-    for (n, turn) in turns.iter().enumerate() {
+/// Puts a cache mark where the first `steady` turns end, for each of the two counts. Also
+/// returns a fingerprint of all that is asked, by which a reply is known to follow it.
+fn build_messages(request: &ModelRequest, steady: [usize; 2]) -> (Vec<Value>, u64) {
+    let mut messages: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut asked = DefaultHasher::new();
+    request.system.hash(&mut asked);
+    for tool in &request.tools {
+        (&tool.name, &tool.description, &tool.parameters).hash(&mut asked);
+    }
+
+    for (n, turn) in request.turns.iter().enumerate() {
         let (role, mut blocks) = match turn {
             Turn::User(parts) => ("user", parts_to_blocks(parts)),
             Turn::Assistant { text, calls, provider_state } => {
-                ("assistant", assistant_blocks(text, calls, provider_state.as_ref()))
+                ("assistant", assistant_blocks(text, calls, provider_state.as_ref(), asked.finish()))
             }
             Turn::ToolResults { results, then } => {
                 let mut blocks = Vec::new();
@@ -172,6 +185,7 @@ fn build_messages(turns: &[Turn], steady: [usize; 2]) -> Vec<Value> {
         if blocks.is_empty() {
             continue;
         }
+        (role, &blocks).hash(&mut asked);
         if steady.contains(&(n + 1)) {
             mark_last_cacheable_block(blocks.iter_mut());
         }
@@ -186,12 +200,14 @@ fn build_messages(turns: &[Turn], steady: [usize; 2]) -> Vec<Value> {
         }
     }
 
-    messages.into_iter().map(|(role, content)| json!({ "role": role, "content": content })).collect()
+    let messages = messages.into_iter().map(|(role, content)| json!({ "role": role, "content": content })).collect();
+    (messages, asked.finish())
 }
 
-/// Signed thinking is only accepted back in its original place, so the saved reply is
-/// replayed as it came whenever it holds exactly the calls being replayed.
-fn assistant_blocks(text: &str, calls: &[ToolCall], provider_state: Option<&Value>) -> Vec<Value> {
+/// The saved reply is replayed as it came whenever it holds exactly the calls being replayed.
+/// Signed thinking is refused if anything before it has changed since, such as an old picture
+/// that has left or the system prompt. Then it stays out, and with it all thinking that follows.
+fn assistant_blocks(text: &str, calls: &[ToolCall], provider_state: Option<&Value>, asked: u64) -> Vec<Value> {
     let saved = provider_state
         .filter(|state| state.get("provider").and_then(Value::as_str) == Some("anthropic"))
         .and_then(|state| state.get("blocks").and_then(Value::as_array));
@@ -199,7 +215,8 @@ fn assistant_blocks(text: &str, calls: &[ToolCall], provider_state: Option<&Valu
     if let Some(saved) = saved {
         let ids = saved.iter().filter(|b| kind(b, "tool_use")).map(|b| b.get("id").and_then(Value::as_str));
         if ids.eq(calls.iter().map(|call| Some(call.id.as_str()))) {
-            return saved.clone();
+            let unchanged = provider_state.and_then(|state| state["asked"].as_u64()) == Some(asked);
+            return saved.iter().filter(|block| unchanged || !is_thinking(block)).cloned().collect();
         }
     }
     let mut blocks = Vec::new();
@@ -249,8 +266,8 @@ impl VisionModel for AnthropicVision {
         let url = format!("{}/messages", self.base_url);
         let mut attempts = 0;
 
-        let response = loop {
-            let (body, sent_optional) = self.build_body(&request);
+        let (response, asked) = loop {
+            let (body, asked, sent_optional) = self.build_body(&request);
             let mut req = self
                 .client
                 .post(&url)
@@ -269,7 +286,7 @@ impl VisionModel for AnthropicVision {
 
             let status = resp.status();
             if status.is_success() {
-                break resp;
+                break (resp, asked);
             }
 
             let headers = resp.headers().clone();
@@ -299,6 +316,7 @@ impl VisionModel for AnthropicVision {
             key: self.key.clone(),
             pending: VecDeque::new(),
             blocks: HashMap::new(),
+            asked,
             reply: Vec::new(),
             refused: false,
             usage: Usage::default(),
@@ -379,6 +397,8 @@ struct AnthropicStreamState {
     key: Option<String>,
     pending: VecDeque<Result<ModelEvent, ModelError>>,
     blocks: HashMap<u64, ActiveBlock>,
+    /// Fingerprint of what this is the reply to.
+    asked: u64,
     /// The finished blocks of this reply, in order.
     reply: Vec<Value>,
     refused: bool,
@@ -567,7 +587,7 @@ impl AnthropicStreamState {
     }
 
     fn push_state(&mut self) {
-        let state = json!({ "provider": "anthropic", "blocks": self.reply });
+        let state = json!({ "provider": "anthropic", "asked": self.asked, "blocks": self.reply });
         self.pending.push_back(Ok(ModelEvent::ProviderState(state)));
     }
 

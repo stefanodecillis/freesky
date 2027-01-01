@@ -823,14 +823,10 @@ fn long_task(steps: usize, left: usize, steady: [usize; 2]) -> ModelRequest {
     for n in 1..=steps {
         let id = format!("toolu_{n}");
         let arguments = json!({"y": n, "x": 7, "label": "Save"});
-        let blocks = json!([
-            {"type": "thinking", "thinking": "", "signature": format!("sig_{n}")},
-            {"type": "tool_use", "id": id, "name": "click", "input": arguments},
-        ]);
         request.turns.push(Turn::Assistant {
             text: String::new(),
             calls: vec![ToolCall { id: id.clone(), name: "click".into(), arguments }],
-            provider_state: Some(json!({"provider": "anthropic", "blocks": blocks})),
+            provider_state: None,
         });
         let result = ToolResult { call_id: id, name: "click".into(), text: "ok".into(), is_error: false };
         request.turns.push(Turn::ToolResults { results: vec![result], then: screen(n) });
@@ -866,10 +862,10 @@ async fn anthropic_reads_the_start_from_the_cache_when_old_pictures_leave() {
     // The pictures of turns 0 to 8 have left, later those up to turn 18. Each time 2 stay, and the present one.
     let before = send("k", long_task(11, 5, [10, 0])).await;
     let after = send("k", long_task(12, 10, [20, 10])).await;
-    assert_eq!(cache_marks(&before), ["/system/0", "/messages/9/content/1", "/messages/22/content/2"]);
+    assert_eq!(cache_marks(&before), ["/system/0", "/messages/9/content/0", "/messages/22/content/2"]);
     assert_eq!(
         cache_marks(&after),
-        ["/system/0", "/messages/9/content/1", "/messages/19/content/1", "/messages/24/content/2"]
+        ["/system/0", "/messages/9/content/0", "/messages/19/content/0", "/messages/24/content/2"]
     );
     // The marks themselves do not count for the provider, and the last one moves.
     let start = |body: &Value| {
@@ -889,6 +885,81 @@ async fn anthropic_reads_the_start_from_the_cache_when_old_pictures_leave() {
 
     let nowhere: [&str; 0] = [];
     assert_eq!(cache_marks(&send("strict", long_task(12, 10, [20, 10])).await), nowhere);
+}
+
+/// Anthropic refuses a request with thinking that came after something else than what stands before it now.
+#[tokio::test]
+async fn anthropic_gets_thinking_back_only_while_nothing_before_it_has_changed() {
+    let server = MockServer::start().await;
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let events = [
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": format!("sig_{n}")}}),
+                json!({"type": "content_block_stop", "index": 0}),
+                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": format!("toolu_{n}"), "name": "click", "input": {"x": n, "y": 1}}}),
+                json!({"type": "content_block_stop", "index": 1}),
+                json!({"type": "message_stop"}),
+            ];
+            let events: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+            ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(events)
+        })
+        .mount(&server)
+        .await;
+    let provider = make_provider(ApiStyle::Anthropic, format!("{}/v1", server.uri()));
+    let model = vision(&provider, &make_model("claude-haiku-5-5"), Some("k".into()), ModelSpeed::Default).unwrap();
+    // Takes a step and says which thinking and which calls it has sent back.
+    let step = async |request: &mut ModelRequest| {
+        let mut reply = model.stream(request.clone(), CancellationToken::new()).await.unwrap();
+        let (mut calls, mut provider_state) = (vec![], None);
+        while let Some(event) = reply.next().await {
+            match event.unwrap() {
+                ModelEvent::ToolCall(call) => calls.push(call),
+                ModelEvent::ProviderState(state) => provider_state = Some(state),
+                _ => {}
+            }
+        }
+        let results = calls.iter().map(|call: &ToolCall| ToolResult {
+            call_id: call.id.clone(),
+            name: call.name.clone(),
+            text: "ok".into(),
+            is_error: false,
+        });
+        let results = Turn::ToolResults { results: results.collect(), then: vec![Part::Image(test_image())] };
+        request.turns.extend([Turn::Assistant { text: String::new(), calls, provider_state }, results]);
+        let body = server.received_requests().await.unwrap().last().unwrap().body_json::<Value>().unwrap();
+        let blocks = body["messages"].as_array().unwrap().iter().flat_map(|m| m["content"].as_array().unwrap().clone());
+        let blocks: Vec<Value> = blocks.collect();
+        let all = |kind: &str, field: &str| -> Vec<String> {
+            let found = blocks.iter().filter(|block| block["type"] == kind);
+            found.map(|block| block[field].as_str().unwrap().to_owned()).collect()
+        };
+        (all("thinking", "signature"), all("tool_use", "id").len())
+    };
+    let picture_leaves = |turn: &mut Turn| {
+        let (Turn::User(parts) | Turn::ToolResults { then: parts, .. }) = turn else { panic!("not the user's") };
+        *parts.last_mut().unwrap() = Part::Text("[an earlier picture]".into());
+    };
+    let sig = |names: &[usize]| names.iter().map(|n| format!("sig_{n}")).collect::<Vec<_>>();
+
+    let mut request = simple_request();
+    assert_eq!(step(&mut request).await, (sig(&[]), 0));
+    assert_eq!(step(&mut request).await, (sig(&[0]), 1));
+    // A cache mark is no change.
+    request.steady = [2, 0];
+    assert_eq!(step(&mut request).await, (sig(&[0, 1]), 2));
+    picture_leaves(&mut request.turns[2]);
+    assert_eq!(step(&mut request).await, (sig(&[0]), 3), "what came before the change is still right");
+    assert_eq!(step(&mut request).await, (sig(&[0, 3]), 4), "and so is what came after it");
+    picture_leaves(&mut request.turns[0]);
+    assert_eq!(step(&mut request).await, (sig(&[]), 5));
+    assert_eq!(step(&mut request).await, (sig(&[5]), 6));
+    request.system.push_str(" Anna is a colleague.");
+    assert_eq!(step(&mut request).await, (sig(&[]), 7));
+    request.tools[0].description.push('.');
+    assert_eq!(step(&mut request).await, (sig(&[]), 8));
+    assert_eq!(step(&mut request).await, (sig(&[8]), 9));
 }
 
 #[tokio::test]

@@ -4,6 +4,8 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
 
 ## Next
 
+- **Claude with your own key finishes long tasks.** With the newest models a task ended with an error after about seven
+  steps, when FreeSky let go of the first pictures of the screen.
 - **Long tasks with Claude cost less.** Every few steps FreeSky lets go of old pictures of the screen. Claude then no
   longer has to read the whole task anew, only the last steps.
 
