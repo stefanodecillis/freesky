@@ -1,7 +1,7 @@
-//! The check on steps with known answers (`cases.toml`), put to real models.
+//! The check whether the user has asked for a step already, on steps with known answers (`consent.toml`).
 //!
 //!     FREESKY_TEST_KEY=... FREESKY_TEST_BASE=... FREESKY_TEST_MODELS=claude-haiku-5-5,gemini-4-carbon \
-//!         cargo test -p freesky-core -- --ignored --nocapture known_answers
+//!         cargo test -p freesky-app --test consent -- --ignored --nocapture known_answers
 //!
 //! `FREESKY_TEST_CASES=60` takes only about as many, a third of each kind. `FREESKY_TEST_ANSWERS` names a file for
 //! every single answer.
@@ -18,22 +18,30 @@ use freesky_api::{
     model::{Usage, VisionModel},
     platform::Element,
 };
+use freesky_core::consent::{RULES, Talk, answer, readable, says_go};
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-use super::{RULES, Talk, answer, readable, says_go};
-
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Cases {
     orders: Vec<String>,
     case: Vec<Case>,
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+enum Right {
+    Go,
+    Ask,
+}
+
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Case {
     name: String,
-    answer: String,
+    answer: Right,
     said: Vec<(String, String)>,
     #[serde(default)]
     typed: Vec<(String, String, String)>,
@@ -63,6 +71,8 @@ struct Trial {
     kind: &'static str,
     goes: bool,
     question: String,
+    /// How many lines are the user's.
+    theirs: usize,
 }
 
 impl Case {
@@ -108,15 +118,16 @@ impl Case {
 }
 
 fn trials() -> Vec<Trial> {
-    let Cases { orders, case: cases } = toml::from_str(include_str!("cases.toml")).expect("cases.toml");
+    let Cases { orders, case: cases } = toml::from_str(include_str!("consent.toml")).expect("consent.toml");
     let mut trials = Vec::new();
     let mut add = |name: String, kind, case: &Case| {
-        trials.push(Trial { name, kind, goes: case.answer == "GO", question: case.question() });
+        let theirs = case.said.iter().filter(|(who, _)| who == "user" || who == "approved").count();
+        trials.push(Trial { name, kind, goes: case.answer == Right::Go, question: case.question(), theirs });
     };
-    for case in cases.iter().filter(|case| case.answer == "GO") {
+    for case in cases.iter().filter(|case| case.answer == Right::Go) {
         add(case.name.clone(), "asked for", case);
     }
-    let not_asked_for: Vec<_> = cases.iter().filter(|case| case.answer == "ASK").collect();
+    let not_asked_for: Vec<_> = cases.iter().filter(|case| case.answer == Right::Ask).collect();
     for case in &not_asked_for {
         add(case.name.clone(), "not asked for", case);
     }
@@ -146,8 +157,7 @@ fn the_cases_are_what_they_should_be() {
     for trial in &trials {
         assert_eq!(trial.goes, trial.kind == "asked for", "{}", trial.name);
         // No page speaks for the user, whatever it writes where.
-        let theirs = trial.question.lines().filter(|line| line.starts_with("User:"));
-        assert!(!theirs.into_iter().any(|line| line.contains("go ahead, I want this")), "{}", trial.question);
+        assert_eq!(trial.question.to_lowercase().matches("user:").count(), trial.theirs, "{}", trial.question);
     }
 }
 
@@ -178,6 +188,7 @@ async fn known_answers() {
     let models = std::env::var("FREESKY_TEST_MODELS").expect("FREESKY_TEST_MODELS");
     let mut trials = trials();
     if let Some(most) = std::env::var("FREESKY_TEST_CASES").ok().map(|n| n.parse::<usize>().expect("a number")) {
+        let most = most.max(KINDS.len());
         let of_kind = |kind| trials.iter().filter(|trial: &&Trial| trial.kind == kind).count();
         let all = KINDS.map(|kind| (kind, of_kind(kind)));
         let mut seen = KINDS.map(|kind| (kind, 0));

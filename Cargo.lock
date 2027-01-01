@@ -897,8 +897,11 @@ dependencies = [
  "freesky-providers",
  "freesky-speech",
  "freesky-telemetry",
+ "futures-util",
+ "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "toml",
 ]
 
@@ -909,7 +912,6 @@ dependencies = [
  "async-trait",
  "fast_image_resize",
  "freesky-api",
- "freesky-providers",
  "futures-util",
  "jiff",
  "jpeg-encoder",

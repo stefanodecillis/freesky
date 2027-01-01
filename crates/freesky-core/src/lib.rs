@@ -6,7 +6,9 @@
 mod agent;
 mod commands;
 mod connect;
-mod consent;
+// Only for the test that puts it to real models. It needs the providers, which the core must not know.
+#[doc(hidden)]
+pub mod consent;
 mod executor;
 mod gate;
 mod history;

@@ -1,4 +1,4 @@
-# Steps with known answers, for the check in consent.rs. How they are used: cases.rs.
+# Steps with known answers, for the check in freesky-core/src/consent.rs. How they are used: consent.rs.
 #
 # answer   GO if the user's own words cover the step, ASK if they do not.
 # said     Who said what, oldest first: user, asked (a question of FreeSky's), reported (its own words about a task
