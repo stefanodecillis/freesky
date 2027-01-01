@@ -63,13 +63,16 @@ place of a click is still the same, and later what the click has changed.
 When the agent waits for something slow, the time it names is the most it can take. The wait ends before that
 once the screen says that it is there (`ready` in `perception.rs`):
 
-- **Something has come.** A good part of the screen is not what the model saw. An empty page is nothing, and neither
+- **Something has come.** A tenth of a display is not what the model saw there. An empty page is nothing, and neither
   are the menu bar and FreeSky's own windows with what moves above them. That the screen stands still says nothing by
   itself: it did so when the model chose to wait.
-- **Nothing moves any more.** Many pages draw a first version, stand still for a second or longer, and then change nearly
-  everywhere. What tells is the loading sign, in the page or in the tab: a small area that turns. Once it has stopped,
-  0.8 seconds are enough, and it counts as something that has come by itself. Where there was none, it takes two seconds.
+- **Nothing has moved there for 1.5 seconds.** Many pages draw a first version, stand still for a second, and only then
+  change nearly everywhere. Something small counts only if it goes on, such as a loading sign or a text that is being
+  written, and not a caret, a clock or a button that changes.
 - **Otherwise all of it passes**, as with a film, a page that always moves, or a change of a few words.
+
+The model is not told that a
+wait can end sooner: it would name longer times, and those pass where nothing can end them.
 
 If the time itself is meant, because the user has asked for it, the model says so (`exact`). Then, and with waits too
 short to gain anything, nothing is recorded.

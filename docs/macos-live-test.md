@@ -54,8 +54,8 @@ Ask: *In Notes, make a new note and write five long sentences about the weather.
 | While a task runs, type half a sentence, press Stop, hide the panel, open it with Control+Space | Your half sentence is still there |
 | Move the pointer to the small bar while it works, click, and type *no, use the other note* | The whole bar is there while the pointer is. It changes course, and your keys go back to your application once it is sent |
 | Settings, General: choose another animation, also during a task | All five move there. The new one is above the bar at once |
-| In a browser with its tabs to be seen, ask it to open a page that loads slowly and to tell you something from it | While the sign in the tab turns it says "Wait". About a second after the page is there it goes on, whatever the page still had to load before. Settings, Diagnostics shows how long it has waited |
-| The same in Safari, which has no such sign | It goes on about two seconds after the page is there |
+| In a browser with its tabs to be seen, ask it to open a page that loads slowly and to tell you something from it | While the sign in the tab turns it says "Wait". About two seconds after the page is there it goes on. Settings, Diagnostics shows how long it has waited |
+| The same in Safari, which has no such sign, and with a film on another display | The same |
 | Ask: *Open Calculator, wait ten seconds, then close it* | It waits for all of the ten seconds, and the recording sign of macOS is off meanwhile |
 | Ask: *Show me where the search field in Finder is* | It points at it and does not click. |
 | Click what it points at | The mark goes at once, and it goes on with the next step if there is one |

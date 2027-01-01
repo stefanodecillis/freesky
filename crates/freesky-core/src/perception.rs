@@ -53,21 +53,12 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 const SMALL_AREA: usize = 12;
 const RESTLESS_AFTER: u8 = 3;
 const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
-/// How long the screen has to stand still before a wait ends early. Measured on 36 public websites, in Chromium. Many
-/// of them draw themselves once, stand still for a second or more, and only then change nearly everywhere. A loading
-/// sign, such as the one in the tab, tells the two apart: 0.8 s after it had stopped, 2 of 106 waits ended too early.
-/// Less would save hardly more and be wrong more often. Without such a sign it would have been 37 of 165, and after 2 s
-/// 2 of 70. Too early is dear, because the model has to look once more.
-pub(crate) const QUIET_AFTER_LOADING: Duration = Duration::from_millis(800);
-const QUIET_WITHOUT_SIGN: Duration = Duration::from_secs(2);
-/// A small area that changes at least this often turns or runs. A caret and a clock are slower.
-const TURNS: Duration = Duration::from_millis(300);
-/// What has turned this long and then stopped was loading, also if the screen looks as before: the same page once more,
-/// or one word instead of the sign. A button that is pressed moves for a shorter time, and so does the sign of a page
-/// that goes on by itself once its frame is there.
-const LOADING: Duration = Duration::from_millis(500);
-/// Less than this, and it has only flashed.
-const FLASH: Duration = Duration::from_millis(100);
+/// How long the screen has to stand still before a wait ends early. Many pages draw themselves once, stand still for a
+/// second or more, and only then change nearly everywhere. Too early is dear, because the model has to look once more.
+pub(crate) const QUIET_WHEN_READY: Duration = Duration::from_millis(1500);
+/// A small change holds a wait only if it goes on for this long, without a longer pause than that: a loading sign, a
+/// text that is being written. A caret, a clock and a button that changes do not.
+const GOES_ON: Duration = Duration::from_millis(400);
 /// As much of the screen has to be new before something has come, one part in so many. A browser with the address of a
 /// page that is still blank shows less, and so does a message that comes up for a moment.
 const SOMETHING: usize = 10;
@@ -126,13 +117,6 @@ impl Motion {
         self.0.values_mut().for_each(|(_, at)| *at += pause);
     }
 
-    /// Whether these few tiles belong to something that turns or runs: a sign that something is loading still. Asked
-    /// before they are counted.
-    fn turns(&self, changed: &[usize], now: Instant) -> bool {
-        let often = |tile| self.0.get(tile).is_some_and(|(count, at)| *count >= RESTLESS_AFTER && now - *at < TURNS);
-        changed.len() <= SMALL_AREA && changed.iter().any(often)
-    }
-
     fn is_meaningful(&mut self, changed: &[usize], now: Instant) -> bool {
         self.0.retain(|_, (_, at)| now - *at < RESTLESS_MEMORY);
         let mut fresh = changed.len() > SMALL_AREA;
@@ -145,30 +129,35 @@ impl Motion {
     }
 }
 
-/// What a wait has seen so far.
+/// What a wait has seen so far, of each display by itself: a film on one says nothing about the other.
 struct Waiting {
     /// The tiles with our own windows in them.
     ours: BTreeMap<DisplayId, BTreeSet<usize>>,
-    /// When the first picture came.
-    begun: Instant,
-    /// When something was last on the move.
-    stirred: Instant,
-    /// What turned last: since when, and when it was last seen to.
-    turning: Option<(Instant, Instant)>,
-    /// It was a loading sign: it lasted, or it was there already when this began.
-    sign: bool,
-    /// It lasted.
-    loaded: bool,
+    displays: BTreeMap<DisplayId, Calm>,
 }
 
-impl Waiting {
-    fn stir(&mut self, turns: bool, now: Instant) {
-        self.stirred = now;
-        if turns {
-            let since = self.turning.filter(|(_, last)| now - *last < TURNS).map_or(now, |(since, _)| since);
-            self.turning = Some((since, now));
-            self.loaded |= now - since >= LOADING;
-            self.sign |= self.loaded || since - self.begun < TURNS && now - since >= FLASH;
+/// How still a display is.
+struct Calm {
+    /// When something was last on the move, or when nobody knew.
+    stirred: Instant,
+    /// Since when small changes have followed each other, and the last of them.
+    going_on: Option<(Instant, Instant)>,
+}
+
+impl Calm {
+    fn since(now: Instant) -> Self {
+        Self { stirred: now, going_on: None }
+    }
+
+    /// `changed` as in [`State::add`].
+    fn note(&mut self, changed: Option<usize>, now: Instant) {
+        if changed == Some(0) {
+            return;
+        }
+        let since = self.going_on.filter(|(_, last)| now - *last < GOES_ON).map_or(now, |(since, _)| since);
+        self.going_on = Some((since, now));
+        if changed.is_none_or(|tiles| tiles > SMALL_AREA) || now - since >= GOES_ON {
+            self.stirred = now;
         }
     }
 }
@@ -218,28 +207,21 @@ impl State {
         if !self.seen.contains_key(&frame.display) {
             self.begun.insert(frame.display, now);
             // Nobody knows what went on before.
-            self.waiting.iter_mut().for_each(|waiting| (waiting.begun, waiting.stirred) = (now, now));
+            self.waiting.iter_mut().for_each(|waiting| _ = waiting.displays.insert(frame.display, Calm::since(now)));
         }
         if self.begun.get(&frame.display).is_some_and(|begun| now - *begun < SIGN_APPEARS)
             && let Some(tiles) = &mut changed
         {
             tiles.retain(|tile| !is_in_menu_bar(&frame, *tile));
         }
-        let ours = self.waiting.as_ref().and_then(|waiting| waiting.ours.get(&frame.display));
-        if let (Some(ours), Some(tiles)) = (ours, &mut changed) {
-            tiles.retain(|tile| !ours.contains(tile));
+        if let Some(waiting) = &mut self.waiting {
+            let ours = waiting.ours.get(&frame.display);
+            let is_ours = |tile: &&usize| ours.is_some_and(|ours| ours.contains(tile));
+            let others = changed.as_ref().map(|tiles| tiles.iter().filter(|tile| !is_ours(tile)).count());
+            waiting.displays.entry(frame.display).or_insert(Calm::since(now)).note(others, now);
         }
         let motion = self.motion.entry(frame.display).or_default();
-        let turns = changed.as_ref().is_some_and(|tiles| motion.turns(tiles, now));
-        // What the menu bar shows of the computer changes all the time and has nothing to do with what is waited for.
-        let in_bar = changed.as_ref().is_some_and(|tiles| tiles.iter().all(|tile| is_in_menu_bar(&frame, *tile)));
-        let meaningful = changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now));
-        if let Some(waiting) = &mut self.waiting
-            && (turns || meaningful && !in_bar)
-        {
-            waiting.stir(turns, now);
-        }
-        if meaningful {
+        if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
             if self.changes.len() == MOST_CHANGES {
                 self.changes.pop_front();
             }
@@ -418,8 +400,8 @@ impl Perception {
         }
     }
 
-    /// Waits until something has come that is not in these pictures, or has been loaded, and nothing moves any more: no
-    /// page that is being drawn, no sign that turns. Then what was waited for is most likely there. That the screen
+    /// Waits until something has come on a display that is not in these pictures, and nothing has moved there for a while:
+    /// no page that is being drawn, no sign that turns. Then what was waited for is most likely there. That the screen
     /// stands still says nothing by itself, because it did so before, too. `ours`: where our own windows are, if the
     /// pictures show them.
     pub async fn ready(&self, seen: &[Screen], ours: impl Fn() -> Vec<Rect>) {
@@ -433,32 +415,44 @@ impl Perception {
             let windows = ours();
             seen.iter().map(|screen| (screen.display.id, tiles_below(screen, &windows))).collect::<BTreeMap<_, _>>()
         };
-        let now = Instant::now();
-        let waiting = Waiting { ours: places(), begun: now, stirred: now, turning: None, sign: false, loaded: false };
-        self.inner.state.lock().unwrap().waiting = Some(waiting);
+        {
+            let mut state = self.inner.state.lock().unwrap();
+            let displays = state.seen.keys().map(|display| (*display, Calm::since(Instant::now()))).collect();
+            state.waiting = Some(Waiting { ours: places(), displays });
+        }
         let _over = Over(&self.inner);
         loop {
             let news = self.inner.news.notified();
             // They can move meanwhile.
             let ours = places();
-            let (until, loaded, pictures) = {
+            let now = Instant::now();
+            let (mut still, mut next) = (Vec::new(), None::<Instant>);
+            {
                 let mut state = self.inner.state.lock().unwrap();
+                let state = &mut *state;
                 let waiting = state.waiting.as_mut().expect("one wait at a time");
                 waiting.ours.clone_from(&ours);
-                let until = waiting.stirred + if waiting.sign { QUIET_AFTER_LOADING } else { QUIET_WITHOUT_SIGN };
-                let loaded = waiting.loaded;
-                let now = |screen: &Screen| Some((screen.frame.clone(), state.seen.get(&screen.display.id)?.clone()));
-                (until, loaded, seen.iter().filter_map(now).collect::<Vec<_>>())
-            };
-            if Instant::now() < until {
-                let _ = timeout_at(until, news).await;
-                continue;
+                for screen in seen {
+                    let id = screen.display.id;
+                    let (Some(picture), Some(calm)) = (state.seen.get(&id), waiting.displays.get(&id)) else {
+                        continue;
+                    };
+                    let until = calm.stirred + QUIET_WHEN_READY;
+                    if now >= until {
+                        still.push((screen.frame.clone(), picture.clone()));
+                    } else {
+                        next = Some(next.map_or(until, |next| next.min(until)));
+                    }
+                }
             }
-            let something_came = move || pictures.iter().any(|(a, b)| has_come(a, b, &ours[&a.display]));
-            if loaded || spawn_blocking(something_came).await.unwrap_or(false) {
+            let something_came = move || still.iter().any(|(a, b)| has_come(a, b, &ours[&a.display]));
+            if spawn_blocking(something_came).await.unwrap_or(false) {
                 return;
             }
-            news.await;
+            match next {
+                Some(next) => drop(timeout_at(next, news).await),
+                None => news.await,
+            }
         }
     }
 
@@ -1178,6 +1172,27 @@ mod tests {
         state.add(picture(), Some(vec![]), begun + Duration::from_secs(20));
         state.add(picture(), Some(vec![6]), begun + Duration::from_millis(20_500));
         assert_eq!(state.changes.len(), 2);
+    }
+
+    /// What moves above the bar holds no wait, and stays known, or it would pass for news after it.
+    #[test]
+    fn a_wait_forgets_nothing_about_our_own_windows() {
+        let (mut state, begun) = (State::new(), Instant::now());
+        let picture = || frame(320, 1000, 0, |_, _| [0; 3]);
+        let mut ms = 5000;
+        let mut animate = |state: &mut State| {
+            for _ in 0..60 {
+                ms += 33;
+                state.add(picture(), Some(vec![42, 43]), begun + Duration::from_millis(ms));
+            }
+            state.changes.len()
+        };
+        let before = animate(&mut state);
+        let ours = BTreeMap::from([(1, BTreeSet::from([42, 43]))]);
+        state.waiting = Some(Waiting { ours, displays: BTreeMap::from([(1, Calm::since(begun))]) });
+        assert_eq!(animate(&mut state), before);
+        assert_eq!(state.waiting.take().unwrap().displays[&1].stirred, begun);
+        assert_eq!(animate(&mut state), before);
     }
 
     /// `cargo test --release -p freesky-core -- --ignored --nocapture cost`

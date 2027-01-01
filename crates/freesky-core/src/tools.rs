@@ -171,15 +171,16 @@ pub(crate) fn specs(
         ),
         tool(
             "wait",
-            "Wait for something slow. The screen is already given time to settle after every action. It ends by itself once \
-             the screen has changed and stands still again.",
+            // That it can end sooner is left out on purpose: whoever hears of it names twice the time, and where
+            // nothing can end it, all of that passes.
+            "Wait for something slow. The screen is already given time to settle after every action.",
             &["ms"],
             fields(&[
-                ("ms", json!({"type": "integer", "description": "Milliseconds it may take, at most 30000"})),
+                ("ms", json!({"type": "integer", "description": "Milliseconds, at most 30000"})),
                 (
                     "exact",
                     json!({"type": "boolean", "description": "true only if the time itself is meant, for example because the \
-                           user has asked you to wait that long. Then all of it passes"}),
+                           user has asked you to wait that long"}),
                 ),
             ]),
             Kind::Other,

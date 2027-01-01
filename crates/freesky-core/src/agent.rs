@@ -981,7 +981,7 @@ impl Run {
         // What we have drawn there would pass for something that has come.
         let drawn = !hidden && !self.shared.overlays.lock().unwrap().is_empty();
         // Recording costs energy, so only if it can shorten the wait.
-        let looks = !exact && !drawn && !screens.is_empty() && most > perception::QUIET_AFTER_LOADING;
+        let looks = !exact && !drawn && !screens.is_empty() && most > perception::QUIET_WHEN_READY;
         if looks {
             self.watch()
         } else {

@@ -69,20 +69,21 @@ async fn a_wait_ends_once_the_page_is_there_and_the_loading_sign_is_gone() {
         sleep(Duration::from_secs(60)).await;
     })
     .await;
-    assert!(between(took, 4050, 4300), "{took:?}");
-    assert!(told.contains("Done after 4.1 s: the screen has changed and stands still again."), "{told}");
+    assert!(between(took, 4750, 4900), "{took:?}");
+    let said = format!("Done after {:.1} s: the screen has changed and stands still again.", took.as_secs_f64());
+    assert!(told.contains(&said), "{told}");
     assert!(!rig.desktop.capturing.load(SeqCst));
 }
 
 #[tokio::test(start_paused = true)]
-async fn without_a_sign_a_page_gets_longer_to_go_on() {
-    // First the frame, and a second and a half later what belongs in it.
+async fn a_page_that_goes_on_after_a_good_second_is_not_done_before() {
+    // First the frame, and then what belongs in it.
     let (took, _, _) = waited(waits(10_000), |desktop| async move {
-        every(1500, 2, || desktop.mark(PAGE)).await;
+        every(1250, 2, || desktop.mark(PAGE)).await;
         sleep(Duration::from_secs(60)).await;
     })
     .await;
-    assert!(between(took, 4950, 5150), "{took:?}");
+    assert!(between(took, 3950, 4250), "{took:?}");
 }
 
 /// The old page has gone, and the new one is not there yet.
@@ -96,55 +97,10 @@ async fn an_empty_page_is_not_the_one_that_is_waited_for() {
         sleep(Duration::from_secs(60)).await;
     })
     .await;
-    assert!(between(took, 6250, 6450), "{took:?}");
+    assert!(between(took, 5750, 6050), "{took:?}");
 }
 
-/// The sign was there only while the frame came. What belongs in it comes a good second later, without one.
-#[tokio::test(start_paused = true)]
-async fn a_sign_that_only_flashes_makes_no_page_complete() {
-    // In the middle of the wait, and right at its beginning.
-    for (from, turns) in [(600, 8), (20, 5)] {
-        let (took, _, _) = waited(waits(10_000), move |desktop| async move {
-            sleep(Duration::from_millis(from)).await;
-            every(40, turns, || desktop.mark(SPINNER)).await;
-            desktop.mark(PAGE);
-            sleep(Duration::from_millis(1500)).await;
-            desktop.mark(PAGE);
-            sleep(Duration::from_secs(60)).await;
-        })
-        .await;
-        let there = from + 40 * turns + 1500;
-        assert!(between(took, there + 1950, there + 2150), "{took:?}");
-    }
-}
-
-/// It may have turned for long before the wait began, so what is left of it is enough.
-#[tokio::test(start_paused = true)]
-async fn a_sign_that_was_there_already_counts() {
-    let (took, _, _) = waited(waits(10_000), |desktop| async move {
-        every(40, 9, || desktop.mark(SPINNER)).await;
-        desktop.mark(PAGE);
-        sleep(Duration::from_secs(60)).await;
-    })
-    .await;
-    assert!(between(took, 1100, 1300), "{took:?}");
-}
-
-/// Such as the same page once more, or a small word instead of the sign.
-#[tokio::test(start_paused = true)]
-async fn something_that_was_loading_ends_the_wait_even_if_little_has_come() {
-    for (turns, expected) in [(30, 3250..3450), (6, 7990..8100)] {
-        let (took, _, _) = waited(waits(8000), move |desktop| async move {
-            sleep(Duration::from_secs(1)).await;
-            every(50, turns, || desktop.mark(SPINNER)).await;
-            sleep(Duration::from_secs(60)).await;
-        })
-        .await;
-        assert!(between(took, expected.start, expected.end), "{turns}: {took:?}");
-    }
-}
-
-/// It blinks for as long as the page is there. Twice more it may pass for news.
+/// It blinks for as long as the page is there.
 #[tokio::test(start_paused = true)]
 async fn a_caret_on_the_new_page_does_not_hold_the_wait() {
     let (took, _, _) = waited(waits(10_000), |desktop| async move {
@@ -153,19 +109,33 @@ async fn a_caret_on_the_new_page_does_not_hold_the_wait() {
         every(530, 100, || desktop.mark(CARET)).await;
     })
     .await;
-    assert!(between(took, 3500, 3700), "{took:?}");
+    assert!(between(took, 1950, 2100), "{took:?}");
 }
 
-/// How busy the computer is, for instance, every other second anew.
+/// A second after a page is there, the browser may put another sign on its button for loading it again.
+#[tokio::test(start_paused = true)]
+async fn a_button_that_changes_does_not_hold_the_wait() {
+    let (took, _, _) = waited(waits(10_000), |desktop| async move {
+        sleep(Duration::from_millis(500)).await;
+        desktop.mark(PAGE);
+        sleep(Duration::from_millis(1200)).await;
+        every(33, 9, || desktop.mark([42, 43, 62, 63])).await;
+        sleep(Duration::from_secs(60)).await;
+    })
+    .await;
+    assert!(between(took, 1950, 2100), "{took:?}");
+}
+
+/// How busy the computer is, for instance, every second anew.
 #[tokio::test(start_paused = true)]
 async fn what_the_menu_bar_shows_does_not_hold_the_wait() {
     let (took, _, _) = waited(waits(10_000), |desktop| async move {
         sleep(Duration::from_millis(500)).await;
         desktop.mark(PAGE);
-        every(1800, 100, || desktop.mark([15, 16])).await;
+        every(1100, 100, || desktop.mark([15, 16])).await;
     })
     .await;
-    assert!(between(took, 2400, 2700), "{took:?}");
+    assert!(between(took, 1950, 2300), "{took:?}");
 }
 
 /// It was quiet before, too, and the model waits all the same.
@@ -188,10 +158,10 @@ async fn a_text_that_is_being_written_is_waited_for() {
         sleep(Duration::from_secs(60)).await;
     })
     .await;
-    assert!(between(took, 5500, 5800), "{took:?}");
+    assert!(between(took, 5050, 5350), "{took:?}");
 }
 
-/// None of this says that something has come, and the last of it says that it has not.
+/// None of this says that something has come, and the last two say that it is still coming.
 #[tokio::test(start_paused = true)]
 async fn what_always_moves_ends_no_wait() {
     type Moves = fn(Arc<Desktop>, u64);
@@ -216,6 +186,52 @@ async fn what_always_moves_ends_no_wait() {
     }
 }
 
+/// An icon in the menu bar that turns for a while, or a button that does.
+#[tokio::test(start_paused = true)]
+async fn something_that_has_stopped_moving_is_no_page_either() {
+    for tiles in [vec![17, 18], SPINNER.to_vec()] {
+        let (took, _, _) = waited(waits(6000), move |desktop| async move {
+            every(50, 30, || desktop.mark(tiles.clone())).await;
+            sleep(Duration::from_secs(60)).await;
+        })
+        .await;
+        assert!(between(took, 5990, 6100), "{took:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_film_on_the_other_display_does_not_hold_the_wait() {
+    for film in [2, 1] {
+        let rig = waits(6000);
+        rig.desktop.displays.lock().unwrap().push(display(2, 640.0));
+        let (took, _, _) = waited(rig, move |desktop| async move {
+            sleep(Duration::from_millis(500)).await;
+            desktop.mark(PAGE);
+            every(40, 1000, || desktop.mark_on(film, 60..140)).await;
+        })
+        .await;
+        let expected = if film == 2 { 1950..2300 } else { 5990..6100 };
+        assert!(between(took, expected.start, expected.end), "{film}: {took:?}");
+    }
+}
+
+/// What came while nobody could look counts from when somebody can.
+#[tokio::test(start_paused = true)]
+async fn an_excluded_application_in_front_is_waited_for_too() {
+    let rig = waits(9000);
+    rig.desktop.capabilities.lock().unwrap().excludes_apps = false;
+    let (took, _, _) = waited(rig, |desktop| async move {
+        sleep(Duration::from_millis(1000)).await;
+        *desktop.window.lock().unwrap() = Some(window("com.bitwarden.desktop"));
+        sleep(Duration::from_millis(3000)).await;
+        desktop.mark(PAGE);
+        *desktop.window.lock().unwrap() = Some(window("org.example.Editor"));
+        sleep(Duration::from_secs(60)).await;
+    })
+    .await;
+    assert!(between(took, 5450, 6000), "{took:?}");
+}
+
 /// Where the pictures show our own windows, what happens there is not what the model waits for.
 #[tokio::test(start_paused = true)]
 async fn our_own_bar_and_what_moves_above_it_are_no_page() {
@@ -233,7 +249,7 @@ async fn our_own_bar_and_what_moves_above_it_are_no_page() {
         })
         .await;
         // Where they are not shown, something else of the page moves there.
-        let expected = if shown { 2400..2700 } else { 5990..6100 };
+        let expected = if shown { 1950..2300 } else { 5990..6100 };
         assert!(between(took, expected.start, expected.end), "{shown}: {took:?}");
     }
 }
@@ -250,7 +266,7 @@ async fn what_came_while_the_model_was_thinking_counts() {
     rig.until("the wait", is_wait).await;
     let begun = Instant::now();
     rig.until("its end", |e| matches!(e, Event::ActionFinished { .. }).then_some(())).await;
-    assert!(between(begun.elapsed(), 2000, 2200), "{:?}", begun.elapsed());
+    assert!(between(begun.elapsed(), 1500, 1750), "{:?}", begun.elapsed());
     rig.finished().await;
 }
 
@@ -287,7 +303,7 @@ async fn inside_an_application_a_wait_ends_just_the_same() {
         sleep(Duration::from_secs(60)).await;
     })
     .await;
-    assert!(between(took, 2990, 3200), "{took:?}");
+    assert!(between(took, 2450, 2750), "{took:?}");
     assert_eq!(rig.desktop.ways.lock().unwrap()[0].as_deref(), Some("Browser"));
 }
 
@@ -304,7 +320,7 @@ async fn with_a_drawing_on_the_screen_a_wait_is_as_long_as_it_says() {
             sleep(Duration::from_secs(60)).await;
         })
         .await;
-        assert!(if hidden { between(took, 2000, 2200) } else { between(took, 5990, 6100) }, "{hidden}: {took:?}");
+        assert!(if hidden { between(took, 1500, 1800) } else { between(took, 5990, 6100) }, "{hidden}: {took:?}");
     }
 }
 

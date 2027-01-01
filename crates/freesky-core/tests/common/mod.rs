@@ -88,8 +88,8 @@ pub struct Desktop {
     /// It was asked to go elsewhere while it was still recording here.
     pub torn: AtomicBool,
     pub browser: Mutex<Option<String>>,
-    /// Single tiles of 32 pixels that look different from the rest, 20 in a row.
-    marks: Mutex<HashMap<usize, Mark>>,
+    /// Single tiles of 32 pixels that look different from the rest, 20 in a row, on each display.
+    marks: Mutex<HashMap<(u32, usize), Mark>>,
 }
 
 impl Desktop {
@@ -162,7 +162,7 @@ impl Desktop {
                 let marks = self.marks.lock().unwrap();
                 if !marks.is_empty() {
                     let mut data = frame.data.to_vec();
-                    for (tile, mark) in marks.iter() {
+                    for ((_, tile), mark) in marks.iter().filter(|((on, _), _)| *on == display.id) {
                         let start = (tile / 20 * 640 + tile % 20) * 32 * 4;
                         for row in 0..32 {
                             let pixels = &mut data[start + row * 640 * 4..][..32 * 4];
@@ -187,17 +187,22 @@ impl Desktop {
 
     /// Something shows in these tiles alone, and something else each time.
     pub fn mark(&self, tiles: impl IntoIterator<Item = usize>) {
+        self.mark_on(self.displays_here()[0].id, tiles);
+    }
+
+    pub fn mark_on(&self, display: u32, tiles: impl IntoIterator<Item = usize>) {
         for tile in tiles {
             let mut marks = self.marks.lock().unwrap();
-            let shade = if let Some(Mark::Written(200)) = marks.get(&tile) { 120 } else { 200 };
-            marks.insert(tile, Mark::Written(shade));
+            let before = if let Some(Mark::Written(shade)) = marks.get(&(display, tile)) { *shade } else { 80 };
+            marks.insert((display, tile), Mark::Written(if before < 200 { before + 20 } else { 80 }));
         }
         self.deliver();
     }
 
     /// Nothing is left in these tiles.
     pub fn empty(&self, tiles: impl IntoIterator<Item = usize>) {
-        self.marks.lock().unwrap().extend(tiles.into_iter().map(|tile| (tile, Mark::Empty)));
+        let display = self.displays_here()[0].id;
+        self.marks.lock().unwrap().extend(tiles.into_iter().map(|tile| ((display, tile), Mark::Empty)));
         self.deliver();
     }
 
