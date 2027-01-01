@@ -897,8 +897,11 @@ dependencies = [
  "freesky-providers",
  "freesky-speech",
  "freesky-telemetry",
+ "futures-util",
+ "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "toml",
 ]
 
