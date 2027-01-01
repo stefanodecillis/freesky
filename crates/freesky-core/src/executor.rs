@@ -63,14 +63,6 @@ struct Hands {
     pointer: Option<Point>,
 }
 
-/// How a wait has ended.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Waited {
-    UntilReady,
-    AllOfIt,
-    Stopped,
-}
-
 enum Halt {
     GateClosed,
     Refused(String),
@@ -269,12 +261,14 @@ impl Executor {
     }
 
     /// Until it is `ready`, and at most this long. A stop ends it at once.
-    pub async fn wait(&self, ticket: Ticket, most: Duration, ready: impl Future<Output = ()>) -> Waited {
+    pub async fn wait(&self, ticket: Ticket, most: Duration, ready: impl Future<Output = ()>) -> ActionOutcome {
         tokio::select! {
             biased;
-            over = self.pause(ticket, most) => if over.is_ok() { Waited::AllOfIt } else { Waited::Stopped },
-            () = ready => Waited::UntilReady,
+            _ = self.pause(ticket, most) => {}
+            () = ready => {}
         }
+        // Also one that came in the last moment.
+        if self.gate.admits(ticket) { ActionOutcome::Done } else { ActionOutcome::Cancelled }
     }
 
     async fn act(&self, hands: &mut Hands, ticket: Ticket, action: &Action, speed: ActionSpeed) -> Result<(), Halt> {

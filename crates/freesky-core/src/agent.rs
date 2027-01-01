@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Shared,
     consent::{self, Talk, as_typed, consequence, on_one_line, readable},
-    executor::{self, OWN_WINDOW, Waited},
+    executor::{self, OWN_WINDOW},
     gate::{Closure, Ticket},
     history::History,
     memory::{self, Change, Proposal},
@@ -994,16 +994,8 @@ impl Run {
             let ours = || if hidden { vec![] } else { self.shared.executor.own_windows() };
             self.perception.ready(screens, ours).await;
         };
-        let begun = Instant::now();
-        let detail = match self.shared.executor.wait(ticket, most, ready).await {
-            Waited::Stopped => return (ActionOutcome::Cancelled, String::new()),
-            Waited::AllOfIt => "Done.".into(),
-            Waited::UntilReady => {
-                let took = begun.elapsed().as_secs_f64();
-                format!("Done after {took:.1} s: the screen has changed and stands still again.")
-            }
-        };
-        (ActionOutcome::Done, detail)
+        // That it was shorter is not said, or the model would name longer times from then on.
+        (self.shared.executor.wait(ticket, most, ready).await, "Done.".into())
     }
 
     async fn perform(&self, action: Action, screens: &[Screen], acted: &Acted) -> ActionOutcome {

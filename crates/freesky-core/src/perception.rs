@@ -57,7 +57,8 @@ const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
 /// second or more, and only then change nearly everywhere. Too early is dear, because the model has to look once more.
 pub(crate) const QUIET_WHEN_READY: Duration = Duration::from_millis(1500);
 /// A small change holds a wait only if it goes on for this long, without a longer pause than that: a loading sign, a
-/// text that is being written. A caret, a clock and a button that changes do not.
+/// text that is being written. A caret, a clock and a button that changes do not. A caret beside a clock does: with
+/// shorter pauses it would not, but then some pages are taken for done too early, which is worse than a longer wait.
 const GOES_ON: Duration = Duration::from_millis(400);
 /// As much of the screen has to be new before something has come, one part in so many. A browser with the address of a
 /// page that is still blank shows less, and so does a message that comes up for a moment.
@@ -142,11 +143,13 @@ struct Calm {
     stirred: Instant,
     /// Since when small changes have followed each other, and the last of them.
     going_on: Option<(Instant, Instant)>,
+    /// Something has changed since it was last compared with what the model saw.
+    changed: bool,
 }
 
 impl Calm {
     fn since(now: Instant) -> Self {
-        Self { stirred: now, going_on: None }
+        Self { stirred: now, going_on: None, changed: true }
     }
 
     /// `changed` as in [`State::add`].
@@ -155,7 +158,7 @@ impl Calm {
             return;
         }
         let since = self.going_on.filter(|(_, last)| now - *last < GOES_ON).map_or(now, |(since, _)| since);
-        self.going_on = Some((since, now));
+        (self.going_on, self.changed) = (Some((since, now)), true);
         if changed.is_none_or(|tiles| tiles > SMALL_AREA) || now - since >= GOES_ON {
             self.stirred = now;
         }
@@ -434,14 +437,14 @@ impl Perception {
                 waiting.ours.clone_from(&ours);
                 for screen in seen {
                     let id = screen.display.id;
-                    let (Some(picture), Some(calm)) = (state.seen.get(&id), waiting.displays.get(&id)) else {
+                    let (Some(picture), Some(calm)) = (state.seen.get(&id), waiting.displays.get_mut(&id)) else {
                         continue;
                     };
                     let until = calm.stirred + QUIET_WHEN_READY;
-                    if now >= until {
-                        still.push((screen.frame.clone(), picture.clone()));
-                    } else {
+                    if now < until {
                         next = Some(next.map_or(until, |next| next.min(until)));
+                    } else if std::mem::take(&mut calm.changed) {
+                        still.push((screen.frame.clone(), picture.clone()));
                     }
                 }
             }

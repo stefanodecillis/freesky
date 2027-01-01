@@ -5,7 +5,7 @@ mod common;
 use std::{sync::Arc, sync::atomic::Ordering::SeqCst, time::Duration};
 
 use common::*;
-use freesky_api::{Action, Command, Event, Rect, SessionState};
+use freesky_api::{Action, Command, Event, Rect, SessionState, protocol::ActionOutcome};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
@@ -70,8 +70,7 @@ async fn a_wait_ends_once_the_page_is_there_and_the_loading_sign_is_gone() {
     })
     .await;
     assert!(between(took, 4750, 4900), "{took:?}");
-    let said = format!("Done after {:.1} s: the screen has changed and stands still again.", took.as_secs_f64());
-    assert!(told.contains(&said), "{told}");
+    assert!(told.contains("Done.") && !told.contains("Done after"), "or it would name longer times later: {told}");
     assert!(!rig.desktop.capturing.load(SeqCst));
 }
 
@@ -141,9 +140,8 @@ async fn what_the_menu_bar_shows_does_not_hold_the_wait() {
 /// It was quiet before, too, and the model waits all the same.
 #[tokio::test(start_paused = true)]
 async fn a_still_screen_ends_no_wait() {
-    let (took, told, _) = waited(waits(6000), |_| async {}).await;
+    let (took, _, _) = waited(waits(6000), |_| async {}).await;
     assert!(between(took, 5990, 6100), "{took:?}");
-    assert!(!told.contains("stands still"), "{told}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -335,4 +333,22 @@ async fn a_stop_ends_a_wait_at_once() {
     rig.state(SessionState::Idle).await;
     rig.eventually("nothing is recorded", |r| !r.desktop.capturing.load(SeqCst)).await;
     assert!(begun.elapsed() < Duration::from_millis(100), "{:?}", begun.elapsed());
+}
+
+/// However late it comes, the wait has not been carried out.
+#[tokio::test(start_paused = true)]
+async fn a_stop_in_the_last_moment_is_a_stop() {
+    for before_the_end in [25, 10, 1] {
+        let mut rig = Rig::new([vec![wait(json!({"ms": 1000, "exact": true}))], vec![finish()]]);
+        rig.begin("wait a second");
+        let is_wait = |e: &Event| matches!(e, Event::ActionStarted { action: Action::Wait { .. }, .. }).then_some(());
+        rig.until("the wait", is_wait).await;
+        sleep(Duration::from_millis(1000 - before_the_end)).await;
+        rig.core.emergency_stop();
+        let outcome = |e: &Event| match e {
+            Event::ActionFinished { outcome, .. } => Some(outcome.clone()),
+            _ => None,
+        };
+        assert_eq!(rig.until("its end", outcome).await, ActionOutcome::Cancelled, "{before_the_end} ms");
+    }
 }
