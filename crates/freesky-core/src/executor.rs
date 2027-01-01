@@ -63,6 +63,14 @@ struct Hands {
     pointer: Option<Point>,
 }
 
+/// How a wait has ended.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Waited {
+    UntilReady,
+    AllOfIt,
+    Stopped,
+}
+
 enum Halt {
     GateClosed,
     Refused(String),
@@ -114,7 +122,7 @@ pub(crate) fn validate(action: &Action, displays: &[DisplayInfo]) -> Result<(), 
             }
             keys.iter().try_for_each(|key| known_key(key))
         }
-        Action::Wait { ms } if *ms > MAX_WAIT_MS => Err(format!("Wait at most {MAX_WAIT_MS} ms at a time.")),
+        Action::Wait { ms, .. } if *ms > MAX_WAIT_MS => Err(format!("Wait at most {MAX_WAIT_MS} ms at a time.")),
         Action::OpenApp { name } if name.trim().is_empty() || name.len() > 200 || name.contains(char::is_control) => {
             Err("That is not an application name.".into())
         }
@@ -175,6 +183,10 @@ impl Executor {
 
     pub fn set_own_windows(&self, rects: Vec<Rect>) {
         *self.own_windows.write().unwrap() = rects;
+    }
+
+    pub fn own_windows(&self) -> Vec<Rect> {
+        if self.is_away() { vec![] } else { self.own_windows.read().unwrap().clone() }
     }
 
     pub fn in_own_window(&self, at: Point) -> bool {
@@ -256,6 +268,15 @@ impl Executor {
         }
     }
 
+    /// Until it is `ready`, and at most this long. A stop ends it at once.
+    pub async fn wait(&self, ticket: Ticket, most: Duration, ready: impl Future<Output = ()>) -> Waited {
+        tokio::select! {
+            biased;
+            over = self.pause(ticket, most) => if over.is_ok() { Waited::AllOfIt } else { Waited::Stopped },
+            () = ready => Waited::UntilReady,
+        }
+    }
+
     async fn act(&self, hands: &mut Hands, ticket: Ticket, action: &Action, speed: ActionSpeed) -> Result<(), Halt> {
         match action {
             Action::Move { to } => self.glide(hands, ticket, *to, speed).await,
@@ -316,8 +337,12 @@ impl Executor {
                 Ok(())
             }
             Action::OpenApp { name } => self.through_gate(ticket, OPEN_LIMIT, || self.platform.open_app(name)).await,
-            Action::Wait { ms } => self.pause(ticket, Duration::from_millis((*ms).into())).await,
-            Action::Highlight { .. } | Action::Arrow { .. } | Action::Annotate { .. } | Action::ClearOverlays => Ok(()),
+            // Nothing of it reaches the desktop: see `wait`, and `carry_out` of the agent.
+            Action::Wait { .. }
+            | Action::Highlight { .. }
+            | Action::Arrow { .. }
+            | Action::Annotate { .. }
+            | Action::ClearOverlays => Ok(()),
         }
     }
 

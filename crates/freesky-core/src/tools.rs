@@ -171,9 +171,17 @@ pub(crate) fn specs(
         ),
         tool(
             "wait",
-            "Wait for something slow. The screen is already given time to settle after every action.",
+            "Wait for something slow. The screen is already given time to settle after every action. It ends by itself once \
+             the screen has changed and stands still again.",
             &["ms"],
-            fields(&[("ms", json!({"type": "integer", "description": "Milliseconds, at most 30000"}))]),
+            fields(&[
+                ("ms", json!({"type": "integer", "description": "Milliseconds it may take, at most 30000"})),
+                (
+                    "exact",
+                    json!({"type": "boolean", "description": "true only if the time itself is meant, for example because the \
+                           user has asked you to wait that long. Then all of it passes"}),
+                ),
+            ]),
             Kind::Other,
         ),
         tool(
@@ -363,7 +371,9 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "type_text" => Action::Type { text: args.text("text")? },
         "press_keys" => Action::Keypress { keys: args.keys("keys")?.ok_or("\"keys\" is missing.")? },
         "open_app" => Action::OpenApp { name: args.text("name")? },
-        "wait" => Action::Wait { ms: args.number("ms")?.clamp(0.0, f64::from(u32::MAX)) as u32 },
+        "wait" => {
+            Action::Wait { ms: args.number("ms")?.clamp(0.0, f64::from(u32::MAX)) as u32, exact: args.flag("exact") }
+        }
         "highlight" => {
             let (x, y) = (args.number("x")?, args.number("y")?);
             let far = json!({
@@ -432,6 +442,11 @@ impl Args<'_> {
 
     fn optional_text(&self, name: &str) -> Option<String> {
         self.0.get(name).and_then(Value::as_str).filter(|text| !text.is_empty()).map(String::from)
+    }
+
+    /// Small models put this in quotes, too.
+    fn flag(&self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|value| *value == Value::Bool(true) || value.as_str() == Some("true"))
     }
 
     fn keys(&self, name: &str) -> Result<Option<Vec<String>>, String> {

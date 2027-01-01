@@ -63,6 +63,14 @@ fn json_shapes_the_swift_shell_relies_on() {
     let json = |v: &dyn erased::Json| v.json();
     assert_eq!(json(&Command::Instruct { text: "hi".into() }), r#"{"type":"instruct","text":"hi"}"#);
     assert_eq!(json(&Command::Stop), r#"{"type":"stop"}"#);
+    // Only said if it is so: most waits end when the screen is ready.
+    let wait = |exact| serde_json::to_string(&Action::Wait { ms: 500, exact }).unwrap();
+    assert_eq!(
+        (wait(false).as_str(), wait(true).as_str()),
+        (r#"{"type":"wait","ms":500}"#, r#"{"type":"wait","ms":500,"exact":true}"#)
+    );
+    let wait: Action = serde_json::from_str(r#"{"type":"wait","ms":500}"#).unwrap();
+    assert_eq!(wait, Action::Wait { ms: 500, exact: false });
     assert_eq!(
         json(&Event::State { state: SessionState::HumanControl }),
         r#"{"type":"state","state":"human_control"}"#

@@ -88,6 +88,8 @@ pub struct Desktop {
     /// It was asked to go elsewhere while it was still recording here.
     pub torn: AtomicBool,
     pub browser: Mutex<Option<String>>,
+    /// Single tiles of 32 pixels that look different from the rest, 20 in a row.
+    marks: Mutex<HashMap<usize, Mark>>,
 }
 
 impl Desktop {
@@ -145,6 +147,7 @@ impl Desktop {
             notes: Mutex::default(),
             torn: AtomicBool::new(false),
             browser: Mutex::default(),
+            marks: Mutex::default(),
         })
     }
 
@@ -155,7 +158,23 @@ impl Desktop {
         let page = Some(self.scrolls.load(SeqCst)).filter(|by| *by > 0).map(|by| by * self.clicks().len() as u64);
         for display in self.displays_here() {
             if let Some(frames) = &*self.frames.lock().unwrap() {
-                let _ = frames.try_send(frame(display.id, shade, written, page));
+                let mut frame = frame(display.id, shade, written, page);
+                let marks = self.marks.lock().unwrap();
+                if !marks.is_empty() {
+                    let mut data = frame.data.to_vec();
+                    for (tile, mark) in marks.iter() {
+                        let start = (tile / 20 * 640 + tile % 20) * 32 * 4;
+                        for row in 0..32 {
+                            let pixels = &mut data[start + row * 640 * 4..][..32 * 4];
+                            pixels.fill(if let Mark::Written(shade) = mark { *shade } else { 250 });
+                            if matches!(mark, Mark::Written(_)) {
+                                pixels[row..][..40].fill(20);
+                            }
+                        }
+                    }
+                    frame.data = data.into();
+                }
+                let _ = frames.try_send(frame);
             }
         }
     }
@@ -163,6 +182,22 @@ impl Desktop {
     /// Changes the screen contents, and delivers a new frame if capture is running.
     pub fn paint(&self) {
         self.seq.fetch_add(1, SeqCst);
+        self.deliver();
+    }
+
+    /// Something shows in these tiles alone, and something else each time.
+    pub fn mark(&self, tiles: impl IntoIterator<Item = usize>) {
+        for tile in tiles {
+            let mut marks = self.marks.lock().unwrap();
+            let shade = if let Some(Mark::Written(200)) = marks.get(&tile) { 120 } else { 200 };
+            marks.insert(tile, Mark::Written(shade));
+        }
+        self.deliver();
+    }
+
+    /// Nothing is left in these tiles.
+    pub fn empty(&self, tiles: impl IntoIterator<Item = usize>) {
+        self.marks.lock().unwrap().extend(tiles.into_iter().map(|tile| (tile, Mark::Empty)));
         self.deliver();
     }
 
@@ -231,6 +266,12 @@ impl Desktop {
     pub fn focus(&self, role: &str, name: &str) {
         *self.focused.lock().unwrap() = Some(element(role, name));
     }
+}
+
+#[derive(Clone, Copy)]
+enum Mark {
+    Written(u8),
+    Empty,
 }
 
 pub fn display(id: u32, x: f64) -> DisplayInfo {

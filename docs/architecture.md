@@ -60,6 +60,20 @@ asked or has control, and while nothing is going on, nothing is recorded (`Watch
 `perception.rs`). No input goes out before there is a picture of now: it tells whether the
 place of a click is still the same, and later what the click has changed.
 
+When the agent waits for something slow, the time it names is the most it can take. The wait ends before that
+once the screen says that it is there (`ready` in `perception.rs`):
+
+- **Something has come.** A good part of the screen is not what the model saw. An empty page is nothing, and neither
+  are the menu bar and FreeSky's own windows with what moves above them. That the screen stands still says nothing by
+  itself: it did so when the model chose to wait.
+- **Nothing moves any more.** Many pages draw a first version, stand still for a second or longer, and then change nearly
+  everywhere. What tells is the loading sign, in the page or in the tab: a small area that turns. Once it has stopped,
+  0.8 seconds are enough, and it counts as something that has come by itself. Where there was none, it takes two seconds.
+- **Otherwise all of it passes**, as with a film, a page that always moves, or a change of a few words.
+
+If the time itself is meant, because the user has asked for it, the model says so (`exact`). Then, and with waits too
+short to gain anything, nothing is recorded.
+
 ## Long tasks
 
 A request carries the last 40 to 60 exchanges and the last 2 to 6 pictures; older steps shrink to a
@@ -165,7 +179,8 @@ reply and every transcription in it fails, so that an open session proves nothin
 - A tool call runs as soon as its JSON is complete, while the model is still writing.
 - A correction cancels the request in flight, keeps a record of what has already
   been done, and asks again with the new instruction.
-- After acting, the loop waits for the screen to settle, not for a fixed delay.
+- After acting, the loop waits for the screen to settle, not for a fixed delay. What takes longer than that is for the
+  model to wait for.
 
 ## Listening
 

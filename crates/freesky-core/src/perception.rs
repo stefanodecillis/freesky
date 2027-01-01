@@ -2,10 +2,11 @@
 //!
 //! The screen is recorded only while somebody holds a [`Watch`]. The agent takes one when the
 //! model begins to ask for a step and lets go of it with the next picture in hand, so there is
-//! no recording while the model thinks, the user is asked, or nothing is going on at all.
+//! no recording while the model thinks, the user is asked, or nothing is going on at all. During a
+//! wait there is, because the screen can end it ([`Perception::ready`]), unless it cannot.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Range,
     sync::{
         Arc, Mutex,
@@ -19,7 +20,7 @@ use fast_image_resize::{
     images::{Image, ImageRef},
 };
 use freesky_api::{
-    DisplayId, DisplayInfo, EncodedImage, Frame, PixelFormat, Point,
+    DisplayId, DisplayInfo, EncodedImage, Frame, PixelFormat, Point, Rect,
     model::CoordinateSpace,
     platform::{CaptureOptions, Platform, PlatformError},
 };
@@ -52,6 +53,26 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 const SMALL_AREA: usize = 12;
 const RESTLESS_AFTER: u8 = 3;
 const RESTLESS_MEMORY: Duration = Duration::from_millis(1500);
+/// How long the screen has to stand still before a wait ends early. Measured on 36 public websites, in Chromium. Many
+/// of them draw themselves once, stand still for a second or more, and only then change nearly everywhere. A loading
+/// sign, such as the one in the tab, tells the two apart: 0.8 s after it had stopped, 2 of 106 waits ended too early.
+/// Less would save hardly more and be wrong more often. Without such a sign it would have been 37 of 165, and after 2 s
+/// 2 of 70. Too early is dear, because the model has to look once more.
+pub(crate) const QUIET_AFTER_LOADING: Duration = Duration::from_millis(800);
+const QUIET_WITHOUT_SIGN: Duration = Duration::from_secs(2);
+/// A small area that changes at least this often turns or runs. A caret and a clock are slower.
+const TURNS: Duration = Duration::from_millis(300);
+/// What has turned this long and then stopped was loading, also if the screen looks as before: the same page once more,
+/// or one word instead of the sign. A button that is pressed moves for a shorter time, and so does the sign of a page
+/// that goes on by itself once its frame is there.
+const LOADING: Duration = Duration::from_millis(500);
+/// Less than this, and it has only flashed.
+const FLASH: Duration = Duration::from_millis(100);
+/// As much of the screen has to be new before something has come, one part in so many. A browser with the address of a
+/// page that is still blank shows less, and so does a message that comes up for a moment.
+const SOMETHING: usize = 10;
+/// What moves above the bar while the agent works is no window of ours to the core. In points.
+const ABOVE_OUR_BAR: f64 = 80.0;
 /// macOS answers every recording with a sign in the menu bar, and the sign is in the pictures. It moves
 /// for up to 730 ms after the first one, and would pass for the reaction to an input.
 const SIGN_APPEARS: Duration = Duration::from_secs(1);
@@ -105,6 +126,13 @@ impl Motion {
         self.0.values_mut().for_each(|(_, at)| *at += pause);
     }
 
+    /// Whether these few tiles belong to something that turns or runs: a sign that something is loading still. Asked
+    /// before they are counted.
+    fn turns(&self, changed: &[usize], now: Instant) -> bool {
+        let often = |tile| self.0.get(tile).is_some_and(|(count, at)| *count >= RESTLESS_AFTER && now - *at < TURNS);
+        changed.len() <= SMALL_AREA && changed.iter().any(often)
+    }
+
     fn is_meaningful(&mut self, changed: &[usize], now: Instant) -> bool {
         self.0.retain(|_, (_, at)| now - *at < RESTLESS_MEMORY);
         let mut fresh = changed.len() > SMALL_AREA;
@@ -114,6 +142,34 @@ impl Motion {
             fresh |= *count <= RESTLESS_AFTER;
         }
         fresh
+    }
+}
+
+/// What a wait has seen so far.
+struct Waiting {
+    /// The tiles with our own windows in them.
+    ours: BTreeMap<DisplayId, BTreeSet<usize>>,
+    /// When the first picture came.
+    begun: Instant,
+    /// When something was last on the move.
+    stirred: Instant,
+    /// What turned last: since when, and when it was last seen to.
+    turning: Option<(Instant, Instant)>,
+    /// It was a loading sign: it lasted, or it was there already when this began.
+    sign: bool,
+    /// It lasted.
+    loaded: bool,
+}
+
+impl Waiting {
+    fn stir(&mut self, turns: bool, now: Instant) {
+        self.stirred = now;
+        if turns {
+            let since = self.turning.filter(|(_, last)| now - *last < TURNS).map_or(now, |(since, _)| since);
+            self.turning = Some((since, now));
+            self.loaded |= now - since >= LOADING;
+            self.sign |= self.loaded || since - self.begun < TURNS && now - since >= FLASH;
+        }
     }
 }
 
@@ -135,6 +191,8 @@ struct State {
     changes: VecDeque<Instant>,
     /// How long the last inputs took to show.
     pace: VecDeque<Duration>,
+    /// While there is a wait that the screen can end.
+    waiting: Option<Waiting>,
     status: Status,
 }
 
@@ -147,6 +205,7 @@ impl State {
             paused: None,
             changes: VecDeque::new(),
             pace: VecDeque::from([FIRST_GUESS]),
+            waiting: None,
             status: Status::Running,
         }
     }
@@ -158,14 +217,29 @@ impl State {
         }
         if !self.seen.contains_key(&frame.display) {
             self.begun.insert(frame.display, now);
+            // Nobody knows what went on before.
+            self.waiting.iter_mut().for_each(|waiting| (waiting.begun, waiting.stirred) = (now, now));
         }
         if self.begun.get(&frame.display).is_some_and(|begun| now - *begun < SIGN_APPEARS)
             && let Some(tiles) = &mut changed
         {
             tiles.retain(|tile| !is_in_menu_bar(&frame, *tile));
         }
+        let ours = self.waiting.as_ref().and_then(|waiting| waiting.ours.get(&frame.display));
+        if let (Some(ours), Some(tiles)) = (ours, &mut changed) {
+            tiles.retain(|tile| !ours.contains(tile));
+        }
         let motion = self.motion.entry(frame.display).or_default();
-        if changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now)) {
+        let turns = changed.as_ref().is_some_and(|tiles| motion.turns(tiles, now));
+        // What the menu bar shows of the computer changes all the time and has nothing to do with what is waited for.
+        let in_bar = changed.as_ref().is_some_and(|tiles| tiles.iter().all(|tile| is_in_menu_bar(&frame, *tile)));
+        let meaningful = changed.is_none_or(|tiles| motion.is_meaningful(&tiles, now));
+        if let Some(waiting) = &mut self.waiting
+            && (turns || meaningful && !in_bar)
+        {
+            waiting.stir(turns, now);
+        }
+        if meaningful {
             if self.changes.len() == MOST_CHANGES {
                 self.changes.pop_front();
             }
@@ -341,6 +415,50 @@ impl Perception {
                 return;
             }
             let _ = timeout(until - Instant::now(), news).await;
+        }
+    }
+
+    /// Waits until something has come that is not in these pictures, or has been loaded, and nothing moves any more: no
+    /// page that is being drawn, no sign that turns. Then what was waited for is most likely there. That the screen
+    /// stands still says nothing by itself, because it did so before, too. `ours`: where our own windows are, if the
+    /// pictures show them.
+    pub async fn ready(&self, seen: &[Screen], ours: impl Fn() -> Vec<Rect>) {
+        struct Over<'a>(&'a Inner);
+        impl Drop for Over<'_> {
+            fn drop(&mut self) {
+                self.0.state.lock().unwrap().waiting = None;
+            }
+        }
+        let places = || {
+            let windows = ours();
+            seen.iter().map(|screen| (screen.display.id, tiles_below(screen, &windows))).collect::<BTreeMap<_, _>>()
+        };
+        let now = Instant::now();
+        let waiting = Waiting { ours: places(), begun: now, stirred: now, turning: None, sign: false, loaded: false };
+        self.inner.state.lock().unwrap().waiting = Some(waiting);
+        let _over = Over(&self.inner);
+        loop {
+            let news = self.inner.news.notified();
+            // They can move meanwhile.
+            let ours = places();
+            let (until, loaded, pictures) = {
+                let mut state = self.inner.state.lock().unwrap();
+                let waiting = state.waiting.as_mut().expect("one wait at a time");
+                waiting.ours.clone_from(&ours);
+                let until = waiting.stirred + if waiting.sign { QUIET_AFTER_LOADING } else { QUIET_WITHOUT_SIGN };
+                let loaded = waiting.loaded;
+                let now = |screen: &Screen| Some((screen.frame.clone(), state.seen.get(&screen.display.id)?.clone()));
+                (until, loaded, seen.iter().filter_map(now).collect::<Vec<_>>())
+            };
+            if Instant::now() < until {
+                let _ = timeout_at(until, news).await;
+                continue;
+            }
+            let something_came = move || pictures.iter().any(|(a, b)| has_come(a, b, &ours[&a.display]));
+            if loaded || spawn_blocking(something_came).await.unwrap_or(false) {
+                return;
+            }
+            news.await;
         }
     }
 
@@ -568,6 +686,42 @@ fn is_sound(frame: &Frame) -> bool {
         && frame.data.len() >= frame.stride as usize * (frame.height as usize - 1) + row
 }
 
+/// Whether enough of it is new, not counting our own windows and the menu bar. An empty area is nothing: many pages
+/// are blank before they are there.
+fn has_come(before: &Frame, now: &Frame, ours: &BTreeSet<usize>) -> bool {
+    changed_tiles(before, now).is_none_or(|tiles| {
+        let counts = |tile: &&usize| !ours.contains(tile) && !is_in_menu_bar(now, **tile) && !is_empty(now, **tile);
+        let all = (now.width as usize).div_ceil(TILE) * (now.height as usize).div_ceil(TILE);
+        tiles.iter().filter(counts).count() * SOMETHING > all
+    })
+}
+
+/// Whether a tile has only one colour.
+fn is_empty(frame: &Frame, tile: usize) -> bool {
+    let columns = (frame.width as usize).div_ceil(TILE);
+    let (left, top) = (tile % columns * TILE, tile / columns * TILE);
+    let (right, bottom) = ((left + TILE).min(frame.width as usize), (top + TILE).min(frame.height as usize));
+    let row = |y: usize| frame.data[y * frame.stride as usize..][left * 4..right * 4].as_chunks::<4>().0;
+    let first = &row(top)[0][..3];
+    (top..bottom).step_by(2).all(|y| row(y).iter().all(|pixel| &pixel[..3] == first))
+}
+
+/// The tiles of a picture that these windows of ours touch, with what moves above them.
+fn tiles_below(screen: &Screen, windows: &[Rect]) -> BTreeSet<usize> {
+    let (area, frame) = (screen.display.bounds, &screen.frame);
+    let (columns, rows) = ((frame.width as usize).div_ceil(TILE), (frame.height as usize).div_ceil(TILE));
+    let range = |from: f64, to: f64, start: f64, length: f64, pixels: u32, tiles: usize| {
+        let tile = |at: f64| (at - start) / length * f64::from(pixels) / TILE as f64;
+        (tile(from).max(0.0) as usize)..(tile(to).ceil().max(0.0) as usize).min(tiles)
+    };
+    let tiles = windows.iter().flat_map(|w| {
+        let across = range(w.x, w.x + w.w, area.x, area.w, frame.width, columns);
+        let down = range(w.y - ABOVE_OUR_BAR, w.y + w.h, area.y, area.h, frame.height, rows);
+        down.flat_map(move |y| across.clone().map(move |x| y * columns + x))
+    });
+    tiles.collect()
+}
+
 /// Whether a person would say that something happened between the two.
 pub(crate) fn differs(before: &[Screen], after: &[Screen]) -> bool {
     before.len() != after.len()
@@ -789,7 +943,6 @@ fn encode(frame: &Frame, max_edge: u32) -> Option<EncodedImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freesky_api::Rect;
 
     fn frame(width: u32, height: u32, pad: u32, paint: impl Fn(u32, u32) -> [u8; 3]) -> Frame {
         let mut data = Vec::new();
@@ -973,6 +1126,37 @@ mod tests {
         assert_eq!(counted, usize::from(RESTLESS_AFTER));
         motion.skip(Duration::from_secs(60));
         assert!(!motion.is_meaningful(&caret, at(6 * 18) + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn something_has_come_if_a_good_part_of_the_screen_is_new() {
+        // 40 by 25 tiles. The old page is written all over.
+        let written = |x: u32, y: u32, word: u32| [if (x / 7 * word + y / 5).is_multiple_of(3) { 20 } else { 240 }; 3];
+        let old = frame(1280, 800, 0, |x, y| written(x, y, 1));
+        let new = |area: Rect, blank: bool| {
+            frame(1280, 800, 0, move |x, y| match (area.contains(Point::new(x.into(), y.into())), blank) {
+                (true, _) => written(x, y, 2),
+                (false, true) => [255; 3],
+                (false, false) => written(x, y, 1),
+            })
+        };
+        let none = BTreeSet::new();
+        let came = |area, blank| has_come(&old, &new(area, blank), &none);
+        let address = Rect::new(64.0, 40.0, 600.0, 24.0);
+        assert!(!came(address, false) && !came(address, true), "the page is still to come");
+        assert!(!came(Rect::new(0.0, 0.0, 1280.0, 32.0), false), "the menu bar");
+        let dialog = Rect::new(400.0, 300.0, 500.0, 300.0);
+        assert!(came(dialog, false) && came(Rect::new(0.0, 64.0, 1280.0, 736.0), true));
+
+        // Where our bar is, with what moves above it, nothing counts.
+        let bounds = Rect::new(0.0, 0.0, 640.0, 400.0);
+        let display = DisplayInfo { id: 1, name: String::new(), bounds, scale: 2.0, primary: true };
+        let image = EncodedImage { mime: "image/jpeg", width: 1, height: 1, data: Arc::from([]) };
+        let screen = Screen { display, image, frame: old.clone() };
+        let ours = tiles_below(&screen, &[Rect::new(200.0, 180.0, 250.0, 120.0)]);
+        assert!(!has_come(&old, &new(dialog, false), &ours), "{ours:?}");
+        assert!(ours.contains(&(7 * 40 + 13)) && !ours.contains(&(5 * 40 + 13)) && !ours.contains(&(19 * 40 + 13)));
+        assert!(tiles_below(&screen, &[Rect::new(-900.0, -50.0, 100.0, 40.0)]).is_empty(), "on another display");
     }
 
     #[test]

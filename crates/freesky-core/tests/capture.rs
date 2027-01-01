@@ -112,15 +112,16 @@ async fn nothing_is_captured_during_confirmation_automatic_check_wait_backoff_or
     rig.finished().await;
     assert_eq!(rig.desktop.clicks().len(), 1);
 
-    // 3. Action::Wait.
-    let mut rig = Rig::new([vec![click(10, 10), Say::Call("wait", json!({"ms": 5000}))], vec![finish()]]);
+    // 3. A wait that the screen cannot end: the time itself is meant.
+    let exactly = Say::Call("wait", json!({"ms": 5000, "exact": true}));
+    let mut rig = Rig::new([vec![click(10, 10), exactly], vec![finish()]]);
     rig.begin("click and wait");
     rig.until("wait started", |e| {
         matches!(e, Event::ActionStarted { action: freesky_api::Action::Wait { .. }, .. }).then_some(())
     })
     .await;
     sleep(Duration::from_millis(500)).await;
-    assert!(!rig.desktop.capturing.load(SeqCst), "must not capture during Action::Wait");
+    assert!(!rig.desktop.capturing.load(SeqCst), "must not capture while the time itself is meant");
     rig.finished().await;
 
     // 4. Retry backoff after transient rate limit (even when capture was active after a click).

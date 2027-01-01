@@ -901,7 +901,7 @@ impl DemoState {
         self.active_task = Some(tokio::spawn(async move {
             let _ = tx.send(Event::ActionStarted {
                 id: action_id,
-                action: Action::Wait { ms: 3000 },
+                action: Action::Wait { ms: 3000, exact: false },
                 summary: strings::DEMO_ACTION_WAIT_TAKEOVER.into(),
             });
             let _ = tx.send(Event::Message {

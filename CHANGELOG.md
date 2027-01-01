@@ -8,6 +8,8 @@ For people who use FreeSky. Every commit is on the page of its release. How a ve
   steps, when FreeSky let go of the first pictures of the screen.
 - **Long tasks with Claude cost less.** Every few steps FreeSky lets go of old pictures of the screen. Claude then no
   longer has to read the whole task anew, only the last steps.
+- **Less waiting for pages and apps.** When FreeSky waits for something slow, it goes on as soon as that is there, and no
+  longer waits for all of the time it has guessed. If you ask it to wait for a certain time, it still does.
 
 ## 0.1.2
 

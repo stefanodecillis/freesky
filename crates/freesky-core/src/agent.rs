@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Shared,
     consent::{self, Talk, as_typed, consequence, on_one_line, readable},
-    executor::{self, OWN_WINDOW},
+    executor::{self, OWN_WINDOW, Waited},
     gate::{Closure, Ticket},
     history::History,
     memory::{self, Change, Proposal},
@@ -875,9 +875,8 @@ impl Run {
             return done("Shown to the user.");
         }
 
-        if !action.is_input() {
-            self.look_away();
-            return (self.perform(action, screens, acted).await, "Done.".into());
+        if let Action::Wait { ms, exact } = action {
+            return self.wait(Duration::from_millis(ms.into()), exact, screens).await;
         }
         if let Err(outcome) = self.is_welcome() {
             return (outcome, String::new());
@@ -971,6 +970,40 @@ impl Run {
             }
         }
         Ok(action)
+    }
+
+    /// Until what the model waits for is there, as far as the screen shows it, and at most this long.
+    async fn wait(&self, most: Duration, exact: bool, screens: &[Screen]) -> (ActionOutcome, String) {
+        let Access::Open(ticket) = *self.access.lock().unwrap() else {
+            return (ActionOutcome::Cancelled, String::new());
+        };
+        let hidden = self.shared.platform.capabilities().hides_own_windows;
+        // What we have drawn there would pass for something that has come.
+        let drawn = !hidden && !self.shared.overlays.lock().unwrap().is_empty();
+        // Recording costs energy, so only if it can shorten the wait.
+        let looks = !exact && !drawn && !screens.is_empty() && most > perception::QUIET_AFTER_LOADING;
+        if looks {
+            self.watch()
+        } else {
+            self.look_away()
+        }
+        let ready = async {
+            if !looks {
+                return std::future::pending().await;
+            }
+            let ours = || if hidden { vec![] } else { self.shared.executor.own_windows() };
+            self.perception.ready(screens, ours).await;
+        };
+        let begun = Instant::now();
+        let detail = match self.shared.executor.wait(ticket, most, ready).await {
+            Waited::Stopped => return (ActionOutcome::Cancelled, String::new()),
+            Waited::AllOfIt => "Done.".into(),
+            Waited::UntilReady => {
+                let took = begun.elapsed().as_secs_f64();
+                format!("Done after {took:.1} s: the screen has changed and stands still again.")
+            }
+        };
+        (ActionOutcome::Done, detail)
     }
 
     async fn perform(&self, action: Action, screens: &[Screen], acted: &Acted) -> ActionOutcome {

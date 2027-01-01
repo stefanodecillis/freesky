@@ -894,7 +894,8 @@ mod tests {
         s.apply_event(Event::Capturing { screen: true, microphone: false }, 120);
 
         s.apply_event(Event::State { state: SessionState::Executing }, 200);
-        let wait = Event::ActionStarted { id: 1, action: Action::Wait { ms: 500 }, summary: "Wait".into() };
+        let wait =
+            Event::ActionStarted { id: 1, action: Action::Wait { ms: 500, exact: false }, summary: "Wait".into() };
         s.apply_event(wait, 210);
         assert_eq!(shows(&s), (BarMode::Working, "Type a correction"), "no step has a label");
         assert!(s.is_task_active());
@@ -988,7 +989,7 @@ mod tests {
                 s.apply_event(event, 1);
             }
         }
-        let wait = Event::ActionStarted { id: 9, action: Action::Wait { ms: 1 }, summary: "Wait".into() };
+        let wait = Event::ActionStarted { id: 9, action: Action::Wait { ms: 1, exact: false }, summary: "Wait".into() };
         s.apply_event(wait, 1);
         assert_eq!(s.apply_event(state(SessionState::HumanControl), 2).say, Some("Paused"));
         s.apply_event(state(SessionState::Executing), 3);

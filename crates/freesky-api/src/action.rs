@@ -48,8 +48,12 @@ pub enum Action {
     Keypress {
         keys: Vec<String>,
     },
+    /// At most this long: it ends as soon as the screen has changed and stands still again.
     Wait {
         ms: u32,
+        /// All of it, because the time itself is meant.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
     },
     /// Launch or focus an application by name, without looking for its icon.
     OpenApp {
