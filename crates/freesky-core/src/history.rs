@@ -23,6 +23,8 @@ pub(crate) struct History {
     log: Vec<String>,
     /// What the agent has written down in those exchanges, word for word.
     written: Vec<String>,
+    /// How many turns came before the oldest picture when pictures were last dropped.
+    steady: usize,
     /// Model turns and tokens spent on the current task.
     pub steps: u32,
     pub usage: Usage,
@@ -58,7 +60,8 @@ impl History {
 
     /// Everything so far, plus the present screen. That becomes part of the record only
     /// with [`History::say`], once a reply has arrived: a failed request leaves no trace.
-    pub fn request(&mut self, now: &[Part]) -> Vec<Turn> {
+    /// The counts are [`freesky_api::model::ModelRequest::steady`].
+    pub fn request(&mut self, now: &[Part]) -> (Vec<Turn>, [usize; 2]) {
         self.drop_pictures(MAX_PICTURES, KEEP_PICTURES);
         self.fold_old_exchanges();
         let mut asked = History { turns: self.turns.clone(), ..History::default() };
@@ -73,7 +76,10 @@ impl History {
                 }
             }
         }
-        turns
+        // The next drop changes nothing before the oldest picture, and reads from the cache
+        // what was marked there. So the last such place is named once more.
+        let steady = [before_pictures(&turns), self.steady];
+        (turns, steady)
     }
 
     pub fn forget_pictures(&mut self) {
@@ -81,6 +87,7 @@ impl History {
     }
 
     fn drop_pictures(&mut self, limit: usize, keep: usize) {
+        let before = before_pictures(&self.turns);
         let mut pictures: Vec<&mut Part> = self
             .turns
             .iter_mut()
@@ -92,6 +99,7 @@ impl History {
             .filter(|part| matches!(part, Part::Image(_)))
             .collect();
         if pictures.len() > limit {
+            self.steady = before;
             let old = pictures.len() - keep;
             for picture in &mut pictures[..old] {
                 **picture = Part::Text(OLD_PICTURE.into());
@@ -105,6 +113,8 @@ impl History {
         if replies <= MAX_EXCHANGES {
             return;
         }
+        // The first turn is about to change, so nothing comes again.
+        self.steady = 0;
         let mut folding = replies - KEEP_EXCHANGES;
         let mut inside = false;
         for turn in std::mem::take(&mut self.turns) {
@@ -145,6 +155,15 @@ impl History {
     }
 }
 
+/// How many turns come before the first one with a picture.
+fn before_pictures(turns: &[Turn]) -> usize {
+    let pictured = |turn: &Turn| match turn {
+        Turn::User(parts) | Turn::ToolResults { then: parts, .. } => parts.iter().any(|p| matches!(p, Part::Image(_))),
+        Turn::Assistant { .. } => false,
+    };
+    turns.iter().position(pictured).unwrap_or(turns.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,10 +174,14 @@ mod tests {
         Part::Image(EncodedImage { mime: "image/jpeg", width: 1, height: 1, data: vec![1].into() })
     }
 
-    fn step(history: &mut History, n: usize) {
+    fn exchange(history: &mut History, n: usize) {
         let call = ToolCall { id: n.to_string(), name: "click".into(), arguments: json!({"why": format!("step {n}")}) };
         let result = ToolResult { call_id: n.to_string(), name: "click".into(), text: "Done.".into(), is_error: false };
         history.exchange(String::new(), vec![call], None, vec![result]);
+    }
+
+    fn step(history: &mut History, n: usize) {
+        exchange(history, n);
         history.say([picture()]);
     }
 
@@ -183,7 +206,7 @@ mod tests {
             if n == 5 {
                 history.tell("a correction");
             }
-            let turns = history.request(&[]);
+            let (turns, _) = history.request(&[]);
             assert!((1..=MAX_PICTURES).contains(&pictures(&turns)));
             assert!(turns.len() <= 2 * MAX_EXCHANGES + 2);
             assert!(matches!(turns[0], Turn::User(_)));
@@ -206,6 +229,42 @@ mod tests {
         assert!(history.log.len() <= MAX_LOG_LINES);
     }
 
+    /// What a provider has cached up to there is read again when the next pictures leave.
+    #[test]
+    fn the_start_stays_the_same_when_old_pictures_leave() {
+        for displays in 1..=3 {
+            let mut history = History::default();
+            history.tell("the instruction");
+            let now = vec![picture(); displays];
+            let (mut before, mut steady_before) = history.request(&now);
+            let (mut drops, mut folds) = (0, 0);
+            for n in 0..300 {
+                history.say(now.clone());
+                exchange(&mut history, n);
+                let (turns, steady) = history.request(&now);
+                assert_eq!(pictures(&turns[..steady[0]]), 0);
+                assert!(pictures(&turns[steady[0]..=steady[0]]) > 0);
+                if turns.len() < before.len() {
+                    folds += 1;
+                    assert_eq!(steady[1], 0);
+                } else if steady[0] != steady_before[0] {
+                    drops += 1;
+                    assert_eq!(steady[1], steady_before[0], "{displays} displays, step {n}");
+                } else {
+                    assert_eq!(steady[1], steady_before[1]);
+                }
+                assert_eq!(turns[..steady[1]], before[..steady[1]], "{displays} displays, step {n}");
+                (before, steady_before) = (turns, steady);
+            }
+            assert!(drops > 30 && folds > 10, "{drops} {folds}");
+
+            history.forget_pictures();
+            let (turns, steady) = history.request(&now);
+            assert_eq!(steady, [turns.len() - 1, steady_before[0]]);
+            assert_eq!(turns[..steady[1]], before[..steady[1]]);
+        }
+    }
+
     #[test]
     fn what_was_written_down_outlasts_the_steps() {
         let mut history = History::default();
@@ -219,7 +278,7 @@ mod tests {
         write(&mut history, 1000, "Anna owes 340 euro");
         for n in 0..400 {
             step(&mut history, n);
-            let told = format!("{:?}", history.request(&[]));
+            let told = format!("{:?}", history.request(&[]).0);
             assert_eq!(told.matches("Anna owes 340 euro").count(), 1, "after {n} steps");
         }
         assert!(!format!("{:?}", history.log).contains(WRITE_DOWN));

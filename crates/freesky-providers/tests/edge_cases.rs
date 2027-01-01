@@ -39,7 +39,7 @@ async fn serve(events: &[Value]) -> MockServer {
 }
 
 fn request(turns: Vec<Turn>) -> ModelRequest {
-    ModelRequest { system: "s".into(), tools: vec![], turns, max_output_tokens: 100 }
+    ModelRequest { system: "s".into(), tools: vec![], turns, steady: [0, 0], max_output_tokens: 100 }
 }
 
 fn ask() -> Turn {

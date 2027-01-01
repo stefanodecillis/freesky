@@ -68,6 +68,17 @@ With `control.long_tasks` the agent gets a tool, `write_down`, whose text is kep
 its step is dropped. The setting also replaces `max_turns` by 1,000, and lets the agent sit out about
 five minutes without a connection.
 
+Old pictures leave several at a time, because a provider's prompt cache ends where a request first differs from
+the one before. Claude has to be told what to cache, with at most four marks: on the system prompt, which covers
+the tools, where the last pictures left, before the oldest one that is kept, and at the end
+(`ModelRequest::steady`, `anthropic.rs`). So when pictures leave, only what came after the last time is paid for
+as new. The other providers choose by themselves what to cache, and with them it is everything after the system
+prompt.
+
+Claude also refuses a request with thinking in it that came after something else than what stands before it now.
+So thinking goes back only while nothing before it has changed: no picture has left, and the system prompt and the
+tools are the same. Each reply keeps a fingerprint of what it followed (`anthropic.rs`).
+
 The core says when the computer has to stay on (`Event::StayAwake`): while the agent works, and for 30
 minutes when a question interrupts the task. Once the task is done, it may sleep at once. The
 applications pass that on to the system.

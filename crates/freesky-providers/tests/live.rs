@@ -146,6 +146,7 @@ async fn run_two_turn_vision(style: ApiStyle, path_suffix: &str, model_name: &st
             Part::Text("Click the center of the red square in this image using the click tool.".into()),
             Part::Image(make_target_png(false)),
         ])],
+        steady: [0, 0],
         max_output_tokens: 512,
     };
 
@@ -646,6 +647,7 @@ async fn live_correction_in_the_middle_of_a_reply() {
             system: "You operate a desktop through tools.".into(),
             tools: vec![tool.clone()],
             turns: vec![Turn::User(vec![Part::Text(ask.into())])],
+            steady: [0, 0],
             max_output_tokens: 2000,
         };
         let cancel = CancellationToken::new();
