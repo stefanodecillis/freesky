@@ -1199,6 +1199,7 @@ async fn test_model(shared: &Shared, provider: &str, model: &str) -> Result<(), 
             system: "Answer with the word OK.".into(),
             tools: vec![],
             turns: vec![Turn::User(vec![Part::Text("Can you see a picture?".into()), Part::Image(image)])],
+            steady: [0, 0],
             max_output_tokens: 1024,
         };
         let mut stream = vision.stream(request, cancel).await?;

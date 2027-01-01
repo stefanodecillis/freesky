@@ -334,10 +334,12 @@ impl Run {
                 (known.memory, known.edits) = (self.shared.store.memory(), edits);
             }
             let asked = self.asked(&config.agent, model.as_ref(), screens.len(), &known);
+            let (turns, steady) = history.request(&now);
             let request = ModelRequest {
                 system: asked.system.clone(),
                 tools: asked.tools.clone(),
-                turns: history.request(&now),
+                turns,
+                steady,
                 max_output_tokens: MAX_OUTPUT_TOKENS,
             };
 
