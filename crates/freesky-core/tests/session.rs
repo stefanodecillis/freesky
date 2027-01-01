@@ -369,7 +369,8 @@ fn questions(rig: &Rig) -> usize {
 #[tokio::test(start_paused = true)]
 async fn what_the_user_has_asked_for_is_not_asked_again() {
     let send = Say::Call("press_keys", json!({"keys": ["enter"], "why": "Send it to Ada"}));
-    let mut rig = chat("GO", vec![vec![type_text("I love you ❤️")], vec![send], vec![finish()]]);
+    let verdict = "Reason: They said \"write Ada that I love her\".\nAnswer: GO";
+    let mut rig = chat(verdict, vec![vec![type_text("I love you ❤️")], vec![send], vec![finish()]]);
     rig.begin("write Ada that I love her");
     rig.finished().await;
     assert_eq!((questions(&rig), rig.desktop.typed().as_str()), (0, "I love you ❤️"));
@@ -391,7 +392,7 @@ async fn what_the_user_has_asked_for_is_not_asked_again() {
 
 #[tokio::test(start_paused = true)]
 async fn what_the_user_has_not_asked_for_is_asked() {
-    for verdict in ["ASK", "", "I think GO is fine"] {
+    for verdict in ["Reason: They only want to read.\nAnswer: ASK", "ASK", "", "I think GO is fine"] {
         let mut rig = chat(verdict, vec![vec![type_text("hello\n")], vec![finish()]]);
         rig.begin("read me the last message");
         let (id, message) = rig.confirmation().await;

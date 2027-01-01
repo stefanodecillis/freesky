@@ -909,6 +909,7 @@ dependencies = [
  "async-trait",
  "fast_image_resize",
  "freesky-api",
+ "freesky-providers",
  "futures-util",
  "jiff",
  "jpeg-encoder",
