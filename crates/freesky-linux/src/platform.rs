@@ -176,7 +176,8 @@ impl LinuxPlatform {
             let windows = self.list_windows()?;
             let window = windows::focused(&windows)?;
             let front = self.accessibility.window(window).await?;
-            return Some((front, Some(Point::new(window.content.x, window.content.y))));
+            let origin = starts_at(&window.content, front.size);
+            return Some((front, Some(origin)));
         }
         let (front, stage) = self.front_on_stage().await?;
         Some((front, stage.map(|stage| stage.origin)))
@@ -454,8 +455,9 @@ impl Platform for LinuxPlatform {
             let (front, origin, covered) = match self.list_windows() {
                 Some(windows) => {
                     let (window, covered) = windows::at(&windows, at)?;
-                    let origin = Point::new(window.content.x, window.content.y);
-                    (self.accessibility.window(window).await?, origin, covered)
+                    let front = self.accessibility.window(window).await?;
+                    let origin = starts_at(&window.content, front.size);
+                    (front, origin, covered)
                 }
                 None => {
                     let (front, on_stage) = self.front_on_stage().await?;
@@ -506,5 +508,28 @@ impl Platform for LinuxPlatform {
 
     async fn default_browser(&self) -> Option<String> {
         tokio::task::spawn_blocking(apps::default_browser).await.ok().flatten()
+    }
+}
+
+/// Where the positions of an application are counted from. Chromium counts from the edge by which its window can be
+/// resized, which it has around what one sees, also where the desktop does not show it.
+fn starts_at(content: &Rect, size: (f64, f64)) -> Point {
+    const WIDEST: f64 = 40.0;
+    let edge =
+        |whole: f64, seen: f64| Some((whole - seen) / 2.0).filter(|edge| (0.0..=WIDEST).contains(edge)).unwrap_or(0.0);
+    Point::new(content.x - edge(size.0, content.w), content.y - edge(size.1, content.h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_accounts_for_invisible_resize_border() {
+        let content = Rect::new(100.0, 50.0, 800.0, 600.0);
+        assert_eq!(starts_at(&content, (800.0, 600.0)), Point::new(100.0, 50.0));
+        assert_eq!(starts_at(&content, (820.0, 620.0)), Point::new(90.0, 40.0));
+        assert_eq!(starts_at(&content, (780.0, 580.0)), Point::new(100.0, 50.0));
+        assert_eq!(starts_at(&content, (900.0, 700.0)), Point::new(100.0, 50.0));
     }
 }
