@@ -52,7 +52,7 @@ final class StatusBarTests: XCTestCase {
     }
 
     /// Where the dot is, everything is of the one colour that the menu bar gives it, so the gap has to tell them apart.
-    func testTheDotStandsApartInTheLowerRightCorner() throws {
+    func testTheDotStandsApartInTheUpperRightCorner() throws {
         let (plain, dotted) = (StatusBarController.icon(hasDot: false), StatusBarController.icon(hasDot: true))
         XCTAssertTrue(plain.isTemplate && dotted.isTemplate)
         XCTAssertEqual(plain.size, dotted.size, "Nothing in the menu bar moves for it")
@@ -60,7 +60,7 @@ final class StatusBarTests: XCTestCase {
         let (mark, both) = (try opacity(plain, side: side), try opacity(dotted, side: side))
         let dot = StatusBarController.dot(in: NSRect(origin: .zero, size: plain.size))
         XCTAssertGreaterThan(dot.minX, plain.size.width / 2)
-        XCTAssertLessThan(dot.maxY, plain.size.height / 2)
+        XCTAssertGreaterThan(dot.minY, plain.size.height / 2)
         var touched = 0
         for x in 0..<side {
             for y in 0..<side {

@@ -22,6 +22,22 @@ public struct AppUse: Equatable, Sendable {
         session != .idle || isAsking || isCapturing || isBarOpen || hasDraft || isMenuOpen || isSettingsOpen
             || isSetupOpen || isConnecting || isDownloading
     }
+
+    /// What currently keeps a ready update from restarting FreeSky, for logs.
+    public var reasons: [String] {
+        var active: [String] = []
+        if session != .idle { active.append("session \(session.rawValue)") }
+        if isAsking { active.append("asking") }
+        if isCapturing { active.append("capturing") }
+        if isBarOpen { active.append("bar open") }
+        if hasDraft { active.append("draft") }
+        if isMenuOpen { active.append("menu open") }
+        if isSettingsOpen { active.append("settings open") }
+        if isSetupOpen { active.append("setup open") }
+        if isConnecting { active.append("connecting") }
+        if isDownloading { active.append("downloading") }
+        return active
+    }
 }
 
 /// When FreeSky looks for a new version, and when it may restart to put one in place.

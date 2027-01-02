@@ -51,12 +51,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     /// Between the dot and the rest, as both have the same colour.
-    nonisolated static let gap: CGFloat = 1.5
+    nonisolated static let gap: CGFloat = 1.2
 
-    /// As far down and to the right as the mark goes, which leaves a margin.
+    /// In the upper right corner, where the mark leaves room for it.
     nonisolated static func dot(in icon: NSRect) -> NSRect {
-        let size = icon.width * 0.33, margin = icon.width * 0.11
-        return NSRect(x: icon.maxX - margin - size, y: icon.minY + margin, width: size, height: size)
+        let size = icon.width * 0.29, margin = icon.width * 0.02
+        return NSRect(x: icon.maxX - margin - size, y: icon.maxY - margin - size, width: size, height: size)
     }
 
     static func icon(hasDot: Bool) -> NSImage {

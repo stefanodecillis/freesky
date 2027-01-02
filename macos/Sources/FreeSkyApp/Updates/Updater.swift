@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import FreeSkyKit
 import Observation
 
@@ -125,13 +126,16 @@ public final class Updater {
     @ObservationIgnored private var isNightly = false
     /// It restarts on its own account, and lets it be when somebody comes.
     @ObservationIgnored private var isRestartingUnasked = false
+    /// Logged once per distinct blocker while a ready update waits.
+    @ObservationIgnored private var heldBecause: String?
 
     /// `engine`: nil where FreeSky never updates itself, because of its place or of who has built it.
+    /// The default clock advances while the Mac sleeps, unlike `systemUptime`.
     public init(
         version: String = AppVersion.short ?? "", engine: (any UpdateEngine)? = nil, place: UpdatePlace = .good,
         memory: UpdateMemory = UpdateMemory(), isAlone: @escaping () -> Bool = { true },
         now: @escaping () -> Date = { Date() },
-        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        uptime: @escaping () -> TimeInterval = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
     ) {
         self.version = version
         self.engine = engine
@@ -218,7 +222,18 @@ public final class Updater {
         if use.isAny { unusedSince = uptime() }
         guard isAble, let settings, settings.automatic else { return }
         if readyVersion != nil {
-            if UpdateRules.mayRestart(use, unusedFor: uptime() - unusedSince), isAlone() { install(unasked: true) }
+            let alone = isAlone()
+            if UpdateRules.mayRestart(use, unusedFor: uptime() - unusedSince), alone {
+                heldBecause = nil
+                install(unasked: true)
+            } else {
+                let reason = use.isAny ? use.reasons.joined(separator: ", ") : !alone ? "another copy" : nil
+                let previous = heldBecause
+                heldBecause = reason
+                if let reason, reason != previous {
+                    Log.updates.notice("Waiting to update: \(reason, privacy: .public)")
+                }
+            }
         } else if canCheck, UpdateRules.isCheckDue(now: now(), started: started, last: last) {
             begin(gets: true)
         }
@@ -247,6 +262,7 @@ public final class Updater {
     /// The installer has its orders by now, so whoever calls this also has to let go of what is ready.
     private func callOff() {
         isRestartingUnasked = false
+        heldBecause = nil
         memory.markRestart(nil)
     }
 
@@ -295,6 +311,7 @@ public final class Updater {
             memory.markRestart(nil)
         }
         isRestartingUnasked = false
+        heldBecause = nil
         // What came and could not be used would be downloaded again every hour.
         last = (now(), event == .failed(.unreachable))
         if case .current(let checked) = state { memory.checked = checked } else { memory.checked = nil }

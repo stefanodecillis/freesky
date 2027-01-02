@@ -674,6 +674,14 @@ final class AppViewModelTests: XCTestCase {
         core.clearCommands()
         vm.apply(.state(state: .listening))
         XCTAssertTrue(core.commands.isEmpty)
+
+        // Closed before `activate` finishes: deactivate as soon as `listening` arrives.
+        vm.apply(.state(state: .idle))
+        vm.showPanel()
+        vm.minimisePanel()
+        core.clearCommands()
+        vm.apply(.state(state: .listening))
+        XCTAssertEqual(core.commands, [.deactivate])
     }
 
     func testEmergencyStopHotKeyCallsCoreDirectlyBeforeMainActorRuns() async {
