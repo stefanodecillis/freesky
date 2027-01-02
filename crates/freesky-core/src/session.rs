@@ -706,6 +706,8 @@ impl Session {
         let (id, cancel) = (self.shared.next_id(), CancellationToken::new());
         let run = Run {
             shared: self.shared.clone(),
+            listed: Mutex::default(),
+            picture: AtomicBool::new(false),
             id,
             history: self.history.clone(),
             talk: self.talk.clone(),

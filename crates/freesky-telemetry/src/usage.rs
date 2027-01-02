@@ -95,6 +95,7 @@ pub(crate) fn active(config: &Config) -> Event {
         ("memory", config.memory.enabled),
         ("long_tasks", config.control.long_tasks),
         ("inside_apps", config.lab.inside_apps),
+        ("text_first", config.lab.text_first),
         ("replies_aloud", config.voice.replies_aloud),
         ("listen_on_open", config.voice.listen_on_open),
         ("voice", config.live.is_some() || config.transcriber.is_some()),
@@ -570,5 +571,20 @@ mod tests {
         }});
         assert_eq!(wanted_again(&answer), [id.parse::<Uuid>().unwrap()]);
         assert!(wanted_again(&serde_json::Value::Null).is_empty());
+    }
+
+    #[test]
+    fn active_reports_text_first_only_when_enabled() {
+        let mut config = Config::default();
+        let features = |cfg: &Config| {
+            let event = active(cfg);
+            match event.says().1.get("features") {
+                Some(Value::Words(words)) => words.clone(),
+                other => panic!("unexpected features: {other:?}"),
+            }
+        };
+        assert!(!features(&config).contains(&"text_first"));
+        config.lab.text_first = true;
+        assert!(features(&config).contains(&"text_first"));
     }
 }

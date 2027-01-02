@@ -252,6 +252,13 @@ impl Platform for LinuxComputer {
         }
     }
 
+    async fn in_sight(&self, limit: usize) -> Vec<(WindowInfo, Vec<Element>)> {
+        match self.room() {
+            Some(_) => Vec::new(),
+            None => self.whole.in_sight(limit).await,
+        }
+    }
+
     async fn open_app(&self, name: &str) -> Result<()> {
         self.whole.open_app(name).await
     }

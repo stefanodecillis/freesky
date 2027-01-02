@@ -12,7 +12,7 @@ use std::{
 };
 
 use freesky_api::{
-    Action, EncodedImage, Event, Point, Risk,
+    Action, EncodedImage, Event, MouseButton, Point, Rect, Risk,
     config::{Decision, ModelRef},
     model::{
         CoordinateSpace, ModelError, ModelEvent, ModelRequest, Part, ToolCall, ToolResult, ToolSpec, Usage, VisionModel,
@@ -30,11 +30,12 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Shared,
+    Shared, brief,
     consent::{self, Talk, as_typed, consequence, on_one_line, readable},
     executor::{self, OWN_WINDOW},
     gate::{Closure, Ticket},
     history::History,
+    listing::{self, Listing},
     memory::{self, Change, Proposal},
     perception::{self, NoScreen, Perception, Screen, Watch, Whereabouts},
     safety::{self, Situation},
@@ -140,6 +141,10 @@ pub(crate) enum End {
 
 pub(crate) struct Run {
     pub shared: Arc<Shared>,
+    /// The controls of the newest text listing, and its words.
+    pub listed: Mutex<(Vec<Element>, String)>,
+    /// The model asked to see a screenshot on the next turn.
+    pub picture: AtomicBool,
     pub id: u64,
     pub history: Arc<tokio::sync::Mutex<History>>,
     pub talk: Arc<Mutex<Talk>>,
@@ -317,7 +322,8 @@ impl Run {
             };
             self.look_away();
             let look = looked_at.elapsed();
-            let mut now = self.show(&screens, since.is_some()).await;
+            let listing = if config.lab.text_first { self.listing().await } else { None };
+            let mut now = self.show(&screens, since.is_some(), listing).await;
             let unchanged = before.as_ref().is_some_and(|(old, _)| !perception::differs(old, &screens));
             if let Some((_, inputs)) = &before
                 && unchanged
@@ -459,7 +465,16 @@ impl Run {
         let mut told = false;
         loop {
             if let Some((since, after_input)) = since {
-                self.perception.settle(since, after_input).await;
+                let known = self.listed.lock().unwrap().1.clone();
+                if after_input && !known.is_empty() {
+                    tokio::select! {
+                        () = self.perception.settle(since, after_input) => {}
+                        () = self.reads_new(&known) => {}
+                    }
+                    self.has_loaded().await;
+                } else {
+                    self.perception.settle(since, after_input).await;
+                }
             }
             match self.perception.screens(max_edge).await {
                 Ok(screens) => return Ok(screens),
@@ -494,7 +509,321 @@ impl Run {
         }
     }
 
-    async fn show(&self, screens: &[Screen], after: bool) -> Vec<Part> {
+    async fn all_elements(&self) -> Vec<Element> {
+        self.shared.platform.in_sight(400).await.into_iter().flat_map(|(_, elements)| elements).collect()
+    }
+
+    /// Until the window says something else than before, and says it twice. Then it is ready, whatever still moves in it.
+    async fn reads_new(&self, known: &str) {
+        const AGAIN: Duration = Duration::from_millis(70);
+        let mut last = None;
+        loop {
+            let text = self.listing().await.map(|listing| listing.text);
+            if text.is_some() && text.as_deref() != Some(known) && text == last {
+                return;
+            }
+            last = text;
+            sleep(AGAIN).await;
+        }
+    }
+
+    /// A page that says it is loading is soon another one.
+    async fn has_loaded(&self) {
+        const LIMIT: Duration = Duration::from_millis(3000);
+        let begun = Instant::now();
+        while begun.elapsed() < LIMIT && self.listing().await.is_some_and(|listing| listing::is_loading(&listing.text))
+        {
+            sleep(Duration::from_millis(80)).await;
+        }
+    }
+
+    async fn listing(&self) -> Option<Listing> {
+        const MOST: usize = 400;
+        /// What is cut off at the edge of a window cannot be clicked: something else begins there.
+        const EDGE: f64 = 4.0;
+        let excluded = self.shared.config().privacy.excluded_apps.clone();
+        let windows = self.shared.platform.in_sight(MOST).await;
+        if windows.first().is_none_or(|(window, _)| safety::is_excluded(window, &excluded)) {
+            return None;
+        }
+        let displays = self.shared.platform.displays().await.ok()?;
+        let fallback = displays.iter().find(|d| d.primary).or_else(|| displays.first())?.bounds;
+        let windows: Vec<_> = windows
+            .into_iter()
+            .filter(|(window, _)| !safety::is_excluded(window, &excluded) && !safety::is_ours(window))
+            .map(|(window, elements)| {
+                let b = window.bounds.unwrap_or(fallback);
+                let screen = displays.iter().find(|d| d.bounds.contains(b.center())).map_or(fallback, |d| d.bounds);
+                let area = Rect::new(b.x + EDGE, b.y + EDGE, (b.w - 2.0 * EDGE).max(0.0), (b.h - 2.0 * EDGE).max(0.0));
+                let large = screen.w > 0.0 && screen.h > 0.0 && b.w * b.h > 0.45 * screen.w * screen.h;
+                let terminal = safety::is_terminal_window(&window);
+                listing::Seen { title: window.title, area, elements, large, terminal }
+            })
+            .collect();
+        listing::listing(&windows)
+    }
+
+    async fn is_in(&self, field: &Element, limit: Duration) -> bool {
+        let begun = Instant::now();
+        while begun.elapsed() < limit {
+            let now = self.shared.platform.focused_element().await;
+            if now.is_some_and(|now| now.name == field.name && (now.role == field.role || now.bounds == field.bounds)) {
+                return true;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    /// Waits until this field has the keyboard. `false` only if it is known that another one has it.
+    async fn has_keyboard(&self, field: &Element) -> bool {
+        const LIMIT: Duration = Duration::from_millis(350);
+        let (begun, mut other) = (Instant::now(), false);
+        while begun.elapsed() < LIMIT {
+            if let Some(now) = self.shared.platform.focused_element().await {
+                if now.name == field.name && (now.role == field.role || now.bounds == field.bounds) {
+                    return true;
+                }
+                other = matches!(
+                    now.role.as_str(),
+                    "text_field" | "search_field" | "password_field" | "text_area" | "combo_box" | "spin_button"
+                );
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        !other
+    }
+
+    /// What a field holds if it is not what was typed into it. Forms may reformat punctuation, so only
+    /// letters and digits count.
+    async fn holds_else(&self, field: &Element, text: &str) -> Option<String> {
+        const LIMIT: Duration = Duration::from_millis(500);
+        let plain =
+            |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let typed = text.trim_end_matches('\n');
+        let all_plain = plain(typed);
+        // The listing keeps only the beginning of a long field.
+        let wanted: String = all_plain.chars().take(80).collect();
+        let truncated = all_plain.chars().count() > 80;
+        let begun = Instant::now();
+        loop {
+            let elements = self.all_elements().await;
+            // Where a page has gone on, there is nothing left to compare.
+            let holds = listing::again(field, &elements)?.state.clone()?;
+            let matches = if holds == "empty" {
+                typed.trim().is_empty()
+            } else {
+                let got = plain(&holds);
+                if truncated { got.starts_with(&wanted) } else { got == wanted }
+            };
+            if matches {
+                return None;
+            }
+            if begun.elapsed() >= LIMIT {
+                return (!text.ends_with('\n')).then_some(holds);
+            }
+            sleep(Duration::from_millis(40)).await;
+        }
+    }
+
+    /// Carries out a step on a control of the listing, which may have moved since.
+    async fn on_item(&self, step: Step, halt: &CancellationToken, acted: &mut Acted) -> Result<String, String> {
+        if acted.moved {
+            acted.broken = true;
+            return Err("Not done: you are somewhere else now. Look at the new screen first.".into());
+        }
+        let Step::Item { n, text, count, right, why, risk } = step else { unreachable!("only for these") };
+        let known = n.checked_sub(1).and_then(|n| self.listed.lock().unwrap().0.get(n).cloned());
+        let Some(known) = known else {
+            acted.broken = true;
+            return Err(format!("There is no control {n} in the newest text of the screen."));
+        };
+        // Writing into a form changes nothing around it. After anything else, the screen may be another one.
+        let quiet = acted
+            .inputs
+            .iter()
+            .rev()
+            .take(2)
+            .all(|action| matches!(action, Action::Type { .. } | Action::Keypress { .. }))
+            || acted.inputs.is_empty();
+        self.watch();
+        let mut elements = self.all_elements().await;
+        if let Some(at) = acted.input_at.filter(|_| !quiet) {
+            // Ready is a control that is there and stays where it is, or a screen that has come to rest.
+            let still = async {
+                loop {
+                    let before = listing::again(&known, &elements).filter(|it| it.enabled).and_then(|it| it.bounds);
+                    sleep(Duration::from_millis(90)).await;
+                    elements = self.all_elements().await;
+                    let now = listing::again(&known, &elements).and_then(|it| it.bounds);
+                    if before.is_some() && before == now {
+                        break;
+                    }
+                }
+            };
+            tokio::select! { () = still => {}, () = self.perception.settle(at, true) => {} }
+            elements = self.all_elements().await;
+        }
+        let Some(it) = listing::again(&known, &elements).filter(|it| it.enabled) else {
+            acted.broken = true;
+            return Err(format!(
+                "Not done: \"{}\" is not there any more, or cannot be used. Look at the new screen.",
+                readable(&known.name)
+            ));
+        };
+        let at = it.bounds.expect("only what has a place is found").center();
+        // A banner or dialog may lie over it, which the text cannot tell.
+        if let Ok(Some(there)) = timeout(Duration::from_millis(150), self.shared.platform.element_at(at)).await
+            && listing::covers(&there, it)
+        {
+            acted.broken = true;
+            return Err(format!(
+                "Not done: \"{}\" is covered by something else there: {} \"{}\". Close or answer that first.",
+                readable(&it.name),
+                there.role.replace('_', " "),
+                readable(&there.name)
+            ));
+        }
+        let holds = it.state.as_deref().is_some_and(|state| state != "empty");
+        let replaces = text.is_some()
+            && holds
+            && matches!(it.role.as_str(), "text_field" | "search_field" | "spin_button" | "text_area");
+        let button = if right { MouseButton::Right } else { MouseButton::Left };
+        let mut actions = vec![Action::Click { at, button, count, modifiers: vec![] }];
+        // From one field to the next, Tab is the way that no list of suggestions can block.
+        if text.is_some() && matches!(acted.inputs.last(), Some(Action::Type { text }) if !text.ends_with(['\n', '\t']))
+        {
+            let screens = self.perception.screens(1).await.map_err(|_| {
+                acted.broken = true;
+                "Not done: the screen cannot be seen.".to_string()
+            })?;
+            let tab = Action::Keypress { keys: vec!["tab".into()] };
+            acted.input_at = None;
+            self.step(
+                Step::Act { action: tab, why: Some("to the next field".into()), risk: None },
+                &screens,
+                halt,
+                acted,
+            )
+            .await?;
+            if self.is_in(it, Duration::from_millis(220)).await {
+                actions.clear();
+            }
+        }
+        if replaces {
+            actions.push(Action::Keypress { keys: vec!["mod".into(), "a".into()] });
+        }
+        actions.extend(text.clone().map(|text| Action::Type { text }));
+        let screens = self.perception.screens(1).await.map_err(|_| {
+            acted.broken = true;
+            "Not done: the screen cannot be seen.".to_string()
+        })?;
+        let why = why.or_else(|| Some(on_one_line(&format!("{} {}", known.role.replace('_', " "), known.name), 80)));
+        let mut done = String::new();
+        // It has just been found where it is now, so nothing has to come to rest first.
+        acted.input_at = None;
+        let it = it.clone();
+        for action in actions {
+            let clicks = matches!(action, Action::Click { .. });
+            done = self.step(Step::Act { action, why: why.clone(), risk }, &screens, halt, acted).await?;
+            // Typing at once would still go into the field before.
+            if clicks && text.is_some() && !self.has_keyboard(&it).await {
+                // A list of suggestions for the field before lies over this one and takes the click. Escape closes it.
+                let screens = self.perception.screens(1).await.map_err(|_| {
+                    acted.broken = true;
+                    "Not done: the screen cannot be seen.".to_string()
+                })?;
+                let escape = Action::Keypress { keys: vec!["escape".into()] };
+                acted.input_at = None;
+                self.step(Step::Act { action: escape, why: why.clone(), risk: None }, &screens, halt, acted).await?;
+                sleep(Duration::from_millis(120)).await;
+                let now = self.all_elements().await;
+                let at = listing::again(&it, &now).and_then(|it| it.bounds).map_or(at, |b| b.center());
+                let screens = self.perception.screens(1).await.map_err(|_| {
+                    acted.broken = true;
+                    "Not done: the screen cannot be seen.".to_string()
+                })?;
+                let action = Action::Click { at, button, count: 1, modifiers: vec![] };
+                acted.input_at = None;
+                self.step(Step::Act { action, why: why.clone(), risk }, &screens, halt, acted).await?;
+                if !self.has_keyboard(&it).await {
+                    acted.broken = true;
+                    return Err(format!(
+                        "Nothing was typed: \"{}\" does not take the keyboard. Something may lie over it.",
+                        readable(&it.name)
+                    ));
+                }
+            }
+        }
+        if let Some(text) =
+            text.filter(|_| matches!(it.role.as_str(), "text_field" | "search_field") && !it.name.trim().is_empty())
+            && let Some(holds) = self.holds_else(&it, &text).await
+        {
+            acted.broken = true;
+            return Err(format!(
+                "Typed, but \"{}\" now holds {}. Put that right first.",
+                readable(&it.name),
+                on_one_line(&holds, 120)
+            ));
+        }
+        Ok(done)
+    }
+
+    /// The wheel and the hand, over controls of the listing.
+    async fn on_places(&self, step: Step, halt: &CancellationToken, acted: &mut Acted) -> Result<String, String> {
+        if acted.moved {
+            acted.broken = true;
+            return Err("Not done: you are somewhere else now. Look at the new screen first.".into());
+        }
+        if let Some(at) = acted.input_at {
+            self.perception.settle(at, true).await;
+        }
+        self.watch();
+        let elements = self.all_elements().await;
+        let place = |n: usize| {
+            let known = n.checked_sub(1).and_then(|n| self.listed.lock().unwrap().0.get(n).cloned());
+            let now = known.and_then(|known| listing::again(&known, &elements).and_then(|it| it.bounds));
+            now.map(|b| b.center())
+                .ok_or_else(|| format!("There is no control {n} on the screen now. Look at the new text."))
+        };
+        let (action, risk) = match step {
+            Step::Wheel { n: Some(n), dx, dy } => match place(n) {
+                Ok(at) => (Action::Scroll { at, dx, dy }, None),
+                Err(error) => {
+                    acted.broken = true;
+                    return Err(error);
+                }
+            },
+            Step::Wheel { n: None, dx, dy } => {
+                let window = self.shared.platform.active_window().await.and_then(|window| window.bounds);
+                let all = self.shared.platform.displays().await.unwrap_or_default();
+                let area = window
+                    .filter(|bounds| all.iter().any(|display| display.bounds.contains(bounds.center())))
+                    .or_else(|| all.first().map(|display| display.bounds));
+                let Some(area) = area else {
+                    acted.broken = true;
+                    return Err("There is no display.".into());
+                };
+                (Action::Scroll { at: area.center(), dx, dy }, None)
+            }
+            Step::Carry { from, to, risk } => match (place(from), place(to)) {
+                (Ok(from), Ok(to)) => (Action::Drag { from, to }, risk),
+                (Err(error), _) | (_, Err(error)) => {
+                    acted.broken = true;
+                    return Err(error);
+                }
+            },
+            _ => unreachable!("only for these"),
+        };
+        let screens = self.perception.screens(1).await.map_err(|_| {
+            acted.broken = true;
+            "Not done: the screen cannot be seen.".to_string()
+        })?;
+        acted.input_at = None;
+        self.step(Step::Act { action, why: None, risk }, &screens, halt, acted).await
+    }
+
+    async fn show(&self, screens: &[Screen], after: bool, listing: Option<Listing>) -> Vec<Part> {
         let window = timeout(Duration::from_millis(150), self.shared.platform.active_window()).await.ok().flatten();
         // Even the title of an excluded application stays here.
         let excluded = &self.shared.config().privacy.excluded_apps;
@@ -508,9 +837,29 @@ impl Run {
             let notes = timeout(Duration::from_millis(300), self.shared.platform.app_notes()).await.ok().flatten();
             let notes = notes.map_or(String::new(), |notes| format!(" {notes}"));
             let app = readable(app);
-            parts.push(Part::Text(format!("[Inside \"{app}\" {when}. You see only this application.{notes}]")));
             if let Some(EncodedImage { width, height, data, .. }) = screens.first().map(|screen| screen.image.clone()) {
                 self.shared.events.emit(Event::InsidePicture { picture: Picture { width, height, jpeg: data } });
+            }
+            if let Some(Listing { text, controls, needs_picture }) = listing {
+                let asked = self.picture.swap(false, Ordering::Relaxed) || needs_picture;
+                let mut listed = self.listed.lock().unwrap();
+                let same = listed.1 == text;
+                *listed = (controls, text.clone());
+                let body = if same && !asked {
+                    "It has not changed since the last time. The numbers are the same.".into()
+                } else {
+                    text
+                };
+                parts.push(Part::Text(format!(
+                    "{} {when}, inside \"{app}\". You see only this application.{notes}]\n{body}",
+                    listing::HEAD
+                )));
+                if !asked {
+                    return parts;
+                }
+            } else {
+                *self.listed.lock().unwrap() = Default::default();
+                parts.push(Part::Text(format!("[Inside \"{app}\" {when}. You see only this application.{notes}]")));
             }
         } else {
             let busy = if self.shared.may_work_inside() && self.shared.user_is_busy() {
@@ -518,7 +867,24 @@ impl Run {
             } else {
                 ""
             };
-            parts.push(Part::Text(format!("[The screen {when}.{window}{busy}]")));
+            if let Some(Listing { text, controls, needs_picture }) = listing {
+                let asked = self.picture.swap(false, Ordering::Relaxed) || needs_picture;
+                let mut listed = self.listed.lock().unwrap();
+                let same = listed.1 == text;
+                *listed = (controls, text.clone());
+                let body = if same && !asked {
+                    "It has not changed since the last time. The numbers are the same.".into()
+                } else {
+                    text
+                };
+                parts.push(Part::Text(format!("{} {when}.{window}{busy}]\n{body}", listing::HEAD)));
+                if !asked {
+                    return parts;
+                }
+            } else {
+                *self.listed.lock().unwrap() = Default::default();
+                parts.push(Part::Text(format!("[The screen {when}.{window}{busy}]")));
+            }
         }
         for (n, screen) in screens.iter().enumerate() {
             if screens.len() > 1 {
@@ -541,11 +907,7 @@ impl Run {
         } else {
             displays
         };
-        let mut tools = tools::specs(space, displays, config.memory.enabled, config.control.long_tasks, inside_apps);
-        if !capabilities.overlays {
-            tools.retain(|t| !["highlight", "arrow", "note", "clear_overlays"].contains(&t.name.as_str()));
-        }
-        let system = tools::prompt(&PromptParts {
+        let parts = PromptParts {
             desktop: &capabilities.desktop,
             browser: known.browser.as_deref(),
             instructions: &config.general.custom_instructions,
@@ -554,7 +916,23 @@ impl Run {
             notices_clicks: capabilities.notices_clicks,
             long: config.control.long_tasks,
             inside_apps,
-        });
+        };
+        if config.lab.text_first {
+            let tools = brief::specs(
+                space,
+                displays,
+                config.memory.enabled,
+                config.control.long_tasks,
+                inside_apps,
+                capabilities.overlays,
+            );
+            return Asked { space, system: brief::prompt(&parts), tools };
+        }
+        let mut tools = tools::specs(space, displays, config.memory.enabled, config.control.long_tasks, inside_apps);
+        if !capabilities.overlays {
+            tools.retain(|t| !["highlight", "arrow", "note", "clear_overlays"].contains(&t.name.as_str()));
+        }
+        let system = tools::prompt(&parts);
         Asked { space, system, tools }
     }
 
@@ -654,6 +1032,10 @@ impl Run {
                 Err("Not done, because an earlier step of this reply was not. Look at the screen first.".into())
             } else {
                 match tools::parse(&call, screens, space) {
+                    Ok(step @ Step::Item { .. }) => self.on_item(step, halt, &mut acted).await,
+                    Ok(step @ (Step::Wheel { .. } | Step::Carry { .. })) => {
+                        self.on_places(step, halt, &mut acted).await
+                    }
                     Ok(step) => self.step(step, screens, halt, &mut acted).await,
                     Err(error) => {
                         acted.broken = true;
@@ -707,6 +1089,11 @@ impl Run {
             }
             Step::Memory(proposal) => return self.change_memory(proposal, halt).await,
             Step::WriteDown => return Ok("Written down.".into()),
+            Step::Look => {
+                self.picture.store(true, Ordering::Relaxed);
+                return Ok("The screenshot comes with the next message.".into());
+            }
+            Step::Item { .. } | Step::Wheel { .. } | Step::Carry { .. } => unreachable!("handled before step"),
             Step::Finish { .. } if !acted.inputs.is_empty() || acted.moved => {
                 return Err("Not yet: look at the screen after your last action first, then finish.".into());
             }
@@ -805,6 +1192,8 @@ impl Run {
     fn has_changed_place(&self, acted: &mut Acted) {
         self.shared.change_overlays(Vec::clear);
         *self.moved.lock().unwrap() = None;
+        *self.listed.lock().unwrap() = Default::default();
+        self.picture.store(false, Ordering::Relaxed);
         (acted.moved, acted.input_at) = (true, Some(Instant::now()));
     }
 

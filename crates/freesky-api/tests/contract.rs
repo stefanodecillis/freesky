@@ -3,7 +3,7 @@ use std::sync::Arc;
 use freesky_api::{
     Action, Command, Config, Event, Point, Rect, Risk, SessionState,
     config::{Decision, ModelRef, Safety, UpdateChannel, Updates, UsageLevel},
-    platform::Capabilities,
+    platform::{Capabilities, Element},
     protocol::{MemoryEntry, Picture},
     speech::{OnDevice, SetupFault},
     telemetry::{Diagnostics, Fault, Incident, IncidentKind, Minute, Part, ProcessUse, Signal, Timed, Timing, Who},
@@ -153,6 +153,30 @@ fn json_shapes_the_swift_shell_relies_on() {
 fn what_is_being_tried_out_is_off_and_pictures_travel_as_text() {
     let config: Config = toml::from_str("[general]\nonboarded = true").unwrap();
     assert!(!config.lab.inside_apps && !Config::default().lab.inside_apps);
+    assert!(!config.lab.text_first && !Config::default().lab.text_first);
+    let from_json: Config = serde_json::from_str("{}").unwrap();
+    assert!(!from_json.lab.text_first && !from_json.lab.inside_apps);
+    let from_partial: Config = serde_json::from_str(r#"{"lab":{}}"#).unwrap();
+    assert!(!from_partial.lab.text_first);
+    let enabled: Config = serde_json::from_str(r#"{"lab":{"text_first":true}}"#).unwrap();
+    assert!(enabled.lab.text_first && !enabled.lab.inside_apps);
+
+    let plain = Element {
+        role: "button".into(),
+        name: "Save".into(),
+        bounds: None,
+        focused: false,
+        enabled: true,
+        state: None,
+    };
+    let plain_json = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_json.contains("state"), "{plain_json}");
+    assert_eq!(serde_json::from_str::<Element>(&plain_json).unwrap(), plain);
+    let stateful = Element { state: Some("\"Bern\"".into()), ..plain };
+    let stateful_json = serde_json::to_string(&stateful).unwrap();
+    assert!(stateful_json.contains(r#""state":"\"Bern\"""#), "{stateful_json}");
+    assert_eq!(serde_json::from_str::<Element>(&stateful_json).unwrap(), stateful);
+
     let picture = Picture { width: 2, height: 1, jpeg: Arc::from([0xff, 0xd8, 0xff]) };
     let event = Event::InsidePicture { picture };
     let text = serde_json::to_string(&event).unwrap();

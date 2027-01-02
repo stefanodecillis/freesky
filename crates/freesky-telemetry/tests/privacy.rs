@@ -47,6 +47,7 @@ fn private(level: UsageLevel, receiver: &str) -> Config {
     config.general.onboarded = true;
     config.general.custom_instructions = format!("My name is {SECRET}");
     config.memory.enabled = true;
+    config.lab.text_first = true;
     config.privacy.excluded_apps = vec![format!("org.{SECRET}")];
     config.providers[0].id = format!("{SECRET}'s server");
     config.providers[0].base_url = format!("https://ai.{SECRET}.example/v1");
@@ -111,7 +112,7 @@ fn events(requests: &[Request]) -> Vec<Value> {
 fn known_words() -> BTreeSet<&'static str> {
     let mut words = BTreeSet::from(["off", "minimal", "full", "0.0.0.0", "0.1.0", "linux", "darwin", "macos"]);
     words.extend([std::env::consts::ARCH, "sway", "hyprland", "gnome", "kde", "cosmic", "niri", "wayfire", "other"]);
-    words.extend(["memory", "long_tasks", "inside_apps", "replies_aloud", "listen_on_open", "voice"]);
+    words.extend(["memory", "long_tasks", "inside_apps", "text_first", "replies_aloud", "listen_on_open", "voice"]);
     words.extend(["instructions", "own_receiver", "busy_while_idle", "held_while_idle"]);
     words.extend([ModelSpeed::Default.name(), ModelSpeed::Fastest.name()]);
     words.extend(Trigger::ALL.iter().map(|x| x.name()));

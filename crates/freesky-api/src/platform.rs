@@ -132,6 +132,11 @@ pub enum HumanActivity {
     EmergencyStop,
 }
 
+/// In [`Element::name`] when a window has more content below what is visible.
+pub const GOES_ON_BELOW: &str = "(there is more further down — scroll down to see it)";
+/// In [`Element::name`] when a window has more content above what is visible.
+pub const GOES_ON_ABOVE: &str = "(there is more further up — scroll up to see it)";
+
 /// A control, as described by the accessibility tree.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Element {
@@ -142,6 +147,10 @@ pub struct Element {
     pub bounds: Option<Rect>,
     pub focused: bool,
     pub enabled: bool,
+    /// What the control holds or is set to (a field's value, `"on"`/`"off"`, `"selected"`, `"open"`),
+    /// if the desktop exposes it. Never set for password fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -227,6 +236,13 @@ pub trait Platform: Send + Sync {
     async fn focused_element(&self) -> Option<Element>;
     /// Visible, actionable controls of the active window, at most `limit`.
     async fn elements(&self, limit: usize) -> Vec<Element>;
+    /// Every visible window with its controls, the active one first.
+    async fn in_sight(&self, limit: usize) -> Vec<(WindowInfo, Vec<Element>)> {
+        match self.active_window().await {
+            Some(window) => vec![(window, self.elements(limit).await)],
+            None => Vec::new(),
+        }
+    }
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError>;
 
