@@ -313,4 +313,10 @@ public final class PlaceAccessibilityBackend: AccessibilityBackend, @unchecked S
         let all = await whole.elements(limit: limit)
         return place.isInside ? all.map { asPictured($0) } : all
     }
+
+    public func inSight(limit: Int) async -> [WindowInSight] {
+        guard let inside = place.inside else { return await whole.inSight(limit: limit) }
+        guard let shown = window(inside) else { return [] }
+        return [WindowInSight(window: shown, elements: await elements(limit: limit))]
+    }
 }

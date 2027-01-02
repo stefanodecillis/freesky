@@ -215,18 +215,53 @@ public enum HumanActivity: String, Codable, Equatable, Hashable, Sendable {
 }
 
 public struct Element: Codable, Equatable, Hashable, Sendable {
+    /// In `Element.name` when a window has more content below what is visible.
+    public static let goesOnBelow = "(there is more further down — scroll down to see it)"
+    /// In `Element.name` when a window has more content above what is visible.
+    public static let goesOnAbove = "(there is more further up — scroll up to see it)"
+
     public var role: String
     public var name: String
     public var bounds: Rect?
     public var focused: Bool
     public var enabled: Bool
+    /// What the control holds or is set to (a field's value, "on"/"off", "selected", "open"),
+    /// if the desktop exposes it. Never set for password fields.
+    public var state: String?
 
-    public init(role: String = "", name: String = "", bounds: Rect? = nil, focused: Bool = false, enabled: Bool = false) {
+    public init(
+        role: String = "",
+        name: String = "",
+        bounds: Rect? = nil,
+        focused: Bool = false,
+        enabled: Bool = false,
+        state: String? = nil
+    ) {
         self.role = role
         self.name = name
         self.bounds = bounds
         self.focused = focused
         self.enabled = enabled
+        self.state = state
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case role
+        case name
+        case bounds
+        case focused
+        case enabled
+        case state
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        role = try container.decode(String.self, forKey: .role)
+        name = try container.decode(String.self, forKey: .name)
+        bounds = try container.decodeIfPresent(Rect.self, forKey: .bounds)
+        focused = try container.decode(Bool.self, forKey: .focused)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        state = try container.decodeIfPresent(String.self, forKey: .state)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -236,6 +271,19 @@ public struct Element: Codable, Equatable, Hashable, Sendable {
         try container.encode(bounds, forKey: .bounds)
         try container.encode(focused, forKey: .focused)
         try container.encode(enabled, forKey: .enabled)
+        // Mirrors #[serde(skip_serializing_if = "Option::is_none")] in platform.rs.
+        try container.encodeIfPresent(state, forKey: .state)
+    }
+}
+
+/// One visible window paired with the elements currently in view inside it.
+public struct WindowInSight: Codable, Equatable, Hashable, Sendable {
+    public var window: WindowInfo
+    public var elements: [Element]
+
+    public init(window: WindowInfo, elements: [Element]) {
+        self.window = window
+        self.elements = elements
     }
 }
 

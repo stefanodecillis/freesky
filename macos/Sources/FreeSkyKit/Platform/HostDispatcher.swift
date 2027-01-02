@@ -101,6 +101,10 @@ public final class HostDispatcher: HostPlatformBridge, @unchecked Sendable {
                 let list = await accessibility.elements(limit: limit)
                 return .ok(list)
 
+            case .inSight(let limit):
+                let windows = await accessibility.inSight(limit: limit)
+                return .ok(windows)
+
             case .openApp(let name):
                 try await appLauncher.openApp(named: name)
                 return .okNull

@@ -329,6 +329,7 @@ final class ProtocolSerializationTests: XCTestCase {
             .elementAt(at: Point(x: 12, y: 34)),
             .focusedElement,
             .elements(limit: 50),
+            .inSight(limit: 400),
             .openApp(name: "Finder"),
             .defaultBrowser,
             .held,
@@ -344,6 +345,32 @@ final class ProtocolSerializationTests: XCTestCase {
             let decoded = try FreeSkyJSON.decode(HostRequest.self, from: encoded)
             XCTAssertEqual(decoded, request)
         }
+
+        // Text-first host contract: `in_sight`, `WindowInSight`, and `Element.state` omission.
+        XCTAssertEqual(try decodeJSON(HostRequest.self, #"{"type":"in_sight","limit":400}"#), .inSight(limit: 400))
+        XCTAssertEqual(HostRequestLane.lane(for: .inSight(limit: 400)), .concurrent)
+
+        let plainElement = Element(role: "button", name: "Save", bounds: Rect(x: 1, y: 2, w: 30, h: 20), focused: false, enabled: true)
+        let plainJSON = FreeSkyJSON.encodeString(plainElement)
+        XCTAssertFalse(plainJSON.contains("\"state\""), "nil state must be omitted to match skip_serializing_if")
+        XCTAssertEqual(try decodeJSON(Element.self, plainJSON), plainElement)
+
+        let stateful = Element(
+            role: "text_field",
+            name: "City",
+            bounds: Rect(x: 10, y: 20, w: 120, h: 24),
+            focused: true,
+            enabled: true,
+            state: "\"Bern\""
+        )
+        let inSightReply = WindowInSight(
+            window: WindowInfo(appId: "com.apple.Safari", appName: "Safari", title: "Docs", bounds: Rect(x: 0, y: 25, w: 1200, h: 800)),
+            elements: [stateful]
+        )
+        let encodedInSight = HostReplyPayload.ok([inSightReply]).json
+        XCTAssertTrue(encodedInSight.contains(#""state":"\"Bern\"""#), encodedInSight)
+        struct OkInSight: Decodable { let ok: [WindowInSight] }
+        XCTAssertEqual(try decodeJSON(OkInSight.self, encodedInSight).ok, [inSightReply])
     }
 
     func testConfigDefaultsAndPartialDecoding() throws {
@@ -353,6 +380,10 @@ final class ProtocolSerializationTests: XCTestCase {
         XCTAssertEqual(empty.general.shortcut, "ctrl+space")
         // Nobody who has not chosen it gets it, not even with the setting of an earlier version.
         XCTAssertFalse(empty.memory.enabled)
+        XCTAssertFalse(empty.lab.insideApps)
+        XCTAssertFalse(empty.lab.textFirst)
+        XCTAssertTrue(try decodeJSON(Config.self, #"{"lab":{"text_first":true}}"#).lab.textFirst)
+        XCTAssertFalse(try decodeJSON(Config.self, #"{"lab":{"inside_apps":true}}"#).lab.textFirst)
         XCTAssertFalse(try decodeJSON(Config.self, #"{"privacy":{"remember":true}}"#).memory.enabled)
         XCTAssertTrue(try decodeJSON(Config.self, #"{"memory":{"enabled":true}}"#).memory.enabled)
         XCTAssertEqual(empty.general.muteShortcut, "alt+shift+space")

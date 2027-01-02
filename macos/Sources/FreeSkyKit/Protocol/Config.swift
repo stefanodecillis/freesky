@@ -335,18 +335,23 @@ public struct Safety: Codable, Equatable, Hashable, Sendable {
 public struct Lab: Codable, Equatable, Hashable, Sendable {
     /// The agent may work inside one application, behind what the user does.
     public var insideApps: Bool
+    /// The agent reads visible windows as structured text before taking screenshots.
+    public var textFirst: Bool
 
-    public init(insideApps: Bool = false) {
+    public init(insideApps: Bool = false, textFirst: Bool = false) {
         self.insideApps = insideApps
+        self.textFirst = textFirst
     }
 
     private enum CodingKeys: String, CodingKey {
         case insideApps = "inside_apps"
+        case textFirst = "text_first"
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         insideApps = try container.decodeIfPresent(Bool.self, forKey: .insideApps) ?? false
+        textFirst = try container.decodeIfPresent(Bool.self, forKey: .textFirst) ?? false
     }
 }
 
