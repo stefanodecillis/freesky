@@ -481,6 +481,27 @@ impl Platform for LinuxPlatform {
         self.accessibility.focused(&front, origin).await
     }
 
+    async fn in_sight(&self, limit: usize) -> Vec<(WindowInfo, Vec<Element>)> {
+        let Some(windows) = self.list_windows() else {
+            return match self.active_window().await {
+                Some(window) => vec![(window, self.elements(limit).await)],
+                None => vec![],
+            };
+        };
+        let apps = self.apps();
+        let there = visible_windows(&windows);
+        let told = futures_util::future::join_all(there.iter().map(|window| async move {
+            match self.accessibility.window(window).await {
+                Some(front) => {
+                    let origin = starts_at(&window.content, front.size);
+                    self.accessibility.list(&front, Some(origin), limit).await
+                }
+                None => Vec::new(),
+            }
+        }));
+        there.iter().map(|window| window_info(window, &apps)).zip(told.await).collect()
+    }
+
     async fn elements(&self, limit: usize) -> Vec<Element> {
         match self.front().await {
             Some((front, origin)) => self.accessibility.list(&front, origin, limit).await,
@@ -520,6 +541,14 @@ fn starts_at(content: &Rect, size: (f64, f64)) -> Point {
     Point::new(content.x - edge(size.0, content.w), content.y - edge(size.1, content.h))
 }
 
+/// Visible non-popup windows to describe in text-first mode, active window first.
+fn visible_windows(windows: &[Window]) -> Vec<&Window> {
+    let mut there: Vec<_> = windows.iter().filter(|window| window.visible && !window.popup).collect();
+    there.sort_by_key(|window| !window.focused);
+    there.truncate(4);
+    there
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +560,31 @@ mod tests {
         assert_eq!(starts_at(&content, (820.0, 620.0)), Point::new(90.0, 40.0));
         assert_eq!(starts_at(&content, (780.0, 580.0)), Point::new(100.0, 50.0));
         assert_eq!(starts_at(&content, (900.0, 700.0)), Point::new(100.0, 50.0));
+    }
+
+    #[test]
+    fn visible_windows_puts_focused_first_skips_hidden_and_popups_and_caps_at_four() {
+        let win = |id: &str, focused: bool, visible: bool, popup: bool| Window {
+            id: id.into(),
+            app_id: id.into(),
+            title: id.into(),
+            pid: None,
+            content: Rect::new(0.0, 0.0, 600.0, 400.0),
+            outer: Rect::new(0.0, 0.0, 600.0, 400.0),
+            focused,
+            visible,
+            popup,
+        };
+        let all = vec![
+            win("bg1", false, true, false),
+            win("hidden", false, false, false),
+            win("popup", false, true, true),
+            win("bg2", false, true, false),
+            win("active", true, true, false),
+            win("bg3", false, true, false),
+            win("bg4", false, true, false),
+        ];
+        let ids: Vec<_> = visible_windows(&all).into_iter().map(|window| window.id.as_str()).collect();
+        assert_eq!(ids, ["active", "bg1", "bg2", "bg3"]);
     }
 }

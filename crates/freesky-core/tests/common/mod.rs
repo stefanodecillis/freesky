@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
+pub type InputHook = Arc<dyn Fn(&Desktop, &InputEvent) + Send + Sync>;
+
 pub struct Desktop {
     pub capabilities: Mutex<Capabilities>,
     pub displays: Mutex<Vec<DisplayInfo>>,
@@ -40,6 +42,11 @@ pub struct Desktop {
     /// How long the user takes to answer the desktop's question about the screen.
     pub dialog_ms: AtomicU64,
     pub element: Mutex<Option<Element>>,
+    /// Controls returned by `elements`, and visible windows returned by `in_sight` when non-empty.
+    pub elements_list: Mutex<Vec<Element>>,
+    pub windows_in_sight: Mutex<Vec<(WindowInfo, Vec<Element>)>>,
+    /// Optional hook run whenever `input` is delivered.
+    pub on_input: Mutex<Option<InputHook>>,
     /// How many questions about a control the application is too busy to answer in time.
     pub busy_lookups: AtomicU64,
     pub focused: Mutex<Option<Element>>,
@@ -114,6 +121,9 @@ impl Desktop {
             window: Mutex::new(Some(window("org.example.Editor"))),
             dialog_ms: AtomicU64::new(0),
             element: Mutex::default(),
+            elements_list: Mutex::default(),
+            windows_in_sight: Mutex::default(),
+            on_input: Mutex::default(),
             focused: Mutex::default(),
             tab_order: Mutex::default(),
             under: Mutex::default(),
@@ -242,7 +252,7 @@ pub fn window(app_id: &str) -> WindowInfo {
 }
 
 pub fn element(role: &str, name: &str) -> Element {
-    Element { role: role.into(), name: name.into(), bounds: None, focused: false, enabled: true }
+    Element { role: role.into(), name: name.into(), bounds: None, focused: false, enabled: true, state: None }
 }
 
 fn frame(display: u32, seq: u64, written: bool, page: Option<u64>) -> Frame {
@@ -345,6 +355,10 @@ impl Platform for Desktop {
         {
             *self.focused.lock().unwrap() = Some(next);
         }
+        let hook = self.on_input.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self, &event);
+        }
         match self.place() {
             None => self.inputs.lock().unwrap().push(event),
             Some(_) => self.inputs_there.lock().unwrap().push(event),
@@ -377,8 +391,21 @@ impl Platform for Desktop {
     async fn focused_element(&self) -> Option<Element> {
         self.focused.lock().unwrap().clone()
     }
-    async fn elements(&self, _: usize) -> Vec<Element> {
-        vec![]
+    async fn elements(&self, limit: usize) -> Vec<Element> {
+        self.elements_list.lock().unwrap().iter().take(limit).cloned().collect()
+    }
+    async fn in_sight(&self, limit: usize) -> Vec<(WindowInfo, Vec<Element>)> {
+        let windows = self.windows_in_sight.lock().unwrap().clone();
+        if !windows.is_empty() {
+            return windows
+                .into_iter()
+                .map(|(window, elements)| (window, elements.into_iter().take(limit).collect()))
+                .collect();
+        }
+        match self.active_window().await {
+            Some(window) => vec![(window, self.elements(limit).await)],
+            None => vec![],
+        }
     }
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {
         self.opened.lock().unwrap().push(name.into());

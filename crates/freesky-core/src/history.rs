@@ -23,7 +23,7 @@ pub(crate) struct History {
     log: Vec<String>,
     /// What the agent has written down in those exchanges, word for word.
     written: Vec<String>,
-    /// How many turns came before the oldest picture when pictures were last dropped.
+    /// How many turns came before the oldest picture or full text screen when history was last trimmed.
     steady: usize,
     /// Model turns and tokens spent on the current task.
     pub steps: u32,
@@ -62,7 +62,12 @@ impl History {
     /// with [`History::say`], once a reply has arrived: a failed request leaves no trace.
     /// The counts are [`freesky_api::model::ModelRequest::steady`].
     pub fn request(&mut self, now: &[Part]) -> (Vec<Turn>, [usize; 2]) {
-        self.drop_pictures(MAX_PICTURES, KEEP_PICTURES);
+        let before = before_mutable(&self.turns);
+        let dropped = self.drop_pictures(MAX_PICTURES, KEEP_PICTURES);
+        let shortened = self.shorten_listings();
+        if dropped || shortened {
+            self.steady = before;
+        }
         self.fold_old_exchanges();
         let mut asked = History { turns: self.turns.clone(), ..History::default() };
         asked.say(now.iter().cloned());
@@ -76,18 +81,47 @@ impl History {
                 }
             }
         }
-        // The next drop changes nothing before the oldest picture, and reads from the cache
-        // what was marked there. So the last such place is named once more.
-        let steady = [before_pictures(&turns), self.steady];
+        // The next trim changes nothing before the oldest picture or full text screen, and reads from
+        // the cache what was marked there. So the last such place is named once more.
+        let steady = [before_mutable(&turns), self.steady];
         (turns, steady)
     }
 
     pub fn forget_pictures(&mut self) {
-        self.drop_pictures(0, 0);
+        let before = before_mutable(&self.turns);
+        if self.drop_pictures(0, 0) {
+            self.steady = before;
+        }
     }
 
-    fn drop_pictures(&mut self, limit: usize, keep: usize) {
-        let before = before_pictures(&self.turns);
+    /// Old screens in words keep what was written there. In batches, for the same reason as pictures.
+    fn shorten_listings(&mut self) -> bool {
+        const MOST: usize = 14;
+        const KEEP: usize = 4;
+        let mut listings: Vec<&mut String> = self
+            .turns
+            .iter_mut()
+            .filter_map(|turn| match turn {
+                Turn::User(parts) | Turn::ToolResults { then: parts, .. } => Some(parts),
+                Turn::Assistant { .. } => None,
+            })
+            .flatten()
+            .filter_map(|part| match part {
+                Part::Text(text) if text.starts_with(crate::listing::HEAD) => Some(text),
+                _ => None,
+            })
+            .collect();
+        if listings.len() > MOST {
+            let old = listings.len() - KEEP;
+            for text in &mut listings[..old] {
+                **text = crate::listing::shortened(text);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn drop_pictures(&mut self, limit: usize, keep: usize) -> bool {
         let mut pictures: Vec<&mut Part> = self
             .turns
             .iter_mut()
@@ -99,12 +133,13 @@ impl History {
             .filter(|part| matches!(part, Part::Image(_)))
             .collect();
         if pictures.len() > limit {
-            self.steady = before;
             let old = pictures.len() - keep;
             for picture in &mut pictures[..old] {
                 **picture = Part::Text(OLD_PICTURE.into());
             }
+            return true;
         }
+        false
     }
 
     /// What the user said is kept in full. The oldest replies shrink to a line per action.
@@ -155,13 +190,16 @@ impl History {
     }
 }
 
-/// How many turns come before the first one with a picture.
-fn before_pictures(turns: &[Turn]) -> usize {
-    let pictured = |turn: &Turn| match turn {
-        Turn::User(parts) | Turn::ToolResults { then: parts, .. } => parts.iter().any(|p| matches!(p, Part::Image(_))),
+/// How many turns come before the first one with a picture or a full text listing.
+fn before_mutable(turns: &[Turn]) -> usize {
+    let mutable = |turn: &Turn| match turn {
+        Turn::User(parts) | Turn::ToolResults { then: parts, .. } => parts.iter().any(|p| match p {
+            Part::Image(_) => true,
+            Part::Text(text) => text.starts_with(crate::listing::HEAD),
+        }),
         Turn::Assistant { .. } => false,
     };
-    turns.iter().position(pictured).unwrap_or(turns.len())
+    turns.iter().position(mutable).unwrap_or(turns.len())
 }
 
 #[cfg(test)]
@@ -289,5 +327,46 @@ mod tests {
         }
         let kept: usize = history.written.iter().map(String::len).sum();
         assert!((MAX_WRITTEN / 2..=MAX_WRITTEN).contains(&kept), "{kept}");
+    }
+
+    #[test]
+    fn old_text_listings_shorten_in_batches_while_preserving_cached_prefix() {
+        let mut history = History::default();
+        history.tell("the instruction");
+        let listing = |n: usize| {
+            Part::Text(format!(
+                "{} after your last reply. Active window: \"App {n}\"]\n[1] button Step {n}",
+                crate::listing::HEAD
+            ))
+        };
+        let full_count = |turns: &[Turn]| {
+            turns
+                .iter()
+                .flat_map(|t| match t {
+                    Turn::User(parts) | Turn::ToolResults { then: parts, .. } => parts.as_slice(),
+                    Turn::Assistant { .. } => &[],
+                })
+                .filter(|p| matches!(p, Part::Text(t) if t.starts_with(crate::listing::HEAD)))
+                .count()
+        };
+        let (mut before, mut steady_before) = history.request(&[listing(0)]);
+        let mut shortens = 0;
+        for n in 0..40 {
+            let now = [listing(n)];
+            history.say(now);
+            exchange(&mut history, n);
+            let next = [listing(n + 1)];
+            let (turns, steady) = history.request(&next);
+            assert!(full_count(&turns) <= 15, "step {n}: {}", full_count(&turns));
+            if steady[0] != steady_before[0] && turns.len() >= before.len() {
+                shortens += 1;
+                assert_eq!(steady[1], steady_before[0], "step {n}");
+            }
+            assert_eq!(turns[..steady[1]], before[..steady[1]], "step {n}");
+            (before, steady_before) = (turns, steady);
+        }
+        assert!(shortens >= 2, "expected multiple shortening batches, got {shortens}");
+        let all_text = format!("{before:?}");
+        assert!(all_text.contains("[An earlier screen, shortened]"));
     }
 }

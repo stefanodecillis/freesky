@@ -232,3 +232,24 @@ async fn the_shell_is_told_where_the_agent_goes() {
     platform.leave_app().await;
     assert_eq!(shell.seen.lock().unwrap().last().unwrap(), r#"{"type":"leave_app"}"#);
 }
+
+#[tokio::test]
+async fn visible_windows_and_element_states_come_from_the_shell() {
+    let (shell, platform) = start(
+        |request| {
+            (request == r#"{"type":"in_sight","limit":400}"#).then_some(
+                r#"{"ok":[{"window":{"app_id":"com.apple.Safari","app_name":"Safari","title":"Docs","bounds":{"x":0,"y":25,"w":1200,"h":800}},"elements":[{"role":"text_field","name":"Search","bounds":{"x":20,"y":40,"w":200,"h":28},"focused":true,"enabled":true,"state":"\"rust\""}]}]}"#,
+            )
+        },
+        0,
+    );
+    let seen = platform.in_sight(400).await;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0.app_name, "Safari");
+    assert_eq!(seen[0].1.len(), 1);
+    assert_eq!(seen[0].1[0].state.as_deref(), Some("\"rust\""));
+    assert_eq!(shell.seen.lock().unwrap().as_slice(), [r#"{"type":"in_sight","limit":400}"#]);
+
+    let (_, failing) = start(|_| Some(r#"{"error":{"kind":"failed","message":"busy"}}"#), 0);
+    assert!(failing.in_sight(400).await.is_empty());
+}

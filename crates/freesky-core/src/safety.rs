@@ -520,10 +520,17 @@ fn enter(now: &Situation, modifiers: &[&str]) -> Risk {
     if sends { on_control.max(Risk::Communicate) } else { on_control }
 }
 
-fn window_is(now: &Situation, list: &str) -> bool {
-    let Some(window) = &now.window else { return false };
+fn window_matches(window: &WindowInfo, list: &str) -> bool {
     let id = fold(&window.app_id);
     id.split('.').any(|part| listed(list, part)) || words(&window.app_name).iter().any(|word| listed(list, word))
+}
+
+fn window_is(now: &Situation, list: &str) -> bool {
+    now.window.as_ref().is_some_and(|window| window_matches(window, list))
+}
+
+pub(crate) fn is_terminal_window(window: &WindowInfo) -> bool {
+    window_matches(window, TERMINALS)
 }
 
 /// A program, or the same service open in a browser.

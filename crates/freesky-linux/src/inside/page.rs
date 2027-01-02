@@ -986,7 +986,7 @@ impl Room for Page {
             let state = self.inner.state();
             let named = |role: &str, name: &str| {
                 let (role, name) = (role.into(), name.into());
-                Some(Element { role, name, bounds: None, focused: true, enabled: true })
+                Some(Element { role, name, bounds: None, focused: true, enabled: true, state: None })
             };
             if let Some(dialog) = &state.dialog {
                 // Enter says yes to the question, so that is what is judged. What is typed may be a secret.
@@ -1073,6 +1073,7 @@ fn found(described: &Value, named: &Value, moved: Point) -> Found {
         bounds: Some(bounds),
         focused: described["focused"] == true,
         enabled: described["disabled"] != true,
+        state: None,
     };
     let entries = described["entries"].as_array();
     let entries = entries.map(|entries| entries.iter().map(text).collect());

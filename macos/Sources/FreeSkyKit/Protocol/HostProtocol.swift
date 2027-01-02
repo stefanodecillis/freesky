@@ -12,6 +12,7 @@ public enum HostRequest: Equatable, Hashable, Sendable {
     case elementAt(at: Point)
     case focusedElement
     case elements(limit: Int)
+    case inSight(limit: Int)
     case openApp(name: String)
     /// Everything after the answer, a `WindowInfo`, is about one window of that application.
     case workInside(app: String)
@@ -66,6 +67,8 @@ extension HostRequest: Codable {
             self = .focusedElement
         case "elements":
             self = .elements(limit: try container.decode(Int.self, forKey: .limit))
+        case "in_sight":
+            self = .inSight(limit: try container.decode(Int.self, forKey: .limit))
         case "open_app":
             self = .openApp(name: try container.decode(String.self, forKey: .name))
         case "work_inside":
@@ -128,6 +131,9 @@ extension HostRequest: Codable {
             try container.encode("focused_element", forKey: .type)
         case .elements(let limit):
             try container.encode("elements", forKey: .type)
+            try container.encode(limit, forKey: .limit)
+        case .inSight(let limit):
+            try container.encode("in_sight", forKey: .type)
             try container.encode(limit, forKey: .limit)
         case .openApp(let name):
             try container.encode("open_app", forKey: .type)

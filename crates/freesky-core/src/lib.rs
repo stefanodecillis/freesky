@@ -4,6 +4,7 @@
 //! models, sends [`Command`]s and draws what the [`Event`]s say.
 
 mod agent;
+mod brief;
 mod commands;
 mod connect;
 // Only for the test that puts it to real models. It needs the providers, which the core must not know.
@@ -12,6 +13,7 @@ pub mod consent;
 mod executor;
 mod gate;
 mod history;
+mod listing;
 mod memory;
 mod perception;
 mod safety;

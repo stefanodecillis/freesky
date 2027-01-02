@@ -90,7 +90,7 @@ public enum AccessibilityRoleMapper {
             return true
         }
         switch neutralRole {
-        case "text_field", "text_area", "password_field", "search_field", "slider":
+        case "text_field", "text_area", "password_field", "search_field", "slider", "incrementor":
             return true
         default:
             return false
@@ -172,6 +172,8 @@ public struct AXNodeSnapshot<NodeID: Hashable & Sendable>: Equatable, Sendable {
     public let enabled: Bool
     public let parentID: NodeID?
     public let titleElementID: NodeID?
+    public let selected: Bool
+    public let expanded: Bool?
 
     public init(
         id: NodeID,
@@ -185,7 +187,9 @@ public struct AXNodeSnapshot<NodeID: Hashable & Sendable>: Equatable, Sendable {
         focused: Bool = false,
         enabled: Bool = true,
         parentID: NodeID? = nil,
-        titleElementID: NodeID? = nil
+        titleElementID: NodeID? = nil,
+        selected: Bool = false,
+        expanded: Bool? = nil
     ) {
         self.id = id
         self.role = role
@@ -199,6 +203,453 @@ public struct AXNodeSnapshot<NodeID: Hashable & Sendable>: Equatable, Sendable {
         self.enabled = enabled
         self.parentID = parentID
         self.titleElementID = titleElementID
+        self.selected = selected
+        self.expanded = expanded
+    }
+}
+
+/// Value read from a non-password Accessibility control.
+public enum AXNodeValue: Equatable, Hashable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+}
+
+/// Resolves human-readable control states (`Element.state`) for text-first listings.
+/// Password fields never expose their contents.
+public enum AccessibilityStateResolver {
+    public static func needsValueRead(neutralRole: String, rawRole: String?) -> Bool {
+        guard neutralRole != "password_field" else { return false }
+        switch neutralRole {
+        case "text_field", "text_area", "search_field", "combo_box", "spin_button",
+             "checkbox", "switch", "radio_button", "slider", "disclosure":
+            return true
+        case "button":
+            return rawRole == "AXPopUpButton"
+        default:
+            return false
+        }
+    }
+
+    public static func resolve(
+        neutralRole: String,
+        rawRole: String?,
+        resolvedName: String,
+        value: AXNodeValue?,
+        selected: Bool,
+        expanded: Bool?
+    ) -> String? {
+        guard neutralRole != "password_field" else { return nil }
+
+        switch neutralRole {
+        case "text_field", "text_area", "search_field", "combo_box", "spin_button":
+            let limit = neutralRole == "text_area" ? 2000 : 120
+            switch value {
+            case .string(let text):
+                return formatText(text, limit: limit)
+            case .number(let number):
+                return "\"\(formatNumber(number))\""
+            case .bool(let flag):
+                return flag ? "\"true\"" : "\"false\""
+            case nil:
+                return nil
+            }
+        case "checkbox", "switch":
+            switch value {
+            case .bool(let flag):
+                return flag ? "on" : "off"
+            case .number(let number):
+                if number == 0 { return "off" }
+                if number == 1 { return "on" }
+                return "mixed"
+            case .string(let text):
+                let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if lower == "1" || lower == "true" || lower == "on" { return "on" }
+                if lower == "0" || lower == "false" || lower == "off" { return "off" }
+                return nil
+            case nil:
+                return nil
+            }
+        case "radio_button":
+            switch value {
+            case .bool(let flag):
+                return flag ? "on" : "off"
+            case .number(let number):
+                return number != 0 ? "on" : "off"
+            case .string, nil:
+                return selected ? "on" : nil
+            }
+        case "disclosure":
+            if let expanded {
+                return expanded ? "open" : "closed"
+            }
+            if case .number(let number) = value {
+                return number != 0 ? "open" : "closed"
+            }
+            if case .bool(let flag) = value {
+                return flag ? "open" : "closed"
+            }
+            return nil
+        case "slider":
+            switch value {
+            case .number(let number):
+                return formatNumber(number)
+            case .string(let text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            case .bool, nil:
+                return nil
+            }
+        case "button":
+            // macOS pop-up buttons report the selected item in AXValue.
+            if rawRole == "AXPopUpButton", case .string(let text) = value {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed != resolvedName {
+                    return formatText(trimmed, limit: 120)
+                }
+            }
+            if let expanded {
+                return expanded ? "open" : nil
+            }
+            return selected ? "selected" : nil
+        case "tab", "row", "list_item", "tree_item", "menu_item", "cell":
+            if selected { return "selected" }
+            if let expanded { return expanded ? "open" : "closed" }
+            return nil
+        default:
+            if selected { return "selected" }
+            if let expanded { return expanded ? "open" : "closed" }
+            return nil
+        }
+    }
+
+    private static func formatText(_ text: String, limit: Int) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "empty" }
+        if trimmed.count <= limit { return "\"\(trimmed)\"" }
+        return "\"\(trimmed.prefix(limit))\""
+    }
+
+    private static func formatNumber(_ value: Double) -> String {
+        if value.isFinite, value.rounded() == value, abs(value) < 1e15 {
+            return String(Int64(value))
+        }
+        return String(format: "%.2g", value)
+    }
+}
+
+/// Snapshot of a scrollbar used to detect scrollable content above or below virtualized views.
+public struct ScrollBarSnapshot: Equatable, Sendable {
+    public let isVertical: Bool
+    public let enabled: Bool
+    public let value: Double?
+    public let barBounds: Rect?
+    public let thumbBounds: Rect?
+
+    public init(
+        isVertical: Bool,
+        enabled: Bool = true,
+        value: Double? = nil,
+        barBounds: Rect? = nil,
+        thumbBounds: Rect? = nil
+    ) {
+        self.isVertical = isVertical
+        self.enabled = enabled
+        self.value = value
+        self.barBounds = barBounds
+        self.thumbBounds = thumbBounds
+    }
+
+    public var scrollHints: (above: Bool, below: Bool) {
+        guard isVertical, enabled, let value else { return (false, false) }
+        if let barBounds, let thumbBounds, barBounds.h > 0, thumbBounds.h >= barBounds.h - 4.0 {
+            return (false, false)
+        }
+        return (above: value > 0.01, below: value < 0.99)
+    }
+}
+
+/// Verifies and aligns Accessibility coordinates with CoreGraphics global logical points
+/// (origin at top-left of the primary display, Y down).
+public enum CoordinateAlignment {
+    /// macOS Accessibility normally shares CoreGraphics global logical points, giving `(0, 0)`.
+    /// If an app reports window-local `(0, 0)` bounds matching the CG window size at a non-zero
+    /// screen position, translates child bounds by `(cg.x, cg.y)`.
+    public static func offset(axWindow: Rect?, cgWindow: Rect?) -> Point {
+        guard let ax = axWindow, let cg = cgWindow else { return .zero }
+        let sameSize = abs(ax.w - cg.w) <= 2.0 && abs(ax.h - cg.h) <= 2.0
+        let axLooksWindowLocal = abs(ax.x) <= 1.0 && abs(ax.y) <= 1.0
+        let cgIsOffset = abs(cg.x) > 2.0 || abs(cg.y) > 2.0
+        if sameSize && axLooksWindowLocal && cgIsOffset {
+            return Point(x: cg.x, y: cg.y)
+        }
+        return .zero
+    }
+
+    public static func translate(_ rect: Rect, by offset: Point) -> Rect {
+        guard offset.x != 0 || offset.y != 0 else { return rect }
+        return Rect(x: rect.x + offset.x, y: rect.y + offset.y, w: rect.w, h: rect.h)
+    }
+
+    public static func intersect(_ a: Rect, _ b: Rect) -> Rect? {
+        let minX = max(a.x, b.x)
+        let minY = max(a.y, b.y)
+        let maxX = min(a.x + a.w, b.x + b.w)
+        let maxY = min(a.y + a.h, b.y + b.h)
+        let w = maxX - minX
+        let h = maxY - minY
+        guard w > 0, h > 0 else { return nil }
+        return Rect(x: minX, y: minY, w: w, h: h)
+    }
+}
+
+/// Extends `AXNodeReading` with child traversal, control value reads, and scrollbar inspection
+/// for full-window tree collection.
+public protocol AXTreeReading: AXNodeReading {
+    func readChildren(of node: NodeID, timeout: TimeInterval) -> [NodeID]
+    func readControlValue(of node: NodeID, timeout: TimeInterval) -> AXNodeValue?
+    func readScrollBarInfo(of node: NodeID, timeout: TimeInterval) -> ScrollBarSnapshot?
+}
+
+/// Walks one window's Accessibility tree, clipping coordinates to enclosing scroll/web viewports,
+/// collecting control states and text/headings, and emitting scroll-beyond hints.
+public enum AccessibilityTreeCollector {
+    public static let defaultMaxDepth = 28
+    public static let defaultElementTimeout: TimeInterval = 0.045
+
+    public static func collect<R: AXTreeReading>(
+        root: R.NodeID,
+        windowBounds: Rect?,
+        coordinateOffset: Point = .zero,
+        limit: Int,
+        reader: R,
+        budget: TimeInterval = 2.5,
+        maxDepth: Int = defaultMaxDepth,
+        elementTimeout: TimeInterval = defaultElementTimeout,
+        clock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) -> [Element] {
+        guard limit > 0 else { return [] }
+        let deadline = clock() + budget
+        var collected: [Element] = []
+        var visited: Set<R.NodeID> = [root]
+        var queue: [(node: R.NodeID, depth: Int, clip: Rect?)] = [(root, 0, windowBounds)]
+        var head = 0
+        var goesOnAbove = false
+        var goesOnBelow = false
+
+        while head < queue.count, collected.count < limit {
+            let now = clock()
+            if now >= deadline { break }
+            let (current, depth, clip) = queue[head]
+            head += 1
+            let stepTimeout = min(elementTimeout, max(0.005, deadline - now))
+
+            var childClip = clip
+            var shouldDescend = depth < maxDepth
+
+            if depth > 0 {
+                guard let snap = reader.readSnapshot(of: current, timeout: stepTimeout) else {
+                    continue
+                }
+                let neutralRole = AccessibilityRoleMapper.map(role: snap.role, subrole: snap.subrole)
+                let rawBounds = snap.bounds.map { CoordinateAlignment.translate($0, by: coordinateOffset) }
+
+                if neutralRole == "scrollbar" {
+                    let remaining = deadline - clock()
+                    if remaining >= AccessibilityLookup.minCallTimeout,
+                       let bar = reader.readScrollBarInfo(of: current, timeout: min(stepTimeout, remaining)) {
+                        let hints = bar.scrollHints
+                        goesOnAbove = goesOnAbove || hints.above
+                        goesOnBelow = goesOnBelow || hints.below
+                    }
+                    continue
+                }
+
+                // Floating popups and menus may extend outside their parent's scroll clip.
+                if isFloatingContainer(neutralRole) {
+                    if let rawBounds, rawBounds.w > 0, rawBounds.h > 0 {
+                        childClip = rawBounds
+                    }
+                } else if let clip, let rawBounds, rawBounds.w > 0, rawBounds.h > 0 {
+                    // Check whether content extends above or below the visible viewport.
+                    if neutralRole != "menu_item", rawBounds.w >= 2.0, rawBounds.h >= 2.0, overlapsHorizontally(rawBounds, clip) {
+                        if rawBounds.y + rawBounds.h > clip.y + clip.h + 4.0 {
+                            goesOnBelow = true
+                        }
+                        if rawBounds.y < clip.y - 4.0 {
+                            goesOnAbove = true
+                        }
+                    }
+
+                    guard let visible = CoordinateAlignment.intersect(clip, rawBounds) else {
+                        // Entire subtree is scrolled out of view; no need to descend.
+                        continue
+                    }
+
+                    if isClippingContainer(neutralRole) {
+                        childClip = visible
+                    }
+                } else if isClippingContainer(neutralRole), let rawBounds, rawBounds.w > 0, rawBounds.h > 0 {
+                    childClip = rawBounds
+                }
+
+                let isActionable = AccessibilityRoleMapper.isActionableRole(neutralRole)
+                let isTextNode = neutralRole == "heading" || neutralRole == "text"
+                if (isActionable || isTextNode), let rawBounds, rawBounds.w >= 2.0, rawBounds.h >= 2.0 {
+                    let visibleBounds = clip.flatMap { CoordinateAlignment.intersect($0, rawBounds) } ?? rawBounds
+                    if visibleBounds.w >= 2.0 && visibleBounds.h >= 2.0 {
+                        let nodeDeadline = min(deadline, clock() + stepTimeout)
+                        var element = AccessibilityLookup.buildElement(
+                            from: snap,
+                            reader: reader,
+                            deadline: nodeDeadline,
+                            clock: clock,
+                            fallbackName: nil
+                        )
+                        // Recover labels wrapped inside unnamed buttons/links/tabs/toggles (common in browsers).
+                        if element.name.isEmpty && isActionable && neutralRole != "password_field" && isLeafControl(neutralRole) {
+                            if let childText = resolveChildLabel(
+                                of: current,
+                                maxLevels: 2,
+                                reader: reader,
+                                deadline: nodeDeadline,
+                                clock: clock
+                            ) {
+                                element.name = childText
+                            }
+                        }
+
+                        if isActionable || !element.name.isEmpty {
+                            var value: AXNodeValue?
+                            if AccessibilityStateResolver.needsValueRead(neutralRole: neutralRole, rawRole: snap.role) {
+                                let remaining = min(deadline, nodeDeadline) - clock()
+                                if remaining >= AccessibilityLookup.minCallTimeout {
+                                    value = reader.readControlValue(of: current, timeout: remaining)
+                                }
+                            }
+                            element.bounds = visibleBounds
+                            element.state = AccessibilityStateResolver.resolve(
+                                neutralRole: neutralRole,
+                                rawRole: snap.role,
+                                resolvedName: element.name,
+                                value: value,
+                                selected: snap.selected,
+                                expanded: snap.expanded
+                            )
+                            collected.append(element)
+                        }
+                    }
+                }
+
+                if isLeafControl(neutralRole) || neutralRole == "text" || neutralRole == "image" {
+                    shouldDescend = false
+                }
+            }
+
+            guard shouldDescend, collected.count < limit else { continue }
+            let remaining = deadline - clock()
+            guard remaining >= AccessibilityLookup.minCallTimeout else { break }
+            for child in reader.readChildren(of: current, timeout: min(stepTimeout, remaining)) {
+                if visited.insert(child).inserted {
+                    queue.append((child, depth + 1, childClip))
+                }
+            }
+        }
+
+        if !collected.isEmpty {
+            if goesOnAbove {
+                collected.append(Element(role: "label", name: Element.goesOnAbove, bounds: nil, focused: false, enabled: true))
+            }
+            if goesOnBelow {
+                collected.append(Element(role: "label", name: Element.goesOnBelow, bounds: nil, focused: false, enabled: true))
+            }
+        }
+
+        return collected
+    }
+
+    private static func isClippingContainer(_ role: String) -> Bool {
+        switch role {
+        case "scroll_area", "web_area", "table", "list", "outline":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isFloatingContainer(_ role: String) -> Bool {
+        switch role {
+        case "menu", "popover", "dialog", "sheet":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isLeafControl(_ role: String) -> Bool {
+        switch role {
+        case "button", "link", "checkbox", "radio_button", "switch", "slider",
+             "text_field", "text_area", "search_field", "password_field",
+             "spin_button", "incrementor", "disclosure", "tab", "menu_item":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func overlapsHorizontally(_ a: Rect, _ b: Rect) -> Bool {
+        a.x < b.x + b.w && a.x + a.w > b.x
+    }
+
+    private static func resolveChildLabel<R: AXTreeReading>(
+        of node: R.NodeID,
+        maxLevels: Int,
+        reader: R,
+        deadline: TimeInterval,
+        clock: @Sendable () -> TimeInterval
+    ) -> String? {
+        guard maxLevels > 0 else { return nil }
+        let remaining = deadline - clock()
+        guard remaining >= AccessibilityLookup.minCallTimeout else { return nil }
+
+        var parts: [String] = []
+        for child in reader.readChildren(of: node, timeout: remaining) {
+            let stepRemaining = deadline - clock()
+            guard stepRemaining >= AccessibilityLookup.minCallTimeout,
+                  let snap = reader.readSnapshot(of: child, timeout: stepRemaining) else {
+                break
+            }
+            let role = AccessibilityRoleMapper.map(role: snap.role, subrole: snap.subrole)
+            guard role != "password_field" else { continue }
+            var name = AccessibilityNameResolver.resolve(
+                title: snap.title,
+                description: snap.description,
+                linkedLabel: nil,
+                placeholder: snap.placeholder,
+                help: snap.help
+            )
+            if name.isEmpty && role == "text" {
+                let textRemaining = deadline - clock()
+                if textRemaining >= AccessibilityLookup.minCallTimeout,
+                   let value = reader.readStaticTextValue(of: child, timeout: textRemaining) {
+                    name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            if !name.isEmpty {
+                parts.append(name)
+            } else if maxLevels > 1,
+                      let nested = resolveChildLabel(
+                          of: child,
+                          maxLevels: maxLevels - 1,
+                          reader: reader,
+                          deadline: deadline,
+                          clock: clock
+                      ) {
+                parts.append(nested)
+            }
+        }
+        let joined = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined.isEmpty ? nil : joined
     }
 }
 
@@ -632,12 +1083,172 @@ public enum WindowAtSelector {
     }
 }
 
+/// Visible window chosen by `VisibleWindowsSelector` for `Platform::in_sight`.
+public struct SelectedVisibleWindow: Equatable, Sendable {
+    public let windowID: UInt32
+    public let ownerPID: Int32
+    public let info: WindowInfo
+    public let isActive: Bool
+
+    public init(windowID: UInt32, ownerPID: Int32, info: WindowInfo, isActive: Bool) {
+        self.windowID = windowID
+        self.ownerPID = ownerPID
+        self.info = info
+        self.isActive = isActive
+    }
+}
+
+/// Pure front-to-back selector of visible desktop windows for `Platform::in_sight`.
+public enum VisibleWindowsSelector {
+    public static let defaultMaxWindows = 4
+    public static let minWindowSize = 20.0
+
+    public static func select(
+        from candidates: [DesktopWindowCandidate],
+        activePID: Int32?,
+        activeWindowID: UInt32? = nil,
+        ownPID: Int32,
+        ignoredWindowIDs: Set<UInt32> = [],
+        maxWindows: Int = defaultMaxWindows,
+        resolveAppInfo: (Int32) -> (bundleID: String, appName: String)? = { _ in nil }
+    ) -> [SelectedVisibleWindow] {
+        guard maxWindows > 0 else { return [] }
+        var selected: [SelectedVisibleWindow] = []
+        var opaqueCoverers: [Rect] = []
+        var sawActivePID = false
+
+        for candidate in candidates {
+            if ignoredWindowIDs.contains(candidate.windowID) || candidate.ownerPID == ownPID {
+                continue
+            }
+            if candidate.alpha <= 0.0 {
+                continue
+            }
+            guard candidate.bounds.w >= minWindowSize, candidate.bounds.h >= minWindowSize else {
+                continue
+            }
+            guard (0..<20).contains(candidate.layer) else {
+                continue
+            }
+
+            let resolved = resolveAppInfo(candidate.ownerPID)
+            let bundleID = nonEmpty(resolved?.bundleID) ?? nonEmpty(candidate.bundleID) ?? ""
+            let appName = nonEmpty(resolved?.appName) ?? nonEmpty(candidate.ownerName) ?? ""
+            if bundleID.isEmpty && candidate.ownerName == "WindowServer" {
+                continue
+            }
+
+            let isActive: Bool
+            if let activeWindowID {
+                isActive = candidate.windowID == activeWindowID
+            } else if activePID != nil && candidate.ownerPID == activePID && !sawActivePID {
+                isActive = true
+                sawActivePID = true
+            } else {
+                isActive = false
+            }
+
+            // Skip background windows completely covered by an earlier opaque window.
+            if !isActive && opaqueCoverers.contains(where: { covers($0, candidate.bounds) }) {
+                continue
+            }
+
+            if candidate.alpha >= 0.99 {
+                opaqueCoverers.append(candidate.bounds)
+            }
+
+            selected.append(SelectedVisibleWindow(
+                windowID: candidate.windowID,
+                ownerPID: candidate.ownerPID,
+                info: WindowInfo(
+                    appId: bundleID,
+                    appName: appName,
+                    title: candidate.title,
+                    bounds: candidate.bounds
+                ),
+                isActive: isActive
+            ))
+        }
+
+        let active = selected.filter(\.isActive)
+        let others = selected.filter { !$0.isActive }
+        return Array((active + others).prefix(maxWindows))
+    }
+
+    private static func covers(_ outer: Rect, _ inner: Rect) -> Bool {
+        outer.x <= inner.x + 1.0
+            && outer.y <= inner.y + 1.0
+            && outer.x + outer.w >= inner.x + inner.w - 1.0
+            && outer.y + outer.h >= inner.y + inner.h - 1.0
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
+/// Summary of an `AXWindow` used to match CoreGraphics windows to Accessibility subtrees.
+public struct AXWindowDescriptor<NodeID: Hashable & Sendable>: Equatable, Sendable {
+    public let id: NodeID
+    public let windowID: UInt32?
+    public let title: String
+    public let bounds: Rect?
+
+    public init(id: NodeID, windowID: UInt32? = nil, title: String = "", bounds: Rect? = nil) {
+        self.id = id
+        self.windowID = windowID
+        self.title = title
+        self.bounds = bounds
+    }
+}
+
+/// Matches a visible CoreGraphics window to its corresponding `AXWindow` node.
+public enum AXWindowMatcher {
+    public static func match<NodeID: Hashable & Sendable>(
+        targetWindowID: UInt32,
+        targetTitle: String,
+        targetBounds: Rect,
+        among windows: [AXWindowDescriptor<NodeID>]
+    ) -> AXWindowDescriptor<NodeID>? {
+        if let exact = windows.first(where: { $0.windowID == targetWindowID }) {
+            return exact
+        }
+        let boundsMatch = windows
+            .compactMap { win -> (AXWindowDescriptor<NodeID>, Double)? in
+                guard let b = win.bounds else { return nil }
+                let dx = abs(b.x - targetBounds.x)
+                let dy = abs(b.y - targetBounds.y)
+                let dw = abs(b.w - targetBounds.w)
+                let dh = abs(b.h - targetBounds.h)
+                guard dx <= 4.0, dy <= 4.0, dw <= 4.0, dh <= 4.0 else { return nil }
+                return (win, dx + dy + dw + dh)
+            }
+            .min(by: { $0.1 < $1.1 })?.0
+        if let boundsMatch {
+            return boundsMatch
+        }
+        let trimmedTitle = targetTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty,
+           let titled = windows.first(where: { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedTitle }) {
+            return titled
+        }
+        if windows.count == 1 {
+            return windows[0]
+        }
+        return nil
+    }
+}
+
 public protocol AccessibilityBackend: Sendable {
     func activeWindow() async -> WindowInfo?
     func windowAt(_ point: Point) async -> WindowInfo?
     func elementAt(_ point: Point) async -> Element?
     func focusedElement() async -> Element?
     func elements(limit: Int) async -> [Element]
+    func inSight(limit: Int) async -> [WindowInSight]
 }
 
 /// Hashable, Sendable wrapper around `AXUIElement` using CoreFoundation identity.
@@ -653,9 +1264,9 @@ private struct AXElementRef: Hashable, @unchecked Sendable {
     }
 }
 
-/// Real macOS `AXNodeReading` adapter using `AXUIElementCopyMultipleAttributeValues` so all
+/// Real macOS `AXTreeReading` adapter using `AXUIElementCopyMultipleAttributeValues` so all
 /// standard attributes are retrieved in a single IPC call per node. Compiled here; never invoked in unit tests.
-private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
+private final class SystemAXNodeReader: AXTreeReading, @unchecked Sendable {
     private static let snapshotAttributeNames: [String] = [
         kAXRoleAttribute,
         kAXSubroleAttribute,
@@ -669,6 +1280,9 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
         kAXEnabledAttribute,
         kAXParentAttribute,
         kAXTitleUIElementAttribute,
+        kAXSelectedAttribute,
+        kAXExpandedAttribute,
+        "AXDisclosing",
     ]
 
     private static let labelAttributeNames: [String] = [
@@ -786,6 +1400,8 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
         let enabled = (values[9] as? NSNumber)?.boolValue ?? true
         let parent = extractElement(values[10]).map(AXElementRef.init)
         let titleElement = extractElement(values[11]).map(AXElementRef.init)
+        let selected = (values[12] as? NSNumber)?.boolValue ?? false
+        let expanded = (values[13] as? NSNumber)?.boolValue ?? (values[14] as? NSNumber)?.boolValue
 
         return AXNodeSnapshot(
             id: node,
@@ -799,7 +1415,87 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
             focused: focused,
             enabled: enabled,
             parentID: parent,
-            titleElementID: titleElement
+            titleElementID: titleElement,
+            selected: selected,
+            expanded: expanded
+        )
+    }
+
+    func readChildren(of node: AXElementRef, timeout: TimeInterval) -> [AXElementRef] {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        return copyElementArrayAttribute(node.element, attribute: kAXChildrenAttribute).map(AXElementRef.init)
+    }
+
+    func readControlValue(of node: AXElementRef, timeout: TimeInterval) -> AXNodeValue? {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node.element, kAXValueAttribute as CFString, &value) == .success,
+              let cfValue = value else {
+            return nil
+        }
+        if let text = cfValue as? String {
+            return .string(text)
+        }
+        if CFGetTypeID(cfValue) == CFBooleanGetTypeID(), let number = cfValue as? NSNumber {
+            return .bool(number.boolValue)
+        }
+        if let number = cfValue as? NSNumber {
+            return .number(number.doubleValue)
+        }
+        return nil
+    }
+
+    func readScrollBarInfo(of node: AXElementRef, timeout: TimeInterval) -> ScrollBarSnapshot? {
+        AXUIElementSetMessagingTimeout(node.element, Float(timeout))
+        let names = [
+            kAXOrientationAttribute,
+            kAXEnabledAttribute,
+            kAXValueAttribute,
+            kAXPositionAttribute,
+            kAXSizeAttribute,
+            kAXChildrenAttribute,
+        ] as CFArray
+        var rawValues: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            node.element,
+            names,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &rawValues
+        )
+        guard status == .success, let values = rawValues as? [AnyObject], values.count == 6 else {
+            return nil
+        }
+        let orientation = values[0] as? String
+        let enabled = (values[1] as? NSNumber)?.boolValue ?? true
+        let value = (values[2] as? NSNumber)?.doubleValue
+        let barBounds = extractBounds(positionValue: values[3], sizeValue: values[4])
+        let isVertical: Bool
+        if orientation == "AXVerticalOrientation" {
+            isVertical = true
+        } else if orientation == "AXHorizontalOrientation" {
+            isVertical = false
+        } else {
+            isVertical = barBounds.map { $0.h > $0.w } ?? false
+        }
+
+        var thumbBounds: Rect?
+        if let children = values[5] as? [AXUIElement] {
+            for child in children {
+                AXUIElementSetMessagingTimeout(child, Float(timeout))
+                var role: CFTypeRef?
+                if AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role) == .success,
+                   (role as? String) == kAXValueIndicatorRole {
+                    thumbBounds = bounds(of: child)
+                    break
+                }
+            }
+        }
+        return ScrollBarSnapshot(
+            isVertical: isVertical,
+            enabled: enabled,
+            value: value,
+            barBounds: barBounds,
+            thumbBounds: thumbBounds
         )
     }
 
@@ -910,9 +1606,10 @@ private final class SystemAXNodeReader: AXNodeReading, @unchecked Sendable {
 public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked Sendable {
     /// Kept safely below `LOOKUP_TIMEOUT` (50 ms) in `crates/freesky-ffi/src/host.rs`.
     public static let fastLookupBudgetSeconds: TimeInterval = AccessibilityLookup.defaultBudget
-    private static let treeTraversalElementTimeoutSeconds: TimeInterval = 0.045
+    private static let treeTraversalElementTimeoutSeconds: TimeInterval = AccessibilityTreeCollector.defaultElementTimeout
     private static let maxTreeTraversalWallTime: TimeInterval = 2.5
-    private static let maxTreeDepth = 16
+    private static let maxTreeDepth = AccessibilityTreeCollector.defaultMaxDepth
+    private static let wakeSettleNanoseconds: UInt64 = 120_000_000
 
     private let reader: SystemAXNodeReader
     private let ignoredWindowRegistry: IgnoredWindowRegistry
@@ -980,17 +1677,15 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         return WindowInfo(appId: frontApp.bundleID, appName: frontApp.name, title: title, bounds: bounds)
     }
 
-    public func windowAt(_ point: Point) async -> WindowInfo? {
-        let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
-        targets.note(nil, under: point)
+    private static func listOnScreenCandidates() -> [DesktopWindowCandidate] {
         guard let rawList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
         ) as? [[String: Any]] else {
-            return nil
+            return []
         }
 
-        let candidates: [DesktopWindowCandidate] = rawList.compactMap { entry in
+        return rawList.compactMap { entry in
             guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
                   let cgRect = CGRect(dictionaryRepresentation: boundsDict),
                   let windowNumber = entry[kCGWindowNumber as String] as? NSNumber,
@@ -1017,6 +1712,19 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
                 alpha: alpha
             )
         }
+    }
+
+    private static func windowID(of element: AXUIElement) -> UInt32? {
+        guard let server = WindowServer.shared else { return nil }
+        var id: UInt32 = 0
+        return server.windowOfElement(element, &id) == 0 && id != 0 ? id : nil
+    }
+
+    public func windowAt(_ point: Point) async -> WindowInfo? {
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.fastLookupBudgetSeconds
+        targets.note(nil, under: point)
+        let candidates = Self.listOnScreenCandidates()
+        guard !candidates.isEmpty else { return nil }
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
         if WindowServer.shared != nil {
@@ -1072,6 +1780,10 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
         guard limit > 0, AXIsProcessTrusted() else { return [] }
         guard let pid = targets.current?.pid ?? frontmost.frontmostPID else { return [] }
 
+        if reader.waker.wake(pid) {
+            try? await Task.sleep(nanoseconds: Self.wakeSettleNanoseconds)
+        }
+
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, Float(Self.treeTraversalElementTimeoutSeconds))
         guard let root = reader.copyElementAttribute(appElement, attribute: kAXFocusedWindowAttribute)
@@ -1079,46 +1791,136 @@ public final class SystemAccessibilityBackend: AccessibilityBackend, @unchecked 
             return []
         }
 
-        let deadline = ProcessInfo.processInfo.systemUptime + Self.maxTreeTraversalWallTime
-        var collected: [Element] = []
-        var queue: [(element: AXUIElement, depth: Int)] = [(root, 0)]
-        var head = 0
+        let (_, axBounds) = reader.copyWindowTitleAndBounds(root, timeout: Self.treeTraversalElementTimeoutSeconds)
+        let cgBounds: Rect? = Self.windowID(of: root).flatMap { id in
+            Self.listOnScreenCandidates().first(where: { $0.windowID == id })?.bounds
+        }
+        let offset = CoordinateAlignment.offset(axWindow: axBounds, cgWindow: cgBounds)
+        let clipBounds = cgBounds ?? axBounds.map { CoordinateAlignment.translate($0, by: offset) }
 
-        while head < queue.count, collected.count < limit {
-            let now = ProcessInfo.processInfo.systemUptime
-            if now >= deadline {
-                break
-            }
-            let (current, depth) = queue[head]
-            head += 1
-            let stepTimeout = min(Self.treeTraversalElementTimeoutSeconds, max(0.005, deadline - now))
+        return AccessibilityTreeCollector.collect(
+            root: AXElementRef(element: root),
+            windowBounds: clipBounds,
+            coordinateOffset: offset,
+            limit: limit,
+            reader: reader,
+            budget: Self.maxTreeTraversalWallTime,
+            maxDepth: Self.maxTreeDepth,
+            elementTimeout: Self.treeTraversalElementTimeoutSeconds
+        )
+    }
 
-            if depth > 0,
-               let snap = reader.readSnapshot(of: AXElementRef(element: current), timeout: stepTimeout) {
-                let nodeDeadline = min(deadline, ProcessInfo.processInfo.systemUptime + stepTimeout)
-                let mapped = AccessibilityLookup.buildElement(
-                    from: snap,
-                    reader: reader,
-                    deadline: nodeDeadline,
-                    clock: { ProcessInfo.processInfo.systemUptime },
-                    fallbackName: nil
-                )
-                let isVisible = mapped.bounds.map { $0.w > 0 && $0.h > 0 } ?? false
-                if isVisible && AccessibilityRoleMapper.isActionableRole(mapped.role) {
-                    collected.append(mapped)
-                    if collected.count >= limit {
-                        break
-                    }
-                }
-            }
+    public func inSight(limit: Int) async -> [WindowInSight] {
+        guard limit > 0, AXIsProcessTrusted() else { return [] }
+        let candidates = Self.listOnScreenCandidates()
+        guard !candidates.isEmpty else { return [] }
 
-            guard depth < Self.maxTreeDepth else { continue }
-            AXUIElementSetMessagingTimeout(current, Float(stepTimeout))
-            for child in reader.copyElementArrayAttribute(current, attribute: kAXChildrenAttribute) {
-                queue.append((child, depth + 1))
-            }
+        let activePID = targets.current?.pid ?? frontmost.frontmostPID
+        let activeWindowID: UInt32? = activePID.flatMap { pid in
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, Float(Self.fastLookupBudgetSeconds))
+            let focused = reader.copyElementAttribute(app, attribute: kAXFocusedWindowAttribute)
+                ?? reader.copyElementAttribute(app, attribute: kAXMainWindowAttribute)
+            return focused.flatMap(Self.windowID(of:))
         }
 
-        return collected
+        let selected = VisibleWindowsSelector.select(
+            from: candidates,
+            activePID: activePID,
+            activeWindowID: activeWindowID,
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            ignoredWindowIDs: ignoredWindowRegistry.snapshot(),
+            resolveAppInfo: { pid in
+                guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+                return (bundleID: app.bundleIdentifier ?? "", appName: app.localizedName ?? "")
+            }
+        )
+        guard !selected.isEmpty else { return [] }
+
+        // Wake every visible Chromium/Electron app before traversing so web areas are populated.
+        var wokeAny = false
+        for pid in Set(selected.map(\.ownerPID)) {
+            if reader.waker.wake(pid) {
+                wokeAny = true
+            }
+        }
+        if wokeAny {
+            try? await Task.sleep(nanoseconds: Self.wakeSettleNanoseconds)
+        }
+
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.maxTreeTraversalWallTime
+        var cachedAXWindows: [Int32: [AXWindowDescriptor<AXElementRef>]] = [:]
+        var result: [WindowInSight] = []
+
+        for window in selected {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining < AccessibilityLookup.minCallTimeout {
+                result.append(WindowInSight(window: window.info, elements: []))
+                continue
+            }
+
+            let axWindows: [AXWindowDescriptor<AXElementRef>]
+            if let cached = cachedAXWindows[window.ownerPID] {
+                axWindows = cached
+            } else {
+                let fetched = fetchAXWindows(for: window.ownerPID, timeout: min(Self.treeTraversalElementTimeoutSeconds, remaining))
+                cachedAXWindows[window.ownerPID] = fetched
+                axWindows = fetched
+            }
+
+            var info = window.info
+            guard let cgBounds = info.bounds,
+                  let matched = AXWindowMatcher.match(
+                      targetWindowID: window.windowID,
+                      targetTitle: info.title,
+                      targetBounds: cgBounds,
+                      among: axWindows
+                  ) else {
+                result.append(WindowInSight(window: info, elements: []))
+                continue
+            }
+
+            // CGWindowName is often empty without Screen Recording; fill from AXWindow title.
+            if info.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !matched.title.isEmpty {
+                info.title = matched.title
+            }
+
+            let offset = CoordinateAlignment.offset(axWindow: matched.bounds, cgWindow: cgBounds)
+            let treeBudget = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+            let elements = AccessibilityTreeCollector.collect(
+                root: matched.id,
+                windowBounds: cgBounds,
+                coordinateOffset: offset,
+                limit: limit,
+                reader: reader,
+                budget: treeBudget,
+                maxDepth: Self.maxTreeDepth,
+                elementTimeout: Self.treeTraversalElementTimeoutSeconds
+            )
+            result.append(WindowInSight(window: info, elements: elements))
+        }
+
+        return result
+    }
+
+    private func fetchAXWindows(for pid: Int32, timeout: TimeInterval) -> [AXWindowDescriptor<AXElementRef>] {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, Float(timeout))
+        var rawWindows = reader.copyElementArrayAttribute(app, attribute: kAXWindowsAttribute)
+        if rawWindows.isEmpty {
+            if let focused = reader.copyElementAttribute(app, attribute: kAXFocusedWindowAttribute)
+                ?? reader.copyElementAttribute(app, attribute: kAXMainWindowAttribute) {
+                rawWindows = [focused]
+            }
+        }
+        return rawWindows.map { element in
+            let (title, bounds) = reader.copyWindowTitleAndBounds(element, timeout: timeout)
+            return AXWindowDescriptor(
+                id: AXElementRef(element: element),
+                windowID: Self.windowID(of: element),
+                title: title,
+                bounds: bounds
+            )
+        }
     }
 }

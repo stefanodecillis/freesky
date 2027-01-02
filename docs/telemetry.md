@@ -85,7 +85,7 @@ the real one there.
 
 | Event | Says | To find out |
 |---|---|---|
-| `app_active` | also `features`: which of memory, long_tasks, inside_apps, replies_aloud, listen_on_open, voice, instructions (that there are any) and own_receiver are on | what is worth working on |
+| `app_active` | also `features`: which of memory, long_tasks, inside_apps, text_first, replies_aloud, listen_on_open, voice, instructions (that there are any) and own_receiver are on | what is worth working on |
 | `task_finished` | also `first_action_ms`, and on average `look_ms`, `first_answer_ms`, `action_ms`, `wait_ms` (the pauses the model asks for, which `action_ms` leaves out), `retries`, `remembered`, `actions_by_kind` (how many clicks, drags, …) | where the time goes |
 | `health_summary`, every 6 hours | `memory_mb`, `memory_peak_mb`, `heard`, `heard_nothing`, `microphone_start_ms`, `transcription_ms` and by which model: `transcriber_service`, `transcriber`, `transcriber_version`, `transcriber_name`, with [the same rules](#the-name-of-a-model); [the kind of computer](#the-kind-of-computer); and for each state `…_minutes`, `…_cpu_percent`, `…_wakeups_per_second`, `…_milliwatts`, `…_window_server_percent`, `…_audio_server_percent` | what FreeSky costs, and in which state |
 | `health_alarm`, once an hour at most | `kind`, `held`, `cpu_percent`, `window_server_percent`, `audio_server_percent`, `last_action`, `last_action_minutes_ago`, the kind of computer | [what goes on although nothing should](#alarms) |

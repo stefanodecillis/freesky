@@ -266,6 +266,9 @@ pub struct Lab {
     /// The agent may work inside one application, behind what the user does, see
     /// [`crate::platform::Platform::work_inside`].
     pub inside_apps: bool,
+    /// Read visible windows as structured text instead of sending a screenshot on every step,
+    /// falling back to screenshots automatically or on request.
+    pub text_first: bool,
 }
 
 /// How much goes to FreeSky's makers. What that is, `docs/telemetry.md` says for each level.

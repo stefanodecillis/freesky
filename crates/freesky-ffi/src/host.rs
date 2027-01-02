@@ -67,6 +67,9 @@ pub enum HostRequest<'a> {
     Elements {
         limit: usize,
     },
+    InSight {
+        limit: usize,
+    },
     OpenApp {
         name: &'a str,
     },
@@ -102,6 +105,12 @@ pub enum HostRequest<'a> {
 enum Reply {
     Ok(Value),
     Error(PlatformError),
+}
+
+#[derive(Deserialize)]
+struct WindowInSight {
+    window: WindowInfo,
+    elements: Vec<Element>,
 }
 
 /// Prompts wait for a person; nothing else should take this long.
@@ -314,6 +323,15 @@ impl Platform for HostPlatform {
 
     async fn elements(&self, limit: usize) -> Vec<Element> {
         self.ask(HostRequest::Elements { limit }, REQUEST_TIMEOUT).await.unwrap_or_default()
+    }
+
+    async fn in_sight(&self, limit: usize) -> Vec<(WindowInfo, Vec<Element>)> {
+        self.ask::<Vec<WindowInSight>>(HostRequest::InSight { limit }, REQUEST_TIMEOUT)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|seen| (seen.window, seen.elements))
+            .collect()
     }
 
     async fn open_app(&self, name: &str) -> Result<(), PlatformError> {

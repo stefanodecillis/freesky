@@ -109,6 +109,7 @@ pub struct SettingsWindow {
     // Custom instructions page
     instructions_view: gtk4::TextView,
     inside_row: libadwaita::SwitchRow,
+    text_first_row: libadwaita::SwitchRow,
 }
 
 impl SettingsWindow {
@@ -192,7 +193,7 @@ impl SettingsWindow {
         ) = add_shortcuts(&general_page, &config, &callbacks);
         general_page.add(&build_about());
         let (instructions_page, instructions_view) = build_instructions_page(&config, &syncing, &callbacks);
-        let (lab_page, inside_row) = build_lab_page(&config, &syncing, &callbacks);
+        let (lab_page, inside_row, text_first_row) = build_lab_page(&config, &syncing, &callbacks);
 
         stack.add_named(&ai_page, Some("ai"));
         stack.add_named(&general_page, Some("general"));
@@ -331,7 +332,12 @@ impl SettingsWindow {
             ]
             .into_iter()
             .flat_map(groups_of)
-            .chain([shortcuts.upcast(), excluded_group.clone().upcast(), long_tasks_row.clone().upcast()])
+            .chain([
+                shortcuts.upcast(),
+                excluded_group.clone().upcast(),
+                long_tasks_row.clone().upcast(),
+                text_first_row.clone().upcast(),
+            ])
             .collect(),
             locked,
             config,
@@ -374,6 +380,7 @@ impl SettingsWindow {
             hyprland_code_label,
             instructions_view,
             inside_row,
+            text_first_row,
         })
     }
 
@@ -491,6 +498,7 @@ impl SettingsWindow {
         self.hyprland_code_label.set_text(&hyprland_snippet(&state.config.general, command()));
 
         self.inside_row.set_active(state.config.lab.inside_apps);
+        self.text_first_row.set_active(state.config.lab.text_first);
 
         // Custom instructions
         let buf = self.instructions_view.buffer();
@@ -1184,7 +1192,7 @@ fn build_lab_page(
     config: &Rc<RefCell<Config>>,
     syncing: &Rc<RefCell<bool>>,
     callbacks: &Rc<SettingsCallbacks>,
-) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow) {
+) -> (libadwaita::PreferencesPage, libadwaita::SwitchRow, libadwaita::SwitchRow) {
     let page = libadwaita::PreferencesPage::new();
     let group = libadwaita::PreferencesGroup::builder().description(strings::LAB_ABOUT).build();
     let row = libadwaita::SwitchRow::builder().title(strings::LAB_INSIDE).subtitle(strings::LAB_INSIDE_SUB).build();
@@ -1205,7 +1213,24 @@ fn build_lab_page(
     how.set_margin_top(12);
     group.add(&how);
     page.add(&group);
-    (page, row)
+
+    let text_group = libadwaita::PreferencesGroup::new();
+    let text_first_row =
+        libadwaita::SwitchRow::builder().title(strings::LAB_TEXT_FIRST).subtitle(strings::LAB_TEXT_FIRST_SUB).build();
+    text_first_row.connect_active_notify({
+        let (config, syncing, callbacks) = (config.clone(), syncing.clone(), callbacks.clone());
+        move |row| {
+            if *syncing.borrow() {
+                return;
+            }
+            let mut next = config.borrow().clone();
+            next.lab.text_first = row.is_active();
+            (callbacks.on_config_changed)(next);
+        }
+    });
+    text_group.add(&text_first_row);
+    page.add(&text_group);
+    (page, row, text_first_row)
 }
 
 fn build_instructions_page(

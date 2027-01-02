@@ -149,7 +149,7 @@ extension SettingsSection {
         case .diagnostics:
             [Strings.Diagnostics.now, Strings.Diagnostics.lastHour, Strings.Diagnostics.timings, Strings.Diagnostics.incidents,
              Strings.Telemetry.ownHeading, Strings.Telemetry.keep, Strings.Telemetry.receivers, Strings.Telemetry.token]
-        case .lab: [Strings.Lab.insideApps, Strings.Lab.insideAppsDetail]
+        case .lab: [Strings.Lab.insideApps, Strings.Lab.insideAppsDetail, Strings.Lab.textFirst, Strings.Lab.textFirstDetail]
         }
     }
 }

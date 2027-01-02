@@ -20,6 +20,29 @@ pub(crate) enum Step {
         why: Option<String>,
         risk: Option<Risk>,
     },
+    /// A click on a control of the listing, and optionally text typed into it.
+    Item {
+        n: usize,
+        text: Option<String>,
+        count: u8,
+        right: bool,
+        why: Option<String>,
+        risk: Option<Risk>,
+    },
+    /// The wheel over a control of the listing, or over the active window.
+    Wheel {
+        n: Option<usize>,
+        dx: f64,
+        dy: f64,
+    },
+    /// From one control of the listing to another.
+    Carry {
+        from: usize,
+        to: usize,
+        risk: Option<Risk>,
+    },
+    /// The next message includes a screenshot.
+    Look,
     Ask(String),
     Memory(Proposal),
     WriteDown,
@@ -51,8 +74,9 @@ const RISKS: [(&str, Risk); 10] = [
 
 /// Its text outlasts the step, see [`crate::history::History`].
 pub(crate) const WRITE_DOWN: &str = "write_down";
-const WORK_INSIDE: &str = "work_inside";
-const WHOLE_SCREEN: &str = "whole_screen";
+pub(crate) const WORK_INSIDE: &str = "work_inside";
+pub(crate) const WHOLE_SCREEN: &str = "whole_screen";
+const LOOK: &str = "look";
 
 pub(crate) fn specs(
     space: CoordinateSpace,
@@ -344,9 +368,26 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         };
         Ok(Action::Click { at: at("x", "y")?, button, count, modifiers: args.keys("modifiers")?.unwrap_or_default() })
     };
+    let parse_risk = || -> Result<Option<Risk>, String> {
+        match args.optional_text("risk") {
+            None => Ok(None),
+            Some(name) => {
+                let risk =
+                    RISKS.iter().find(|(known, _)| *known == name).ok_or(format!("There is no risk {name:?}."))?.1;
+                Ok(Some(risk))
+            }
+        }
+    };
+    let is_flag = |name: &str| args.0.get(name).and_then(Value::as_bool) == Some(true);
     let action = match call.name.as_str() {
         "move" => Action::Move { to: at("x", "y")? },
-        "click" => click(1)?,
+        "click" => {
+            let mut action = click(if is_flag("double") { 2 } else { 1 })?;
+            if let (true, Action::Click { button, .. }) = (is_flag("right"), &mut action) {
+                *button = MouseButton::Right;
+            }
+            action
+        }
         "double_click" => click(2)?,
         "drag" => Action::Drag { from: at("from_x", "from_y")?, to: at("to_x", "to_y")? },
         "scroll" => {
@@ -358,6 +399,10 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
                 "right" => (amount, 0.0),
                 other => return Err(format!("There is no scroll direction {other:?}.")),
             };
+            if args.0.get("x").is_none() && args.0.get("y").is_none() {
+                let n = args.optional_item_number("n")?;
+                return Ok(Step::Wheel { n, dx, dy });
+            }
             Action::Scroll { at: at("x", "y")?, dx, dy }
         }
         "type_text" => Action::Type { text: args.text("text")? },
@@ -380,6 +425,27 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         "arrow" => Action::Arrow { from: at("from_x", "from_y")?, to: at("to_x", "to_y")?, label: label() },
         "note" => Action::Annotate { at: at("x", "y")?, text: args.text("text")? },
         "clear_overlays" => Action::ClearOverlays,
+        "click_item" | "type_into" => {
+            let text = if call.name == "type_into" { Some(args.text("text")?) } else { None };
+            let count = if is_flag("double") { 2 } else { 1 };
+            let why = args.optional_text("why").or_else(|| args.optional_text("price"));
+            return Ok(Step::Item {
+                n: args.item_number("n")?,
+                text,
+                count,
+                right: is_flag("right"),
+                why,
+                risk: parse_risk()?,
+            });
+        }
+        "drag_item" => {
+            return Ok(Step::Carry {
+                from: args.item_number("from")?,
+                to: args.item_number("to")?,
+                risk: parse_risk()?,
+            });
+        }
+        LOOK => return Ok(Step::Look),
         "ask_user" => return args.text("question").map(Step::Ask),
         "remember" => return args.text("note").map(|note| Step::Memory(Proposal::Keep(note))),
         "forget" => return args.number("number").map(|number| Step::Memory(Proposal::Forget(number as u64))),
@@ -400,13 +466,7 @@ pub(crate) fn parse(call: &ToolCall, screens: &[Screen], space: CoordinateSpace)
         }
         other => return Err(format!("There is no tool called {other:?}.")),
     };
-    let risk = match args.optional_text("risk") {
-        None => None,
-        Some(name) => {
-            Some(RISKS.iter().find(|(known, _)| *known == name).ok_or(format!("There is no risk {name:?}."))?.1)
-        }
-    };
-    Ok(Step::Act { action, why: args.optional_text("why"), risk })
+    Ok(Step::Act { action, why: args.optional_text("why"), risk: parse_risk()? })
 }
 
 struct Args<'a>(&'a Value);
@@ -414,6 +474,18 @@ struct Args<'a>(&'a Value);
 impl Args<'_> {
     fn number(&self, name: &str) -> Result<f64, String> {
         self.optional_number(name)?.ok_or_else(|| format!("{name:?} is missing."))
+    }
+
+    fn item_number(&self, name: &str) -> Result<usize, String> {
+        self.optional_item_number(name)?.ok_or_else(|| format!("{name:?} is missing."))
+    }
+
+    fn optional_item_number(&self, name: &str) -> Result<Option<usize>, String> {
+        match self.optional_number(name)? {
+            None => Ok(None),
+            Some(n) if n >= 1.0 && n.fract() == 0.0 => Ok(Some(n as usize)),
+            Some(_) => Err("Control numbers start at 1.".into()),
+        }
     }
 
     /// Small models like to put numbers in quotes.
@@ -788,5 +860,43 @@ mod tests {
         }
         let few = specs(CoordinateSpace::Pixels, 1, false, false, false);
         assert!(!few.iter().any(|t| [WRITE_DOWN, WORK_INSIDE, WHOLE_SCREEN, "remember"].contains(&t.name.as_str())));
+    }
+
+    #[test]
+    fn text_first_tools_parse_and_validate() {
+        assert_eq!(
+            call("click_item", json!({"n": 3, "double": true, "price": "12 EUR", "risk": "purchase"})),
+            Ok(Step::Item {
+                n: 3,
+                text: None,
+                count: 2,
+                right: false,
+                why: Some("12 EUR".into()),
+                risk: Some(Risk::Purchase),
+            })
+        );
+        assert_eq!(
+            call("type_into", json!({"n": "2", "text": "hello\n"})),
+            Ok(Step::Item { n: 2, text: Some("hello\n".into()), count: 1, right: false, why: None, risk: None })
+        );
+        assert_eq!(
+            call("drag_item", json!({"from": 1, "to": 4, "risk": "delete"})),
+            Ok(Step::Carry { from: 1, to: 4, risk: Some(Risk::Delete) })
+        );
+        assert_eq!(
+            call("scroll", json!({"direction": "down", "amount": 3})),
+            Ok(Step::Wheel { n: None, dx: 0.0, dy: 3.0 })
+        );
+        assert_eq!(
+            call("scroll", json!({"n": 5, "direction": "up"})),
+            Ok(Step::Wheel { n: Some(5), dx: 0.0, dy: -5.0 })
+        );
+        assert_eq!(call("look", json!({})), Ok(Step::Look));
+        assert_eq!(
+            action("click", json!({"x": 10, "y": 20, "double": true, "right": true})),
+            Action::Click { at: Point::new(20.0, 40.0), button: MouseButton::Right, count: 2, modifiers: vec![] }
+        );
+        assert!(call("click_item", json!({"n": 0})).unwrap_err().contains("start at 1"));
+        assert!(call("scroll", json!({"n": 0, "direction": "down"})).unwrap_err().contains("start at 1"));
     }
 }

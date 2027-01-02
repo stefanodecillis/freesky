@@ -802,11 +802,16 @@ final class InsideAppTests: XCTestCase {
 
     private final class WholeScreen: AccessibilityBackend, @unchecked Sendable {
         var asked: [String] = []
+        var elementsToReturn: [Element] = []
         func activeWindow() async -> WindowInfo? { asked.append("active"); return WindowInfo(appId: "users", appName: "Mail", title: "Inbox", bounds: nil) }
         func windowAt(_ point: Point) async -> WindowInfo? { asked.append("window"); return WindowInfo(appId: "users", appName: "Mail", title: "Inbox", bounds: nil) }
         func elementAt(_ point: Point) async -> Element? { asked.append("element"); return Element(role: "button", name: "Send") }
         func focusedElement() async -> Element? { asked.append("focused"); return nil }
-        func elements(limit: Int) async -> [Element] { asked.append("elements"); return [] }
+        func elements(limit: Int) async -> [Element] { asked.append("elements"); return elementsToReturn }
+        func inSight(limit: Int) async -> [WindowInSight] {
+            asked.append("in_sight")
+            return [WindowInSight(window: WindowInfo(appId: "users", appName: "Mail", title: "Inbox", bounds: nil), elements: elementsToReturn)]
+        }
     }
 
     func testQuestionsInsideAreAboutThatWindowWhateverLiesOverIt() async throws {
@@ -820,12 +825,15 @@ final class InsideAppTests: XCTestCase {
         // On the whole screen every question goes where it always went.
         var window = await asked.activeWindow()
         XCTAssertEqual(window?.appName, "Mail")
+        var visible = await asked.inSight(limit: 40)
+        XCTAssertEqual(visible.first?.window.appName, "Mail")
         var element = await asked.elementAt(Point(x: 500, y: 260))
         XCTAssertEqual(element?.name, "Send")
         XCTAssertEqual(points.count, 0)
 
         try await rig.inside()
         whole.asked = []
+        whole.elementsToReturn = [Element(role: "button", name: "Reload", bounds: Rect(x: 920, y: 510, w: 60, h: 24), enabled: true)]
         window = await asked.activeWindow()
         XCTAssertEqual(window, WindowInfo(appId: "test.Browser", appName: "Browser", title: "Window 1", bounds: Self.home))
         window = await asked.windowAt(Point(x: 500, y: 260))
@@ -839,6 +847,12 @@ final class InsideAppTests: XCTestCase {
         element = await asked.elementAt(Point(x: 100, y: 100))
         XCTAssertNil(element)
         XCTAssertTrue(whole.asked.isEmpty, "The user's front application is not asked about")
+        // inSight inside an app returns only that window with coordinates mapped back to the pictured origin.
+        visible = await asked.inSight(limit: 40)
+        XCTAssertEqual(visible.count, 1)
+        XCTAssertEqual(visible[0].window.appId, "test.Browser")
+        XCTAssertEqual(visible[0].elements.first?.bounds, Rect(x: 420, y: 210, w: 60, h: 24))
+        XCTAssertEqual(whole.asked, ["elements"], "Must never ask whole-screen inSight while inside an app")
     }
 
     // MARK: The host
@@ -956,9 +970,14 @@ final class InsideAppTests: XCTestCase {
 
         // Swift sends the whole configuration back with every change, so what it does not keep is lost.
         XCTAssertFalse(Config().lab.insideApps)
+        XCTAssertFalse(Config().lab.textFirst)
         XCTAssertFalse(try FreeSkyJSON.decode(Config.self, from: "{}").lab.insideApps)
-        let config = try FreeSkyJSON.decode(Config.self, from: #"{"lab":{"inside_apps":true}}"#)
-        XCTAssertTrue(json(Command.setConfig(config: config)).contains(#""lab":{"inside_apps":true}"#))
+        XCTAssertFalse(try FreeSkyJSON.decode(Config.self, from: "{}").lab.textFirst)
+        let config = try FreeSkyJSON.decode(Config.self, from: #"{"lab":{"inside_apps":true,"text_first":true}}"#)
+        let roundTripped = try FreeSkyJSON.decode(Command.self, from: json(Command.setConfig(config: config)))
+        XCTAssertEqual(roundTripped, .setConfig(config: config))
+        XCTAssertTrue(config.lab.insideApps)
+        XCTAssertTrue(config.lab.textFirst)
 
         let old = #"{"desktop":"macOS 15.0","detects_takeover":true,"global_escape":true,"hides_own_windows":true,"excludes_apps":true,"overlays":true,"own_keyboard":true}"#
         XCTAssertFalse(try FreeSkyJSON.decode(Capabilities.self, from: old).insideApps)

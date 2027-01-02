@@ -21,6 +21,13 @@ struct LabSettingsView: View {
                 // The model is told at the beginning of a task what it can do.
                 .disabled(!viewModel.canWorkInsideApps || viewModel.areProtectedSettingsLocked)
             }
+            Section {
+                Toggle(isOn: viewModel.binding(\.lab.textFirst)) {
+                    RowLabel(Strings.Lab.textFirst, Strings.Lab.textFirstDetail)
+                }
+                // The model's tools and prompt are chosen at the beginning of a task.
+                .disabled(viewModel.areProtectedSettingsLocked)
+            }
         }
     }
 }

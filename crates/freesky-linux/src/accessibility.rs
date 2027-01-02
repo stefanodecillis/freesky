@@ -566,6 +566,7 @@ impl Tree {
             bounds,
             focused: states.contains(State::Focused),
             enabled: states.contains(State::Enabled) || states.contains(State::Sensitive),
+            state: None,
         };
         Some((element, role, states))
     }
@@ -872,6 +873,47 @@ impl Tree {
         None
     }
 
+    /// The entry that is selected in a closed list.
+    async fn chosen(&self, node: &ObjectRefOwned) -> Option<String> {
+        let mut level = self.children(node).await;
+        for _ in 0..2 {
+            level.truncate(300);
+            let looked = join_all(level.iter().map(|entry| async move {
+                self.states(entry).await.is_some_and(|states| states.contains(State::Selected)).then_some(entry)
+            }));
+            if let Some(entry) = looked.await.into_iter().flatten().next() {
+                return entry.as_accessible_proxy(&self.bus).await.ok()?.name().await.ok();
+            }
+            level = self.all_children(&level).await;
+        }
+        None
+    }
+
+    /// What a control is set to, as far as it says so. Password fields are never read.
+    async fn setting(&self, node: &ObjectRefOwned, role: &str, states: &StateSet) -> Option<String> {
+        if role == "password_field" {
+            return None;
+        }
+        if matches!(role, "text_field" | "text_area" | "combo_box" | "spin_button") {
+            let text = async {
+                let proxy = TextProxy::builder(&self.bus).cache_properties(CacheProperties::No);
+                let proxy =
+                    proxy.destination(node.name()?.clone()).ok()?.path(node.path().clone()).ok()?.build().await.ok()?;
+                proxy.get_text(0, if role == "text_area" { 2000 } else { 120 }).await.ok()
+            }
+            .await;
+            let text = match text {
+                // A browser puts a mark where the chosen entry is, and only the list itself says which one that is.
+                Some(text) if text.contains('\u{fffc}') => self.chosen(node).await.unwrap_or_default(),
+                Some(text) => text,
+                None if role == "combo_box" => self.chosen(node).await?,
+                None => return None,
+            };
+            return Some(format_text_state(&text));
+        }
+        state_from_flags(role, states).map(str::to_owned)
+    }
+
     async fn text(&self, node: &ObjectRefOwned, is_label: bool) -> Option<String> {
         let proxy = node.as_accessible_proxy(&self.bus).await.ok()?;
         let name = proxy.name().await.ok()?;
@@ -942,21 +984,38 @@ impl Tree {
     ) {
         let mut level = self.children(window).await;
         let mut visited = 0;
-        while !level.is_empty() && visited < MOST_VISITED {
+        let mut beyond = Beyond::default();
+        'walk: while !level.is_empty() && visited < MOST_VISITED {
             let mut deeper = Vec::new();
             for few in level.chunks(4) {
                 self.give_way().await;
                 visited += few.len();
                 let seen = join_all(few.iter().map(|node| self.describe(node, origin))).await;
                 for (node, seen) in few.iter().zip(seen) {
-                    let Some((element, _, states)) = seen else { continue };
+                    let Some((mut element, _, states)) = seen else { continue };
                     if !(states.contains(State::Visible) && states.contains(State::Showing)) {
+                        if states.contains(State::Visible)
+                            && let Some(bounds) = element.bounds
+                        {
+                            beyond.record(&element.role, bounds);
+                        }
                         continue;
                     }
                     if !is_actionable(&element.role) {
                         deeper.push(node.clone());
+                        // What is written there says where one is. Nobody can click it.
+                        if matches!(element.role.as_str(), "heading" | "label") && !element.name.trim().is_empty() {
+                            let mut found = found.lock().unwrap();
+                            if found.len() < limit {
+                                found.push(element);
+                            }
+                        }
                         continue;
                     }
+                    if element.name.is_empty() {
+                        element.name = self.label(node).await.unwrap_or_default();
+                    }
+                    element.state = self.setting(node, &element.role, &states).await;
                     // What is inside a button is part of it. Lists and rows have more to offer.
                     if matches!(element.role.as_str(), "list_item" | "table_cell" | "tree_item" | "combo_box" | "menu")
                     {
@@ -964,13 +1023,89 @@ impl Tree {
                     }
                     let mut found = found.lock().unwrap();
                     if found.len() >= limit {
-                        return;
+                        break 'walk;
                     }
                     found.push(element);
                 }
             }
             level = self.all_children(&deeper).await;
         }
+        let mut found = found.lock().unwrap();
+        let markers = beyond.markers(&found);
+        found.extend(markers);
+    }
+}
+
+/// Bounds of controls that exist in the window but are scrolled out of view.
+struct Beyond {
+    min_y: f64,
+    max_y: f64,
+    has_content: bool,
+}
+
+impl Default for Beyond {
+    fn default() -> Self {
+        Self { min_y: f64::MAX, max_y: f64::MIN, has_content: false }
+    }
+}
+
+impl Beyond {
+    fn record(&mut self, role: &str, bounds: Rect) {
+        if bounds.w <= 1.0 || bounds.h <= 1.0 {
+            return;
+        }
+        self.min_y = self.min_y.min(bounds.y);
+        self.max_y = self.max_y.max(bounds.y + bounds.h);
+        // Closed menus keep invisible items; those do not mean the page scrolls.
+        self.has_content |= role != "menu_item";
+    }
+
+    fn markers(&self, visible: &[Element]) -> Vec<Element> {
+        if !self.has_content {
+            return Vec::new();
+        }
+        let page = visible
+            .iter()
+            .filter_map(|element| element.bounds)
+            .fold((f64::MAX, f64::MIN), |(top, bottom), rect| (top.min(rect.y), bottom.max(rect.y + rect.h)));
+        if page.0 > page.1 {
+            return Vec::new();
+        }
+        let note = |name: &str, y: f64| Element {
+            role: "label".into(),
+            name: name.into(),
+            bounds: Some(Rect::new(0.0, y, 0.0, 0.0)),
+            ..Element::default()
+        };
+        let mut out = Vec::new();
+        if self.max_y > page.1 + 4.0 {
+            out.push(note(freesky_api::platform::GOES_ON_BELOW, page.1));
+        }
+        if self.min_y < page.0 - 4.0 {
+            out.push(note(freesky_api::platform::GOES_ON_ABOVE, page.0));
+        }
+        out
+    }
+}
+
+fn format_text_state(text: &str) -> String {
+    if text.trim().is_empty() { "empty".into() } else { format!("\"{}\"", text.trim()) }
+}
+
+fn state_from_flags(role: &str, states: &StateSet) -> Option<&'static str> {
+    if role == "password_field" {
+        return None;
+    }
+    let is = |state| states.contains(state);
+    if is(State::Checkable) || matches!(role, "check_box" | "radio_button" | "switch") {
+        return Some(if is(State::Checked) { "on" } else { "off" });
+    }
+    if is(State::Selected) {
+        Some("selected")
+    } else if is(State::Expanded) {
+        Some("open")
+    } else {
+        None
     }
 }
 
@@ -1205,6 +1340,41 @@ mod tests {
         assert_eq!(app("app-org.kde.dolphin@4f3b.service").as_deref(), Some("org.kde.dolphin"));
         assert_eq!(app("app-flatpak-org.keepassxc.KeePassXC-77.scope").as_deref(), Some("org.keepassxc.KeePassXC"));
         assert_eq!(app("session-2.scope"), None);
+    }
+
+    #[test]
+    fn control_states_format_values_and_flags_without_exposing_passwords() {
+        assert_eq!(format_text_state("   "), "empty");
+        assert_eq!(format_text_state("  Alice  "), "\"Alice\"");
+
+        let flags = |items: &[State]| items.iter().copied().collect::<StateSet>();
+        assert_eq!(state_from_flags("password_field", &flags(&[State::Checked, State::Selected])), None);
+        assert_eq!(state_from_flags("check_box", &flags(&[State::Checked])), Some("on"));
+        assert_eq!(state_from_flags("check_box", &flags(&[])), Some("off"));
+        assert_eq!(state_from_flags("toggle_button", &flags(&[State::Checkable, State::Checked])), Some("on"));
+        assert_eq!(state_from_flags("tab", &flags(&[State::Selected])), Some("selected"));
+        assert_eq!(state_from_flags("combo_box", &flags(&[State::Expanded])), Some("open"));
+        assert_eq!(state_from_flags("button", &flags(&[])), None);
+    }
+
+    #[test]
+    fn offscreen_bounds_produce_scroll_markers_except_for_menus() {
+        let visible = vec![Element {
+            role: "button".into(),
+            name: "Middle".into(),
+            bounds: Some(Rect::new(20.0, 100.0, 100.0, 30.0)),
+            ..Element::default()
+        }];
+        let mut menu_only = Beyond::default();
+        menu_only.record("menu_item", Rect::new(20.0, 500.0, 100.0, 30.0));
+        assert!(menu_only.markers(&visible).is_empty());
+
+        let mut scrolled = Beyond::default();
+        scrolled.record("button", Rect::new(20.0, 40.0, 100.0, 30.0));
+        scrolled.record("button", Rect::new(20.0, 400.0, 100.0, 30.0));
+        let markers = scrolled.markers(&visible);
+        let names: Vec<_> = markers.iter().map(|element| element.name.as_str()).collect();
+        assert_eq!(names, [freesky_api::platform::GOES_ON_BELOW, freesky_api::platform::GOES_ON_ABOVE]);
     }
 }
 

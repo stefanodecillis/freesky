@@ -42,6 +42,8 @@ final class RealFFIIntegrationTests: XCTestCase {
                 return .okNull
             case .elements:
                 return .ok([Element]())
+            case .inSight:
+                return .ok([WindowInSight]())
             case .held:
                 return .ok([String]())
             case .getSecret:

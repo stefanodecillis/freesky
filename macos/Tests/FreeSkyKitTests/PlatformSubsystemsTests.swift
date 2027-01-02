@@ -1862,4 +1862,262 @@ final class PlatformSubsystemsTests: XCTestCase {
         XCTAssertEqual(HostRequestLane.lane(for: .windowAt(at: Point(x: 5, y: 6))), .concurrent)
         XCTAssertFalse(resolvedPIDs.contains(statusBarPID), "Filtered chrome layers must not trigger app lookups")
     }
+
+    func testAccessibilityStateResolverCoversControlsAndProtectsPasswords() {
+        // Text-like controls: empty vs quoted value.
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "text_field", rawRole: "AXTextField", resolvedName: "Name",
+                value: .string("   "), selected: false, expanded: nil
+            ),
+            "empty"
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "text_field", rawRole: "AXTextField", resolvedName: "Name",
+                value: .string("Ada Lovelace"), selected: false, expanded: nil
+            ),
+            "\"Ada Lovelace\""
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "combo_box", rawRole: "AXComboBox", resolvedName: "Country",
+                value: .string("Switzerland"), selected: false, expanded: nil
+            ),
+            "\"Switzerland\""
+        )
+
+        // Checkboxes, switches, radios, disclosures, sliders, tabs.
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "checkbox", rawRole: "AXCheckBox", resolvedName: "Remember",
+                value: .number(1), selected: false, expanded: nil
+            ),
+            "on"
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "switch", rawRole: "AXCheckBox", resolvedName: "Dark mode",
+                value: .bool(false), selected: false, expanded: nil
+            ),
+            "off"
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "checkbox", rawRole: "AXCheckBox", resolvedName: "Select all",
+                value: .number(2), selected: false, expanded: nil
+            ),
+            "mixed"
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "disclosure", rawRole: "AXDisclosureTriangle", resolvedName: "Advanced",
+                value: nil, selected: false, expanded: true
+            ),
+            "open"
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "slider", rawRole: "AXSlider", resolvedName: "Volume",
+                value: .number(75), selected: false, expanded: nil
+            ),
+            "75"
+        )
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "tab", rawRole: "AXTab", resolvedName: "General",
+                value: nil, selected: true, expanded: nil
+            ),
+            "selected"
+        )
+
+        // macOS pop-up buttons emit selected value when it differs from the button's name.
+        XCTAssertEqual(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "button", rawRole: "AXPopUpButton", resolvedName: "Language",
+                value: .string("English"), selected: false, expanded: nil
+            ),
+            "\"English\""
+        )
+        XCTAssertNil(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "button", rawRole: "AXPopUpButton", resolvedName: "English",
+                value: .string("English"), selected: false, expanded: nil
+            )
+        )
+
+        // Password fields must never request or emit state.
+        XCTAssertFalse(AccessibilityStateResolver.needsValueRead(neutralRole: "password_field", rawRole: "AXTextField"))
+        XCTAssertNil(
+            AccessibilityStateResolver.resolve(
+                neutralRole: "password_field", rawRole: "AXTextField", resolvedName: "Password",
+                value: .string("hunter2"), selected: false, expanded: nil
+            )
+        )
+    }
+
+    func testCoordinateAlignmentMatchesGlobalPointsAndFixesWindowLocalBounds() {
+        // Normal macOS / Chrome AXWindow reports global logical points matching CGWindowBounds.
+        let globalWin = Rect(x: 120, y: 80, w: 1100, h: 760)
+        XCTAssertEqual(CoordinateAlignment.offset(axWindow: globalWin, cgWindow: globalWin), .zero)
+
+        // Secondary monitor to the left of primary display has negative global X; no offset applied.
+        let leftMonitorWin = Rect(x: -1440, y: 40, w: 1200, h: 800)
+        XCTAssertEqual(CoordinateAlignment.offset(axWindow: leftMonitorWin, cgWindow: leftMonitorWin), .zero)
+
+        // Toolkit reporting window-local (0, 0) bounds matching CGWindow size is shifted to global coordinates.
+        let localWin = Rect(x: 0, y: 0, w: 1100, h: 760)
+        let offset = CoordinateAlignment.offset(axWindow: localWin, cgWindow: globalWin)
+        XCTAssertEqual(offset, Point(x: 120, y: 80))
+        XCTAssertEqual(
+            CoordinateAlignment.translate(Rect(x: 40, y: 60, w: 100, h: 30), by: offset),
+            Rect(x: 160, y: 140, w: 100, h: 30)
+        )
+    }
+
+    func testAccessibilityTreeCollectorClipsWebAreaReadsStatesProtectsPasswordsAndDetectsScroll() throws {
+        final class FakeTreeReader: AXTreeReading, @unchecked Sendable {
+            typealias NodeID = String
+            var snapshots: [String: AXNodeSnapshot<String>] = [:]
+            var children: [String: [String]] = [:]
+            var controlValues: [String: AXNodeValue] = [:]
+            var staticText: [String: String] = [:]
+            var scrollBars: [String: ScrollBarSnapshot] = [:]
+            var valueReads: [String] = []
+
+            func hitTest(at point: Point, timeout: TimeInterval) -> String? { nil }
+            func answersFromMemory(_ node: String, timeout: TimeInterval) -> Bool { false }
+            func focusedNode(timeout: TimeInterval) -> String? { nil }
+            func readSnapshot(of node: String, timeout: TimeInterval) -> AXNodeSnapshot<String>? { snapshots[node] }
+            func readStaticTextValue(of node: String, timeout: TimeInterval) -> String? { staticText[node] }
+            func readLabelText(of node: String, timeout: TimeInterval) -> String? { nil }
+            func readLinkedLabelElements(of node: String, timeout: TimeInterval) -> [String] { [] }
+            func readChildren(of node: String, timeout: TimeInterval) -> [String] { children[node] ?? [] }
+            func readControlValue(of node: String, timeout: TimeInterval) -> AXNodeValue? {
+                valueReads.append(node)
+                return controlValues[node]
+            }
+            func readScrollBarInfo(of node: String, timeout: TimeInterval) -> ScrollBarSnapshot? { scrollBars[node] }
+        }
+
+        // 1. Browser window with AXWebArea viewport clipping, states, unnamed button label, password safety, and off-screen items.
+        do {
+            let reader = FakeTreeReader()
+            let winRect = Rect(x: 100, y: 50, w: 1000, h: 700)
+            let webRect = Rect(x: 100, y: 120, w: 1000, h: 630)
+            reader.children["win"] = ["web"]
+            reader.snapshots["web"] = AXNodeSnapshot(id: "web", role: "AXWebArea", bounds: webRect)
+            reader.children["web"] = ["above", "heading", "nameField", "pwField", "unnamedBtn", "partialBtn", "below"]
+
+            reader.snapshots["above"] = AXNodeSnapshot(id: "above", role: "AXButton", title: "Top Nav", bounds: Rect(x: 120, y: 40, w: 100, h: 30))
+            reader.snapshots["heading"] = AXNodeSnapshot(id: "heading", role: "AXHeading", title: "Profile", bounds: Rect(x: 120, y: 140, w: 200, h: 28))
+            reader.snapshots["nameField"] = AXNodeSnapshot(id: "nameField", role: "AXTextField", title: "Name", bounds: Rect(x: 120, y: 190, w: 220, h: 28))
+            reader.controlValues["nameField"] = .string("Ada")
+            reader.snapshots["pwField"] = AXNodeSnapshot(
+                id: "pwField", role: "AXTextField", subrole: "AXSecureTextField", title: "Password",
+                bounds: Rect(x: 120, y: 230, w: 220, h: 28)
+            )
+            reader.controlValues["pwField"] = .string("top-secret")
+            reader.snapshots["unnamedBtn"] = AXNodeSnapshot(id: "unnamedBtn", role: "AXButton", bounds: Rect(x: 120, y: 280, w: 90, h: 30))
+            reader.children["unnamedBtn"] = ["btnLabel"]
+            reader.snapshots["btnLabel"] = AXNodeSnapshot(id: "btnLabel", role: "AXStaticText", bounds: Rect(x: 130, y: 286, w: 70, h: 18))
+            reader.staticText["btnLabel"] = "Continue"
+            // Partially clipped at bottom of webRect (y: 730..780 vs webRect bottom 750).
+            reader.snapshots["partialBtn"] = AXNodeSnapshot(id: "partialBtn", role: "AXButton", title: "Next", bounds: Rect(x: 120, y: 730, w: 100, h: 50))
+            reader.snapshots["below"] = AXNodeSnapshot(id: "below", role: "AXButton", title: "Footer", bounds: Rect(x: 120, y: 900, w: 100, h: 30))
+
+            let collected = AccessibilityTreeCollector.collect(
+                root: "win",
+                windowBounds: winRect,
+                limit: 100,
+                reader: reader,
+                clock: { 100.0 }
+            )
+
+            XCTAssertFalse(collected.contains(where: { $0.name == "Top Nav" }), "Off-screen element above viewport must be skipped")
+            XCTAssertFalse(collected.contains(where: { $0.name == "Footer" }), "Off-screen element below viewport must be skipped")
+            XCTAssertTrue(collected.contains(where: { $0.role == "heading" && $0.name == "Profile" }))
+            XCTAssertEqual(collected.first(where: { $0.name == "Name" })?.state, "\"Ada\"")
+            XCTAssertNil(collected.first(where: { $0.name == "Password" })?.state)
+            XCTAssertFalse(reader.valueReads.contains("pwField"), "Password fields must never call readControlValue")
+            XCTAssertTrue(collected.contains(where: { $0.role == "button" && $0.name == "Continue" }))
+            let partial = try XCTUnwrap(collected.first(where: { $0.name == "Next" }))
+            let partialBounds = try XCTUnwrap(partial.bounds)
+            XCTAssertEqual(partialBounds, Rect(x: 120, y: 730, w: 100, h: 20), "Partially visible button must clip to viewport")
+            XCTAssertTrue(webRect.contains(partialBounds.center), "Click target center must stay inside viewport")
+            XCTAssertTrue(collected.contains(where: { $0.name == Element.goesOnAbove }))
+            XCTAssertTrue(collected.contains(where: { $0.name == Element.goesOnBelow }))
+        }
+
+        // 2. Virtualized AppKit scroll view detects scroll-beyond from vertical AXScrollBar alone.
+        do {
+            let reader = FakeTreeReader()
+            let winRect = Rect(x: 0, y: 0, w: 600, h: 400)
+            reader.children["win"] = ["item1", "vbar", "hbar"]
+            reader.snapshots["item1"] = AXNodeSnapshot(id: "item1", role: "AXButton", title: "Open", bounds: Rect(x: 20, y: 40, w: 80, h: 28))
+            reader.snapshots["vbar"] = AXNodeSnapshot(id: "vbar", role: "AXScrollBar", bounds: Rect(x: 584, y: 0, w: 16, h: 400))
+            reader.scrollBars["vbar"] = ScrollBarSnapshot(
+                isVertical: true, enabled: true, value: 0.4,
+                barBounds: Rect(x: 584, y: 0, w: 16, h: 400),
+                thumbBounds: Rect(x: 584, y: 120, w: 16, h: 100)
+            )
+            reader.snapshots["hbar"] = AXNodeSnapshot(id: "hbar", role: "AXScrollBar", bounds: Rect(x: 0, y: 384, w: 600, h: 16))
+            reader.scrollBars["hbar"] = ScrollBarSnapshot(isVertical: false, enabled: true, value: 0.5)
+
+            let collected = AccessibilityTreeCollector.collect(
+                root: "win",
+                windowBounds: winRect,
+                limit: 100,
+                reader: reader,
+                clock: { 100.0 }
+            )
+            XCTAssertTrue(collected.contains(where: { $0.name == Element.goesOnAbove }))
+            XCTAssertTrue(collected.contains(where: { $0.name == Element.goesOnBelow }))
+        }
+    }
+
+    func testVisibleWindowsSelectorAndAXWindowMatcher() {
+        let ownPID: Int32 = 900
+        let safariPID: Int32 = 100
+        let notesPID: Int32 = 200
+        let hiddenPID: Int32 = 300
+
+        let candidates = [
+            // Own window & menu bar chrome skipped.
+            DesktopWindowCandidate(windowID: 1, ownerPID: ownPID, ownerName: "FreeSky", bounds: Rect(x: 0, y: 0, w: 400, h: 120), layer: 3),
+            DesktopWindowCandidate(windowID: 2, ownerPID: 50, ownerName: "Control Center", bounds: Rect(x: 0, y: 0, w: 1512, h: 25), layer: 25),
+            // Background Notes window in front of Safari in z-order (e.g. floating), non-overlapping.
+            DesktopWindowCandidate(windowID: 10, ownerPID: notesPID, ownerName: "Notes", title: "Scratch", bounds: Rect(x: 800, y: 40, w: 600, h: 700), layer: 0, bundleID: "com.apple.Notes"),
+            // Active Safari window on the left.
+            DesktopWindowCandidate(windowID: 20, ownerPID: safariPID, ownerName: "Safari", title: "Docs", bounds: Rect(x: 0, y: 40, w: 780, h: 700), layer: 0, bundleID: "com.apple.Safari"),
+            // Completely covered by Safari -> omitted.
+            DesktopWindowCandidate(windowID: 30, ownerPID: hiddenPID, ownerName: "Finder", title: "Home", bounds: Rect(x: 40, y: 80, w: 500, h: 400), layer: 0, bundleID: "com.apple.finder"),
+        ]
+
+        let selected = VisibleWindowsSelector.select(
+            from: candidates,
+            activePID: safariPID,
+            activeWindowID: 20,
+            ownPID: ownPID
+        )
+        XCTAssertEqual(selected.map(\.windowID), [20, 10], "Active window comes first, side-by-side kept, occluded skipped")
+
+        let axWindows = [
+            AXWindowDescriptor(id: "ax-other", windowID: 99, title: "Other", bounds: Rect(x: 0, y: 40, w: 780, h: 700)),
+            AXWindowDescriptor(id: "ax-exact", windowID: 20, title: "Docs", bounds: Rect(x: 0, y: 40, w: 780, h: 700)),
+        ]
+        XCTAssertEqual(
+            AXWindowMatcher.match(targetWindowID: 20, targetTitle: "", targetBounds: Rect(x: 0, y: 40, w: 780, h: 700), among: axWindows)?.id,
+            "ax-exact"
+        )
+        // Bounds fallback when windowID is unavailable.
+        let noIDWindows = [
+            AXWindowDescriptor(id: "ax-a", windowID: nil, title: "A", bounds: Rect(x: 800, y: 40, w: 600, h: 700)),
+            AXWindowDescriptor(id: "ax-b", windowID: nil, title: "B", bounds: Rect(x: 0, y: 40, w: 780, h: 700)),
+        ]
+        XCTAssertEqual(
+            AXWindowMatcher.match(targetWindowID: 20, targetTitle: "", targetBounds: Rect(x: 1, y: 40, w: 780, h: 700), among: noIDWindows)?.id,
+            "ax-b"
+        )
+    }
 }
