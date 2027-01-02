@@ -61,8 +61,8 @@ def symbolic():
 
 
 def symbolic_ready():
-    """The same with a dot, for the tray while a new version waits. The arrow leaves this corner free, with a gap."""
-    return symbolic().replace("</svg>", '<circle fill="#2e3436" cx="17.2" cy="17.2" r="3.5"/>\n</svg>')
+    """The same with a dot in the upper right corner, for the tray while a new version waits."""
+    return symbolic().replace("</svg>", '<circle fill="#2e3436" cx="20.0" cy="4.0" r="3.5"/>\n</svg>')
 
 
 def linux():
