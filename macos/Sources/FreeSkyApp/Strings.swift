@@ -484,6 +484,10 @@ public enum Strings {
             "FreeSky can do a task inside one app, behind your windows, while you go on working. "
             + "It decides when that fits and can always use the whole computer."
         public static let insideAppsUnavailable = "This version of macOS does not offer it."
+        public static let textFirst = "Read the screen as text"
+        public static let textFirstDetail =
+            "FreeSky reads visible windows as text before taking screenshots. "
+            + "It still takes a screenshot when an app does not describe what is on screen. Faster and cheaper on most tasks."
         /// On the bar while it works there. Short, because the bar is.
         public static func working(in app: String) -> String { "Working in \(app)" }
         public static func waiting(for app: String) -> String { "Waiting for \(app)" }

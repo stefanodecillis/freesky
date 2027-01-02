@@ -189,6 +189,9 @@ pub const LAB_INSIDE_SUB: &str = "FreeSky can do a task inside one app, behind y
 pub const LAB_INSIDE_HOW: &str = "This works in your own browser if it is Chrome, Chromium or a relative of theirs. Open \
     chrome://inspect/#remote-debugging there once and allow remote debugging. Each time FreeSky connects, the browser asks \
     you. GNOME and KDE Plasma also ask you to share the browser's window. On Sway it works in most other apps too.";
+pub const LAB_TEXT_FIRST: &str = "Read the screen as text";
+pub const LAB_TEXT_FIRST_SUB: &str = "FreeSky reads visible windows as text before taking screenshots. It still takes \
+    a screenshot when an app does not describe what is on screen. Faster and cheaper on most tasks.";
 
 pub fn status_inside(app: &str) -> String {
     format!("Working in {app}")
@@ -1197,6 +1200,8 @@ mod tests {
             LAB_ABOUT,
             LAB_INSIDE_SUB,
             LAB_INSIDE_HOW,
+            LAB_TEXT_FIRST,
+            LAB_TEXT_FIRST_SUB,
             BTN_STOP,
             BTN_RESUME,
             GNOME_OVERLAY_NOTICE,

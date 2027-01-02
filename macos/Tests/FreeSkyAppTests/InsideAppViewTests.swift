@@ -60,6 +60,25 @@ final class InsideAppViewTests: XCTestCase {
         XCTAssertEqual(sent, expected)
     }
 
+    func testTextFirstSwitchIsOffByDefaultSearchableAndUpdatesConfig() {
+        XCTAssertEqual(Strings.Lab.textFirst, "Read the screen as text")
+        XCTAssertEqual(SettingsSection.found("screen as text"), .lab)
+        for text in [Strings.Lab.textFirst, Strings.Lab.textFirstDetail] {
+            XCTAssertFalse(text.contains("!"), text)
+            XCTAssertFalse(text.lowercased().contains("oops"), text)
+        }
+
+        let core = RecordingCore()
+        let vm = AppViewModel(core: core)
+        XCTAssertFalse(vm.config.lab.textFirst, "Off until the user switches it on")
+
+        vm.binding(\.lab.textFirst).wrappedValue = true
+        guard case .setConfig(let sent)? = core.commands.last else { return XCTFail("\(core.commands)") }
+        var expected = Config()
+        expected.lab.textFirst = true
+        XCTAssertEqual(sent, expected)
+    }
+
     func testTheBarSaysWhereItWorksAndNothingElseChanges() {
         let vm = AppViewModel(core: RecordingCore())
         vm.apply(.state(state: .executing))
