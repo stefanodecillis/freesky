@@ -361,7 +361,8 @@ impl ViewState {
                 if state == SessionState::HumanControl && self.session == SessionState::Executing {
                     effects.say = Some(strings::HINT_PAUSED);
                 }
-                effects.session_over = self.is_task_active() && state == SessionState::Listening && !self.panel_visible;
+                // Also catches an activate that finishes after the bar was already closed.
+                effects.session_over = state == SessionState::Listening && !self.panel_visible;
                 self.session = state;
                 if state == SessionState::Executing {
                     // About something earlier. What is still wrong will be said again.
@@ -1296,7 +1297,8 @@ mod tests {
         let mut s = ViewState::new(true, false);
         assert_eq!(s.panel_hidden(), []);
 
-        state(&mut s, SessionState::Listening);
+        // Closed before `Activate` finishes: deactivate as soon as `Listening` arrives.
+        assert!(state(&mut s, SessionState::Listening));
         s.apply_event(Event::Capturing { screen: true, microphone: true }, 10);
         s.panel_visible = true;
         assert_eq!(s.panel_hidden(), [Command::Deactivate], "even while the microphone is on");

@@ -411,7 +411,8 @@ public final class AppViewModel {
         use.isSettingsOpen = isSettingsWindowThere
         use.isSetupOpen = isSetupOpen
         use.isConnecting = isConnecting
-        if case .downloading = onDevice { use.isDownloading = true }
+        // One that waits for the connection goes on after a restart as well as before.
+        if case .downloading(_, _, waiting: false) = onDevice { use.isDownloading = true }
         return use
     }
 
@@ -467,9 +468,9 @@ public final class AppViewModel {
                 isNewTask = true
                 isListeningWanted = false
             }
-            let taskEnded = isTaskRunning && newState == .listening
             sessionState = newState
-            if taskEnded && !isPanelVisible {
+            // Also catches an activate that finishes after the bar was already closed.
+            if newState == .listening && !isPanelVisible {
                 _ = core.send(.deactivate)
             }
             if newState != .executing { endTyping() }

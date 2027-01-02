@@ -4,6 +4,7 @@ import XCTest
 final class UpdateRulesTests: XCTestCase {
     func testNothingTheUserDoesIsInterruptedByARestart() {
         XCTAssertTrue(UpdateRules.mayRestart(AppUse(), unusedFor: 300))
+        XCTAssertEqual(AppUse().reasons, [])
         XCTAssertFalse(UpdateRules.mayRestart(AppUse(), unusedFor: 299), "They have only just left")
         var uses = [SessionState.listening, .executing, .humanControl, .awaitingConfirmation].map { state in
             var use = AppUse()
@@ -20,6 +21,7 @@ final class UpdateRulesTests: XCTestCase {
         }
         for use in uses {
             XCTAssertFalse(UpdateRules.mayRestart(use, unusedFor: 100_000), "\(use)")
+            XCTAssertFalse(use.reasons.isEmpty, "\(use)")
         }
     }
 

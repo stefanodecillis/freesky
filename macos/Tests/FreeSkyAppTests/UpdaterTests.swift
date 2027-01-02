@@ -290,6 +290,15 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(vm.use.isAny)
     }
 
+    /// One that waits for the connection goes on after a restart as well as before.
+    func testAWaitingDownloadDoesNotKeepItFromRestarting() {
+        let (vm, _) = make()
+        vm.apply(.onDevice(setup: .downloading(done: 1, bytes: 10, waiting: false)))
+        XCTAssertTrue(vm.use.isAny)
+        vm.apply(.onDevice(setup: .downloading(done: 1, bytes: 10, waiting: true)))
+        XCTAssertFalse(vm.use.isAny)
+    }
+
     func testWhoeverLeavesTheNightlyVersionsGetsNoOtherOne() {
         let nightly = "0.2.0-nightly.20261230"
         for automatic in [true, false] {
